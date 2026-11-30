@@ -122,6 +122,8 @@
 | `crates/kapel-sessions/src/workerinput.rs` | Worker start input: an executor or reviewer gets the task and not the owner's conversation (R-005). |
 | `crates/kapel-sessions/src/workway.rs` | Way of work chosen per model: how prepare tasks are cut and how big a unit may be (R-013). |
 | `crates/kapel-sessions/src/writeguard.rs` | Write guard: a sub-center writes only inside its worktrees (R-016). |
+| `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
+| `crates/kapel-system/src/lib.rs` | Kapel system: the harness-neutral parts a system consists of. |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
