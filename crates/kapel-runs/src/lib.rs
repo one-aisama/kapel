@@ -3,4 +3,5 @@
 pub mod device;
 pub mod list;
 pub mod order;
+pub mod outcome;
 pub mod run;

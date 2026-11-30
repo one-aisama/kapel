@@ -1,5 +1,7 @@
 //! Run record and the run list in arrival order (R-065, R-069).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::run::{ProjectId, RequirementError, Requirements, RunId, RunKind};
@@ -38,10 +40,14 @@ impl Run {
     }
 }
 
-/// Runs in arrival order.
+/// Waiting runs in arrival order, plus started runs.
 #[derive(Debug, Default)]
 pub struct RunList {
-    runs: Vec<Run>,
+    pub(crate) runs: Vec<Run>,
+    /// Started runs with the device each one is on.
+    pub(crate) running: BTreeMap<RunId, (Run, String)>,
+    /// Devices a run must avoid on its next try (they were lost under it).
+    pub(crate) excluded: BTreeMap<RunId, Vec<String>>,
 }
 
 impl RunList {
@@ -51,6 +57,11 @@ impl RunList {
 
     pub fn runs(&self) -> &[Run] {
         &self.runs
+    }
+
+    /// Device names to pass as `exclude` to `place` for this run.
+    pub fn excluded_devices(&self, id: RunId) -> &[String] {
+        self.excluded.get(&id).map_or(&[], Vec::as_slice)
     }
 }
 
