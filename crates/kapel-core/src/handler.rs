@@ -171,7 +171,10 @@ mod tests {
         let (mut core, _dir) = core_with_units("msg")?;
         let out = respond_line(&mut core, &mut Session::default(), STATE);
         let v: serde_json::Value = serde_json::from_str(&out[0])?;
-        assert_eq!((v["code"].as_str(), v["message"].as_str()), (Some("not_ready"), Some("send hello first")));
+        assert_eq!(
+            (v["code"].as_str(), v["message"].as_str()),
+            (Some("not_ready"), Some("send hello first"))
+        );
         Ok(())
     }
 
