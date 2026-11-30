@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use crate::devicecheck::EnvEvent;
-use crate::package::{InstallError, InstallPlan, Package, plan};
+use crate::package::{InstallError, InstallPlan, Package, Version, plan};
 
 /// A restore is a normal plan that is allowed to go down.
 pub type RestorePlan = InstallPlan;
@@ -13,6 +13,15 @@ pub type RestorePlan = InstallPlan;
 pub enum RestoreError {
     NoPrevious,
     Plan(InstallError),
+}
+
+impl RestoreError {
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::NoPrevious => "no_previous_version",
+            Self::Plan(_) => "invalid_plan",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -78,7 +87,12 @@ impl PackageHistory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardOutcome {
     Passed,
-    Broke { guard_id: String, why: String },
+    Broke {
+        guard_id: String,
+        why: String,
+        /// The package version the guard ran on.
+        version: Version,
+    },
 }
 
 /// The decision for the action and what to restore and record.
@@ -89,17 +103,19 @@ pub struct GuardResponse {
     pub events: Vec<EnvEvent>,
 }
 
-/// A broken guard always blocks the action; the previous version is restored when there is one.
+/// A broken guard always blocks the action; the previous version is restored when there is one and the
+/// guard ran on the current version, so a repeated report of the same guard restores only once.
 /// The fix then goes in as a new higher version through `install`.
 pub fn on_guard_result(outcome: GuardOutcome, history: &mut PackageHistory, device: &str) -> GuardResponse {
-    let GuardOutcome::Broke { guard_id, why } = outcome else {
+    let GuardOutcome::Broke { guard_id, why, version } = outcome else {
         return GuardResponse {
             allow_action: true,
             restored: None,
             events: vec![],
         };
     };
-    let from = history.current().map(|p| p.version.0);
+    let is_current = history.current().is_some_and(|p| p.version == version);
+    let from = Some(version.0);
     let event = |kind: &str, data| EnvEvent {
         kind: kind.into(),
         device: device.into(),
@@ -107,17 +123,27 @@ pub fn on_guard_result(outcome: GuardOutcome, history: &mut PackageHistory, devi
         data,
     };
     let mut events = vec![event("guard_broke", json!({ "guard_id": guard_id, "why": why }))];
-    let restored = history.restore_previous().ok();
+    if !is_current {
+        return GuardResponse {
+            allow_action: false,
+            restored: None,
+            events,
+        };
+    }
+    let restored = history.restore_previous();
     events.push(match &restored {
-        Some(p) => event(
+        Ok(p) => event(
             "package_restored",
             json!({ "guard_id": guard_id, "from": p.from.map(|v| v.0), "to": p.to.0 }),
         ),
-        None => event("package_restore_failed", json!({ "guard_id": guard_id, "why": why })),
+        Err(e) => event(
+            "package_restore_failed",
+            json!({ "guard_id": guard_id, "why": why, "reason": e.reason() }),
+        ),
     });
     GuardResponse {
         allow_action: false,
-        restored,
+        restored: restored.ok(),
         events,
     }
 }
@@ -160,17 +186,18 @@ mod tests {
         h.previous().map(|p| p.version.0)
     }
 
-    fn broke() -> GuardOutcome {
+    fn broke(version: u32) -> GuardOutcome {
         GuardOutcome::Broke {
             guard_id: "g".into(),
             why: "failed".into(),
+            version: Version(version),
         }
     }
 
     #[test]
     fn broken_guard_blocks_and_goes_back_one_with_two_events() {
         let mut h = history(&[1, 2]);
-        let r = on_guard_result(broke(), &mut h, "dev-a");
+        let r = on_guard_result(broke(2), &mut h, "dev-a");
         assert!(!r.allow_action);
         assert_eq!(cur(&h), Some(1));
         assert!(
@@ -201,16 +228,37 @@ mod tests {
     #[test]
     fn broken_guard_on_first_version_blocks_and_reports_failure() {
         let mut h = history(&[1]);
-        let r = on_guard_result(broke(), &mut h, "dev-a");
+        let r = on_guard_result(broke(1), &mut h, "dev-a");
         assert!(!r.allow_action && r.restored.is_none());
-        assert_eq!(r.events.last().map(|e| e.kind.as_str()), Some("package_restore_failed"));
+        let kinds: Vec<&str> = r.events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["guard_broke", "package_restore_failed"]);
+        assert!(
+            r.events
+                .iter()
+                .all(|e| e.device == "dev-a" && e.data["guard_id"] == json!("g"))
+        );
+        assert_eq!(r.events[1].data["reason"], json!("no_previous_version"));
         assert_eq!(cur(&h), Some(1));
+    }
+
+    #[test]
+    fn repeated_report_of_one_broken_guard_restores_once() {
+        let mut h = history(&[1, 2, 3]);
+        let first = on_guard_result(broke(3), &mut h, "dev-a");
+        assert!(first.restored.is_some());
+        let second = on_guard_result(broke(3), &mut h, "dev-b");
+        assert!(!second.allow_action && second.restored.is_none());
+        let kinds: Vec<&str> = second.events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["guard_broke"]);
+        assert_eq!(cur(&h), Some(2));
+        let kept: Vec<bool> = h.entries.iter().map(|e| e.abandoned).collect();
+        assert_eq!(kept, [false, false, true]);
     }
 
     #[test]
     fn fix_after_broken_guard_needs_a_version_above_all() {
         let mut h = history(&[1, 2, 3]);
-        on_guard_result(broke(), &mut h, "dev-a");
+        on_guard_result(broke(3), &mut h, "dev-a");
         assert_eq!(h.install(pkg(3)), Err(InstallError::Downgrade));
         assert_eq!(h.install(pkg(4)), Ok(()));
         assert_eq!((cur(&h), prev(&h)), (Some(4), Some(2)));
