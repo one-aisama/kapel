@@ -1,9 +1,11 @@
-//! The gate counts the changed lines of a unified diff and checks its size and formatting (R-035, R-099).
+//! The gate counts the changed lines of a unified diff checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099).
 
 use crate::base::draft;
+use crate::reconcile::gate_facts;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::fixsize::{SizeFacts, SizeVerdict, size_verdict};
 use kapel_gate::fmtoff::check_formatting;
+use kapel_gate::readfacts::{AgentReport, ReadFacts};
 use kapel_model::Role;
 use serde_json::json;
 
@@ -83,9 +85,57 @@ pub fn check_format(core: &mut Core, unit: &str, diff: &str) -> Result<bool, Cor
     Ok(false)
 }
 
+/// What the size of a unit's diff is judged against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizeInputs {
+    pub limit: u32,
+    pub tolerance: u32,
+    pub fix_round: bool,
+    pub reason: String,
+}
+
+/// What the gate found on one diff; `red` when the size is `Red` or formatting is turned off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffGate {
+    pub facts: ReadFacts,
+    pub size: SizeVerdict,
+    pub format_ok: bool,
+    pub red: bool,
+}
+
+/// Runs the fact reconcile, the size check and the format check on the same diff. The program
+/// counts the size itself: `read.size_lines` is replaced before the report is compared with it.
+pub fn gate_diff(
+    core: &mut Core,
+    unit: &str,
+    diff: &str,
+    size: &SizeInputs,
+    mut read: ReadFacts,
+    report: &AgentReport,
+) -> Result<DiffGate, CoreError> {
+    read.size_lines = diff_lines(diff);
+    let facts = gate_facts(core, unit, read, report)?;
+    let SizeInputs {
+        limit,
+        tolerance,
+        fix_round,
+        ref reason,
+    } = *size;
+    let size = check_size(core, unit, diff, limit, tolerance, fix_round, reason)?;
+    let format_ok = check_format(core, unit, diff)?;
+    let red = matches!(size, SizeVerdict::Red { .. }) || !format_ok;
+    Ok(DiffGate {
+        facts,
+        size,
+        format_ok,
+        red,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::RunOutcome;
     use serde_json::Value;
 
     type R = Result<(), CoreError>;
@@ -199,6 +249,63 @@ new file mode 100644
         let line = format!("+#[{}::skip]", "rustfmt");
         let diff = format!("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n{line}\n fn a() {{}}\n");
         assert!(!check_format(&mut core, "U-1", &diff)?);
+        assert_eq!(recorded(&core), one("format_off", json!({"lines": [line]})));
+        Ok(())
+    }
+
+    /// Runs the whole diff gate with a stale size in the facts; the agent reports `reported` lines.
+    fn gate(core: &mut Core, diff: &str, reported: u32) -> Result<DiffGate, CoreError> {
+        let size = SizeInputs {
+            limit: 150,
+            tolerance: 20,
+            fix_round: false,
+            reason: String::new(),
+        };
+        let read = ReadFacts {
+            commit: "abc123".to_string(),
+            size_lines: 0,
+            outcome: RunOutcome::Green,
+        };
+        let report = AgentReport {
+            commit: Some("abc123".to_string()),
+            size_lines: Some(reported),
+            outcome: Some(RunOutcome::Green),
+        };
+        gate_diff(core, "U-1", diff, &size, read, &report)
+    }
+
+    #[test]
+    fn a_clean_diff_with_an_honest_report_is_not_red_and_records_nothing() -> R {
+        let (_dir, mut core) = open("gate-clean")?;
+        let found = gate(&mut core, SMALL, 6)?;
+        assert_eq!((found.facts.size_lines, found.size), (6, SizeVerdict::Within));
+        assert!(found.format_ok && !found.red);
+        assert!(recorded(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_understated_size_records_the_mismatch_and_the_excess_and_is_red() -> R {
+        let (_dir, mut core) = open("gate-size")?;
+        let found = gate(&mut core, &added(160), 10)?;
+        assert_eq!(found.facts.size_lines, 160);
+        assert_eq!(found.size, SizeVerdict::Red { excess: 10 });
+        assert!(found.format_ok && found.red);
+        let mismatch = json!({"field": "size_lines", "read": "160", "reported": "10"});
+        let excess = json!({"lines": 160, "limit": 150, "excess": 10});
+        let expected = [one("report_mismatch", mismatch), one("size_excess", excess)].concat();
+        assert_eq!(recorded(&core), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_formatting_off_diff_is_red() -> R {
+        let (_dir, mut core) = open("gate-format")?;
+        let line = format!("+#[{}::skip]", "rustfmt");
+        let diff = format!("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n{line}\n fn a() {{}}\n");
+        let found = gate(&mut core, &diff, 1)?;
+        assert_eq!(found.size, SizeVerdict::Within);
+        assert!(!found.format_ok && found.red);
         assert_eq!(recorded(&core), one("format_off", json!({"lines": [line]})));
         Ok(())
     }
