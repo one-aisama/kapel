@@ -48,18 +48,17 @@ pub fn check_device(expected: Version, report: &DeviceReport) -> Gate {
 
 /// The event for a block; `None` when allowed.
 pub fn gate_event(gate: &Gate, device: &str) -> Option<EnvEvent> {
-    let Gate::Blocked {
-        reason: BlockReason::PackageVersion { expected, found },
-    } = gate
-    else {
-        return None;
-    };
-    Some(EnvEvent {
-        kind: "unit_withheld".into(),
-        device: device.into(),
-        package_version: found.map(|v| v.0.to_string()),
-        data: json!({ "reason": "package version", "expected": expected.0 }),
-    })
+    match gate {
+        Gate::Allowed => None,
+        Gate::Blocked { reason } => match reason {
+            BlockReason::PackageVersion { expected, found } => Some(EnvEvent {
+                kind: "unit_withheld".into(),
+                device: device.into(),
+                package_version: found.map(|v| v.0.to_string()),
+                data: json!({ "reason": "package version", "expected": expected.0 }),
+            }),
+        },
+    }
 }
 
 #[cfg(test)]
