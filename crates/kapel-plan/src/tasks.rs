@@ -81,7 +81,10 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
 /// Ids of the units that are `Ready`, in plan order.
 pub fn ready_units<'a>(plan: &'a PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str> {
     let list = task_list(plan, statuses);
-    let ready = list.iter().zip(&plan.units).filter(|(e, _)| e.state == TaskState::Ready);
+    let ready = list
+        .iter()
+        .zip(&plan.units)
+        .filter(|(e, _)| e.state == TaskState::Ready);
     ready.map(|(_, u)| u.id.as_str()).collect()
 }
 
@@ -107,7 +110,12 @@ mod tests {
     }
 
     fn plan_of(units: Vec<Unit>) -> PlanFile {
-        PlanFile { wave: 1, settings: Settings::default(), items: vec![], units }
+        PlanFile {
+            wave: 1,
+            settings: Settings::default(),
+            items: vec![],
+            units,
+        }
     }
 
     fn states(units: Vec<Unit>, st: &[(&str, UnitStatus)]) -> Vec<TaskState> {
@@ -124,10 +132,7 @@ mod tests {
     #[test]
     fn dependent_unit_is_blocked_until_dep_done() {
         let units = || vec![unit("U-1", &[], &["a"]), unit("U-2", &["U-1"], &["b"])];
-        assert_eq!(
-            states(units(), &[])[1],
-            TaskState::BlockedByDeps(vec!["U-1".into()])
-        );
+        assert_eq!(states(units(), &[])[1], TaskState::BlockedByDeps(vec!["U-1".into()]));
         let got = states(units(), &[("U-1", UnitStatus::Done)]);
         assert_eq!(got, [TaskState::Final, TaskState::Ready]);
     }
