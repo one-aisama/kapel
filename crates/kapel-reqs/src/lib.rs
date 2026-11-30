@@ -2,4 +2,5 @@
 
 pub mod doc;
 pub mod form;
+pub mod view;
 pub mod wording;
