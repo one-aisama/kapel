@@ -2510,4 +2510,4 @@ mismatch is reported first; if both fail, the version reason wins and the missin
 function rejected_event(rec, reason) -> NewEvent (from unit 4) of kind session_start_rejected with the reason in data (R-008: the
 rejection is recorded). A registry fn required_for(devices: &[DeviceCaps], device: &str) -> Option<&DeviceCaps>. Tests: pinned version and
 all capabilities -> Ok; replaced version -> Rejected VersionMismatch; a capability missing -> MissingCapabilities lists exactly those in
-required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008."""
+required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008. Also, from the U-157 review (stream.rs): the subagent link test asserts the kinds of the events it reads, and a user-role subagent message carries the link too."""
