@@ -1,10 +1,12 @@
 //! Kapel plan as a file: types for items and units, and parsing from TOML text.
+mod cutcheck;
 mod giveout;
 mod moves;
 mod tasks;
 mod types;
 mod validate;
 mod wave;
+pub use cutcheck::{CutRefusal, check_cut};
 pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check};
 pub use moves::{DoneMissing, MoveError, MoveProof, check_move};
 pub use tasks::{TaskEntry, TaskState, ready_units, task_list};
