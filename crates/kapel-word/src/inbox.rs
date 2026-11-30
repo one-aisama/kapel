@@ -1,7 +1,7 @@
 //! The inbox list: items waiting for the owner across projects and option questions (R-017, R-019).
 
 use crate::inbox_kind::InboxKind;
-use crate::word::PlanChange;
+use crate::word::{PlanChange, WordKind};
 
 /// Whether an item still waits for the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,11 +32,20 @@ pub enum InboxError {
     OptionCount,
     RecommendationOutside,
     DuplicateId,
+    /// The kind needs data that only its own constructor sets.
+    KindNeedsData,
 }
 
 impl InboxItem {
-    /// An item without options.
-    pub fn new(id: &str, project: &str, kind: InboxKind, title: &str) -> Self {
+    /// An item without options; a kind that needs data has its own constructor and is refused here.
+    pub fn new(id: &str, project: &str, kind: InboxKind, title: &str) -> Result<Self, InboxError> {
+        match kind {
+            InboxKind::ViewQuestion | InboxKind::PlanItemChange => Err(InboxError::KindNeedsData),
+            _ => Ok(Self::base(id, project, kind, title)),
+        }
+    }
+
+    fn base(id: &str, project: &str, kind: InboxKind, title: &str) -> Self {
         Self {
             id: id.into(),
             project: project.into(),
@@ -69,8 +78,33 @@ impl InboxItem {
             options,
             recommended: Some(recommended),
             waits_unit,
-            ..Self::new(id, project, InboxKind::ViewQuestion, title)
+            ..Self::base(id, project, InboxKind::ViewQuestion, title)
         })
+    }
+
+    /// A plan item change carrying the proposed change, so the answer can record a plan item word.
+    pub fn plan_item(id: &str, project: &str, title: &str, change: PlanChange) -> Self {
+        Self {
+            plan_change: Some(change),
+            ..Self::base(id, project, InboxKind::PlanItemChange, title)
+        }
+    }
+}
+
+/// The kind of word that answers an item of this kind.
+///
+/// Assumption of the planner: the owner's acknowledgement of a rollback message is recorded
+/// as a version word.
+pub fn word_kind_for(kind: InboxKind) -> WordKind {
+    match kind {
+        InboxKind::ViewQuestion => WordKind::View,
+        InboxKind::VersionRelease | InboxKind::RollbackMessage => WordKind::Version,
+        InboxKind::SecurityLoosening => WordKind::SecurityBan,
+        InboxKind::SecurityPermission => WordKind::PermissionAnswer,
+        InboxKind::PlanItemChange => WordKind::PlanItem,
+        InboxKind::StackChoice => WordKind::Stack,
+        InboxKind::CenterQuestion => WordKind::CenterAnswer,
+        InboxKind::DeviceNeeded => WordKind::DeviceAdmission,
     }
 }
 
@@ -122,7 +156,12 @@ mod tests {
         for project in ["p1", "p2"] {
             for kind in InboxKind::all() {
                 let id = format!("{project}-{}", kind.machine_name());
-                inbox.add(InboxItem::new(&id, project, kind, "t"))?;
+                let item = match kind {
+                    InboxKind::ViewQuestion => InboxItem::question(&id, project, "t", opts(2), 0, None)?,
+                    InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", PlanChange::Defer),
+                    _ => InboxItem::new(&id, project, kind, "t")?,
+                };
+                inbox.add(item)?;
             }
         }
         let open = inbox.open_items();
@@ -139,8 +178,8 @@ mod tests {
     #[test]
     fn duplicate_id_is_rejected() -> Result<(), InboxError> {
         let mut inbox = Inbox::default();
-        inbox.add(InboxItem::new("a", "p1", InboxKind::DeviceNeeded, "t"))?;
-        let again = InboxItem::new("a", "p2", InboxKind::StackChoice, "t");
+        inbox.add(InboxItem::new("a", "p1", InboxKind::DeviceNeeded, "t")?)?;
+        let again = InboxItem::new("a", "p2", InboxKind::StackChoice, "t")?;
         assert_eq!(inbox.add(again), Err(InboxError::DuplicateId));
         assert_eq!(inbox.open_count(), 1);
         Ok(())
@@ -157,5 +196,50 @@ mod tests {
         let ok = InboxItem::question("a", "p", "t", opts(3), 1, Some("U-9".into()))?;
         assert_eq!((ok.recommended, ok.waits_unit.as_deref()), (Some(1), Some("U-9")));
         Ok(())
+    }
+
+    #[test]
+    fn kinds_with_data_refuse_plain_new() {
+        for kind in [InboxKind::ViewQuestion, InboxKind::PlanItemChange] {
+            assert_eq!(
+                InboxItem::new("a", "p", kind, "t").err(),
+                Some(InboxError::KindNeedsData)
+            );
+        }
+    }
+
+    #[test]
+    fn plan_item_carries_its_change() {
+        let item = InboxItem::plan_item("a", "p", "t", PlanChange::Withdraw);
+        assert_eq!(item.kind, InboxKind::PlanItemChange);
+        assert_eq!(item.plan_change, Some(PlanChange::Withdraw));
+    }
+
+    #[test]
+    fn open_items_keep_insertion_order() -> Result<(), InboxError> {
+        let mut inbox = Inbox::default();
+        for id in ["c", "a", "b"] {
+            inbox.add(InboxItem::new(id, "p", InboxKind::StackChoice, "t")?)?;
+        }
+        let ids: Vec<&str> = inbox.open_items().iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn word_kind_for_all_nine() {
+        use WordKind::*;
+        let expected = [
+            View,
+            Version,
+            SecurityBan,
+            PermissionAnswer,
+            PlanItem,
+            Stack,
+            CenterAnswer,
+            DeviceAdmission,
+            Version,
+        ];
+        assert_eq!(InboxKind::all().map(word_kind_for), expected);
     }
 }
