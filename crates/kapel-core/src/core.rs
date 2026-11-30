@@ -1,5 +1,6 @@
 //! Core state: the journal opened, its events read, and the unit list rebuilt from them.
 
+use crate::failures::core_started;
 use crate::protocol::{Response, UnitView};
 use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, Secrets, State, Who, read_all};
 use kapel_model::Role;
@@ -78,7 +79,20 @@ impl Core {
     /// A corrupt line or a broken chain is an error: the core does not start.
     /// A torn last line is skipped and remembered; the journal open repairs it before any append.
     pub fn open(path: &Path) -> Result<Self, CoreError> {
+        Self::open_with_sink(path, |p| Ok(Box::new(Journal::open(p)?))).and_then(Self::started)
+    }
+
+    /// Like `open`, but without `core_started`; tests that count events or seqs use it.
+    #[cfg(test)]
+    pub(crate) fn open_quiet(path: &Path) -> Result<Self, CoreError> {
         Self::open_with_sink(path, |p| Ok(Box::new(Journal::open(p)?)))
+    }
+
+    /// Appends `core_started` once per open (R-116); the gap to the last `core_stopped` is the downtime.
+    fn started(mut self) -> Result<Self, CoreError> {
+        let event = core_started(self.torn_tail);
+        self.record(event)?;
+        Ok(self)
     }
 
     /// Like `open`; every recorded event has the secret values (name, value) replaced (R-102).
@@ -87,6 +101,7 @@ impl Core {
             let journal = Journal::open_with_secrets(p, Secrets::new(pairs.clone()))?;
             Ok(Box::new(SecretJournal { journal, pairs }))
         })
+        .and_then(Self::started)
     }
 
     pub(crate) fn open_with_sink(
@@ -154,6 +169,12 @@ impl Core {
         Ok(&self.events[self.events.len() - 1])
     }
 
+    /// Sets the event's seq to the next one and appends it; the one place that appends with the fault rule.
+    pub fn record(&mut self, mut event: Event) -> Result<&Recorded, CoreError> {
+        event.seq = self.next_seq()?;
+        self.append(event)
+    }
+
     /// The message of the I/O error that closed the gate signal, if any (R-118).
     pub fn journal_fault(&self) -> Option<&str> {
         self.journal_fault.as_deref()
@@ -200,7 +221,7 @@ impl Core {
         let unit = args.get("unit").and_then(Value::as_str).map(str::to_string);
         let data = json!({"command": command, "args": args});
         let event = self.new_event("owner_command", Role::Owner, unit, data)?;
-        self.append(event).cloned()
+        self.record(event).cloned()
     }
 
     /// With a fault set: reopens the writer (cuts a torn fragment), re-reads the file, then appends
@@ -340,7 +361,7 @@ mod tests {
     fn command_is_recorded_as_owner_and_seq_is_continuous() -> R {
         let dir = tmp("cmd")?;
         let path = dir.join("j.jsonl");
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         let a = cmd(&mut core, "pause_2", json!({"unit": "U-1", "n": 1}))?;
         let b = cmd(&mut core, "resume", json!({"unit": 5}))?;
         assert_eq!((a.event().seq, b.event().seq), (1, 2));
@@ -363,7 +384,7 @@ mod tests {
     fn bad_command_name_writes_nothing() -> R {
         let dir = tmp("badname")?;
         let path = dir.join("j.jsonl");
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         for bad in ["", "Pause", "a-b", "a b", "\u{43a}", &"x".repeat(65)] {
             assert!(matches!(cmd(&mut core, bad, json!({})), Err(CoreError::UnknownCommand)));
         }
@@ -421,7 +442,7 @@ mod tests {
             let seqs: Vec<u64> = read_all(&path)?.events.iter().map(|r| r.event().seq).collect();
             assert_eq!(seqs.last(), Some(&(seqs.len() as u64)));
             assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
-            assert_eq!(Core::open(&path)?.next_seq()?, core.next_seq()?);
+            assert_eq!(Core::open_quiet(&path)?.next_seq()?, core.next_seq()?);
         }
         Ok(())
     }
@@ -429,7 +450,7 @@ mod tests {
     #[test]
     fn empty_journal_gives_next_seq_one() -> R {
         let dir = tmp("empty")?;
-        let core = Core::open(&dir.join("j.jsonl"))?;
+        let core = Core::open_quiet(&dir.join("j.jsonl"))?;
         assert!(!core.torn_tail());
         assert_eq!(core.next_seq()?, 1);
         assert!(core.path().ends_with("j.jsonl"));
@@ -440,19 +461,19 @@ mod tests {
     fn torn_tail_is_skipped_flagged_and_gone_after_append() -> R {
         let dir = tmp("torn")?;
         let path = dir.join("j.jsonl");
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         core.append(ev(1)?)?;
         drop(core);
         std::fs::OpenOptions::new()
             .append(true)
             .open(&path)?
             .write_all(b"{\"seq\":2,\"ki")?;
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         assert!(core.torn_tail());
         assert_eq!(core.next_seq()?, 2);
         core.append(ev(2)?)?;
         drop(core);
-        let core = Core::open(&path)?;
+        let core = Core::open_quiet(&path)?;
         assert!(!core.torn_tail());
         assert_eq!(core.next_seq()?, 3);
         assert_eq!(read_all(&path)?.events.len(), 2);
@@ -460,10 +481,30 @@ mod tests {
     }
 
     #[test]
+    fn open_records_core_started_with_torn_flag() -> R {
+        let dir = tmp("started")?;
+        let path = dir.join("j.jsonl");
+        let core = Core::open(&path)?;
+        let e = core.events_after(0)[0].event();
+        assert_eq!((e.seq, e.kind.as_str()), (1, "core_started"));
+        assert_eq!(e.data, Some(json!({"torn_tail": false})));
+        drop(core);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)?
+            .write_all(b"{\"seq\":2,\"ki")?;
+        let core = Core::open(&path)?;
+        let e = core.events_after(1)[0].event();
+        assert_eq!((e.seq, e.kind.as_str()), (2, "core_started"));
+        assert_eq!(e.data, Some(json!({"torn_tail": true})));
+        Ok(())
+    }
+
+    #[test]
     fn changed_middle_line_refuses_to_start() -> R {
         let dir = tmp("tamper")?;
         let path = dir.join("j.jsonl");
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         for seq in 1..=3 {
             core.append(ev(seq)?)?;
         }
@@ -471,7 +512,7 @@ mod tests {
         let text = std::fs::read_to_string(&path)?;
         std::fs::write(&path, text.replacen("note", "nope", 1))?;
         assert!(matches!(
-            Core::open(&path),
+            Core::open_quiet(&path),
             Err(CoreError::Read(ReadError::Chain { .. }))
         ));
         Ok(())
@@ -480,7 +521,7 @@ mod tests {
     #[test]
     fn empty_journal_has_no_units() -> R {
         let dir = tmp("nounits")?;
-        let core = Core::open(&dir.join("j.jsonl"))?;
+        let core = Core::open_quiet(&dir.join("j.jsonl"))?;
         assert!(core.units().is_empty());
         assert_eq!(
             core.handle_state(),
@@ -496,7 +537,7 @@ mod tests {
     fn units_survive_reopen_and_agree_with_state() -> R {
         let dir = tmp("reopen")?;
         let path = dir.join("j.jsonl");
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         core.append(unit_ev(1, "status", "U-2", Some("running"))?)?;
         core.append(unit_ev(2, "status", "U-1", Some("running"))?)?;
         core.append(unit_ev(3, "status", "U-2", Some("done"))?)?;
@@ -505,7 +546,7 @@ mod tests {
         assert_eq!(core.events, read_all(&path)?.events);
         let before = core.units();
         drop(core);
-        let core = Core::open(&path)?;
+        let core = Core::open_quiet(&path)?;
         assert_eq!(core.units(), before);
         assert_eq!(core.next_seq()?, 5);
         let ids: Vec<&str> = before.iter().map(|u| u.id.as_str()).collect();
@@ -531,13 +572,13 @@ mod tests {
     fn last_seq_at_maximum_is_refused() -> R {
         let dir = tmp("maxseq")?;
         let path = dir.join("j.jsonl");
-        Core::open(&path)?.append(ev(u64::MAX)?)?;
+        Core::open_quiet(&path)?.append(ev(u64::MAX)?)?;
         std::fs::OpenOptions::new()
             .append(true)
             .open(&path)?
             .write_all(b"{\"seq\":")?;
         let before = std::fs::read(&path)?;
-        assert!(matches!(Core::open(&path), Err(CoreError::SeqExhausted)));
+        assert!(matches!(Core::open_quiet(&path), Err(CoreError::SeqExhausted)));
         assert_eq!(std::fs::read(&path)?, before);
         Ok(())
     }
