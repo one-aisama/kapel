@@ -23,7 +23,7 @@ pub enum CoreError {
 }
 
 /// Where the core appends events; the real one is the journal, tests use a fake.
-trait EventSink: std::fmt::Debug + Send {
+pub(crate) trait EventSink: std::fmt::Debug + Send {
     fn append(&mut self, event: Event) -> Result<Recorded, JournalError>;
     /// Opens a fresh writer on the file: repairs a torn tail, takes the chain head from the file.
     fn reopen(&mut self, path: &Path) -> Result<(), JournalError>;
@@ -89,7 +89,7 @@ impl Core {
         })
     }
 
-    fn open_with_sink(
+    pub(crate) fn open_with_sink(
         path: &Path,
         make: impl FnOnce(&Path) -> Result<Box<dyn EventSink>, JournalError>,
     ) -> Result<Self, CoreError> {
@@ -232,6 +232,37 @@ impl Core {
     }
 }
 
+/// A temp folder for one test; the guard deletes it on drop, even after a failed assert.
+#[cfg(test)]
+pub(crate) struct TmpDir(PathBuf);
+
+#[cfg(test)]
+impl TmpDir {
+    /// Makes `<temp>/kapel-<prefix>-<pid>-<name>`, emptied first so a stale run cannot leak in.
+    pub(crate) fn new(prefix: &str, name: &str) -> Result<Self, std::io::Error> {
+        let dir = std::env::temp_dir().join(format!("kapel-{prefix}-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for TmpDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,11 +286,8 @@ mod tests {
         serde_json::from_value(v)
     }
 
-    fn tmp(name: &str) -> Result<PathBuf, std::io::Error> {
-        let dir = std::env::temp_dir().join(format!("kapel-core-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(dir)
+    fn tmp(name: &str) -> Result<TmpDir, std::io::Error> {
+        TmpDir::new("core", name)
     }
 
     /// What a failed append leaves in the file.
@@ -322,7 +350,6 @@ mod tests {
         assert!(e.who.session.is_none() && e.who.env.is_none() && e.who.model.is_none());
         assert_eq!(b.event().unit, None);
         assert_eq!(core.events, read_all(&path)?.events);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -336,7 +363,6 @@ mod tests {
         }
         assert!(cmd(&mut core, &"x".repeat(64), json!({})).is_ok());
         assert_eq!(read_all(&path)?.events.len(), 1);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -349,7 +375,6 @@ mod tests {
         cmd(&mut core, "run", json!({"note": "has s3cr3t-value inside"}))?;
         let text = std::fs::read_to_string(&path)?;
         assert!(text.contains("secret:api_key") && !text.contains("s3cr3t-value"));
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -391,7 +416,6 @@ mod tests {
             assert_eq!(seqs.last(), Some(&(seqs.len() as u64)));
             assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
             assert_eq!(Core::open(&path)?.next_seq()?, core.next_seq()?);
-            std::fs::remove_dir_all(dir)?;
         }
         Ok(())
     }
@@ -403,7 +427,6 @@ mod tests {
         assert!(!core.torn_tail());
         assert_eq!(core.next_seq()?, 1);
         assert!(core.path().ends_with("j.jsonl"));
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -427,7 +450,6 @@ mod tests {
         assert!(!core.torn_tail());
         assert_eq!(core.next_seq()?, 3);
         assert_eq!(read_all(&path)?.events.len(), 2);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -446,7 +468,6 @@ mod tests {
             Core::open(&path),
             Err(CoreError::Read(ReadError::Chain { .. }))
         ));
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -462,7 +483,6 @@ mod tests {
                 journal_fault: None
             }
         );
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -498,7 +518,6 @@ mod tests {
                 journal_fault: None
             }
         );
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
@@ -514,7 +533,6 @@ mod tests {
         let before = std::fs::read(&path)?;
         assert!(matches!(Core::open(&path), Err(CoreError::SeqExhausted)));
         assert_eq!(std::fs::read(&path)?, before);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }
