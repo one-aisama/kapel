@@ -3949,3 +3949,25 @@ files = ["crates/kapel-metrics/src/catalogue.rs"]
 size = 10
 check = "cargo test -p kapel-metrics"
 what = """Review note of U-284 (R-105, R-051). In the test kind_names_are_the_contract_with_producers in catalogue.rs, also assert that kind::RUN_QUEUED is "run_queued" and kind::RUN_STARTED is "run_started". Add assertions for any other constant of `kind` in lib.rs that this test does not check yet (read the module and the test). No product code changes."""
+
+# ---------- units added by a sub-center for item P-015: review notes of U-281 and U-283 as their own units (R-051)
+
+[[unit]]
+id = "U-288"
+item = "P-015"
+title = "kapel-wire: the diff size does not count blank and comment lines"
+deps = []
+files = ["crates/kapel-wire/src/diffcheck.rs"]
+size = 35
+check = "cargo test -p kapel-wire"
+what = """R-035. Review note of U-281 and U-283. diffcheck.rs diff_lines: a changed line inside a hunk whose content, trimmed, is empty or starts with // is not counted (the hunk accounting still consumes it). Nothing else changes: added and removed lines of code are counted as before. Adjust the existing tests only where their sample lines require it; add a test with added and removed blank and comment lines (also indented ones) that are not counted while the code lines around them are. Also add the missing comma in the module header line and rebuild docs/code-map.md."""
+
+[[unit]]
+id = "U-289"
+item = "P-015"
+title = "kapel-wire: a tolerated size excess without a reason is red"
+deps = ["U-288"]
+files = ["crates/kapel-wire/src/diffcheck.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-035, R-099. Review note of U-281 and U-283: the excess must be written to the journal with its reason, but check_size records nothing for WithinTolerance with a blank reason and lets it pass. diffcheck.rs check_size: when the verdict is WithinTolerance and the reason is blank, record size_excess (same data as for Red) and return SizeVerdict::Red with the same excess, so gate_diff is red too. Do not change kapel-gate. Tests on a real journal: fix round, 160 lines at limit 150, tolerance 20, reason of spaces gives Red with one size_excess event; gate_diff with fix_round true and a blank reason is red."""
