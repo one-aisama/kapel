@@ -1667,7 +1667,7 @@ Serves R-099, R-101, R-116, R-117, R-119."""
 id = "U-085"
 item = "P-013"
 title = "kapel-core and kapel: Unix socket server, kapel serve and kapel status"
-deps = ["U-084"]
+deps = ["U-183"]
 files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/server.rs", "crates/kapel/Cargo.toml", "crates/kapel/src/main.rs"]
 size = 140
 check = "cargo test -p kapel-core -p kapel"
@@ -2820,3 +2820,25 @@ files = ["crates/kapel-device/src/fit.rs"]
 size = 60
 check = "cargo test -p kapel-device"
 what = """Serves R-060, R-067. fit also keeps only devices whose free memory (card memory minus used, from loads) and free cores are at least the need (reasons not_enough_free_memory, not_enough_free_cores), and sorts the result by free memory descending then id, so the order is stable. Tests: full memory excludes the device; too few free cores exclude it; ordering is stable; a vanished device is never offered."""
+
+# ---------- cut of U-084 by the center: estimate 175 before work (task writer). U-084 dropped; cut before work.
+
+[[unit]]
+id = "U-182"
+item = "P-013"
+title = "kapel-core: the core's own failure records"
+deps = ["U-148"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/failures.rs"]
+size = 85
+check = "cargo test -p kapel-core"
+what = """Serves R-116, R-117, R-119. New module failures.rs (pub mod in lib.rs): pure functions that build Event values and leave the writing to Core: core_started(torn_tail: bool) kind "core_started", role Program, data {"torn_tail": bool}; core_stopped_cleanly() kind "core_stopped"; guard_crashed(guard: &str, exit: Option<i32>) kind "guard_crashed", data {"guard", "exit"} (R-117: only the record of a guard crash; supervision belongs to another part); stuck_analysis(unit: &str, cause: &str, cause_seq: Option<u64>) kind "stuck_analysis", role Center, unit set, cause field = cause_seq, data {"analysis": cause} (R-119 record shape). Tests: the four builders produce the expected kind, role, unit and data; a stuck_analysis event written and read back through the journal keeps its cause seq."""
+
+[[unit]]
+id = "U-183"
+item = "P-013"
+title = "kapel-core: journal event subscription and core_started at open"
+deps = ["U-182"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
+size = 95
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-101, R-116. Replace the subscribe arm of handler.rs: subscribe {from_seq} sets the session cursor and answers with all events whose seq is greater than from_seq (all when from_seq is 0; only future events when from_seq is absent, cursor = last seq now) as Response::event items in journal order. Core::events_after(seq) -> &[Recorded] serves this; a handler function pending_events(core, session) -> Vec<Response> returns the events the session has not yet been sent and advances the cursor (no event sent twice or skipped); a session that never subscribed gets nothing. Core::open appends core_started (from failures.rs) once at start (R-116: the gap between the last core_stopped and the next core_started is the time Kapel was down); Core::record(Event) is the one place that appends and applies the journal-fault rule. Tests: subscribe from 0 returns every event in order; subscribe without from_seq returns nothing at first and then exactly the events appended later, once each; pending_events after a command returns the command event; core_started exists after open and carries the torn_tail flag."""
