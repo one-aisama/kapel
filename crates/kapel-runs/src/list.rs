@@ -20,7 +20,7 @@ struct RawRun {
     id: RunId,
     project: ProjectId,
     kind: RunKind,
-    requirements: serde_json::Value,
+    requirements: Box<serde_json::value::RawValue>,
     enqueued_at: u64,
 }
 
@@ -32,7 +32,7 @@ impl Run {
             id: raw.id,
             project: raw.project,
             kind: raw.kind,
-            requirements: Requirements::from_json(&raw.requirements.to_string())?,
+            requirements: Requirements::from_json(raw.requirements.get())?,
             enqueued_at: raw.enqueued_at,
         })
     }
@@ -105,5 +105,6 @@ mod tests {
             Ok(vec!["cargo".to_owned(), "git".to_owned()])
         );
         assert!(Run::from_json(&format!("{head}[]}}")).is_err());
+        assert!(Run::from_json(&format!("{head}{{\"os\":\"linux\",\"os\":\"windows\"}}}}")).is_err());
     }
 }

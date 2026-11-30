@@ -45,6 +45,7 @@
 | `crates/kapel-plan/src/lib.rs` | Kapel plan as a file: types for items and units, and parsing from TOML text. |
 | `crates/kapel-plan/src/types.rs` | Plan file types (settings, items, units) and `parse_plan` from TOML text. |
 | `crates/kapel-plan/src/validate.rs` | Plan validation: ids, parents, items and dependencies of units. |
+| `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |

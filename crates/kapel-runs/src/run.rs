@@ -50,14 +50,12 @@ pub enum RequirementError {
 impl Requirements {
     /// Strict parse: an unknown field is refused with its name; programs are sorted and deduplicated.
     pub fn from_json(text: &str) -> Result<Self, RequirementError> {
-        let value: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| RequirementError::Invalid(e.to_string()))?;
-        if !value.is_object() {
+        if !text.trim_start().starts_with('{') {
             return Err(RequirementError::Invalid(
                 "requirements must be a JSON object".to_owned(),
             ));
         }
-        let mut req: Self = serde_json::from_value(value).map_err(|e| {
+        let mut req: Self = serde_json::from_str(text).map_err(|e| {
             let msg = e.to_string();
             match msg.strip_prefix("unknown field `").and_then(|r| r.split('`').next()) {
                 Some(field) => RequirementError::Unknown {
@@ -96,6 +94,12 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn duplicated_known_key_is_refused() {
+        let err = Requirements::from_json(r#"{"os":"linux","os":"windows"}"#);
+        assert!(matches!(err, Err(RequirementError::Invalid(_))));
     }
 
     #[test]
