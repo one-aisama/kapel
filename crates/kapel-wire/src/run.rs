@@ -1,6 +1,6 @@
 //! Wiring of run records to the journal.
 
-use crate::device::{device_event, sweep_and_record};
+use crate::device::{device_event, record_vanished, sweep_or_restore};
 use kapel_core::core::{Core, CoreError};
 use kapel_device::vanish::Vanished;
 use kapel_device::{DeviceId, Pool};
@@ -46,6 +46,9 @@ fn record_lost_runs<'a>(
 }
 
 /// R-063, R-064, R-099: sweeps the pool for silent devices, then returns their runs to waiting; gives both results.
+/// All `device_vanished` events are written first, then all `run_returned` events.
+/// Journal first: when a write fails, the pool and the list stay as before.
+/// The journal is append-only, so events written before the failing one stay.
 pub fn sweep_and_return(
     core: &mut Core,
     pool: &mut Pool,
@@ -53,8 +56,14 @@ pub fn sweep_and_return(
     now: u64,
     threshold_secs: u64,
 ) -> Result<(Vec<Vanished>, Vec<RunId>), CoreError> {
-    let vanished = sweep_and_record(core, pool, now, threshold_secs)?;
-    let returned = return_lost_runs(core, list, &vanished)?;
+    let (vanished, returned) = sweep_or_restore(pool, now, threshold_secs, |swept| {
+        record_vanished(core, swept)?;
+        let (returned, _) = record_lost_runs(core, list, swept)?;
+        Ok(returned)
+    })?;
+    for v in &vanished {
+        list.device_lost(&v.id);
+    }
     Ok((vanished, returned))
 }
 
@@ -197,6 +206,23 @@ mod tests {
         assert_eq!(kinds(&core), ["device_vanished", "run_returned", "run_returned"]);
         assert_eq!(list.runs().len(), 2);
         assert!(list.excluded_devices(RunId(3)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_run_write_leaves_pool_and_list_as_before() -> R {
+        let (_dir, mut core, mut list) = setup("fail-sweep")?;
+        let mut pool = pool_ab()?;
+        let mut last = draft("note", Role::Program, None, json!({}));
+        last.seq = u64::MAX - 2;
+        core.append(last)?;
+        assert!(sweep_and_return(&mut core, &mut pool, &mut list, 1010, 100).is_err());
+        assert_eq!(kinds(&core), ["note", "device_vanished", "run_returned"]);
+        let a = DeviceId::new("a").map_err(|e| e.to_string())?;
+        assert_eq!(pool.state(&a), Some(kapel_device::PoolState::InPool));
+        assert_eq!(list.running_on("a"), [RunId(1), RunId(2)]);
+        assert_eq!(list.running_on("b"), [RunId(3)]);
+        assert!(list.runs().is_empty());
         Ok(())
     }
 

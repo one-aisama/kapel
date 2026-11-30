@@ -17,21 +17,59 @@ pub fn device_event(kind: &str, id: &DeviceId, data: Value) -> Event {
 }
 
 /// R-062, R-063, R-099: sweeps the pool for silent devices and records one `device_vanished` event for each.
+/// Journal first: when a write fails, the pool stays as before.
+/// The journal is append-only, so events written before the failing one stay.
 pub fn sweep_and_record(
     core: &mut Core,
     pool: &mut Pool,
     now: u64,
     threshold_secs: u64,
 ) -> Result<Vec<Vanished>, CoreError> {
+    let (vanished, ()) = sweep_or_restore(pool, now, threshold_secs, |swept| record_vanished(core, swept))?;
+    Ok(vanished)
+}
+
+/// R-063, R-099: sweeps the pool, then runs `write`; when it fails, every swept device gets its previous state back.
+pub(crate) fn sweep_or_restore<T>(
+    pool: &mut Pool,
+    now: u64,
+    threshold_secs: u64,
+    write: impl FnOnce(&[Vanished]) -> Result<T, CoreError>,
+) -> Result<(Vec<Vanished>, T), CoreError> {
+    let in_pool: Vec<String> = pool.in_pool_ids().into_iter().map(str::to_owned).collect();
     let vanished = sweep(pool, now, threshold_secs);
-    for v in &vanished {
+    match write(&vanished) {
+        Ok(written) => Ok((vanished, written)),
+        Err(error) => {
+            for v in &vanished {
+                let Ok(id) = DeviceId::new(&v.id) else {
+                    continue;
+                };
+                let previous = if in_pool.contains(&v.id) {
+                    PoolState::InPool
+                } else {
+                    PoolState::Checking
+                };
+                if let Some(seen) = pool.last_seen(&id) {
+                    // A swept device is known and not retired, so the restore cannot be refused.
+                    let _restored = pool.restore(&id, previous, seen);
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Records one `device_vanished` event for each device.
+pub(crate) fn record_vanished(core: &mut Core, vanished: &[Vanished]) -> Result<(), CoreError> {
+    for v in vanished {
         let Ok(id) = DeviceId::new(&v.id) else {
             continue;
         };
         let data = json!({"reason": v.reason, "silent_for_secs": v.silent_for_secs});
         core.record(device_event("device_vanished", &id, data))?;
     }
-    Ok(vanished)
+    Ok(())
 }
 
 /// R-062, R-063: the pool as the journal left it; unknown ids and steps that fail are skipped.
@@ -185,6 +223,25 @@ mod tests {
         sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         assert!(sweep_and_record(&mut core, &mut pool, 1020, 100)?.is_empty());
         assert_eq!(vanished_events(&core).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_pool_as_before() -> R {
+        let (dir, mut core, mut pool) = live("fail-sweep")?;
+        pool.recheck(&id("b")?).map_err(|e| format!("{e:?}"))?;
+        let mut last = draft("note", Role::Program, None, json!({}));
+        last.seq = u64::MAX - 1;
+        core.append(last)?;
+        assert!(sweep_and_record(&mut core, &mut pool, 2000, 100).is_err());
+        assert_eq!(vanished_events(&core), vec![Some("a".to_string())]);
+        assert_eq!(pool.state(&id("a")?), Some(PoolState::InPool));
+        assert_eq!(pool.state(&id("b")?), Some(PoolState::Checking));
+        assert_eq!(pool.last_seen(&id("a")?), Some(10));
+        assert_eq!(pool.last_seen(&id("b")?), Some(1000));
+        let mut fresh = Core::open(&dir.join("fresh.jsonl"))?;
+        let gone = sweep_and_record(&mut fresh, &mut pool, 2000, 100)?;
+        assert_eq!(gone.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         Ok(())
     }
 
