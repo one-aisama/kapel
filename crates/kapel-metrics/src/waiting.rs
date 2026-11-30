@@ -302,6 +302,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("j.jsonl");
+        use MainState::{Green, Red, Unknown};
         let mut journal = Journal::open(&path).unwrap();
         for (seq, kind, state) in [
             (1, "main_state", "green"),
@@ -319,15 +320,8 @@ mod tests {
         let recorded = read_all(&path).unwrap().events;
         let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
         let states: Vec<_> = views.iter().map(|v| v.main_state).collect();
-        assert_eq!(
-            states,
-            [
-                Some(MainState::Green),
-                Some(MainState::Red),
-                Some(MainState::Unknown),
-                None
-            ]
-        );
+        let want = [Some(Green), Some(Red), Some(Unknown), None];
+        assert_eq!(states, want);
         let now = views[3].at_ms + 1;
         assert_eq!(crate::green_share(&views, now), MetricValue::NotChecked);
     }
