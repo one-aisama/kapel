@@ -83,7 +83,8 @@ mod tests {
     type R = Result<(), MoveRecordError>;
 
     fn setup(name: &str, steps: &[UnitStatus]) -> Result<(TestDir, Core, Queue, Check), MoveRecordError> {
-        let dir = TestDir::new("mergeapply", name).map_err(|e| kapel_core::core::CoreError::JournalFault(e.to_string()))?;
+        let dir =
+            TestDir::new("mergeapply", name).map_err(|e| kapel_core::core::CoreError::JournalFault(e.to_string()))?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let mut q = Queue::new("m0");
         for i in 1..=2 {
