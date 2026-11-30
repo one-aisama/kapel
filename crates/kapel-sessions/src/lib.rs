@@ -6,6 +6,7 @@ pub mod params;
 pub mod record;
 pub mod registry;
 pub mod rolemodel;
+pub mod scope;
 pub mod startset;
 pub mod state;
 pub mod stream;
@@ -20,6 +21,7 @@ pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, varian
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
+pub use scope::{Overlap, Scope, check_new_scope};
 pub use startset::{StartItem, check_start_set, is_system};
 pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
