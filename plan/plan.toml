@@ -649,7 +649,7 @@ the counter; a custom threshold of 2 changes the point of action."""
 id = "U-038"
 item = "P-005"
 title = "kapel-gate: fresh reviewer verdict and the small-obvious-edit fork"
-deps = ["U-037"]
+deps = ["U-108"]
 files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/review.rs", "crates/kapel-gate/src/fork.rs"]
 size = 145
 check = "cargo test -p kapel-gate"
@@ -1919,3 +1919,25 @@ files = ["crates/kapel-sessions/Cargo.toml", "crates/kapel-sessions/src/decision
 size = 45
 check = "cargo test -p kapel-sessions"
 what = """Serves R-006. Add kapel-claude as a path dependency. to_answer(&Decision) -> Option<Answer> (kapel_claude::session::Answer): Allow -> Some(Answer::Allow); Deny and DenyNoRule -> Some(Answer::Deny(msg)); AskOwner -> None (no answer until the owner's word; the session never answers itself). Pure route_question(asker) -> Route { Center, Owner }: executor -> center, center -> owner. Tests: to_answer for each branch; route_question for both askers."""
+
+# ---------- cut of U-037 by the center: 160 code lines over the limit 150. U-037 dropped; its draft is on unit/U-037.
+
+[[unit]]
+id = "U-107"
+item = "P-005"
+title = "kapel-gate: unit failure counter across gates and the cut finer decision"
+deps = ["U-036"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/counter.rs"]
+size = 100
+check = "cargo test -p kapel-gate"
+what = """Serves R-048 and R-059. counter.rs: CounterSettings { threshold (default 3), cuts_before_stuck (default 2), no_movement_threshold (default 3) } given by the caller (settings, R-106), defaults only in Default. UnitCounter { failures, cuts, since_cut: Vec<Vec<String>> }, one counter across all gates of one unit. record(&mut self, settings, gate, outcome: RunOutcome, failed_steps) -> CounterAction: NoResult is ignored (counts_as_attempt is false) and gives Continue; Green gives Continue and does not reset the counter; Red adds one failure whatever the gate; when failures reach the threshold -> CutFiner, the counter restarts at 0 and cuts grows by one. CounterAction has Continue, CutFiner and Stuck { reason, analysis_required } (Stuck is produced by the next unit). returns_left(&self, settings) = threshold minus failures, never below 0, from this counter and not from any environment limit (R-059). The type takes any sequence of outcomes, so the project's review loop can use it too. Tests: red on three different gates sums to the threshold and gives CutFiner; NoResult never counts; Green does not reset; returns_left follows the counter; a custom threshold of 2 changes the point of action."""
+
+[[unit]]
+id = "U-108"
+item = "P-005"
+title = "kapel-gate: the stuck decision - two cuts failed or no movement"
+deps = ["U-107"]
+files = ["crates/kapel-gate/src/counter.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """Serves R-048. UnitCounter::record returns Stuck { reason, analysis_required: true } (the center must analyse) when: TwoCutsFailed - a CutFiner would make cuts exceed cuts_before_stuck; NoMovement - no_movement_threshold failed attempts in a row since the last cut with an identical failed step set (sets compared sorted; an empty set never counts as no movement). NoMovement is checked before the threshold. Tests: two unsuccessful cuts give Stuck(TwoCutsFailed); the same failed steps repeated give Stuck(NoMovement), changing failed steps does not; analysis_required is always true."""
