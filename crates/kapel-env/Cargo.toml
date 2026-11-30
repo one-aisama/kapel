@@ -1,0 +1,18 @@
+[package]
+name = "kapel-env"
+version = "0.1.0"
+description = "Environment elements of Kapel: guards and checks with a security or quality class"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
