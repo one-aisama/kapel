@@ -2,7 +2,7 @@
 
 use crate::MetricValue;
 use crate::branch::MainState;
-use crate::kind::{MAIN_STATE, RUN_FINISHED, STATUS};
+use crate::kind::{MAIN_STATE, RELEASE, RUN_FINISHED, STATUS};
 use kapel_journal::Recorded;
 use kapel_model::{RunOutcome, UnitStatus};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,8 @@ pub struct EventView {
     pub outcome: Option<RunOutcome>,
     /// The main branch state, for main_state events only.
     pub main_state: Option<MainState>,
+    /// Whether the release failed, for release events with a known result only.
+    pub release_failed: Option<bool>,
 }
 
 impl From<&Recorded> for EventView {
@@ -31,6 +33,14 @@ impl From<&Recorded> for EventView {
             .then(|| e.data.as_ref()?.get("state").cloned())
             .flatten()
             .and_then(|v| serde_json::from_value(v).ok());
+        let release_failed = (e.kind == RELEASE)
+            .then(|| e.data.as_ref()?.get("result")?.as_str().map(str::to_string))
+            .flatten()
+            .and_then(|r| match r.as_str() {
+                "ok" => Some(false),
+                "failed" => Some(true),
+                _ => None,
+            });
         Self {
             unit: e.unit.clone(),
             kind: e.kind.clone(),
@@ -38,6 +48,7 @@ impl From<&Recorded> for EventView {
             status,
             outcome: e.outcome,
             main_state,
+            release_failed,
         }
     }
 }
@@ -126,6 +137,7 @@ mod tests {
             status: Some(status),
             outcome: None,
             main_state: None,
+            release_failed: None,
         }
     }
 
@@ -172,6 +184,7 @@ mod tests {
             status: None,
             outcome: Some(outcome),
             main_state: None,
+            release_failed: None,
         }
     }
 
@@ -324,5 +337,31 @@ mod tests {
         assert_eq!(states, want);
         let now = views[3].at_ms + 1;
         assert_eq!(crate::green_share(&views, now), MetricValue::NotChecked);
+    }
+
+    #[test]
+    fn view_reads_release_result_from_a_journal() {
+        let dir = std::env::temp_dir().join(format!("kapel-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("j.jsonl");
+        let mut journal = Journal::open(&path).unwrap();
+        for (seq, kind, result) in [
+            (1, "release", "ok"),
+            (2, "release", "failed"),
+            (3, "release", "odd"),
+            (4, "note", "failed"),
+        ] {
+            let event: Event = serde_json::from_value(serde_json::json!({
+                "seq": seq, "kind": kind, "project": "kapel",
+                "who": {"role": "program"}, "data": { "result": result },
+            }))
+            .unwrap();
+            journal.append(event).unwrap();
+        }
+        let recorded = read_all(&path).unwrap().events;
+        let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
+        let got: Vec<_> = views.iter().map(|v| v.release_failed).collect();
+        assert_eq!(got, [Some(false), Some(true), None, None]);
     }
 }
