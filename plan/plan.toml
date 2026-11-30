@@ -4063,3 +4063,92 @@ files = ["crates/kapel-metrics/src/context.rs", "crates/kapel-metrics/src/lib.rs
 size = 75
 check = "cargo test -p kapel-metrics"
 what = """Serves R-105, R-131. Add kind::SESSION_STARTED = "session_started" in lib.rs; doc: data `context_chars` is the size of the agent's permanent context in characters (unsigned integer); the role is the envelope who.role; data `no_data` listing "context_chars" means the harness could not give it (the wrapper is named by who.env). Use the constant in the sources of PermanentContextSize in catalogue.rs and add it to the contract test. In context.rs add `context_sizes(events: &[kapel_journal::Recorded]) -> Vec<ContextSize>`: for each session_started event: a malformed no_data (see the no_data helper in datafield.rs) skips it; no_data listing context_chars gives chars None; else data.context_chars must be a u64, otherwise skip the event. A missing or malformed field makes the conversion skip the event; never make up a value. Export it. Tests use events written to a real journal in a temp folder removed afterwards (testjournal.rs; compare times with the read-back at_ms only)."""
+
+# Item added by a sub-center for the center: R-133 Windows support (owner decision 2026-12-01)
+[[item]]
+id = "P-017"
+title = "Kapel builds and passes its tests on Windows"
+parent = ["R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-017: R-133 Windows support (owner decision 2026-12-01)
+
+[[unit]]
+id = "U-299"
+item = "P-017"
+title = "Local channel layer: one socket API on Linux and Windows"
+deps = []
+files = ["crates/kapel-core/src/channel.rs", "crates/kapel-core/src/lib.rs", "crates/kapel-core/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-133. New module `channel` in kapel-core (crates/kapel-core/src/channel.rs): the one place that knows the OS. It re-exports `UnixListener` and `UnixStream` from std::os::unix::net on Unix and from the maintained crate `uds_windows` (version 1, a dependency only under [target.'cfg(windows)'.dependencies]) on Windows; both have the same API (bind, accept, connect, set_nonblocking, set_read_timeout, set_write_timeout, try_clone, shutdown). No TCP port. It also has `is_socket(path) -> io::Result<bool>`, built on symlink_metadata (never follows links): on Unix file_type().is_socket(); on Windows std has no socket type and Path::exists/metadata may fail on a socket file, so use std::os::windows::fs::MetadataExt::file_attributes: the reparse-point attribute (0x400) set and not a symlink (verify on Windows that a regular file, a folder and a missing path give no true). And on Unix only `owner_only(path) -> io::Result<()>` that sets mode 0600 (the Windows owner_only is the next unit). Tests that run on both systems: bind then connect carries one line both ways; is_socket is true for a bound socket, false for a regular file and a folder, an error of kind NotFound for a missing path. Unix test: owner_only gives mode 0600. server.rs stays untouched and cfg(unix) in this unit. unsafe code is forbidden. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-300"
+item = "P-017"
+title = "Windows: the core socket file is reachable only by the current user"
+deps = ["U-299"]
+files = ["crates/kapel-core/src/channel.rs"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-133. In kapel-core `channel` add the Windows `owner_only(path) -> io::Result<()>`, the counterpart of mode 0600 on Linux: the socket file gets an access list with exactly one entry, full access for the current user, with inheritance removed, wherever the file lies (also with a custom --socket path in a shared folder). unsafe is forbidden, so use the system tools by absolute path under %SystemRoot%\\System32: the current user's SID from `whoami.exe /user /fo csv /nh`, then `icacls.exe <path> /inheritance:r /grant:r *<SID>:F`; arguments are passed as separate Command arguments, never through a shell. Fail closed: a missing SystemRoot, a tool that fails or output that does not hold an SID is an error. Keep the SID parsing a small pure function with tests that run on both systems or Windows only. Windows tests: after bind and owner_only, `icacls <path>` lists exactly one access entry and a connect by the current user still works; check on the real system that the access list is really enforced on connect (e.g. after `icacls <path> /deny *<SID>:(W)` or removing the grant a connect fails) and keep that as a test; if the system does not enforce it, do not fake the test: stop and report it in the summary. Output of icacls is localized, so do not match words, only the entry count / SID / path. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-301"
+item = "P-017"
+title = "The core server runs on Windows through the channel layer"
+deps = ["U-300"]
+files = ["crates/kapel-core/src/server.rs", "crates/kapel-core/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-core"
+what = """R-133. crates/kapel-core/src/server.rs uses `crate::channel` (UnixListener, UnixStream, is_socket, owner_only) instead of std::os::unix; remove `#[cfg(unix)]` from `pub mod server` in lib.rs; update the module header (the named pipe sentence is obsolete: local socket, on Linux and Windows) and run codemap. `serve`: do not rely on Path::exists for the socket (on Windows it can fail for a socket file): use is_socket, with NotFound meaning nothing there; a path that exists and is not a socket is never removed; a stale socket file is replaced; a live one is AddrInUse; owner_only is called right after bind, and when it fails the socket file is removed and the error returned. Removal after stop works on both systems. Make the existing tests run on both systems (the mode 0600 assertion stays under cfg(unix); wait for the server and check removal with is_socket); no test is deleted or weakened. If a behaviour differs on Windows (e.g. the stale socket check or read after half-close), fix the code so the same test holds. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-302"
+item = "P-017"
+title = "The kapel program builds on Windows with per-user default paths"
+deps = ["U-301"]
+files = ["crates/kapel/src/main.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-133. crates/kapel/src/main.rs uses the core only through the cross-platform layer: replace std::os::unix::net::UnixStream with kapel_core::channel::UnixStream; no std::os::unix in the binary. Default paths get a Windows counterpart: on Windows the journal is %LOCALAPPDATA%\\kapel\\journal.jsonl and the socket %LOCALAPPDATA%\\kapel\\core.sock (per-user local data; None without LOCALAPPDATA, with the existing messages made right for both systems: 'no home directory' may stay). Linux paths stay exactly as now. Keep it testable on both systems: for example two pure functions (Unix rules and Windows rules) over the env closure, both tested everywhere (build the expected Windows path with PathBuf::join), and default_paths picking by cfg!(windows). Tests that wait for the server must use kapel_core::channel::is_socket instead of Path::exists. All kapel tests pass on both systems. Before finishing, from the worktree run `wincheck.sh test -p kapel` and `wincheck.sh clippy -p kapel --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-303"
+item = "P-017"
+title = "A Rust stand-in for claude replaces the shell script in the process tests"
+deps = ["U-302"]
+files = ["crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/tests/common/mod.rs", "crates/kapel-claude/tests/process.rs"]
+size = 100
+check = "cargo test -p kapel-claude"
+what = """R-133. New crates/kapel-claude/examples/fake_claude.rs (cargo test builds examples; it is not a shipped binary; it starts with a //! line; same lint rules: no unwrap/expect/panic): the same behaviour as tests/fake_claude.sh for the modes default, exit, hang, noise, args, wrap, ctl, hook (the 'closed' mode is the next unit): the init line with its own pid as session_id, flushed output after every line, byte-exact noise (including the bytes that are not UTF-8 and the stderr lines), the args line holding the own arguments joined by spaces in the same form as the script's "$*" (mode first), hang bounded to 60 s after input closes. New tests/common/mod.rs: the path of the built stand-in (from std::env::current_exe(): the parent of the deps folder, then examples/fake_claude plus std::env::consts::EXE_SUFFIX) and a cross-platform `alive(pid)` replacing the /proc check (keep /proc on Linux, including zombie = not alive; on Windows e.g. tasklist.exe with a PID filter, without matching localized words). tests/process.rs uses both, with every test and assertion kept. The shell script stays until the last test stops using it. The wincheck for this unit: process.rs must pass on Windows (`wincheck.sh test -p kapel-claude --test process` together with the examples built: if --test alone does not build the example, run `wincheck.sh test -p kapel-claude --examples --test process`); the tests closed_next, closed_send and session still fail on Windows until the next two units, so for this unit the full-crate Windows test is expected to fail only in those three, and clippy must pass. Before finishing, from the worktree run `wincheck.sh test -p kapel-claude` and `wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-304"
+item = "P-017"
+title = "Stand-in closed-input mode for the send error tests"
+deps = ["U-303"]
+files = ["crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/tests/closed_next.rs", "crates/kapel-claude/tests/closed_send.rs", "crates/kapel-claude/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-claude"
+what = """R-133. Add the 'closed' mode of tests/fake_claude.sh to examples/fake_claude.rs: after init, read the first input line, make sure that the next write of the parent to the child's input fails, then print the can_use_tool request q1, and stay alive (bounded, 60 s at most) so that output does not end. The point of the tests: the send fails while the output is still open; the write must fail reliably on Linux and Windows, without timing luck on the side of the failure. unsafe is forbidden: use a safe API (a maintained crate as a dev-dependency is fine) or another design with the same meaning (for example handing the output to a successor process that does not hold the input pipe; mind that Windows inherits handles, so verify there). No process may outlive its bound. Switch tests/closed_next.rs and tests/closed_send.rs to the stand-in via tests/common, assertions unchanged. For this unit on Windows only the session tests may still fail (next unit): run `wincheck.sh test -p kapel-claude --examples --test closed_next --test closed_send --test process`; they must pass. Before finishing, from the worktree run `wincheck.sh test -p kapel-claude` and `wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-305"
+item = "P-017"
+title = "Session tests use the Rust stand-in; the shell script is removed"
+deps = ["U-304"]
+files = ["crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/tests/session.rs", "crates/kapel-claude/tests/common/mod.rs", "crates/kapel-claude/tests/process.rs", "crates/kapel-claude/tests/fake_claude.sh"]
+size = 90
+check = "cargo test -p kapel-claude"
+what = """R-133. tests/session.rs uses the stand-in of examples/fake_claude.rs through tests/common for every fake process, including those written now as inline `sh -c` scripts (init with given capabilities and own pid as session_id then stay alive; write own pid to a file, init plus a can_use_tool request, stay alive; write own pid to a file, print a byte that is not UTF-8, stay alive): add such modes to the stand-in, stays-alive bounded to 60 s. The /proc check in session.rs is replaced by common::alive. Every test and assertion keeps its meaning; none is deleted or weakened. Delete tests/fake_claude.sh and fix the comments that name it. After this unit the whole crate's tests pass on Windows. Before finishing, from the worktree run `wincheck.sh test -p kapel-claude` and `wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-306"
+item = "P-017"
+title = "The write guard path rules are right on Windows"
+deps = []
+files = ["crates/kapel-sessions/src/writeguard.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """R-133, R-016. crates/kapel-sessions/src/writeguard.rs: on Windows the guard is right for drive letters, backslashes and forward slashes, and letter case: components (and the drive letter) are compared ignoring ASCII case on Windows (ASCII only, so that anything doubtful is refused); on Linux the comparison stays exact. It stays a pure lexical check (no disk access) and refuses when in doubt: on Windows a path component that ends with a dot or a space (other than the exact `.` and `..`) is refused, because the system strips these and `.. ` could escape; a rooted path without a drive and a drive-relative path (C:x) are refused as not absolute; `..` never climbs above the drive root. The four tests that fail on Windows today (dot_dot_escape_is_refused, file_in_worktree_passes, prefix_sibling_is_refused, repository_root_file_is_refused) pass on both systems with the same meaning, by building the paths from an OS-specific root helper in the tests (e.g. C:\\repo on Windows, /repo on Linux). Add Windows-only tests for: other letter case passes, forward slashes pass, other drive refused, trailing dot/space component refused; and a Linux test that other letter case is refused. Before finishing, from the worktree run `wincheck.sh test -p kapel-sessions` and `wincheck.sh clippy -p kapel-sessions --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
