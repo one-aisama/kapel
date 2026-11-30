@@ -2,7 +2,7 @@
 
 use crate::base::draft;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::Event;
+use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 use kapel_word::{Answer, InboxItem};
 use serde_json::{Value, json};
@@ -40,6 +40,47 @@ pub fn record_item(core: &mut Core, item: &InboxItem) -> Result<(), CoreError> {
 /// Appends the answer to the journal.
 pub fn record_answer(core: &mut Core, a: &Answer) -> Result<(), CoreError> {
     core.record(answered_event(a)).map(drop)
+}
+
+/// An item that was added to the journal and is not answered yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingItem {
+    pub id: String,
+    pub project: String,
+    pub kind: String,
+    pub title: String,
+    pub waits_unit: Option<String>,
+}
+
+/// Items added and not yet answered, in journal order.
+pub fn waiting_from_events(events: &[Recorded]) -> Vec<WaitingItem> {
+    let text = |e: &Event, key: &str| {
+        let value = e.data.as_ref().and_then(|d| d.get(key));
+        value.and_then(Value::as_str).unwrap_or_default().to_string()
+    };
+    let mut items: Vec<WaitingItem> = Vec::new();
+    for e in events.iter().map(Recorded::event) {
+        match e.kind.as_str() {
+            "inbox_item_added" => items.push(WaitingItem {
+                id: text(e, "id"),
+                project: text(e, "project"),
+                kind: text(e, "kind"),
+                title: text(e, "title"),
+                waits_unit: e.unit.clone(),
+            }),
+            "inbox_item_answered" => {
+                let id = text(e, "item_id");
+                items.retain(|i| i.id != id);
+            }
+            _ => {}
+        }
+    }
+    items
+}
+
+/// The inbox header for the open items of the journal, the same text as `Inbox::header`.
+pub fn waiting_header(events: &[Recorded]) -> String {
+    format!("Waiting for you: {}", waiting_from_events(events).len())
 }
 
 #[cfg(test)]
@@ -125,6 +166,61 @@ mod tests {
         );
         assert_eq!(got[0].1["unit_to_release"].as_str(), Some("U-9"));
         assert_eq!(got[0].1["word"]["text"].as_str(), Some(text.as_str()));
+        drop(std::fs::remove_file(path));
+        Ok(())
+    }
+
+    fn question(id: &str) -> Result<InboxItem, String> {
+        let options = vec!["a".to_string(), "b".to_string()];
+        InboxItem::question(id, "p1", "Which?", "U-9", options, 0, Some("U-9".into())).map_err(|e| format!("{e:?}"))
+    }
+
+    fn three_added_one_answered(core: &mut Core) -> Result<Inbox, String> {
+        let mut inbox = Inbox::default();
+        for id in ["q1", "q2", "q3"] {
+            record_item(core, &question(id)?).map_err(|e| e.to_string())?;
+        }
+        inbox.add(question("q2")?).map_err(|e| format!("{e:?}"))?;
+        inbox.add(question("q3")?).map_err(|e| format!("{e:?}"))?;
+        let mut first = Inbox::default();
+        first.add(question("q1")?).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let a = first.answer(
+            "q1",
+            origin,
+            Some(0),
+            "a".into(),
+            5,
+            None,
+            None,
+            &mut WordRecorder::new(),
+        );
+        record_answer(core, &a.map_err(|e| format!("{e:?}"))?).map_err(|e| e.to_string())?;
+        Ok(inbox)
+    }
+
+    #[test]
+    fn three_added_and_one_answered_leave_two_and_the_header_matches() -> Result<(), String> {
+        let (mut core, path) = open("waiting")?;
+        let inbox = three_added_one_answered(&mut core)?;
+        let waiting = waiting_from_events(core.events_after(0));
+        let ids: Vec<&str> = waiting.iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(ids, ["q2", "q3"]);
+        assert_eq!(waiting[0].kind, "view_question");
+        assert_eq!(waiting[0].waits_unit.as_deref(), Some("U-9"));
+        assert_eq!(waiting_header(core.events_after(0)), inbox.header());
+        drop(std::fs::remove_file(path));
+        Ok(())
+    }
+
+    #[test]
+    fn restarted_journal_gives_the_same_list() -> Result<(), String> {
+        let (mut core, path) = open("restart")?;
+        three_added_one_answered(&mut core)?;
+        let before = waiting_from_events(core.events_after(0));
+        drop(core);
+        let reopened = Core::open(&path).map_err(|e| e.to_string())?;
+        assert_eq!(waiting_from_events(reopened.events_after(0)), before);
         drop(std::fs::remove_file(path));
         Ok(())
     }
