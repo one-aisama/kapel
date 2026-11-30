@@ -14,7 +14,8 @@
 | `crates/kapel-code/src/lib.rs` | Crate kapel-code: Kapel's code tools as pure logic. |
 | `crates/kapel-code/src/mapfs.rs` | Stale code map check and rebuild on disk (R-092). |
 | `crates/kapel-code/src/mask.rs` | Blanks comments and literals of Rust source, so later scans see only code (R-054). |
-| `crates/kapel-code/src/testsigns.rs` | Recorded signs of the tests in Rust source: checks per test and skipped tests (R-054). |
+| `crates/kapel-code/src/testchange.rs` | The weakened tests of a change, from its touched files before and after (R-054). |
+| `crates/kapel-code/src/testsigns.rs` | Recorded signs of the tests in Rust source: checks and lower thresholds per test, skipped tests (R-054). |
 | `crates/kapel-core/src/channel.rs` | Local channel layer: one socket API on Linux and Windows, the one place of the core that knows the OS. |
 | `crates/kapel-core/src/channel_acl.rs` | Windows access lists: restrict a file to the current user. |
 | `crates/kapel-core/src/codec.rs` | Line codec of the client protocol: one JSON object per line. |
