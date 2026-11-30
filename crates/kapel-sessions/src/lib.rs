@@ -8,6 +8,7 @@ pub mod registry;
 pub mod startset;
 pub mod state;
 pub mod stream;
+pub mod workway;
 
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
@@ -19,3 +20,4 @@ pub use registry::{Entry, Registry, created_event};
 pub use startset::{StartItem, check_start_set, is_system};
 pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
+pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
