@@ -1303,7 +1303,7 @@ a Session origin fails and the item stays open; bad choice index fails; double a
 id = "U-067"
 item = "P-010"
 title = "kapel-word: routing questions to the center or to the owner"
-deps = ["U-066"]
+deps = ["U-144"]
 files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/route.rs"]
 size = 120
 check = "cargo test -p kapel-word"
@@ -2303,3 +2303,35 @@ files = ["crates/kapel-device/src/confirm.rs"]
 size = 55
 check = "cargo test -p kapel-device"
 what = """Serves R-062. confirm() adds ClaudeMissing (no claude_version line) and ClaudeVersionNotPinned: the claude line matches the pin when one whitespace-separated word of it equals the pin (2.1.332 matches 2.1.332 (Claude Code), 2.1.330 does not). Tests: a wrong claude version is ClaudeVersionNotPinned; no claude line is ClaudeMissing; the pinned version is Confirmed; a test asserts journal_reason() of every variant."""
+
+# ---------- cut of U-066 by the center: 293 code lines over the limit 150. U-066 dropped; its draft is on unit/U-066.
+
+[[unit]]
+id = "U-142"
+item = "P-010"
+title = "kapel-word: inbox items only for calls the four reasons let through"
+deps = ["U-121"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/reason.rs"]
+size = 40
+check = "cargo test -p kapel-word"
+what = """Center decisions after the U-121 review (R-018, R-006). inbox_kind_for(CenterAsks { reason: None }) gives None (an inbox item is made only for a trigger classify() lets through); a call with a reason but no own inbox kind (MoneySpend, DataRisk, SecurityRisk without loosens_ban) becomes a CenterQuestion; inbox_entry_for(&Trigger) returns the kind together with the call reason it carries. Tests for these mappings and for PlanItemWithOwnerView and PermissionSecurityAsk in both functions."""
+
+[[unit]]
+id = "U-143"
+item = "P-010"
+title = "kapel-word: the inbox list across projects and option questions"
+deps = ["U-142"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/inbox.rs"]
+size = 130
+check = "cargo test -p kapel-word"
+what = """Serves R-017, R-019, R-022. inbox.rs: InboxItem { id, project, kind: InboxKind, title, options, recommended: Option<usize>, waits_unit: Option<String>, plan_change: Option<PlanChange>, state: ItemState }, ItemState { Open, Answered { word_target } }. InboxItem::question(...) for a view question: 2 or 3 options and a recommendation inside them are required, else Err; InboxItem::new for other kinds may have no options; a PlanItemChange item names the proposed change (plan_change, center decision: the item carries it so the answer can record a plan item word). Inbox holds items of all projects: add (a duplicate id is Err), open_items() in insertion order with the project name, open_count(), header() exactly "Waiting for you: N" (R-017), by_project(name). word_kind_for(InboxKind) -> WordKind: ViewQuestion -> View, VersionRelease -> Version, SecurityLoosening -> SecurityBan, SecurityPermission -> PermissionAnswer, PlanItemChange -> PlanItem, StackChoice -> Stack, CenterQuestion -> CenterAnswer, DeviceNeeded -> DeviceAdmission, RollbackMessage -> Version (a planner assumption, flagged in a doc comment). Tests: one item of each of the 9 kinds in two projects gives 18 open, all listed with the project name, header Waiting for you: 18; a question with 1 or 4 options is rejected; a duplicate id is rejected; by_project filters."""
+
+[[unit]]
+id = "U-144"
+item = "P-010"
+title = "kapel-word: answering an inbox item records the owner's word"
+deps = ["U-143"]
+files = ["crates/kapel-word/src/inbox.rs"]
+size = 125
+check = "cargo test -p kapel-word"
+what = """Serves R-019, R-021, R-022. Inbox::answer(item_id, origin, choice, text, at_ms, verdict, reason, recorder: &mut WordRecorder) -> Result<Answer, AnswerError>: goes through WordRecorder (only an OwnerPanel origin works); the word kind comes from word_kind_for and a PlanItemChange item passes its plan_change; a choice must be inside the options when there are options; the recorded text is the owner's verbatim text; the item becomes Answered, leaves the open list and the header drops by one; answering twice or an unknown id is Err. Answer { word, item_id, choice, unit_to_release } with the unit from waits_unit (R-019: only that unit leaves waits for answer). Tests: answering option 2 records a View word, closes the item and returns the unit to release; a Session origin fails and the item stays open; a bad choice index fails; a double answer fails; an unknown id fails; the header drops after an answer; a PlanItemChange answer records a PlanItem word with its change."""
