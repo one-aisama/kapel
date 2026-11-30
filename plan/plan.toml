@@ -4628,7 +4628,7 @@ what = """R-091: the build loop is the program's, as a library above kapel-core 
 id = "U-351"
 item = "P-016"
 title = "Build loop: gate result and review verdict end the executor's run"
-deps = ["U-350"]
+deps = ["U-464"]
 files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/linestart.rs"]
 size = 95
 check = "cargo test -p kapel-wire"
@@ -5846,3 +5846,25 @@ files = ["crates/kapel-code/src/ruleskeeper.rs"]
 size = 60
 check = "cargo test -p kapel-code"
 what = """R-094, R-051 (review notes of P-018). RulesKeeper::offer in ruleskeeper.rs lets an admitted rule silently replace a different accepted rule with the same name. Offering the identical rule again stays Ok and changes nothing; offering a different rule (other class or check) under a taken name is refused with a new Refusal::NameTaken, which has its Display text naming the reason, and the old rule stays. A rule that also fails admit gets only the refusals of admit. Update the doc comments. Tests: the different rule under a taken name is refused and the old one is kept; and the missing test: a rule without a mechanical check offered through offer is refused with NotMechanical and not kept."""
+
+# ---------- cut of U-350 by the center: over size: 175 added .rs lines after rustfmt, limit 150. U-350 dropped; its draft is on unit/U-350.
+
+[[unit]]
+id = "U-463"
+item = "P-016"
+title = "Build loop: the step function with its first signal"
+deps = ["U-431"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. New module buildloop.rs (pub in lib.rs): the one step function of the loop. pub enum Signal { Next } (later units add signals). pub enum StepOutcome { Started { unit: String, run: RunId }, StartFailed { unit: String, reason: String }, Refused { unit: String, refusals: Vec<Refusal> }, Idle }. pub enum LoopError { Move(MoveRecordError), Core(CoreError) } with From impls. pub fn step(core, ctx: &LoopContext, executor: &mut dyn Executor, reading: UsageReading, signal: Signal) -> Result<Vec<StepOutcome>, LoopError>. Next: crate::pick::give_out_ready; one Refused outcome per refused unit; when a unit was given out, crate::linestart::start_line, giving Started or StartFailed; when there is nothing to report at all, [Idle]. In this part the tests use a one-line stand-in executor that always fails and builds no SessionRecord (the next unit adds the one that starts a session): a one-unit plan, Next gives StartFailed with the reason and the unit is stuck in the journal; a second Next is [Idle]. Keep the test fixture small; give a complex helper return type a type alias (clippy type_complexity fails the gate). Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-464"
+item = "P-016"
+title = "Build loop: tests of a started line and of the usage stop"
+deps = ["U-463"]
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-091: in the tests of crates/kapel-wire/src/buildloop.rs let the stand-in executor also succeed: it returns a SessionRecord of role Executor started by session S-0 on device dev-a (later units reuse it). Tests: Next gives Started for U-1 (run 1) with the journal holding running status and one each of run_queued, session_created, run_started for the unit; a second Next is [Idle]; at usage 99 Next gives Refused for U-1, starts no session and the unit stays in_list. Change test code only unless a test shows a defect (then name it in the summary). No real agent session."""
