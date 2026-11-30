@@ -1,0 +1,141 @@
+//! Stale code map check and rebuild on disk (R-092).
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use crate::codemap::{SourceFile, build_map};
+
+/// How the code map on disk relates to the module headers.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MapState {
+    Fresh,
+    Stale,
+    /// The sorted paths of the modules without a header: the check is red.
+    MissingHeader(Vec<String>),
+}
+
+/// Every `.rs` file under `root/crates/*/src`, sorted by path; symbolic links are not followed.
+pub fn collect_sources(root: &Path) -> io::Result<Vec<SourceFile>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(root.join("crates"))? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let src = entry.path().join("src");
+        match fs::symlink_metadata(&src) {
+            Ok(meta) if meta.is_dir() => walk(root, &src, &mut files)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+fn walk(root: &Path, dir: &Path, files: &mut Vec<SourceFile>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            walk(root, &path, files)?;
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+            let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+            let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+            files.push(SourceFile {
+                path: parts.join("/"),
+                text: fs::read_to_string(&path)?,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Compares the map on disk with the text built from the sources; a missing map is stale.
+pub fn check_map(root: &Path, map_path: &Path) -> io::Result<MapState> {
+    let built = match build_map(&collect_sources(root)?) {
+        Ok(text) => text,
+        Err(missing) => return Ok(MapState::MissingHeader(missing)),
+    };
+    match fs::read(map_path) {
+        Ok(current) if current == built.as_bytes() => Ok(MapState::Fresh),
+        Ok(_) => Ok(MapState::Stale),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(MapState::Stale),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes the built map over whatever is there; with a missing header nothing is written.
+pub fn rebuild_map(root: &Path, map_path: &Path) -> io::Result<MapState> {
+    match build_map(&collect_sources(root)?) {
+        Ok(text) => {
+            fs::write(map_path, text)?;
+            Ok(MapState::Fresh)
+        }
+        Err(missing) => Ok(MapState::MissingHeader(missing)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A temp root with one module of the given text, removed when dropped.
+    struct TestRoot(PathBuf);
+
+    impl TestRoot {
+        fn new(name: &str, module: &str) -> io::Result<Self> {
+            let dir = format!("kapel-code-{}-{name}", std::process::id());
+            let root = Self(std::env::temp_dir().join(dir));
+            let src = root.0.join("crates/demo/src");
+            fs::create_dir_all(&src)?;
+            fs::write(src.join("lib.rs"), module)?;
+            Ok(root)
+        }
+
+        fn map(&self) -> PathBuf {
+            self.0.join("code-map.md")
+        }
+    }
+
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn manual_edit_is_stale_and_overwritten_by_rebuild() -> io::Result<()> {
+        let root = TestRoot::new("edit", "//! Demo.\n")?;
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        let built = fs::read_to_string(root.map())?;
+        assert!(built.contains("| `crates/demo/src/lib.rs` | Demo. |"));
+        fs::write(root.map(), format!("{built}manual edit\n"))?;
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Stale);
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        assert_eq!(fs::read_to_string(root.map())?, built);
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Fresh);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_header_is_red_and_nothing_is_written() -> io::Result<()> {
+        let root = TestRoot::new("header", "fn demo() {}\n")?;
+        let red = MapState::MissingHeader(vec!["crates/demo/src/lib.rs".to_string()]);
+        assert_eq!(check_map(&root.0, &root.map())?, red);
+        assert_eq!(rebuild_map(&root.0, &root.map())?, red);
+        assert!(!root.map().exists());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_map_is_stale() -> io::Result<()> {
+        let root = TestRoot::new("nomap", "//! Demo.\n")?;
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Stale);
+        Ok(())
+    }
+}
