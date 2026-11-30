@@ -6,3 +6,4 @@ pub mod mapfs;
 pub mod mask;
 pub mod testchange;
 pub mod testsigns;
+pub mod types;
