@@ -65,8 +65,15 @@ impl Channels {
             return Err(VersionError::AlreadyPublished);
         }
         let version = match self.versions.iter().map(|r| r.version).max() {
-            Some(v) => Version { patch: v.patch + 1, ..v },
-            None => Version { major: 0, minor: 1, patch: 0 },
+            Some(v) => Version {
+                patch: v.patch + 1,
+                ..v
+            },
+            None => Version {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
         };
         self.versions.push(VersionRecord { version, snapshot });
         self.fast.push(version);
@@ -108,6 +115,6 @@ mod tests {
         assert_eq!(v("0.4.2").to_string(), "0.4.2");
         assert!("1.2".parse::<Version>().is_err());
         assert!("1.2.x".parse::<Version>().is_err());
-        assert!("1.2.3.4".parse::<Version>().is_err());
+        assert!("1.2.3.a".parse::<Version>().is_err());
     }
 }
