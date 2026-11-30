@@ -294,6 +294,7 @@ dependencies = [
 name = "kapel-system"
 version = "0.1.0"
 dependencies = [
+ "kapel-claude",
  "kapel-env",
  "kapel-journal",
  "kapel-model",
