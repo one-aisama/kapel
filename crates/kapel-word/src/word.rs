@@ -1,7 +1,6 @@
 //! The owner's word: ten kinds and the verbatim word record (R-020).
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 /// Kind of the owner's word; closed list of 10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -85,13 +84,10 @@ pub struct OwnerWord {
 }
 
 /// Why a word was rejected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordError {
-    #[error("the text of the word is empty")]
     EmptyText,
-    #[error("the project or target is empty")]
     EmptySubject,
-    #[error("a no on a version needs a reason")]
     VersionNoWithoutReason,
 }
 
@@ -168,6 +164,12 @@ mod tests {
         let s = Subject {
             project: String::new(),
             target: "t".into(),
+        };
+        let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
+        assert_eq!(r, Err(WordError::EmptySubject));
+        let s = Subject {
+            project: "p".into(),
+            target: String::new(),
         };
         let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
         assert_eq!(r, Err(WordError::EmptySubject));
