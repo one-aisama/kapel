@@ -54,7 +54,8 @@ fn hunk_lengths(line: &str) -> Option<(u32, u32)> {
 }
 
 /// Judges the size of the unit's diff: `Red` records `size_excess`, a tolerated excess with a
-/// reason records `size_tolerance`, anything else records nothing.
+/// reason records `size_tolerance`, `Within` records nothing. A tolerated excess with a blank
+/// reason is `Red`.
 pub fn check_size(
     core: &mut Core,
     unit: &str,
@@ -71,6 +72,10 @@ pub fn check_size(
         tolerance,
         fix_round_after_failed_review: fix_round,
     });
+    let verdict = match verdict {
+        SizeVerdict::WithinTolerance { excess } if reason.trim().is_empty() => SizeVerdict::Red { excess },
+        other => other,
+    };
     let entry = match verdict {
         SizeVerdict::Red { excess } => Some(("size_excess", json!({"lines": lines, "limit": limit, "excess": excess}))),
         _ => verdict
@@ -269,6 +274,16 @@ new file mode 100644
     }
 
     #[test]
+    fn a_fix_round_within_tolerance_without_a_reason_is_red_with_one_event() -> R {
+        let (_dir, mut core) = open("tolerance-blank")?;
+        let verdict = check_size(&mut core, "U-1", &added(160), 150, 20, true, "   ")?;
+        assert_eq!(verdict, SizeVerdict::Red { excess: 10 });
+        let data = json!({"lines": 160, "limit": 150, "excess": 10});
+        assert_eq!(recorded(&core), one("size_excess", data));
+        Ok(())
+    }
+
+    #[test]
     fn a_clean_diff_keeps_formatting_on_and_records_nothing() -> R {
         let (_dir, mut core) = open("format-clean")?;
         assert!(check_format(&mut core, "U-1", SMALL)?);
@@ -288,12 +303,12 @@ new file mode 100644
     }
 
     /// Runs the whole diff gate with a stale size in the facts; the agent reports `reported` lines.
-    fn gate(core: &mut Core, diff: &str, reported: u32) -> Result<DiffGate, CoreError> {
+    fn gate(core: &mut Core, diff: &str, reported: u32, fix_round: bool) -> Result<DiffGate, CoreError> {
         let size = SizeInputs {
             limit: 150,
             tolerance: 20,
-            fix_round: false,
-            reason: String::new(),
+            fix_round,
+            reason: " ".to_string(),
         };
         let read = ReadFacts {
             commit: "abc123".to_string(),
@@ -311,7 +326,7 @@ new file mode 100644
     #[test]
     fn a_clean_diff_with_an_honest_report_is_not_red_and_records_nothing() -> R {
         let (_dir, mut core) = open("gate-clean")?;
-        let found = gate(&mut core, SMALL, 6)?;
+        let found = gate(&mut core, SMALL, 6, false)?;
         assert_eq!((found.facts.size_lines, found.size), (6, SizeVerdict::Within));
         assert!(found.format_ok && !found.red);
         assert!(recorded(&core).is_empty());
@@ -321,7 +336,7 @@ new file mode 100644
     #[test]
     fn an_understated_size_records_the_mismatch_and_the_excess_and_is_red() -> R {
         let (_dir, mut core) = open("gate-size")?;
-        let found = gate(&mut core, &added(160), 10)?;
+        let found = gate(&mut core, &added(160), 10, false)?;
         assert_eq!(found.facts.size_lines, 160);
         assert_eq!(found.size, SizeVerdict::Red { excess: 10 });
         assert!(found.format_ok && found.red);
@@ -337,10 +352,21 @@ new file mode 100644
         let (_dir, mut core) = open("gate-format")?;
         let line = format!("+#[{}::skip]", "rustfmt");
         let diff = format!("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n{line}\n fn a() {{}}\n");
-        let found = gate(&mut core, &diff, 1)?;
+        let found = gate(&mut core, &diff, 1, false)?;
         assert_eq!(found.size, SizeVerdict::Within);
         assert!(!found.format_ok && found.red);
         assert_eq!(recorded(&core), one("format_off", json!({"lines": [line]})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_fix_round_without_a_reason_makes_the_gate_red() -> R {
+        let (_dir, mut core) = open("gate-blank-reason")?;
+        let found = gate(&mut core, &added(160), 160, true)?;
+        assert_eq!(found.size, SizeVerdict::Red { excess: 10 });
+        assert!(found.format_ok && found.red);
+        let data = json!({"lines": 160, "limit": 150, "excess": 10});
+        assert_eq!(recorded(&core), one("size_excess", data));
         Ok(())
     }
 }
