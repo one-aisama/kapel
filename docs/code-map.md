@@ -55,6 +55,7 @@
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
 | `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
 | `crates/kapel-gate/src/readfacts.rs` | Facts the program reads itself are kept against an agent's report of them (R-058). |
+| `crates/kapel-gate/src/required.rs` | The systems a project requires its gate to be green on, a project setting (R-133, R-106). |
 | `crates/kapel-gate/src/results.rs` | Results keyed by commit fingerprint: no repeated run, flaky detection (R-055, R-064). |
 | `crates/kapel-gate/src/review.rs` | Review gate: the verdict of a fresh reviewer only (R-057). |
 | `crates/kapel-gate/src/reviewban.rs` | The reviewer's write ban lives in the tool set of its session, not in its prompt (R-057). |

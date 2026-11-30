@@ -192,6 +192,7 @@ dependencies = [
 name = "kapel-gate"
 version = "0.1.0"
 dependencies = [
+ "kapel-device",
  "kapel-model",
  "serde",
  "serde_json",

@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+kapel-device = { path = "../kapel-device" }
 kapel-model = { path = "../kapel-model" }
 
 [dev-dependencies]
