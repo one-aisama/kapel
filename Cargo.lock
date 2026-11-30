@@ -176,6 +176,7 @@ name = "kapel-env"
 version = "0.1.0"
 dependencies = [
  "kapel-plan",
+ "kapel-word",
  "serde",
  "serde_json",
 ]
