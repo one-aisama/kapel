@@ -840,7 +840,7 @@ crate only returns the description of the needed device). An empty device list i
 `exclude: &[String]` of device names so a retry avoids the device that was lost (used by unit 4). Tests: a run requiring Windows
 with only Linux devices gives NoSuitableDevice and starts when a Windows device is added (R-067); a missing program is Lacks; full
 memory is Busy not Lacks; a named device is honored and a different name is Lacks; ties are broken by name; exclude skips a device.
-Serves R-067, R-068."""
+Serves R-067, R-068. Also first, from the U-091 review (run.rs): Requirements::from_json refuses a duplicated known key again (on main before U-091 it did): keep the typed parse for the content and refuse non-objects with a check that does not let a duplicated key pass; a test that {\"os\":\"linux\",\"os\":\"windows\"} is refused, also inside a Run."""
 
 [[unit]]
 id = "U-047"
