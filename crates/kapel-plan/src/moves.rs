@@ -100,38 +100,62 @@ mod tests {
         full_run_green: true,
     };
 
-    #[test]
-    fn legal_moves_pass() {
-        let legal = [
-            (None, S::InList),
-            (Some(S::InList), S::WaitsSlot),
-            (Some(S::WaitsSlot), S::Running),
-            (Some(S::Running), S::AtGate),
-            (Some(S::AtGate), S::InMergeQueue),
-            (Some(S::InMergeQueue), S::Merged),
-            (Some(S::Merged), S::Done),
-            (Some(S::Done), S::RolledBack),
-            (Some(S::RolledBack), S::InList),
-            (Some(S::Stuck), S::InList),
-        ];
-        for (from, to) in legal {
-            assert_eq!(check_move(from, to, Role::Program, &ALL), Ok(()), "{from:?} {to:?}");
-        }
-    }
+    const ALL_STATUSES: [S; 11] = [
+        S::InList,
+        S::WaitsSlot,
+        S::WaitsAnswer,
+        S::Running,
+        S::AtGate,
+        S::InMergeQueue,
+        S::Merged,
+        S::RolledBack,
+        S::Done,
+        S::Stuck,
+        S::Dropped,
+    ];
+
+    const LEGAL: [(Option<S>, S); 26] = [
+        (None, S::InList),
+        (Some(S::InList), S::WaitsSlot),
+        (Some(S::InList), S::Running),
+        (Some(S::InList), S::Dropped),
+        (Some(S::WaitsSlot), S::Running),
+        (Some(S::WaitsSlot), S::InList),
+        (Some(S::WaitsSlot), S::Dropped),
+        (Some(S::Running), S::AtGate),
+        (Some(S::Running), S::WaitsAnswer),
+        (Some(S::Running), S::Stuck),
+        (Some(S::Running), S::Dropped),
+        (Some(S::WaitsAnswer), S::Running),
+        (Some(S::WaitsAnswer), S::Dropped),
+        (Some(S::AtGate), S::InMergeQueue),
+        (Some(S::AtGate), S::Running),
+        (Some(S::AtGate), S::Stuck),
+        (Some(S::InMergeQueue), S::Merged),
+        (Some(S::InMergeQueue), S::Running),
+        (Some(S::InMergeQueue), S::Dropped),
+        (Some(S::Merged), S::Done),
+        (Some(S::Merged), S::RolledBack),
+        (Some(S::Done), S::RolledBack),
+        (Some(S::RolledBack), S::InList),
+        (Some(S::RolledBack), S::Dropped),
+        (Some(S::Stuck), S::InList),
+        (Some(S::Stuck), S::Dropped),
+    ];
 
     #[test]
-    fn illegal_moves_are_rejected() {
-        let illegal = [
-            (None, S::Running),
-            (Some(S::InList), S::Done),
-            (Some(S::Running), S::Merged),
-            (Some(S::AtGate), S::Dropped),
-            (Some(S::Dropped), S::InList),
-            (Some(S::Dropped), S::Dropped),
-        ];
-        for (from, to) in illegal {
-            let err = MoveError::IllegalMove { from, to };
-            assert_eq!(check_move(from, to, Role::Center, &ALL), Err(err));
+    fn every_pair_matches_the_table() {
+        let froms = std::iter::once(None).chain(ALL_STATUSES.map(Some));
+        for from in froms {
+            for to in ALL_STATUSES {
+                let who = if to == S::Dropped { Role::Center } else { Role::Program };
+                let expected = if LEGAL.contains(&(from, to)) {
+                    Ok(())
+                } else {
+                    Err(MoveError::IllegalMove { from, to })
+                };
+                assert_eq!(check_move(from, to, who, &ALL), expected, "{from:?} {to:?}");
+            }
         }
     }
 
@@ -152,12 +176,17 @@ mod tests {
 
     #[test]
     fn restricted_roles_are_refused() {
-        let err = MoveError::RoleNotAllowed {
-            role: Role::Reviewer,
-            to: S::Stuck,
+        let refused = |from, to, role| {
+            let err = MoveError::RoleNotAllowed { role, to };
+            assert_eq!(check_move(Some(from), to, role, &ALL), Err(err));
         };
-        assert_eq!(check_move(Some(S::Running), S::Stuck, Role::Reviewer, &ALL), Err(err));
-        assert!(check_move(Some(S::Running), S::Dropped, Role::Program, &ALL).is_err());
-        assert!(check_move(Some(S::Running), S::Dropped, Role::Owner, &ALL).is_ok());
+        refused(S::Running, S::Stuck, Role::Reviewer);
+        refused(S::Running, S::Stuck, Role::Executor);
+        refused(S::Running, S::Dropped, Role::Program);
+        refused(S::InMergeQueue, S::Merged, Role::Executor);
+        refused(S::InMergeQueue, S::Merged, Role::Reviewer);
+        refused(S::Done, S::RolledBack, Role::Executor);
+        refused(S::Done, S::RolledBack, Role::Reviewer);
+        assert_eq!(check_move(Some(S::Running), S::Dropped, Role::Owner, &ALL), Ok(()));
     }
 }
