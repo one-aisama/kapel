@@ -5297,3 +5297,32 @@ files = ["crates/kapel-gate/src/mark.rs", "crates/kapel-gate/src/systemstore.rs"
 size = 80
 check = "cargo test -p kapel-gate"
 what = """R-133 (the gate checks the same commit on both systems). Pure logic in crates/kapel-gate; no device is contacted and no run is started. The rest of the gate (kapel-wire records and settles a GateMark; only `lets_pass` opens the gate) takes one GateMark, so the combined result must be one too. Add `SystemStore::gate_mark(&Fingerprint, &RequiredSystems) -> GateMark`: fingerprint = the judged one, outcome = that of `verdict`, failed_steps = for each system in the verdict's `red` list, in that order, each failed step of its stored mark written as `<system_name>: <step>` so a red gate names the system. Add the smallest crate-private constructor in mark.rs for this (GateMark fields stay private; no public way to build a mark with an arbitrary outcome). The public JSON shape of GateMark does not change. Tests (end to end through SystemStore): linux green + windows red on step test gives a red mark with failed_steps ["windows: test"] that does not let pass; both green gives a green mark that lets pass for that fingerprint and not for another; windows missing gives a NoResult mark with no failed steps that does not let pass; both red lists both with their system names."""
+
+# Item added by a sub-center for the center: R-095 code rules: selection and prompt section (SC-21)
+[[item]]
+id = "P-025"
+title = "Code rules for the executor and for the project template"
+parent = ["R-095"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-025: R-095 code rules: selection and prompt section (SC-21)
+
+[[unit]]
+id = "U-412"
+item = "P-025"
+title = "kapel-env: code rule with a scope mark, validated set, general rules for a new project"
+deps = []
+files = ["crates/kapel-env/src/coderules.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """Serves R-095 (template side; read its full text in docs/requirements.md). New module crates/kapel-env/src/coderules.rs (declare it in lib.rs, rebuild the code map); do not change the existing public API of the crate. Pure logic, no files, no sessions, no rule content of its own (tests use made-up rules). enum RuleScope { General, ProjectOnly } and struct CodeRule { id: String, scope: RuleScope, text: String }, both serde (scope in snake_case); the mark has no default: a rule with a missing or unknown scope fails to deserialize, so an unmarked rule is never treated as general. A validated set CodeRules (private field) built by CodeRules::new(Vec<CodeRule>) -> Result<CodeRules, CodeRuleError>: refuses an id or a text that is blank after trim and a duplicate id (the error names the id where there is one); the given order is kept and texts are stored unchanged; an empty set is valid. Accessor rules() -> &[CodeRule]. CodeRules::for_new_project() -> CodeRules: exactly the rules marked General, in order, unchanged; none marked ProjectOnly. Tests: each refusal; order and text kept; a mixed set gives only the general ones for a new project; a set with only project-only rules gives an empty one; missing and unknown scope fail to deserialize."""
+
+[[unit]]
+id = "U-413"
+item = "P-025"
+title = "kapel-env: code rules section of the executor's starting prompt"
+deps = ["U-412"]
+files = ["crates/kapel-env/src/codeprompt.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """Serves R-095 (executor side; read its full text in docs/requirements.md). New module crates/kapel-env/src/codeprompt.rs using CodeRules from coderules.rs (declare in lib.rs, rebuild the code map). Pure text building; feeding it into a real session start is later wiring and not part of this unit. fn prompt_section(rules: &CodeRules) -> Option<String>: None for an empty set (no bare heading); otherwise a deterministic section: a fixed heading line, then for every rule of the project's set, general and project-only alike, in the set's order, a sub-heading line with the rule id followed by the rule text verbatim (multi-line text stays unchanged), rules separated by a blank line. A public const for the heading line. Tests: the section contains the full text of every rule of both scopes, multi-line included; order is the set's order; exact expected output for a two-rule set; empty set gives None; the section built from for_new_project() holds no project-only text."""
