@@ -2,6 +2,8 @@
 
 pub mod catalogue;
 pub mod settings;
+pub mod waiting;
 
 pub use catalogue::{MetricId, MetricValue};
 pub use settings::{Change, Settings, SettingsError};
+pub use waiting::{EventView, waiting_per_unit};
