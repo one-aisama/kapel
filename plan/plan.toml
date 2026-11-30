@@ -5040,3 +5040,15 @@ files = ["crates/kapel-reqs/src/form.rs"]
 size = 30
 check = "cargo test -p kapel-reqs"
 what = """R-025, review note of U-383. A first heading R-000 is not flagged, while tools/req_check.py flags it (numbers must grow from 0): flag it. A block whose heading is just '### ' gives a report line that starts with ':': give such a line a readable name for the empty heading. Tests for both."""
+
+# ---------- units added by a sub-center for item P-011: SC-11c: center decision, a session without a rules_loaded event shows no data (R-131)
+
+[[unit]]
+id = "U-389"
+item = "P-011"
+title = "A session without a rules_loaded event shows no data"
+deps = ["U-298"]
+files = ["crates/kapel-metrics/src/rules.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 70
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-131. Today a session whose harness never sends rules_loaded is absent from loaded_rules. In rules.rs make the conversion rules_loaded(events) also yield, for every session (envelope who.session) that has a session_started event (kind::SESSION_STARTED) and no usable rules_loaded event, one entry RulesLoaded with that session and rules None; so loaded_rules shows NoData for it and never_loaded gives no answer. One such entry per session, placed after the entries from rules_loaded events, in the journal order of the first session_started; a session_started without a session is skipped. Update the doc comment of the conversion and the kind doc of RULES_LOADED in lib.rs. In catalogue.rs add SESSION_STARTED to the sources of LoadedRules. Tests on a real journal (testjournal.rs, temp folder removed afterwards): a session with only session_started is NoData and never_loaded is None; a session with session_started and rules_loaded keeps its rules and gets no extra entry; two session_started events of one silent session give one entry."""
