@@ -37,6 +37,8 @@ pub enum InboxError {
     DuplicateId,
     /// The kind needs data that only its own constructor sets.
     KindNeedsData,
+    /// The subject is empty, so the answer could never be recorded on anything.
+    EmptySubject,
 }
 
 /// Why an answer was refused.
@@ -64,12 +66,15 @@ impl InboxItem {
     pub fn new(id: &str, project: &str, kind: InboxKind, title: &str, subject: &str) -> Result<Self, InboxError> {
         match kind {
             InboxKind::ViewQuestion | InboxKind::PlanItemChange => Err(InboxError::KindNeedsData),
-            _ => Ok(Self::base(id, project, kind, title, subject)),
+            _ => Self::base(id, project, kind, title, subject),
         }
     }
 
-    fn base(id: &str, project: &str, kind: InboxKind, title: &str, subject: &str) -> Self {
-        Self {
+    fn base(id: &str, project: &str, kind: InboxKind, title: &str, subject: &str) -> Result<Self, InboxError> {
+        if subject.trim().is_empty() {
+            return Err(InboxError::EmptySubject);
+        }
+        Ok(Self {
             id: id.into(),
             project: project.into(),
             kind,
@@ -80,7 +85,7 @@ impl InboxItem {
             waits_unit: None,
             plan_change: None,
             state: ItemState::Open,
-        }
+        })
     }
 
     /// A question on a view of `unit`: 2 or 3 options and a recommendation inside them (R-019).
@@ -103,16 +108,23 @@ impl InboxItem {
             options,
             recommended: Some(recommended),
             waits_unit,
-            ..Self::base(id, project, InboxKind::ViewQuestion, title, unit)
+            ..Self::base(id, project, InboxKind::ViewQuestion, title, unit)?
         })
     }
 
     /// A plan item change carrying the proposed change, so the answer can record a plan item word.
-    pub fn plan_item(id: &str, project: &str, title: &str, plan_item: &str, change: PlanChange) -> Self {
-        Self {
+    /// Refuses an empty plan item id.
+    pub fn plan_item(
+        id: &str,
+        project: &str,
+        title: &str,
+        plan_item: &str,
+        change: PlanChange,
+    ) -> Result<Self, InboxError> {
+        Ok(Self {
             plan_change: Some(change),
-            ..Self::base(id, project, InboxKind::PlanItemChange, title, plan_item)
-        }
+            ..Self::base(id, project, InboxKind::PlanItemChange, title, plan_item)?
+        })
     }
 }
 
@@ -223,6 +235,7 @@ impl Inbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authority::{AuthError, ProtectedAction, authorize};
     use kapel_model::Role;
 
     fn panel() -> Origin {
@@ -258,7 +271,7 @@ mod tests {
                 let id = format!("{project}-{}", kind.machine_name());
                 let item = match kind {
                     InboxKind::ViewQuestion => InboxItem::question(&id, project, "t", "U-1", opts(2), 0, None)?,
-                    InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", "PI-1", PlanChange::Defer),
+                    InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", "PI-1", PlanChange::Defer)?,
                     _ => InboxItem::new(&id, project, kind, "t", "s")?,
                 };
                 inbox.add(item)?;
@@ -309,10 +322,11 @@ mod tests {
     }
 
     #[test]
-    fn plan_item_carries_its_change() {
-        let item = InboxItem::plan_item("a", "p", "t", "PI-1", PlanChange::Withdraw);
+    fn plan_item_carries_its_change() -> Result<(), InboxError> {
+        let item = InboxItem::plan_item("a", "p", "t", "PI-1", PlanChange::Withdraw)?;
         assert_eq!(item.kind, InboxKind::PlanItemChange);
         assert_eq!(item.plan_change, Some(PlanChange::Withdraw));
+        Ok(())
     }
 
     #[test]
@@ -393,7 +407,7 @@ mod tests {
     #[test]
     fn plan_item_answer_records_its_change() -> Result<(), String> {
         let mut inbox = Inbox::default();
-        let item = InboxItem::plan_item("pi", "p", "t", "PI-7", PlanChange::Defer);
+        let item = InboxItem::plan_item("pi", "p", "t", "PI-7", PlanChange::Defer).map_err(|e| format!("{e:?}"))?;
         inbox.add(item).map_err(|e| format!("{e:?}"))?;
         let mut rec = WordRecorder::new();
         let a = inbox.answer("pi", panel(), None, "later".into(), 7, None, None, &mut rec);
@@ -461,6 +475,103 @@ mod tests {
         assert_eq!(rec.rejections().len(), 2);
         assert_eq!(rec.rejections()[0].subject.target, "U-9");
         assert_eq!(inbox.open_count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn every_constructor_refuses_an_empty_subject() {
+        for subject in ["", " ", "\t\n"] {
+            for kind in InboxKind::all() {
+                if matches!(kind, InboxKind::ViewQuestion | InboxKind::PlanItemChange) {
+                    continue;
+                }
+                assert_eq!(
+                    InboxItem::new("a", "p", kind, "t", subject).err(),
+                    Some(InboxError::EmptySubject)
+                );
+            }
+            let question = InboxItem::question("a", "p", "t", subject, opts(2), 0, None);
+            assert_eq!(question.err(), Some(InboxError::EmptySubject));
+            let plan = InboxItem::plan_item("a", "p", "t", subject, PlanChange::Defer);
+            assert_eq!(plan.err(), Some(InboxError::EmptySubject));
+        }
+    }
+
+    #[test]
+    fn empty_subject_is_checked_after_the_kind_and_option_rules() {
+        assert_eq!(
+            InboxItem::new("a", "p", InboxKind::ViewQuestion, "t", "").err(),
+            Some(InboxError::KindNeedsData)
+        );
+        assert_eq!(
+            InboxItem::question("a", "p", "t", "", opts(1), 0, None).err(),
+            Some(InboxError::OptionCount)
+        );
+        assert_eq!(
+            InboxItem::question("a", "p", "t", "", opts(2), 5, None).err(),
+            Some(InboxError::RecommendationOutside)
+        );
+    }
+
+    #[test]
+    fn version_word_authorizes_its_release() -> Result<(), String> {
+        let mut inbox = Inbox::default();
+        let item = InboxItem::new("rel", "p", InboxKind::VersionRelease, "Release 1.2.0", "v1.2.0");
+        inbox
+            .add(item.map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut rec = WordRecorder::new();
+        let a = inbox.answer("rel", panel(), None, "go".into(), 3, Some(Verdict::Yes), None, &mut rec);
+        let a = a.map_err(|e| format!("{e:?}"))?;
+        let subject = Subject {
+            project: "p".into(),
+            target: "v1.2.0".into(),
+        };
+        assert_eq!(
+            authorize(ProtectedAction::ReleaseVersion, &subject, Some(&a.word)),
+            Ok(())
+        );
+        let other = Subject {
+            project: "p".into(),
+            target: "v1.3.0".into(),
+        };
+        let wrong = authorize(ProtectedAction::ReleaseVersion, &other, Some(&a.word));
+        assert_eq!(wrong, Err(AuthError::WrongSubject));
+        assert_eq!(
+            authorize(ProtectedAction::ReleaseVersion, &subject, None),
+            Err(AuthError::NoWord)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn refusing_version_word_does_not_authorize() -> Result<(), String> {
+        let mut inbox = Inbox::default();
+        let item = InboxItem::new("rel", "p", InboxKind::VersionRelease, "Release 1.2.0", "v1.2.0");
+        inbox
+            .add(item.map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut rec = WordRecorder::new();
+        let reason = Some("not ready".to_string());
+        let a = inbox.answer(
+            "rel",
+            panel(),
+            None,
+            "no".into(),
+            3,
+            Some(Verdict::No),
+            reason,
+            &mut rec,
+        );
+        let a = a.map_err(|e| format!("{e:?}"))?;
+        let subject = Subject {
+            project: "p".into(),
+            target: "v1.2.0".into(),
+        };
+        assert_eq!(
+            authorize(ProtectedAction::ReleaseVersion, &subject, Some(&a.word)),
+            Err(AuthError::Refused)
+        );
         Ok(())
     }
 }
