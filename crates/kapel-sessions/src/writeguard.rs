@@ -36,8 +36,7 @@ fn doubtful(part: &Component<'_>) -> bool {
         return false;
     };
     let bytes = name.as_encoded_bytes();
-    cfg!(windows)
-        && (matches!(bytes.last(), Some(b'.' | b' ')) || bytes.iter().any(|b| b":/".contains(b)))
+    cfg!(windows) && (matches!(bytes.last(), Some(b'.' | b' ')) || bytes.iter().any(|b| b":/".contains(b)))
 }
 
 /// Compares components: ignoring ASCII case only on Windows, exactly elsewhere.
