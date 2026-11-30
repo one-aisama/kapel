@@ -2,6 +2,7 @@
 
 pub mod bisect;
 pub mod mapcheck;
+pub mod mapqueue;
 pub mod ownerno;
 pub mod queue;
 pub mod snapshot;
