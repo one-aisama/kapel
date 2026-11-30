@@ -4787,7 +4787,7 @@ what = """First read crates/kapel-system (if it exists) and the module named. Ev
 id = "U-366"
 item = "P-021"
 title = "kapel-system: package history of a system listed for display"
-deps = ["U-365"]
+deps = ["U-407"]
 files = ["crates/kapel-system/src/history.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-system"
@@ -5226,3 +5226,25 @@ files = ["crates/kapel-merge/src/protection.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-merge"
 what = """R-077. In protection.rs add `Layers { server: Option<BranchProtection>, sandbox: Option<SandboxRule> }`, `Layer { Server, Sandbox }`, `Gap { Weak(Layer, Weakness), NoLayer }` and `gaps(main_branch, &Layers) -> Vec<Gap>`: the rule is met when at least one present layer has no weakness (the requirement says branch protection or the sandbox), then the result is empty; otherwise every weakness of each present layer, or NoLayer when none is present. Tests: one complete layer covers a weak other one, both ways; no layers is a gap; layers for another branch do not count."""
+
+# ---------- cut of U-365 by the center: over size: 186 lines. U-365 dropped; its draft is on unit/U-365.
+
+[[unit]]
+id = "U-406"
+item = "P-021"
+title = "kapel-system: display sections and the parts-based sections"
+deps = ["U-364"]
+files = ["crates/kapel-system/src/view.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module view.rs (R-084). Add `pub enum ViewSection { LogicAndSequence, Utilities, GuardsAndHooks, Watchers, Counters, Rules, Checks, Documentation }` with `ALL` in this order and an English `label()`; `pub struct Item { id, description, location }` (Strings); `pub fn items(system: &System, section: ViewSection) -> Vec<Item>`. In this unit: LogicAndSequence = first an item id "logic" (description = the logic text, location "<system name>/logic", only if not blank), then the steps in order; Utilities, Watchers, Counters, Rules = those parts with their own description and location. GuardsAndHooks, Checks and Documentation return an empty list for now (the next unit fills them). Keep tests small: reuse an existing pub(crate) test fixture of the crate and set the fields you need; test the parts sections, the logic item present and absent."""
+
+[[unit]]
+id = "U-407"
+item = "P-021"
+title = "kapel-system: display of guards, hooks, checks and documentation"
+deps = ["U-406"]
+files = ["crates/kapel-system/src/view.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module view.rs (R-084). Fill the three remaining sections of items(): GuardsAndHooks = package elements of kind Guard then hooks; Checks = package elements of kind Check; Documentation = package docs. A package element has no description or location field: description = its text, location = "<system name>/package/<element id>"; a doc has description = its id and location = its path; hooks use their part's description and location. A switched-off guard, check or hook is still listed, with " (off)" appended to the description. Tests: each of the three sections gives the expected items in order; all items have non-blank description and location; empty package gives empty lists."""
