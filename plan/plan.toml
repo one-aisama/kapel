@@ -4261,3 +4261,85 @@ files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/ruleskeeper.rs",
 size = 70
 check = "cargo test -p kapel-code"
 what = """R-094. New module ruleskeeper.rs: `ErrorFound { class: String, finding: String }` (one time checks found an error of this class; `finding` identifies that time, for example the check run and place); `CodeRule { name, class, check: Option<String> }` where check is the mechanical check (a command or lint name; blank counts as none). `Refusal { FoundTooRarely { found: u32 }, NotMechanical }`, each with an English reason via Display. `admit(rule, found: &[ErrorFound]) -> Result<(), Vec<Refusal>>`: accepted only when at least 2 distinct findings of the rule's class exist AND there is a mechanical check; every failed condition is named. The same finding listed twice counts once. `RulesKeeper` holds accepted rules: `offer(rule, found)` adds it only when admitted and returns the refusals otherwise; offering a rule with an accepted name again does not duplicate it. Tests: the requirement's check: 2 violations and a check is accepted; 1 violation refused with the reason; no check refused with the reason; both failures give both reasons; repeated finding counts once; another class does not count."""
+
+# ---------- units added by a sub-center for item P-015: SC-17: test folder guards, journal first in withdraw, size count of R-035
+
+[[unit]]
+id = "U-317"
+item = "P-015"
+title = "Shared test folder guard; waker, usageguard, subcenter and wave tests use it"
+deps = []
+files = ["crates/kapel-wire/src/testdir.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/waker.rs", "crates/kapel-wire/src/usageguard.rs", "crates/kapel-wire/src/subcenter.rs", "crates/kapel-wire/src/wave.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """The tests of waker, usageguard, subcenter and wave leave their temp folders behind. Add the test-only module testdir.rs (declared in lib.rs as #[cfg(test)] mod testdir;), modelled on crates/kapel-journal/src/testdir.rs: pub(crate) struct TestDir; TestDir::new(module, name) makes <system temp>/kapel-wire-<module>-<pid>-<name>, emptied first, returning std::io::Result<Self>; Deref to Path; Drop removes the folder. One test: the folder exists while the guard lives and is gone after drop, also with a file inside. Then convert the temp folder helpers of the four modules. Use the shared guard crate::testdir::TestDir: the guard is returned or kept together with the Core for the whole test (bind it as _dir, never as _), declared so that it drops after the Core (in a returned tuple the guard comes first). Delete the explicit remove_dir_all calls it replaces. No test may leave its folder behind, on success or on a failed assert or an early ? return. Do not change what any test asserts. Change test code only."""
+
+[[unit]]
+id = "U-318"
+item = "P-015"
+title = "Test folder guard in the giveout, run, gateresult and mergeapply tests"
+deps = ["U-317"]
+files = ["crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/run.rs", "crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/mergeapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """These four modules remove their test folders only on success (gateresult removes it while the Core is still open). Convert their temp folder helpers and tests. Use the shared guard crate::testdir::TestDir: the guard is returned or kept together with the Core for the whole test (bind it as _dir, never as _), declared so that it drops after the Core (in a returned tuple the guard comes first). Delete the explicit remove_dir_all calls it replaces. No test may leave its folder behind, on success or on a failed assert or an early ? return. Do not change what any test asserts. Change test code only."""
+
+[[unit]]
+id = "U-319"
+item = "P-015"
+title = "Test folder guard in the reconcile, device, active, counter and failure tests"
+deps = ["U-318"]
+files = ["crates/kapel-wire/src/reconcile.rs", "crates/kapel-wire/src/device.rs", "crates/kapel-wire/src/active.rs", "crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/failure.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Convert every temp folder of the tests of these five modules. Use the shared guard crate::testdir::TestDir: the guard is returned or kept together with the Core for the whole test (bind it as _dir, never as _), declared so that it drops after the Core (in a returned tuple the guard comes first). Delete the explicit remove_dir_all calls it replaces. No test may leave its folder behind, on success or on a failed assert or an early ? return. Do not change what any test asserts. Change test code only."""
+
+[[unit]]
+id = "U-320"
+item = "P-015"
+title = "Test folder guard in the merge, plan, status, inbox and rolemodel tests"
+deps = ["U-319"]
+files = ["crates/kapel-wire/src/merge.rs", "crates/kapel-wire/src/plan.rs", "crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/inbox.rs", "crates/kapel-wire/src/rolemodel.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Convert every temp folder of the tests of these five modules (inbox.rs makes a journal file directly in the system temp folder: put it inside a guarded folder). Use the shared guard crate::testdir::TestDir: the guard is returned or kept together with the Core for the whole test (bind it as _dir, never as _), declared so that it drops after the Core (in a returned tuple the guard comes first). Delete the explicit remove_dir_all calls it replaces. No test may leave its folder behind, on success or on a failed assert or an early ? return. Do not change what any test asserts. Change test code only."""
+
+[[unit]]
+id = "U-321"
+item = "P-015"
+title = "Test folder guard in the word, workway and session tests; one guard in the crate"
+deps = ["U-320"]
+files = ["crates/kapel-wire/src/word.rs", "crates/kapel-wire/src/workway.rs", "crates/kapel-wire/src/session.rs", "crates/kapel-wire/src/withdraw.rs", "crates/kapel-wire/src/diffcheck.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Convert every temp folder of the tests of word, workway and session; replace the local TempDir structs of withdraw.rs and diffcheck.rs with the shared guard. After this unit std::env::temp_dir appears in crates/kapel-wire only inside testdir.rs. Check with grep and name the result in the summary. Use the shared guard crate::testdir::TestDir: the guard is returned or kept together with the Core for the whole test (bind it as _dir, never as _), declared so that it drops after the Core (in a returned tuple the guard comes first). Delete the explicit remove_dir_all calls it replaces. No test may leave its folder behind, on success or on a failed assert or an early ? return. Do not change what any test asserts. Change test code only."""
+
+[[unit]]
+id = "U-322"
+item = "P-015"
+title = "Withdraw writes the journal before it changes the run list and the queue"
+deps = ["U-321"]
+files = ["crates/kapel-wire/src/withdraw.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-047, R-099, center's decision 'journal first': in apply_withdraw all events of the withdrawal (run_cancelled one per run, queue_left, branch_closed, unit_withdrawn, then the status move to Dropped, in this order as now) are written first; the run list (list.cancel) and the merge queue (retain) change only after every write succeeded. When any write fails, the function returns the error and the list and the queue are exactly as before: no partial withdrawal in memory. The public apply_withdraw_effects keeps its signature and the same rule for its own events: write all, then change. Split it into a private step that parses the run ids and records, and a private step that changes the list and the queue; apply_withdraw calls the first, records its further events, then calls the second. A bad run id is still refused before anything is recorded. Doc comments say: the journal is append-only, so events written before the failing one stay; the status move is last, so the journal does not show the unit as Dropped. Tests force a failure on the n-th write like this: core.append(event) with a draft event (crate::base::draft) whose seq is u64::MAX - n; then exactly n further records succeed and the next one fails. For apply_withdraw on a unit at gate with one run, in the queue, branch open (five writes): for every n from 0 to 4 the call is an error, the run list still holds 3 runs, the queue 3 entries, and the journal status of the unit is still at_gate; with n = 5 it succeeds. One test of apply_withdraw_effects failing on its second write leaves list and queue unchanged. Existing tests keep passing."""
+
+[[unit]]
+id = "U-323"
+item = "P-015"
+title = "Added code lines of a file by its language: blank and comment-only lines excluded"
+deps = ["U-322"]
+files = ["crates/kapel-wire/src/linecount.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-035, center's decision on the size count. New module linecount.rs (declared pub in lib.rs). pub enum Lang { Slash, Hash }: Slash = // and /* */ comments, files with extension rs, c, h, cpp, hpp, go, js, jsx, ts, tsx, java, kt, swift, cs; Hash = # comments, extensions py, sh, rb. pub fn lang_of(path) -> Option<Lang>; None for every other file (md, toml, json, lock, txt and files without extension are not code or test files and count nothing). pub struct LineCounter built from a Lang with fn counts(&mut self, line: &str) -> bool: takes the next line of the new side of one hunk (without the diff marker) and says whether it is a line of code: false when blank or comment-only. For Slash a block comment is recognised only when the trimmed line STARTS with /* (a /* after code or inside a string never opens one, so code is never hidden); inside the block lines do not count until the line with */; a line with code after the closing */ counts (also on the opening line, e.g. /* a */ let x = 1; counts; /* a */ alone does not; /* a */ // b does not). For Hash a line whose trimmed text starts with # does not count, except a first-line style #! which also does not count. No panics, no indexing that can panic. Tests: lang_of for a rs, a py, a md and a file without extension; blank and // and /// lines; a multi-line block comment with code after it; code after */ on the same line; /* in the middle of a code line does not hide the next line; Hash comments, and // counts as code in Hash."""
+
+[[unit]]
+id = "U-324"
+item = "P-015"
+title = "The diff size counts only added code lines of code and test files"
+deps = ["U-323"]
+files = ["crates/kapel-wire/src/diffcheck.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-035, center's decision: in diffcheck.rs diff_lines counts the ADDED lines of code and test files only: removed lines do not count; blank and comment-only lines by the file's language do not count (use crate::linecount::{lang_of, LineCounter}). The file of a hunk is named by the last '+++ ' header outside hunks: strip the prefix 'b/' and anything from a tab; '+++ /dev/null' and a hunk without a header count nothing; a file whose lang_of is None counts nothing. A new LineCounter starts for every hunk; context lines and added lines are both fed to it (they are the new side), removed lines are not, and only added lines add to the count. The hunk length bookkeeping stays as it is (it keeps look-alike '+++' lines inside hunks from being read as headers). Update the doc comment and the module tests: the SMALL fixture uses a code file extension, expectations follow the new rule (a_small_diff report numbers too). Tests: removed lines count 0; a .md file counts 0; a .py file skips # lines; a context line opening a /* block makes a following added line inside it not count; a rename or deletion counts nothing."""
