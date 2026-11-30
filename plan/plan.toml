@@ -1591,7 +1591,7 @@ decodes one line, runs handle and encodes every response; a decode failure yield
 panics or closes the session. Tests (data only, no sockets): hello then state returns the units of a Core opened on a temp journal
 with two status events; state before hello is not_ready; hello with a wrong version is unsupported_version and state is still
 not_ready afterwards; garbage line gives bad_request and the next valid line still works; hello twice is allowed.
-Serves the client-link part of docs/structure.md."""
+Serves the client-link part of docs/structure.md. Also, from the U-111 review (core.rs): Core::open checks the seq limit on the events read by read_all before Journal::open, so a journal that is refused is left untouched, like the Chain and Corrupt refusals; a test that a refused journal file is byte-for-byte unchanged."""
 
 [[unit]]
 id = "U-083"
