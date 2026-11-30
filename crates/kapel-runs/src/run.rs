@@ -53,7 +53,9 @@ impl Requirements {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| RequirementError::Invalid(e.to_string()))?;
         if !value.is_object() {
-            return Err(RequirementError::Invalid("requirements must be a JSON object".to_owned()));
+            return Err(RequirementError::Invalid(
+                "requirements must be a JSON object".to_owned(),
+            ));
         }
         let mut req: Self = serde_json::from_value(value).map_err(|e| {
             let msg = e.to_string();
@@ -89,7 +91,10 @@ mod tests {
     #[test]
     fn non_object_requirements_are_refused() {
         for text in ["[]", "[\"linux\"]", "null", "5"] {
-            assert!(matches!(Requirements::from_json(text), Err(RequirementError::Invalid(_))), "{text}");
+            assert!(
+                matches!(Requirements::from_json(text), Err(RequirementError::Invalid(_))),
+                "{text}"
+            );
         }
     }
 

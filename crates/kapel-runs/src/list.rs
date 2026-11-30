@@ -27,8 +27,7 @@ struct RawRun {
 impl Run {
     /// Reads a run from JSON; requirements go through `Requirements::from_json`.
     pub fn from_json(text: &str) -> Result<Self, RequirementError> {
-        let raw: RawRun =
-            serde_json::from_str(text).map_err(|e| RequirementError::Invalid(e.to_string()))?;
+        let raw: RawRun = serde_json::from_str(text).map_err(|e| RequirementError::Invalid(e.to_string()))?;
         Ok(Self {
             id: raw.id,
             project: raw.project,
@@ -101,7 +100,10 @@ mod tests {
         let bad = Run::from_json(&format!("{head}{{\"gpu\":1}}}}"));
         assert_eq!(bad, Err(RequirementError::Unknown { field: "gpu".into() }));
         let ok = Run::from_json(&format!("{head}{{\"programs\":[\"git\",\"cargo\",\"git\"]}}}}"));
-        assert_eq!(ok.map(|r| r.requirements.programs), Ok(vec!["cargo".to_owned(), "git".to_owned()]));
+        assert_eq!(
+            ok.map(|r| r.requirements.programs),
+            Ok(vec!["cargo".to_owned(), "git".to_owned()])
+        );
         assert!(Run::from_json(&format!("{head}[]}}")).is_err());
     }
 }
