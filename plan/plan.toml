@@ -3431,3 +3431,105 @@ files = ["crates/kapel-runs/src/slotwait.rs", "crates/kapel-runs/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-runs slotwait"
 what = """New module slotwait.rs in kapel-runs (R-072). SlotWait {run: RunId, since: u64, threshold_secs: u64, action: String}; SlotWaits holds entries: request(run, free_slots, now, threshold_secs, action) -> Granted | Waiting (an entry is added; asking again for the same run adds no second entry and returns Waiting again); poll(now) -> Vec<DueAction> for entries whose wait exceeded the threshold, each once; release(run) removes an entry. Tests: with no free slot the request becomes an entry; a repeated request keeps one entry; poll before the threshold is empty and after it returns the recorded action once; with a free slot nothing is stored. Check the RunId type in kapel-runs; no agent or session types."""
+
+# ---------- units added by a sub-center for item P-015: wave 3 wiring pass 2: sessions, permission to inbox, vanished device sweep, merge failure counter, plan change, failure detection
+
+[[unit]]
+id = "U-238"
+item = "P-015"
+title = "kapel-wire: add the module dependencies and the stub modules for sessions, runs, counter, plan and failures"
+deps = []
+files = ["crates/kapel-wire/Cargo.toml", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/session.rs", "crates/kapel-wire/src/run.rs", "crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/plan.rs", "crates/kapel-wire/src/failure.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """Serves R-099, R-100. crates/kapel-wire/Cargo.toml: add path dependencies kapel-sessions, kapel-runs, kapel-gate, kapel-claude, kapel-metrics (check each crate's real name and that no dependency cycle appears). lib.rs: declare modules session, run, counter, plan, failure. Each new file src/<module>.rs holds only a header line `//! <purpose>` (later units fill them, so lib.rs and Cargo.toml are not touched again). Add the new crate dependencies to the workspace lock as cargo does. Check: cargo build -p kapel-wire and cargo test -p kapel-wire stay green."""
+
+[[unit]]
+id = "U-239"
+item = "P-015"
+title = "kapel-wire: a session creation and its stream events are recorded through the core"
+deps = ["U-238"]
+files = ["crates/kapel-wire/src/session.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """Serves R-003, R-004, R-007, R-099. session.rs: record_created(core: &mut Core, rec: &SessionRecord, project: &str) -> Result<Recorded, CoreError> uses kapel_sessions::registry::created_event(..).into_event(core.next_seq()?) and Core::append or record (read how core.rs does it); record_incoming(core, rec, project, incoming: &Incoming) -> Result<Vec<Recorded>, CoreError> maps with kapel_sessions::stream::map_incoming and appends every NewEvent in order. Tests with a real Core on a temp journal: created + Init + a CanUseTool + a Result are recorded; Registry::from_events(core.events_after(0)) lists the session with the state the events imply; Other incoming records nothing."""
+
+[[unit]]
+id = "U-240"
+item = "P-015"
+title = "kapel-wire: a permission answer is recorded and the session registry survives a core restart"
+deps = ["U-239"]
+files = ["crates/kapel-wire/src/session.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """Serves R-004, R-006, R-099. session.rs: record_permission_answered(core, rec, project) appends an event of kind permission_answered for the session (use the same NewEvent shape as stream.rs new_event; add a small pub helper there only if the mapping lives in kapel-sessions: then file list must include crates/kapel-sessions/src/stream.rs); registry_of(core: &Core) -> Registry. Tests: created, permission_request, permission_answered moves the registry state Working -> waiting -> Working (use the names of kapel_sessions::state); the Core dropped and reopened on the same journal file gives an equal registry (same numbers, same states)."""
+
+[[unit]]
+id = "U-241"
+item = "P-015"
+title = "kapel-wire: a permission question that needs the owner becomes an inbox item in the journal"
+deps = ["U-238"]
+files = ["crates/kapel-wire/src/inbox.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Serves R-006, R-017, R-018, R-099. inbox.rs (existing: item_added_event, record_item, waiting_from_events): add raise_question(core: &mut Core, inbox: &mut Inbox, q: &Question, id: &str) -> Result<Route, RaiseError> (small error enum over InboxError and CoreError): kapel_word::route::raise_now adds the item to the inbox; when the route is an owner route, the item just added is recorded with record_item. Tests with a real Core: a Security ask-rule question gives inbox_item_added in the journal and waiting_from_events lists it with kind security_permission; an Executor question routes to the center and records nothing; a refused route records nothing."""
+
+[[unit]]
+id = "U-242"
+item = "P-015"
+title = "kapel-wire: the vanished-device sweep is recorded in the journal"
+deps = ["U-238"]
+files = ["crates/kapel-wire/src/device.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """Serves R-062, R-063, R-099. device.rs (existing: device_event, rebuild_pool): add sweep_and_record(core: &mut Core, pool: &mut Pool, now: u64, threshold_secs: u64) -> Result<Vec<Vanished>, CoreError>: kapel_device::vanish::sweep runs, then one device_vanished event per result is appended through Core::record (data as device_event already defines). Tests with a real Core: a device last seen long ago vanishes and the journal holds one device_vanished for it; a fresh device is untouched; running the sweep twice records the vanished device once; rebuild_pool over the journal agrees with the live pool."""
+
+[[unit]]
+id = "U-243"
+item = "P-015"
+title = "kapel-wire: runs on a lost device are returned and the return is recorded"
+deps = ["U-242"]
+files = ["crates/kapel-wire/src/run.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Serves R-063, R-064, R-099. run.rs: return_lost_runs(core: &mut Core, list: &mut RunList, lost: &[Vanished]) -> Result<Vec<RunId>, CoreError>: for each lost device call RunList::device_lost and record one event per returned run, kind run_returned, who Program, device = the device id, data {run: id, cause: kapel_runs::outcome::DEVICE_LOST}; the runs are waiting again (RunList::runs shows them) and excluded_devices names the lost device. Tests with a real Core: two runs on one device and one on another; losing the first device records two events and leaves the third run running; an empty lost list records nothing. Another run kind of the list may be built with the constructors the kapel-runs tests use."""
+
+[[unit]]
+id = "U-244"
+item = "P-015"
+title = "kapel-wire: the unit failure counter is rebuilt from the merge_failed events of the journal"
+deps = ["U-238"]
+files = ["crates/kapel-wire/src/counter.rs"]
+size = 65
+check = "cargo test -p kapel-wire"
+what = """Serves R-048, R-059, R-075, R-099. counter.rs: counter_from_events(events: &[Recorded], unit: &str, settings: &CounterSettings) -> (UnitCounter, CounterAction): replays every merge_failed event of the unit (written by merge.rs failed_event) as UnitCounter::record(settings, "merge", RunOutcome::Red, &["merge"]) and returns the counter with the last action; no event gives the default counter and Continue. Tests: below the threshold gives Continue; reaching the threshold gives CutFiner; events of another unit are ignored; the same journal replayed twice gives equal counters."""
+
+[[unit]]
+id = "U-245"
+item = "P-015"
+title = "kapel-wire: a failed merge is recorded, the unit moves to rolled back and the counter action is returned"
+deps = ["U-244"]
+files = ["crates/kapel-wire/src/counter.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Serves R-041, R-075, R-099. merge.rs or counter.rs (put it in counter.rs to keep one file per unit): on_merge_failed(core: &mut Core, f: &Failed, settings: &CounterSettings, proof: &MoveProof) -> Result<CounterAction, MergeFailError>: record_failure (merge.rs) first, then record_move (status.rs) of f.removed.unit to UnitStatus::RolledBack by Role::Program when the move is legal from the unit's current status (an unknown or illegal move is reported in the error, the failure stays recorded), then counter_from_events over core.events_after(0) gives the action. Tests with a real Core: a unit moved to Merged (use legal moves up to it), then a failure: journal has merge_failed, Core::units shows rolled back, action Continue; a second unit failing past the threshold returns CutFiner."""
+
+[[unit]]
+id = "U-246"
+item = "P-015"
+title = "kapel-wire: plan changes are recorded with the center as author and read back by the metrics"
+deps = ["U-238"]
+files = ["crates/kapel-wire/src/plan.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Serves R-031, R-105, R-099. plan.rs: plan_change_event(change: &str, item: &str, parent: &[String], who: Role) -> Event, kind plan_change, data {change, item, parent} with change one of added, removed, changed; record_plan_change(core, event_args..) appends it through Core::record. A change written by any role other than Center is refused with an error (R-014: only the center changes the plan; the owner's word reaches the plan as a center action). Tests with a real Core: an added change with a parent and one without are recorded; kapel_metrics::plan::PlanChange::from_data reads the recorded data back (has_parent true / false) and items_without_parent over the journal counts one; an Executor author is refused and nothing is recorded."""
+
+[[unit]]
+id = "U-247"
+item = "P-015"
+title = "kapel-wire: a stuck counter action is recorded as a stuck analysis event by real detection"
+deps = ["U-245"]
+files = ["crates/kapel-wire/src/failure.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Serves R-116, R-119, R-099. failure.rs: record_counter_action(core: &mut Core, unit: &str, action: CounterAction) -> Result<Option<Recorded>, CoreError>: a Stuck action with analysis_required builds kapel_core::failures::stuck_analysis(unit, cause, cause_seq) (cause names the StuckReason; cause_seq is the seq of the last merge_failed event of the unit when one exists) and appends it; Continue and CutFiner record nothing. Also record_guard_crash(core, guard, exit) calling failures::guard_crashed. Tests with a real Core: TwoCutsFailed and NoMovement record one stuck_analysis each with the right cause; Continue records nothing; the stuck_analysis cause_seq points at the merge_failed event; a guard crash is recorded with the exit code."""
