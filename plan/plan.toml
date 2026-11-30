@@ -1108,7 +1108,7 @@ removes_security true only when a security element is removed. Package JSON roun
 id = "U-059"
 item = "P-009"
 title = "kapel-env: version check on a device before giving out work"
-deps = ["U-058"]
+deps = ["U-100"]
 files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/devicecheck.rs"]
 size = 100
 check = "cargo test -p kapel-env"
@@ -1831,3 +1831,25 @@ files = ["crates/kapel-plan/src/validate.rs"]
 size = 110
 check = "cargo test -p kapel-plan"
 what = """validate_plan also reports DependencyCycle (one id on each cycle, any length, self-dependency included) found by an iterative search (no recursion, a long chain does not overflow). topological_order(plan) -> Option<Vec<String>>: every unit after its dependencies, None on a cycle, ties keep the file order (stable). Tests: two separate cycles give one DependencyCycle each; a self-dependency; the diamond order is stable; a 1000-unit chain does not overflow. Serves R-034."""
+
+# ---------- cut of U-058 by the center: 160 code lines over the limit 150. U-058 dropped; its draft is on unit/U-058.
+
+[[unit]]
+id = "U-099"
+item = "P-009"
+title = "kapel-env: package, version and package validation"
+deps = ["U-057"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/package.rs"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """Serves R-083. package.rs: struct Version(u32) with Ord; Package { version, elements: Vec<Element>, docs: Vec<DocEntry> } with DocEntry { id, path } (relative path strings). Package::validate() -> Result<(), PackageError>: unique element ids, unique doc ids, an absolute doc path or a path with ".." is refused, an element with a forcing topic and class Quality is refused (the class rule of class.rs), at least one element. Package JSON round trip. Tests: duplicate element id, duplicate doc id, absolute path, a ".." path, forcing topic with Quality, empty package each fail validate; a valid package passes; JSON round trip."""
+
+[[unit]]
+id = "U-100"
+item = "P-009"
+title = "kapel-env: install plan of a package"
+deps = ["U-099"]
+files = ["crates/kapel-env/src/package.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """Serves R-083. plan_install(target: &Package, installed: Option<&Package>) -> Result<InstallPlan, InstallError>; InstallPlan { add, replace (same id, different content), remove, from: Option<Version>, to: Version }, each list sorted by id. The same version with identical content gives an empty plan (is_noop() true); a lower version than the installed one is InstallError::Downgrade (rollback is a separate unit); plan.removes_security() is true when the plan removes a Security element, so the caller can require the owner's word. Tests: fresh install adds all; one changed element is in replace; a removed element is in remove; identical is noop; downgrade refused; removes_security true only when a security element is removed."""
