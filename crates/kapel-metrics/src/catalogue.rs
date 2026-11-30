@@ -2,7 +2,7 @@
 
 use crate::kind::{
     CHECK_MARKED, CHECK_TRIGGERED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE,
-    RELEASE, RULE_VIOLATED, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED, STATUS,
+    RELEASE, RULE_VIOLATED, RULES_LOADED, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED, STATUS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,7 +54,7 @@ metrics! {
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", [GUARD_TRIGGER];
     DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER];
     RuleViolations, "rule_violations", "Number of rule violations found.", [RULE_VIOLATED];
-    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
+    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", [RULES_LOADED];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
     UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, sub-center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
 }
@@ -161,5 +161,6 @@ mod tests {
         assert_eq!(crate::kind::CODEMAP_BUILT, "codemap_built");
         assert_eq!(crate::kind::MERGE_FINISHED, "merge_finished");
         assert_eq!(crate::kind::RULE_VIOLATED, "rule_violated");
+        assert_eq!(crate::kind::RULES_LOADED, "rules_loaded");
     }
 }

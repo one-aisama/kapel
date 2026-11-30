@@ -46,6 +46,10 @@ pub mod kind {
     pub const MERGE_FINISHED: &str = "merge_finished";
     /// Data field `rule`, the rule name.
     pub const RULE_VIOLATED: &str = "rule_violated";
+    /// Data field `rules`, a list of rule names; the session is `who.session`. When the harness cannot give a field,
+    /// data `no_data` lists the names of those fields (here `["rules"]`). The harness wrapper is named by `who.env`,
+    /// so there is no data field for it.
+    pub const RULES_LOADED: &str = "rules_loaded";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
@@ -59,7 +63,8 @@ pub use plan::{
 };
 pub use projshare::{finished_runs, project_share};
 pub use rules::{
-    LoadedRules, RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations, violated_rules,
+    LoadedRules, RulesLoaded, loaded_rules, never_loaded, rule_violations, rules_loaded, total_violations,
+    violated_rules,
 };
 pub use settings::{Change, Settings, SettingsError};
 pub use shortrun::{RunTimes, is_short, run_times, short_run_waiting, wait_ms};
