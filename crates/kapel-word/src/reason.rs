@@ -168,9 +168,16 @@ mod tests {
     #[test]
     fn calls_without_own_kind_become_center_questions() {
         let plain = Trigger::SecurityRisk { loosens_ban: false };
-        for t in [Trigger::MoneySpend, Trigger::DataRisk, plain] {
-            let reason = classify(&t);
-            assert_eq!(inbox_entry_for(&t), Some((InboxKind::CenterQuestion, reason)));
+        let cases = [
+            (Trigger::MoneySpend, CallReason::Money),
+            (Trigger::DataRisk, CallReason::DataOrSecurityRisk),
+            (plain, CallReason::DataOrSecurityRisk),
+        ];
+        for (t, reason) in cases {
+            assert_eq!(
+                inbox_entry_for(&t),
+                Some((InboxKind::CenterQuestion, Some(reason)))
+            );
         }
         assert_eq!(inbox_entry_for(&Trigger::UnitStuck { unit: unit() }), None);
         assert_eq!(
