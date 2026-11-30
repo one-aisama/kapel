@@ -114,4 +114,25 @@ mod tests {
         assert_eq!(failed, 1);
         Ok(())
     }
+
+    #[test]
+    fn failure_of_a_queued_unit_keeps_it_queued_without_error() -> R {
+        let (mut core, mut q, check, dir) = setup("queued", &[InList, Running, AtGate, InMergeQueue])?;
+        let f = q
+            .fail(&check, "c2")
+            .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
+        let result = apply_merge_failure(&mut core, &f, &HashMap::new());
+        let events = core.events_after(0);
+        let failed = events.iter().filter(|r| r.event().kind == "merge_failed").count();
+        let rolled = events
+            .iter()
+            .any(|r| r.event().data.as_ref().is_some_and(|d| d["status"] == "rolled_back"));
+        let status = core.units().iter().map(|u| u.status).last();
+        let _ = std::fs::remove_dir_all(dir);
+        result?;
+        assert_eq!(failed, 1);
+        assert!(!rolled);
+        assert_eq!(status, Some(Some(InMergeQueue)));
+        Ok(())
+    }
 }
