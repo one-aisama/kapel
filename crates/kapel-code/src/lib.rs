@@ -1,4 +1,5 @@
 //! Crate kapel-code: Kapel's code tools as pure logic.
 
 pub mod codemap;
+pub mod diff;
 pub mod mapfs;
