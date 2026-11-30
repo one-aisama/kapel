@@ -18,6 +18,8 @@ pub struct InboxItem {
     pub project: String,
     pub kind: InboxKind,
     pub title: String,
+    /// What the decision is about: version number, plan item id or unit; the answer is recorded on it.
+    pub subject: String,
     pub options: Vec<String>,
     pub recommended: Option<usize>,
     /// Unit that waits for the answer.
@@ -43,6 +45,8 @@ pub enum AnswerError {
     UnknownItem,
     AlreadyAnswered,
     BadChoice,
+    /// A question with options needs a choice; free text is for items without options.
+    ChoiceNeeded,
     Record(RecordError),
 }
 
@@ -57,19 +61,20 @@ pub struct Answer {
 
 impl InboxItem {
     /// An item without options; a kind that needs data has its own constructor and is refused here.
-    pub fn new(id: &str, project: &str, kind: InboxKind, title: &str) -> Result<Self, InboxError> {
+    pub fn new(id: &str, project: &str, kind: InboxKind, title: &str, subject: &str) -> Result<Self, InboxError> {
         match kind {
             InboxKind::ViewQuestion | InboxKind::PlanItemChange => Err(InboxError::KindNeedsData),
-            _ => Ok(Self::base(id, project, kind, title)),
+            _ => Ok(Self::base(id, project, kind, title, subject)),
         }
     }
 
-    fn base(id: &str, project: &str, kind: InboxKind, title: &str) -> Self {
+    fn base(id: &str, project: &str, kind: InboxKind, title: &str, subject: &str) -> Self {
         Self {
             id: id.into(),
             project: project.into(),
             kind,
             title: title.into(),
+            subject: subject.into(),
             options: Vec::new(),
             recommended: None,
             waits_unit: None,
@@ -78,11 +83,12 @@ impl InboxItem {
         }
     }
 
-    /// A question on a view: 2 or 3 options and a recommendation inside them (R-019).
+    /// A question on a view of `unit`: 2 or 3 options and a recommendation inside them (R-019).
     pub fn question(
         id: &str,
         project: &str,
         title: &str,
+        unit: &str,
         options: Vec<String>,
         recommended: usize,
         waits_unit: Option<String>,
@@ -97,15 +103,15 @@ impl InboxItem {
             options,
             recommended: Some(recommended),
             waits_unit,
-            ..Self::base(id, project, InboxKind::ViewQuestion, title)
+            ..Self::base(id, project, InboxKind::ViewQuestion, title, unit)
         })
     }
 
     /// A plan item change carrying the proposed change, so the answer can record a plan item word.
-    pub fn plan_item(id: &str, project: &str, title: &str, change: PlanChange) -> Self {
+    pub fn plan_item(id: &str, project: &str, title: &str, plan_item: &str, change: PlanChange) -> Self {
         Self {
             plan_change: Some(change),
-            ..Self::base(id, project, InboxKind::PlanItemChange, title)
+            ..Self::base(id, project, InboxKind::PlanItemChange, title, plan_item)
         }
     }
 }
@@ -178,22 +184,32 @@ impl Inbox {
             .iter_mut()
             .find(|i| i.id == item_id)
             .ok_or(AnswerError::UnknownItem)?;
-        if item.state != ItemState::Open {
-            return Err(AnswerError::AlreadyAnswered);
-        }
-        if choice.is_some_and(|c| c >= item.options.len()) {
-            return Err(AnswerError::BadChoice);
-        }
         let subject = Subject {
             project: item.project.clone(),
-            target: item.id.clone(),
+            target: item.subject.clone(),
         };
         let kind = word_kind_for(item.kind);
+        let refusal = if item.state != ItemState::Open {
+            Some(AnswerError::AlreadyAnswered)
+        } else if choice.is_some_and(|c| c >= item.options.len()) {
+            Some(AnswerError::BadChoice)
+        } else if choice.is_none() && !item.options.is_empty() {
+            Some(AnswerError::ChoiceNeeded)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            if matches!(origin, Origin::Session { .. }) {
+                // The recorder refuses a session and keeps the attempt among its rejections.
+                let _ = recorder.record(origin, kind, text, subject, at_ms, verdict, reason, item.plan_change);
+            }
+            return Err(refusal);
+        }
         let word = recorder
             .record(origin, kind, text, subject, at_ms, verdict, reason, item.plan_change)
             .map_err(AnswerError::Record)?;
         item.state = ItemState::Answered {
-            word_target: item.id.clone(),
+            word_target: item.subject.clone(),
         };
         Ok(Answer {
             word,
@@ -215,9 +231,9 @@ mod tests {
 
     fn view_inbox() -> Result<Inbox, InboxError> {
         let mut inbox = Inbox::default();
-        let q = InboxItem::question("q", "p1", "Which view?", opts(3), 1, Some("U-9".into()))?;
+        let q = InboxItem::question("q", "p1", "Which view?", "U-9", opts(3), 1, Some("U-9".into()))?;
         inbox.add(q)?;
-        inbox.add(InboxItem::new("other", "p2", InboxKind::StackChoice, "t")?)?;
+        inbox.add(InboxItem::new("other", "p2", InboxKind::StackChoice, "t", "stack-1")?)?;
         Ok(inbox)
     }
 
@@ -241,9 +257,9 @@ mod tests {
             for kind in InboxKind::all() {
                 let id = format!("{project}-{}", kind.machine_name());
                 let item = match kind {
-                    InboxKind::ViewQuestion => InboxItem::question(&id, project, "t", opts(2), 0, None)?,
-                    InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", PlanChange::Defer),
-                    _ => InboxItem::new(&id, project, kind, "t")?,
+                    InboxKind::ViewQuestion => InboxItem::question(&id, project, "t", "U-1", opts(2), 0, None)?,
+                    InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", "PI-1", PlanChange::Defer),
+                    _ => InboxItem::new(&id, project, kind, "t", "s")?,
                 };
                 inbox.add(item)?;
             }
@@ -262,8 +278,8 @@ mod tests {
     #[test]
     fn duplicate_id_is_rejected() -> Result<(), InboxError> {
         let mut inbox = Inbox::default();
-        inbox.add(InboxItem::new("a", "p1", InboxKind::DeviceNeeded, "t")?)?;
-        let again = InboxItem::new("a", "p2", InboxKind::StackChoice, "t")?;
+        inbox.add(InboxItem::new("a", "p1", InboxKind::DeviceNeeded, "t", "s")?)?;
+        let again = InboxItem::new("a", "p2", InboxKind::StackChoice, "t", "s")?;
         assert_eq!(inbox.add(again), Err(InboxError::DuplicateId));
         assert_eq!(inbox.open_count(), 1);
         Ok(())
@@ -272,12 +288,12 @@ mod tests {
     #[test]
     fn question_needs_two_or_three_options() -> Result<(), InboxError> {
         for n in [1, 4] {
-            let made = InboxItem::question("a", "p", "t", opts(n), 0, None);
+            let made = InboxItem::question("a", "p", "t", "U-1", opts(n), 0, None);
             assert_eq!(made.err(), Some(InboxError::OptionCount));
         }
-        let made = InboxItem::question("a", "p", "t", opts(2), 2, None);
+        let made = InboxItem::question("a", "p", "t", "U-1", opts(2), 2, None);
         assert_eq!(made.err(), Some(InboxError::RecommendationOutside));
-        let ok = InboxItem::question("a", "p", "t", opts(3), 1, Some("U-9".into()))?;
+        let ok = InboxItem::question("a", "p", "t", "U-9", opts(3), 1, Some("U-9".into()))?;
         assert_eq!((ok.recommended, ok.waits_unit.as_deref()), (Some(1), Some("U-9")));
         Ok(())
     }
@@ -286,7 +302,7 @@ mod tests {
     fn kinds_with_data_refuse_plain_new() {
         for kind in [InboxKind::ViewQuestion, InboxKind::PlanItemChange] {
             assert_eq!(
-                InboxItem::new("a", "p", kind, "t").err(),
+                InboxItem::new("a", "p", kind, "t", "s").err(),
                 Some(InboxError::KindNeedsData)
             );
         }
@@ -294,7 +310,7 @@ mod tests {
 
     #[test]
     fn plan_item_carries_its_change() {
-        let item = InboxItem::plan_item("a", "p", "t", PlanChange::Withdraw);
+        let item = InboxItem::plan_item("a", "p", "t", "PI-1", PlanChange::Withdraw);
         assert_eq!(item.kind, InboxKind::PlanItemChange);
         assert_eq!(item.plan_change, Some(PlanChange::Withdraw));
     }
@@ -303,7 +319,7 @@ mod tests {
     fn open_items_keep_insertion_order() -> Result<(), InboxError> {
         let mut inbox = Inbox::default();
         for id in ["c", "a", "b"] {
-            inbox.add(InboxItem::new(id, "p", InboxKind::StackChoice, "t")?)?;
+            inbox.add(InboxItem::new(id, "p", InboxKind::StackChoice, "t", "s")?)?;
         }
         let ids: Vec<&str> = inbox.open_items().iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
@@ -377,7 +393,7 @@ mod tests {
     #[test]
     fn plan_item_answer_records_its_change() -> Result<(), String> {
         let mut inbox = Inbox::default();
-        let item = InboxItem::plan_item("pi", "p", "t", PlanChange::Defer);
+        let item = InboxItem::plan_item("pi", "p", "t", "PI-7", PlanChange::Defer);
         inbox.add(item).map_err(|e| format!("{e:?}"))?;
         let mut rec = WordRecorder::new();
         let a = inbox.answer("pi", panel(), None, "later".into(), 7, None, None, &mut rec);
@@ -387,6 +403,64 @@ mod tests {
             (WordKind::PlanItem, Some(PlanChange::Defer))
         );
         assert_eq!(a.unit_to_release, None);
+        assert_eq!(a.word.subject.target, "PI-7");
+        Ok(())
+    }
+
+    #[test]
+    fn answer_is_recorded_on_the_subject() -> Result<(), String> {
+        let mut inbox = Inbox::default();
+        let release = InboxItem::new("rel-item", "p", InboxKind::VersionRelease, "t", "v1.2.0");
+        inbox
+            .add(release.map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut rec = WordRecorder::new();
+        let a = inbox.answer(
+            "rel-item",
+            panel(),
+            None,
+            "go".into(),
+            3,
+            Some(Verdict::Yes),
+            None,
+            &mut rec,
+        );
+        let a = a.map_err(|e| format!("{e:?}"))?;
+        assert_eq!(a.word.subject.target, "v1.2.0");
+        let mut view = view_inbox().map_err(|e| format!("{e:?}"))?;
+        let a = ask(&mut view, &mut rec, Some(1), panel()).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(a.word.subject.target, "U-9");
+        Ok(())
+    }
+
+    #[test]
+    fn question_with_options_needs_a_choice() -> Result<(), InboxError> {
+        let mut inbox = view_inbox()?;
+        let mut rec = WordRecorder::new();
+        assert_eq!(ask(&mut inbox, &mut rec, None, panel()), Err(AnswerError::ChoiceNeeded));
+        assert_eq!(inbox.open_count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn session_failing_an_earlier_check_is_still_counted() -> Result<(), InboxError> {
+        let mut inbox = view_inbox()?;
+        let mut rec = WordRecorder::new();
+        let session = || Origin::Session {
+            role: Role::Executor,
+            session: "s".into(),
+        };
+        assert_eq!(
+            ask(&mut inbox, &mut rec, Some(9), session()),
+            Err(AnswerError::BadChoice)
+        );
+        assert_eq!(
+            ask(&mut inbox, &mut rec, None, session()),
+            Err(AnswerError::ChoiceNeeded)
+        );
+        assert_eq!(rec.rejections().len(), 2);
+        assert_eq!(rec.rejections()[0].subject.target, "U-9");
+        assert_eq!(inbox.open_count(), 2);
         Ok(())
     }
 }
