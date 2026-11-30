@@ -1732,7 +1732,7 @@ deps = ["U-088"]
 files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/codec.rs"]
 size = 80
 check = "cargo test -p kapel-core"
-what = """codec.rs: encode_line(&impl Serialize) -> Result<String, ProtocolError> returns the JSON plus exactly one trailing newline; decode_request(line) -> Result<Request, ProtocolError> trims the line end; an empty line, invalid JSON, an unknown type and an unknown field are each a ProtocolError (thiserror), never a panic. Tests: encode then decode for each request; an unknown type, an unknown field, an empty line and a truncated JSON are errors; an encoded line has exactly one newline, at the end."""
+what = """codec.rs: encode_line(&impl Serialize) -> Result<String, ProtocolError> returns the JSON plus exactly one trailing newline; decode_request(line) -> Result<Request, ProtocolError> trims the line end; an empty line, invalid JSON, an unknown type and an unknown field are each a ProtocolError (thiserror), never a panic. Tests: encode then decode for each request; an unknown type, an unknown field, an empty line and a truncated JSON are errors; an encoded line has exactly one newline, at the end. Also, from the U-088 review: one literal decode assertion pins the wire form (for example the line {\"type\":\"state\"} decodes to Request::State and the same line with an extra field is refused)."""
 
 # ---------- cut of U-045 by the center: 175 added .rs lines over the limit 150. U-045 dropped; its draft is on unit/U-045.
 
