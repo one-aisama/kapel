@@ -14,6 +14,7 @@
 | `crates/kapel-env/src/class.rs` | Class of a guard or check and the mechanical security rule applied when one is created. |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
+| `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
 | `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
 | `crates/kapel-gate/src/steps.rs` | Gate steps: exit codes of steps and aggregation into one run outcome (R-053, R-058). |
 | `crates/kapel-journal/src/chain.rs` | Fingerprint chain: each line stores the SHA-256 of the previous line (R-099). |
