@@ -1,0 +1,63 @@
+# Driving Claude Code through its stream
+
+Notes from an experiment (2026-11-30): a Rust program runs a Claude Code session on another machine over SSH, speaking the two-way JSON stream protocol directly, without the official SDK. Only facts verified by the experiment are listed; the end lists what was not verified.
+
+Verified on Claude Code 2.1.332 (a Linux device) and 2.1.330 (a Windows device), both reached over SSH. The protocol formats were taken from the open-source Python SDK for Claude Code.
+
+## Launch
+
+The program starts `claude` (locally, or through SSH and a small launcher script on the remote device) and uses the process's stdin and stdout as the session stream. Arguments:
+
+```
+--output-format stream-json --verbose --input-format stream-json
+--model haiku
+--permission-prompt-tool stdio --permission-mode default
+--setting-sources=
+```
+
+- `--permission-prompt-tool stdio` makes permission questions arrive in the stream instead of being decided by local settings.
+- `--setting-sources=` (empty) keeps the device's own settings from allowing tools silently, so every tool call reaches the program.
+- `--model haiku` is accepted; `system/init` reported `claude-haiku-5-5`. Other models are chosen the same way.
+- No API key is passed. The session uses the device's own Claude Code login.
+- On Windows the launcher was a `.cmd` file run through `cmd`; only simple arguments were tried.
+
+## Message order
+
+1. The program sends a `control_request` with `subtype: initialize`. It may register hooks: `{"hooks":{"PreToolUse":[{"matcher":"Bash","hookCallbackIds":["hook_0"]}]}}`.
+2. The program sends the first user message: `{"type":"user","message":{"role":"user","content":"..."}}`.
+3. Claude Code sends `system/init`. It carries the session id, model, version, working directory and a `capabilities` list. The list had 23 names on the Linux device, including `interrupt_receipt_v1`, `interrupt_cancel_queued_v1`, `msg_lifecycle_v1`, `sdk_mcp_tools_list_changed` and `mcp_call_check_permissions_v1`. A program can compare this list with what it needs and refuse to start when a name is missing. On the Windows device only the beginning of the list was compared by eye; a full match was not checked.
+4. Turns follow: `assistant` messages, `user` messages with tool results, and a closing `result` message (for example `stop_reason: end_turn`).
+
+A new `system/init` message arrives on every turn, not once per session.
+
+## Permission requests
+
+Before a tool runs, Claude Code sends a `control_request` with `subtype: can_use_tool` (tool name, input, request id). The program answers with a `control_response` carrying the same request id:
+
+- allow: `{"behavior":"allow","updatedInput":<the original input>}` - the command ran on the remote device;
+- deny: `{"behavior":"deny","message":"<reason>"}` - the tool result came back as an error with that reason, the model reported the command was denied, and no file was created.
+
+## Hooks
+
+A hook registered in `initialize` arrives as a `control_request` with `subtype: hook_callback` (callback id, hook input with `hook_event_name` and `tool_name`). The program answered `{"continue":true}`. The hook request comes before the permission request for the same tool call.
+
+## Interrupt
+
+The program sends a `control_request` with `subtype: interrupt`. Claude Code answers with a `control_response` (`{"still_queued":[]}`), the running tool result says the user did not proceed, the stream contains the marker "Request interrupted by user for tool use", a `system/task_notification` with status `stopped` follows, and the turn ends with a `result` (`stop_reason: tool_use`). The session stays alive: the next user message got a normal answer. The long-running command was gone from the process list on both devices afterwards.
+
+## Resume
+
+A new process started with `--resume=<session id>` keeps the same session id in `system/init` and remembers the earlier conversation (a question about the first turn was answered correctly).
+
+## Testing long commands
+
+A plain `sleep 60` is blocked by Claude Code itself before it runs ("standalone sleep" is refused), so an interrupt test using it has nothing to interrupt. Use a long command that is not a bare sleep, for example `python3 -c 'import time; time.sleep(60)'` (on Windows: `ping -n 60 127.0.0.1`).
+
+## Not verified
+
+- Denying a tool from the hook itself (a `permissionDecision` in the hook answer) and changing a tool input from a hook; the hook answer was only `{"continue":true}`.
+- A question from the model to the user (`AskUserQuestion`), `set_permission_mode`, `--include-partial-messages`, `control_cancel_request`, `can_use_tool` with `updatedPermissions`.
+- An SSH drop in the middle of a turn (does the remote `claude` stay alive or die), buffering of a large stream, several sessions over one SSH connection.
+- Running without `--setting-sources=` (device settings and permissions may allow tools without asking the program).
+- A full character-by-character comparison of the capability list between the two Claude Code versions.
+- Complex quoted arguments through `cmd` on Windows; only simple arguments were tried.

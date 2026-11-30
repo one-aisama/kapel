@@ -1,0 +1,16 @@
+# A device card example. Copy to ~/.config/build-manager/devices.toml and edit.
+# Never commit the real file: it holds your machine addresses.
+
+[[device]]
+name = "linux-box"                 # a short name for this device
+kind = "linux"                     # linux | windows
+ssh = "user@host"                  # SSH target
+launcher = "/path/to/run.sh"       # script on the device that starts `claude` with the given arguments
+claude_version = "2.1.332"         # pinned Claude Code version expected on the device
+
+[[device]]
+name = "windows-box"
+kind = "windows"
+ssh = "user@host"
+launcher = "C:/path/to/run.cmd"
+claude_version = "2.1.330"

@@ -1,0 +1,88 @@
+//! Parse one line of the Claude Code stream: init, result, control requests, other.
+
+use serde_json::Value;
+
+/// One parsed line of the Claude Code stream.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Incoming {
+    Init {
+        session_id: String,
+        model: String,
+        capabilities: Vec<String>,
+    },
+    Result {
+        subtype: String,
+        is_error: bool,
+        session_id: String,
+    },
+    CanUseTool {
+        request_id: String,
+        tool_name: String,
+        input: Value,
+    },
+    HookCallback {
+        request_id: String,
+        callback_id: String,
+        input: Value,
+    },
+    /// Assistant/user message, compaction or limit event.
+    Turn(crate::turn::Turn),
+    /// Any other valid JSON line, kept as is.
+    Other(Value),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ParseError {
+    #[error("line is not valid JSON: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+fn s(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn j(v: &Value, key: &str) -> Value {
+    v.get(key).cloned().unwrap_or(Value::Null)
+}
+
+/// Parse one stream line; unknown message kinds become `Incoming::Other`.
+pub fn parse_line(line: &str) -> Result<Incoming, ParseError> {
+    let v: Value = serde_json::from_str(line)?;
+    let req = j(&v, "request");
+    let caps = |c: &Value| {
+        c.as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+    };
+    Ok(
+        match (
+            s(&v, "type").as_str(),
+            s(&v, "subtype").as_str(),
+            s(&req, "subtype").as_str(),
+        ) {
+            ("system", "init", _) => Incoming::Init {
+                session_id: s(&v, "session_id"),
+                model: s(&v, "model"),
+                capabilities: caps(&j(&v, "capabilities")).unwrap_or_default(),
+            },
+            ("result", sub, _) => Incoming::Result {
+                subtype: sub.into(),
+                is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                session_id: s(&v, "session_id"),
+            },
+            ("control_request", _, "can_use_tool") => Incoming::CanUseTool {
+                request_id: s(&v, "request_id"),
+                tool_name: s(&req, "tool_name"),
+                input: j(&req, "input"),
+            },
+            ("control_request", _, "hook_callback") => Incoming::HookCallback {
+                request_id: s(&v, "request_id"),
+                callback_id: s(&req, "callback_id"),
+                input: j(&req, "input"),
+            },
+            _ => match crate::turn::parse_turn(&v) {
+                Some(t) => Incoming::Turn(t),
+                None => Incoming::Other(v),
+            },
+        },
+    )
+}

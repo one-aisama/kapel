@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Bootstrap Build Manager tools: they play the roles of BM's own parts while BM is being built. Commands:
+  bm journal <kind> [key=value ...]     append an event (time set here)
+  bm start <unit>                       give out a unit: dependencies done → status "running"
+  bm gate <unit> [--allow-test-removal] run the gate on HEAD of this worktree
+  bm verdict <unit> <commit> pass|fail <reviewer> <text>   store the reviewer's verdict (the program writes it)
+  bm merge <unit>                       merge a green, approved unit into main; full gate after the merge
+  bm status [<unit>]                    statuses from the journal; ready units
+  bm codemap [--check]                  build or check docs/code-map.md
+"""
+import os
+import subprocess
+import sys
+
+
+def _main_copy():
+    """The tools always run from the main checkout: a unit worktree holds its branch's copy of tools/, which may be
+    old or changed by the unit, and the gate must not be the unit's own."""
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True,
+                            text=True).stdout.strip()
+    main = os.path.join(os.path.dirname(common), "tools", "bm") if common else ""
+    here = os.path.abspath(__file__)
+    if main and os.path.exists(main) and os.path.realpath(main) != os.path.realpath(here):
+        os.execv(sys.executable, [sys.executable, main, *sys.argv[1:]])
+
+
+_main_copy()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bmboot import codemap, gate, journal, merge, plan, store  # noqa: E402
+
+
+def main(a):
+    if not a:
+        print(__doc__)
+        return 2
+    cmd, rest = a[0], a[1:]
+    if cmd == "journal":
+        ev = journal.append(rest[0], **dict(x.split("=", 1) for x in rest[1:]))
+        print(ev["id"])
+        return 0
+    if cmd == "start":
+        u = rest[0]
+        if u not in plan.ready():
+            print(f"{u}: not ready to give out (dependencies not done, or already started)")
+            return 1
+        bad = plan.give_out_check(u)
+        if bad:
+            journal.append("give_out", unit=u, outcome="refused", cause="; ".join(bad), who="program")
+            print(f"{u}: give-out check failed: " + "; ".join(bad))
+            return 1
+        wt = os.path.join(journal.state_dir("wt"), u)
+        r = subprocess.run(["git", "worktree", "add", "-q", wt, "-b", f"unit/{u}", "main"], capture_output=True, text=True)
+        if r.returncode:
+            print(r.stderr.strip())
+            return 1
+        base = subprocess.run(["git", "rev-parse", "main"], capture_output=True, text=True).stdout.strip()
+        journal.append("status", unit=u, status="running", who="program", commit=base, worktree=wt)
+        print(wt)
+        return 0
+    if cmd == "gate":
+        outcome, res = gate.run(rest[0], allow_test_removal="--allow-test-removal" in rest)
+        for r in res:
+            print(f"{r['outcome']:9} {r['name']}" + ("" if r["outcome"] == "green" else "\n" + r["tail"]))
+        print("GATE:", outcome)
+        return {"green": 0, "red": 1}.get(outcome, 3)
+    if cmd == "verdict":
+        unit, commit, verdict, reviewer, text = rest[0], rest[1], rest[2], rest[3], " ".join(rest[4:])
+        store.write("verdicts", commit, {"unit": unit, "verdict": verdict, "reviewer": reviewer, "text": text})
+        journal.append("verdict", unit=unit, commit=commit, verdict=verdict, reviewer=reviewer, who="program")
+        return 0
+    if cmd == "merge":
+        outcome, why = merge.run(rest[0])
+        print(outcome, "-", why)
+        return 0 if outcome == "green" else 1
+    if cmd == "status":
+        units = plan.load().get("unit", [])
+        for u in units if not rest else [plan.unit(rest[0])]:
+            print(f"{u['id']:7} {journal.unit_status(u['id']):10} {u.get('title', '')}")
+        print("ready to give out:", " ".join(plan.ready()) or "none")
+        return 0
+    if cmd == "codemap":
+        code, msg = codemap.run(check="--check" in rest)
+        print(msg)
+        return code
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

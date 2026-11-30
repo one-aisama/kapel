@@ -1,0 +1,16 @@
+[package]
+name = "bm"
+version = "0.1.0"
+description = "Build Manager — organizer of work systems for AI agent environments"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "bm"
+path = "src/main.rs"

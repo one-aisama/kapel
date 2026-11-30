@@ -1,0 +1,35 @@
+# Russian translation of the display labels of the Build Manager model.
+# Keys are machine names (serde snake_case).
+
+[unit_status]
+in_list = "в списке"
+waits_slot = "ждёт места"
+waits_answer = "ждёт ответа"
+running = "идёт"
+at_gate = "на воротах"
+in_merge_queue = "в очереди вливания"
+merged = "влита"
+rolled_back = "откатана"
+done = "сделана"
+stuck = "застряла"
+dropped = "снята"
+
+[item_status]
+coarse = "крупно"
+detailed = "подробно"
+in_progress = "в работе"
+done = "сделан"
+dropped = "снят"
+postponed = "отложен"
+
+[run_outcome]
+green = "зелёный"
+red = "красный"
+no_result = "нет итога"
+
+[role]
+center = "центр"
+executor = "исполнитель"
+reviewer = "ревьюер"
+program = "программа"
+owner = "владелец"

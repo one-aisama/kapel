@@ -1,0 +1,127 @@
+"""Gate of the unit path: the program decides by exit codes, not by an agent's words. Runs on the committed HEAD of
+the current worktree; the result is stored under that commit. Outcomes: green, red, no_result (no slot, time out:
+not counted as an attempt). Heavy steps go through the machine limiter if the local config names one
+(see config.py); otherwise they run directly under `timeout`."""
+import os
+import re
+import subprocess
+import time
+
+from . import codemap, config, journal, plan, store
+
+# Each worktree builds into its own target/ (cargo's default): a build folder shared between worktrees let a gate run
+# a test binary built from another worktree, because cargo decides freshness by file times, not content.
+ENV = {k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"} | {
+    "PATH": os.path.expanduser("~/.cargo/bin") + os.pathsep + os.environ.get("PATH", "")}
+TIMEOUT_CODE = 124         # `timeout`: time ran out
+
+CYRILLIC = re.compile("[" + chr(0x400) + "-" + chr(0x4FF) + "]")
+IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)(?!\.\d)")
+ALLOWED_IPS = {"127.0.0.1", "0.0.0.0"}
+LOCALES = "locales/"
+
+
+def sh(cmd, heavy=False, secs=110, tries=15, pause=20):
+    """Run a step. A heavy step with no free slot (the limiter's busy code) is tried again every `pause` seconds,
+    `tries` times, so the gate itself waits a few minutes for room instead of giving no_result at once."""
+    prefix, lim_env, busy = config.limiter() if heavy else ([], {}, None)
+    full = [*prefix, "timeout", str(secs), "bash", "-c", cmd] if heavy else ["bash", "-c", cmd]
+    env = ENV | lim_env if heavy else ENV
+    for _ in range(tries if prefix else 1):
+        p = subprocess.run(full, capture_output=True, text=True, env=env)
+        if p.returncode != busy:
+            break
+        time.sleep(pause)
+    out = (p.stdout + p.stderr).strip().splitlines()
+    return p.returncode, "\n".join(out[-25:])
+
+
+def no_result_codes():
+    return {TIMEOUT_CODE, config.limiter()[2]}
+
+
+def test_count(rev, files):
+    n = 0
+    for f in files:
+        p = subprocess.run(["git", "show", f"{rev}:{f}"], capture_output=True, text=True)
+        n += len(re.findall(r"#\[(tokio::)?test", p.stdout)) if p.returncode == 0 else 0
+    return n
+
+
+def clean_check():
+    """Content of HEAD (files from `git ls-files`): no Cyrillic outside locales/, no IPv4 address except 127.0.0.1
+    and 0.0.0.0, no word from `forbidden_words` of the local config. Returns (exit code, first hits with file:line)."""
+    words = [w.lower() for w in config.forbidden_words()]
+    names = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")
+    hits = []
+    for f in filter(None, names):
+        p = subprocess.run(["git", "show", f"HEAD:{f}"], capture_output=True)
+        if p.returncode or b"\0" in p.stdout:
+            continue
+        for n, line in enumerate(p.stdout.decode("utf-8", "replace").splitlines(), 1):
+            if CYRILLIC.search(line) and not f.startswith(LOCALES):
+                hits.append(f"{f}:{n}: Cyrillic outside locales/")
+            for m in IPV4.finditer(line):
+                if all(int(g) <= 255 for g in m.groups()) and m.group(0) not in ALLOWED_IPS:
+                    hits.append(f"{f}:{n}: IPv4 address")
+            low = line.lower()
+            for w in words:
+                if w in low:
+                    hits.append(f"{f}:{n}: forbidden word from the local config")
+    return (1, "\n".join(hits[:10])) if hits else (0, "")
+
+
+def steps(unit_check):
+    s = []
+    if os.path.exists("Cargo.toml"):
+        s += [("format", "cargo fmt --all -- --check", False),
+              ("lint and types", "cargo clippy --workspace --all-targets -- -D warnings", True),
+              ("tests", "cargo test --workspace", True)]
+    if unit_check:
+        s.append(("unit check", unit_check, "cargo" in unit_check))
+    s.append(("code map", lambda: codemap.run(check=True), False))
+    s.append(("repository is clean", clean_check, False))
+    return s
+
+
+def run(unit, who="program", allow_test_removal=False, tries=15):
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    res = []
+    if subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
+        res.append({"name": "all committed", "code": 1, "outcome": "red", "tail": "there are uncommitted changes"})
+    u = plan.unit(unit)
+    for name, cmd, heavy in steps(u.get("check")):
+        code, tail = cmd() if callable(cmd) else sh(cmd, heavy, tries=tries)
+        out = "green" if code == 0 else "no_result" if heavy and code in no_result_codes() else "red"
+        res.append({"name": name, "code": code, "outcome": out, "tail": tail})
+    base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
+    changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True,
+                             text=True).stdout.split()
+    added = sum(int(x.split("\t")[0]) for x in subprocess.run(["git", "diff", "--numstat", base, "HEAD", "--", "*.rs"],
+                capture_output=True, text=True).stdout.splitlines() if x.split("\t")[0].isdigit()) if base else 0
+    # A unit may carry its own limit set by the center with a reason in the plan (like #[allow(reason)]).
+    limit = u.get("size_limit") or plan.settings().get("unit_size_limit", 100)
+    if added > limit:
+        res.append({"name": "unit size", "code": 1, "outcome": "red",
+                    "tail": f"{added} .rs lines added, limit {limit} (R-035): the center splits the unit"})
+    if base and test_count(base, changed) > test_count("HEAD", changed) and not allow_test_removal:
+        res.append({"name": "tests not removed", "code": 1, "outcome": "red",
+                    "tail": "fewer tests than before: only through review and the center's word (--allow-test-removal)"})
+    # One commit, one outcome: a red and a green on the same commit mean a flaky check (same input, different
+    # result). It stays red for this commit; the fix is a new commit.
+    # Same input = same commit and the same gate (tree of tools/ in main): results of an older gate are not compared.
+    gv = subprocess.run(["git", "-C", journal.repo_root(), "rev-parse", "HEAD:tools"], capture_output=True,
+                        text=True).stdout.strip()
+    old = store.read("gates", commit)
+    seen = {o["outcome"] for o in ([old] + old.get("earlier", []) if old else []) if o.get("gate") == gv} - {"no_result"}
+    now = "red" if any(r["outcome"] == "red" for r in res) else None if any(
+        r["outcome"] == "no_result" for r in res) else "green"
+    if now and seen and seen != {now}:
+        res.append({"name": "one commit one outcome", "code": 1, "outcome": "red",
+                    "tail": "the gate already gave another outcome on this commit: the check is flaky; fix with a new commit"})
+    outs = {r["outcome"] for r in res}
+    outcome = "red" if "red" in outs else "no_result" if "no_result" in outs else "green"
+    store.write("gates", commit, {"unit": unit, "outcome": outcome, "gate": gv, "steps": res})
+    journal.append("gate", unit=unit, commit=commit, outcome=outcome, who=who,
+                   failed=[r["name"] for r in res if r["outcome"] != "green"] or None)
+    return outcome, res

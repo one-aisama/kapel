@@ -1,0 +1,18 @@
+# Build Manager local configuration.
+# Copy to ~/.config/build-manager/config.toml and edit. Never commit the real file.
+
+# Command prefix of the run limiter: heavy runs (build, tests) are started as
+# `<limiter...> <command>`. Leave empty to run commands directly.
+# limiter = ["/path/to/limiter.sh", "--no-wait"]
+limiter = []
+
+# Limiter exit code that means "no free place right now".
+limiter_busy_code = 78
+
+# Words that must never appear in the repository, for example names of your own
+# machines or private projects. The gate fails when one is found.
+forbidden_words = ["my-laptop", "my-private-project"]
+
+# Environment variables given to the limiter (for example the lane to queue in).
+[limiter_env]
+# lane = "heavy"

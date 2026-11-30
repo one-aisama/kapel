@@ -1,0 +1,17 @@
+[package]
+name = "bm-claude"
+version = "0.1.0"
+description = "Parser for the Claude Code stream-json output lines"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["process", "io-util", "rt", "sync", "macros", "time"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,404 @@
+# Build Manager build plan. Only the center writes and changes it (frames 7, 8, 11; decision 6.1).
+# Items (item): each has a parent, a requirement R-NNN from docs/requirements.md.
+# Units (unit): at most unit_size_limit lines of code and tests together (R-035), a file list, dependencies, a check.
+# Statuses are not written here: the program sets them in the journal (tools/bm status).
+# Wave 1 is the base: the state model, the event journal, the link to Claude Code. Later work is coarse, at the end of the file.
+# Units that edit the same files go in a chain (fewer conflicts at merge): three chains - model,
+# journal (after the model), Claude Code.
+
+wave = 1
+
+# Numeric build settings (R-106): the history is the history of this file in git.
+[settings]
+# Unit size limit, lines of .rs including tests (R-035, default 100). On 2026-11-30 the center raised it to 150:
+# in the first wave the executors squeezed tests to fit 100 (U-001) or exceeded the limit with full tests
+# (U-010: 143). Squeezed tests are worse than a slightly larger unit; the gate now checks the limit itself.
+unit_size_limit = 150
+
+[[item]]
+id = "P-001"
+title = "Model: closed lists of states, outcomes, roles"
+parent = ["R-040", "R-064", "R-131"]
+wave = 1
+
+[[item]]
+id = "P-002"
+title = "Event journal: write, read, immutability, secrets, state from the journal"
+parent = ["R-098", "R-099", "R-100", "R-101", "R-102", "R-103", "R-118"]
+wave = 1
+
+[[item]]
+id = "P-003"
+title = "Link to Claude Code: process stream, permissions, hooks, interrupt, resume, capability check"
+parent = ["R-002", "R-006", "R-007", "R-008"]
+wave = 1
+
+# ---------- P-001
+[[unit]]
+id = "U-001"
+item = "P-001"
+title = "bm-model: unit status as a closed list"
+deps = []
+files = ["Cargo.toml", "crates/bm-model/Cargo.toml", "crates/bm-model/src/lib.rs", "crates/bm-model/src/status.rs"]
+size = 90
+check = "cargo test -p bm-model"
+what = """New crate bm-model (in the workspace). An enum of the unit status taken exactly from the R-040 list: listed, waiting for a
+slot, waiting for an answer, running, at the gate, in the merge queue, merged, rolled back, done, stuck, dropped. The machine
+name in the journal is Latin snake_case; the display name is a method. Reading from JSON rejects any value outside the list
+(an error, not a panic). Tests: every value round-trips; a foreign value is an error; the display names match R-040."""
+
+[[unit]]
+id = "U-002"
+item = "P-001"
+title = "bm-model: plan item status and run outcome"
+deps = ["U-001"]
+files = ["crates/bm-model/src/lib.rs", "crates/bm-model/src/status.rs", "crates/bm-model/src/outcome.rs"]
+size = 90
+check = "cargo test -p bm-model"
+what = """Modeled on the unit status: the plan item status (R-040: coarse, detailed, in progress, done, dropped, postponed) and the
+run outcome (R-064: green, red, no result). The outcome has a "counts as an attempt" flag (no result does not count, R-064).
+Tests as in U-001 plus the attempt flag."""
+
+[[unit]]
+id = "U-003"
+item = "P-001"
+title = "bm-model: role and the \"no data\" value"
+deps = ["U-002"]
+files = ["crates/bm-model/src/lib.rs", "crates/bm-model/src/role.rs"]
+size = 80
+check = "cargo test -p bm-model"
+what = """The role of whoever made a step: center, executor, reviewer, program, owner (see docs/requirements.md).
+A wrapper for a value coming from the environment: either the value or an explicit "no data" naming the environment wrapper
+(R-131) - in JSON "no data" is distinguishable from an empty field. Tests: round trip; "no data" is not equal to empty;
+a foreign role is an error."""
+
+# ---------- P-002
+[[unit]]
+id = "U-004"
+item = "P-002"
+title = "bm-journal: event envelope"
+deps = ["U-003"]
+files = ["crates/bm-journal/Cargo.toml", "crates/bm-journal/src/lib.rs", "crates/bm-journal/src/event.rs"]
+size = 100
+check = "cargo test -p bm-journal"
+what = """New crate bm-journal. An event per R-100: event number, kind, project, unit, attempt, run, who (role, session
+number, environment with version, model), device, tip, package version, outcome, cause (number of another event), data.
+Optional fields are omitted in JSON. The time is set on the event only by the journal at write time (the field is not set
+from outside - there is no public way to set it). Tests: round trip; empty fields are not written; the time cannot be set
+from outside."""
+
+[[unit]]
+id = "U-005"
+item = "P-002"
+title = "bm-journal: append-only writing"
+deps = ["U-004"]
+files = ["crates/bm-journal/src/lib.rs", "crates/bm-journal/src/write.rs"]
+size = 100
+check = "cargo test -p bm-journal"
+what = """The journal is a JSONL file in a permanent place (the path is given at open). Writing: the program's time (UTC,
+milliseconds), one line per event, the file is opened for append only, flushed to disk after each write. A write failure is
+an error returned upward, never silent (R-118). Tests: two events - two lines in order; the time is set by the journal and
+never decreases; writing to an unavailable place is an error."""
+
+[[unit]]
+id = "U-006"
+item = "P-002"
+title = "bm-journal: reading; truncated last line"
+deps = ["U-005"]
+files = ["crates/bm-journal/src/lib.rs", "crates/bm-journal/src/read.rs"]
+size = 90
+check = "cargo test -p bm-journal"
+what = """Read all events in order. A last line cut off by a power failure does not break reading: it is skipped and noted in the
+read result; a corrupted line in the middle is an error with the line number. Tests: a whole file; a truncated last line;
+a corrupted middle line."""
+
+[[unit]]
+id = "U-007"
+item = "P-002"
+title = "bm-journal: fingerprint chain - an edited record is visible"
+deps = ["U-006"]
+files = ["crates/bm-journal/Cargo.toml", "crates/bm-journal/src/write.rs", "crates/bm-journal/src/read.rs", "crates/bm-journal/src/chain.rs"]
+size = 100
+check = "cargo test -p bm-journal"
+what = """Each event stores the fingerprint of the previous one (SHA-256 of its line). Reading checks the chain: a changed,
+deleted or inserted record is detected with its line number (R-099). Tests: an intact chain checks out; a one-letter edit in
+the middle, a deleted line and an inserted line are each detected."""
+
+[[unit]]
+id = "U-008"
+item = "P-002"
+title = "bm-journal: secrets do not reach the journal"
+deps = ["U-007"]
+files = ["crates/bm-journal/src/lib.rs", "crates/bm-journal/src/secrets.rs", "crates/bm-journal/src/write.rs"]
+size = 80
+check = "cargo test -p bm-journal"
+what = """The journal knows the names and values of secrets (passed at open, never written anywhere themselves). Before writing,
+any occurrence of a secret value in any field of the event is replaced with a reference "secret:<name>" (R-102). Tests: the
+value in data and in the cause is replaced; the journal file has 0 occurrences of the value; the secret name is visible."""
+
+[[unit]]
+id = "U-009"
+item = "P-002"
+title = "bm-journal: unit state from the journal"
+deps = ["U-008"]
+files = ["crates/bm-journal/src/lib.rs", "crates/bm-journal/src/state.rs"]
+size = 90
+check = "cargo test -p bm-journal"
+what = """State is built from events: the status of each unit (the last status-change event) and the time of its last movement
+(the last event with that unit). An identical journal gives an identical state - this is how a restart restores the work
+(R-099, R-101). Tests: status changes in order; the movement time; two reads of one file give equal state."""
+
+# ---------- P-003
+[[unit]]
+id = "U-010"
+item = "P-003"
+title = "bm-claude: parsing stream lines - init, result, control requests"
+deps = []
+files = ["Cargo.toml", "crates/bm-claude/Cargo.toml", "crates/bm-claude/src/lib.rs", "crates/bm-claude/src/incoming.rs", "crates/bm-claude/tests/samples.jsonl"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """New crate bm-claude. Parse one line of the `claude --output-format stream-json` stream: system/init (session id,
+model, capabilities list), result (subtype, whether it is an error, session id), control_request of the subtypes
+can_use_tool (tool name, input, request id) and hook_callback (callback id, input, request id); everything else is
+"other" with the original JSON, not an error. Test samples are short lines from the logs of the stream experiment
+(see docs/claude-code-stream.md), with no secrets. The protocol format is described there too."""
+
+[[unit]]
+id = "U-011"
+item = "P-003"
+title = "bm-claude: parsing turn messages - text, tools, subagents, compaction, limits"
+deps = ["U-010"]
+files = ["crates/bm-claude/src/incoming.rs", "crates/bm-claude/src/turn.rs", "crates/bm-claude/tests/samples.jsonl"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """From assistant/user messages extract: text, tool calls (name, id), the subagent flag (parent_tool_use_id), the
+compaction boundary (compact_boundary), the limit event (rate_limit_event - only kind and state, no usage numbers in
+display). This is what R-007 requires to be written to the journal. Tests on samples."""
+
+[[unit]]
+id = "U-012"
+item = "P-003"
+title = "bm-claude: outgoing messages"
+deps = ["U-011"]
+files = ["crates/bm-claude/src/lib.rs", "crates/bm-claude/src/outgoing.rs"]
+size = 90
+check = "cargo test -p bm-claude"
+what = """The lines the program sends into the stream: a user message; control_request initialize (with hooks: event,
+matcher, callback ids) and interrupt; control_response to can_use_tool (allow with the original input, or deny with a
+reason) and to hook_callback. The formats are as in the experiment and in the Python SDK (query.py). Tests: each line is
+exactly the expected JSON."""
+
+[[unit]]
+id = "U-013"
+item = "P-003"
+title = "bm-claude: process and two-way stream"
+deps = ["U-012"]
+files = ["crates/bm-claude/Cargo.toml", "crates/bm-claude/src/lib.rs", "crates/bm-claude/src/process.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """Start a command (locally `claude ...` or `ssh ... launcher ...` - the command and arguments are given from outside)
+with input and output streams; output lines are parsed and go into a channel; a line can be written to the input; the
+process is killed when the session is closed or dropped. A test on the stand-in process tests/fake_claude.sh, which prints
+prepared lines and answers input."""
+
+[[unit]]
+id = "U-014"
+item = "P-003"
+title = "bm-claude: session control - hooks, permissions, interrupt, resume"
+deps = ["U-013"]
+files = ["crates/bm-claude/src/lib.rs", "crates/bm-claude/src/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """A session on top of the process: at start it sends initialize with hooks; to can_use_tool and hook_callback it answers
+with a rule passed from outside (a "request -> answer" function); interrupt; start with resume by session id (--resume).
+While there is no answer, the session waits - it never answers its own request (R-006). A test on the stand-in process:
+allow, deny, hook, interrupt."""
+
+[[unit]]
+id = "U-015"
+item = "P-003"
+title = "bm-claude: capability check at start"
+deps = ["U-019"]
+files = ["crates/bm-claude/src/lib.rs", "crates/bm-claude/src/capabilities.rs", "crates/bm-claude/src/session.rs", "crates/bm-claude/src/process.rs", "crates/bm-claude/tests/session.rs"]
+size = 70
+check = "cargo test -p bm-claude"
+what = """The list of required capabilities (capabilities from system/init, for example interrupt_receipt_v1) is given from
+outside. If init lacks any of them, the session is closed with an error naming what is missing (R-008). Tests: all present -
+start proceeds; one missing - an error with its name."""
+
+# ---------- later work is coarse (waves 2+), cut when it comes up
+# Devices and pool (R-060..R-073); runs (R-064..R-072); plan and tasks (R-031..R-049); merge queue and versions
+# (R-074..R-082); environment (R-083..R-097); "Waiting for you" and the owner's word (R-017..R-022); project setup (R-108..R-114);
+# failures (R-115..R-119); the bm serve core and client link; TUI (R-120..R-129) - after the owner reviews the structure.
+
+# ---------- added by the center 2026-11-30 from findings of the U-013 review (they did not block, but the session needs them)
+[[unit]]
+id = "U-016"
+item = "P-003"
+title = "bm-claude: reason for the end of the stream and the process stderr"
+deps = ["U-015"]
+files = ["crates/bm-claude/src/process.rs", "crates/bm-claude/src/session.rs", "crates/bm-claude/tests/process.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """The end of the stream is distinguishable: a normal end (the process closed its output) and a read error (for example a
+line that is not UTF-8) arrive as different values, and the remainder is not lost silently. The process error output (stderr
+of ssh and claude) is read and handed to the receiver as separate lines so that it reaches the journal (as in the
+experiment). Waits in process tests have a time limit - the test fails instead of hanging. Tests: a non-JSON line arrives as
+an error and the stream goes on; an empty line is skipped; the stand-in process stderr arrived; a read error is
+distinguishable from the end."""
+
+# ---------- U-014 re-cut by the center 2026-11-30: red gate on size (216 lines against a limit of 150) after fixing
+# the reviewer's remarks. U-014 is dropped; its verified code lies in branch unit/U-014 - executors take their part from it.
+[[unit]]
+id = "U-017"
+item = "P-003"
+title = "bm-claude: session - start and answers to permission requests"
+deps = ["U-013"]
+files = ["crates/bm-claude/src/lib.rs", "crates/bm-claude/src/session.rs", "crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 120
+check = "cargo test -p bm-claude"
+what = """A session on top of the process: at start it sends initialize (no hooks yet); the outside rule ("request -> answer")
+is called only on can_use_tool; an allow answer (with the original input) or a deny answer (with a reason) goes out with
+the id of its own request; an answer of the wrong pair is an error, nothing is sent; a send error goes upward. While there is
+no answer, the session sends nothing by itself (R-006). Take from branch unit/U-014 (code verified by the reviewer, with
+fixes). Tests: answers are compared whole with outgoing::allow_tool/deny_tool; during the wait window without an answer no
+line arrives from the rule; waits have a time limit."""
+
+[[unit]]
+id = "U-018"
+item = "P-003"
+title = "bm-claude: session - hooks"
+deps = ["U-021"]
+files = ["crates/bm-claude/src/session.rs", "crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 90
+check = "cargo test -p bm-claude"
+what = """initialize carries hooks (event, matcher, callback ids); to hook_callback the rule answers continue; a deny on a
+hook does not turn into continue - it is an error, nothing is sent (until the deny format from a hook is verified by an
+experiment). Take from branch unit/U-014. Tests: initialize is compared whole with outgoing::initialize with hooks;
+continue goes out with the id of its own request; deny on a hook is an error."""
+
+[[unit]]
+id = "U-019"
+item = "P-003"
+title = "bm-claude: session - user message, interrupt, resume by id"
+deps = ["U-018"]
+files = ["crates/bm-claude/src/session.rs", "crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 90
+check = "cargo test -p bm-claude"
+what = """The session can send a user message (start a turn) and interrupt (compare whole with outgoing::interrupt).
+Resume by id is the --resume argument given by the caller; the stand-in process prints the arguments it received, and the
+test sees --resume with the id. Take the interrupt from branch unit/U-014."""
+
+# ---------- U-017 re-cut by the center 2026-11-30: red gate on size (179 lines against a limit of 150). U-017 is dropped;
+# its code lies in branch unit/U-017 (tip e928336d04) - executors take their part from it. The fourth test of U-017
+# ("send error") accepted both outcomes and checked nothing - in U-021 it is made unambiguous.
+[[unit]]
+id = "U-020"
+item = "P-003"
+title = "bm-claude: session - start, allow/deny answers, mismatched pair"
+deps = ["U-013"]
+files = ["crates/bm-claude/Cargo.toml", "crates/bm-claude/src/lib.rs", "crates/bm-claude/src/session.rs", "crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 140
+check = "cargo test -p bm-claude"
+what = """From branch unit/U-017 (e928336d04): Session - start with initialize without hooks, next(), answer(), close(); the rule
+is called only on can_use_tool; allow with the original input and deny with a reason go out with the id of their own request;
+the wrong pair is a Mismatch error, nothing is sent; a send error goes upward from next(). Tests from the same branch: answers
+whole (rule_answers_reach_the_process_whole) and a mismatched pair. The silence and send-error tests are not here (U-021)."""
+
+[[unit]]
+id = "U-021"
+item = "P-003"
+title = "bm-claude: session - silence without an answer (R-006) and send error"
+deps = ["U-020"]
+files = ["crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 80
+check = "cargo test -p bm-claude"
+what = """Tests: without an answer from the rule the session sends no line during the wait window, and a late answer() goes out
+whole with the request id (from branch unit/U-017); a send error comes out of next() unambiguously - the stand-in process
+closes its input and after that sends can_use_tool, and the test waits for exactly SessionError::Process (not "or end of
+stream"). Waits have a time limit."""
+
+# ---------- added by the center 2026-11-30 from a finding of the U-018 review
+[[unit]]
+id = "U-022"
+item = "P-003"
+title = "bm-claude: a rule answer of the wrong pair does not lose the request"
+deps = ["U-019"]
+files = ["crates/bm-claude/src/session.rs", "crates/bm-claude/tests/session.rs"]
+size = 60
+check = "cargo test -p bm-claude"
+what = """Now, if the rule returned an answer of the wrong pair, next() gives Err(Mismatch) but does not return the request to
+the caller - there is nothing to answer it with later, and Claude Code waits for an answer forever. The Mismatch error from
+next() carries the request itself so the caller can answer it correctly through answer(). Tests: a rule returning
+Some(Answer::Continue) for everything - next() gives Mismatch with the can_use_tool request; a late answer(request, Allow)
+goes out whole; Allow on hook_callback is a Mismatch."""
+
+# ---------- added by the center 2026-11-30 from a finding of the U-015 review
+[[unit]]
+id = "U-023"
+item = "P-003"
+title = "bm-claude: after a closing error the session is silent and the process is closed"
+deps = ["U-016"]
+files = ["crates/bm-claude/src/session.rs", "crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/fake_claude.sh"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """After a session error that closed the process (MissingCapabilities), next() gives only None: lines left in the process
+channel are not parsed and the rule is not called on them. Test: the stand-in process sends init without the required
+capability and right after it can_use_tool; next() gives MissingCapabilities, then None; the rule is never called (a call
+counter). The same for a stream read error (finding of the U-016 review): on ReadError the session closes the process, the
+next next() gives None even if the process was alive and silent (otherwise None waits until the process closes stderr).
+Test: the stand-in process writes a non-UTF-8 byte and stays alive; next() gives an error, then None within the time limit."""
+
+# ---------- added by the center 2026-11-30: live check of the bm-claude crate (so far the tests ran only on a stand-in
+# process). Requirements R-002, R-006, R-008 are verified by an experiment; the 2026-11-30 experiment used its own code, not the crate's.
+[[unit]]
+id = "U-024"
+item = "P-003"
+title = "bm-claude: live check - an example that drives a real session"
+deps = ["U-023"]
+files = ["crates/bm-claude/examples/live.rs"]
+size = 140
+# The limit of this unit is 160 (center 2026-11-30): one file of the live check, 156 lines after the second review round; the
+# lines above 150 were added by rustfmt (wrapping long calls); cutting one check program into two units would be artificial.
+size_limit = 160
+check = "cargo build -p bm-claude --examples"
+what = """Example examples/live.rs on the crate API (Session, outgoing, incoming): the launch command is given as arguments
+(for example `ssh -o BatchMode=yes -o ConnectTimeout=20 user@host /path/to/run.sh`), and the example appends the claude
+arguments from the experiment (docs/claude-code-stream.md, launch flags). Session 1: a PreToolUse hook on Bash (answer
+continue), the required capability interrupt_receipt_v1; turn 1 - Bash allowed, turn 2 - Bash denied, turn 3 - a long task
+and an interrupt; session 2 - --resume with the id from init, a question about the first turn. Each check prints a YES/NO
+line with its basis, the exit code is 0 only if all are YES; every wait has a time limit. The live run is made by the
+program (the center) after a green gate - the executor does not start a real claude."""
+
+# ---------- added by the center 2026-11-30: a flaky test in tests/session.rs (U-024 gate: "one tip - one outcome").
+# Measurement: 50 s runs of the session file in parallel - 5 failures of 84, one thread at a time - 0 of 40. Cause (conclusion):
+# tests in one process start stand-in processes in parallel, and a copy of the pipe end is briefly held in a sibling child
+# between fork and exec - a write to a "closed" pipe succeeds without an error.
+[[unit]]
+id = "U-025"
+item = "P-003"
+title = "bm-claude: closed-pipe tests - each in its own process"
+deps = ["U-023"]
+files = ["crates/bm-claude/tests/session.rs", "crates/bm-claude/tests/closed_next.rs", "crates/bm-claude/tests/closed_send.rs"]
+size = 100
+check = "cargo test -p bm-claude"
+what = """The tests that wait for a write error to a closed pipe (the closed mode of the stand-in process):
+a_send_error_comes_out_of_next and a_send_error_of_a_message_or_interrupt_comes_up - move each into its own test file
+(tests/closed_next.rs, tests/closed_send.rs): each file has its own process with one test in it, so there are no neighboring
+runs. Remove the repeated send "before the error" in the second test: one send - one error. Do not touch the other tests.
+Stability check: run both new files 30 times in a row - 0 failures (state the number in the answer)."""
+
+# ---------- added by the center 2026-11-30 from the second review of U-024 (did not block)
+[[unit]]
+id = "U-026"
+item = "P-003"
+title = "bm-claude: stricter live check - only the expected command, honest session ids"
+deps = ["U-024"]
+files = ["crates/bm-claude/examples/live.rs"]
+size = 40
+check = "cargo build -p bm-claude --examples"
+what = """Security risk: in turns 1 and 3 the example rule allows any tool with any input on the target machine - allow only Bash
+whose input.command matches the expected command of the turn, otherwise Deny. An empty session id from init is a NO line "no
+session id", not a silent skip of the second session. Take the first session id (std::mem::take) before the second so the
+comparison is not empty. Look for the interrupt marker only in the user message; name the "marker arrived" field differently
+from the "send interrupt" parameter. After the fix - a live run by the center."""

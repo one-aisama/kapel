@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+authors = ["one.dyor"]
+rust-version = "1.95"
+license = "UNLICENSED"
+publish = false
+
+# Mechanical code rules live here, not in text (frame 12: "from probabilistic to hard"); the gate runs clippy with
+# -D warnings, so every "warn" below blocks a merge.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+large_futures = "warn"
+allow_attributes_without_reason = "warn"

@@ -1,0 +1,90 @@
+//! Test: parsing of recorded sample lines of the stream.
+
+use bm_claude::{Incoming, Turn, parse_line};
+use serde_json::{Value, json};
+
+fn sample(n: usize) -> Incoming {
+    let line = include_str!("samples.jsonl").lines().nth(n).unwrap_or("");
+    parse_line(line).unwrap_or(Incoming::Other(Value::Null))
+}
+
+#[test]
+fn init_and_result() {
+    let caps = vec!["interrupt_receipt_v1".to_string(), "msg_lifecycle_v1".to_string()];
+    let init = Incoming::Init {
+        session_id: "c5d8984c".into(),
+        model: "claude-haiku-5-5".into(),
+        capabilities: caps,
+    };
+    assert_eq!(sample(0), init);
+    let ok = Incoming::Result {
+        subtype: "success".into(),
+        is_error: false,
+        session_id: "c5d8984c".into(),
+    };
+    assert_eq!(sample(1), ok);
+    let bad = Incoming::Result {
+        subtype: "error_during_execution".into(),
+        is_error: true,
+        session_id: "c5d8984c".into(),
+    };
+    assert_eq!(sample(5), bad);
+}
+
+#[test]
+fn control_requests() {
+    let tool = Incoming::CanUseTool {
+        request_id: "eb7d9bb4".into(),
+        tool_name: "Bash".into(),
+        input: json!({"command": "hostname > host1.txt"}),
+    };
+    assert_eq!(sample(2), tool);
+    let input = json!({"tool_name": "Bash", "hook_event_name": "PreToolUse"});
+    let hook = Incoming::HookCallback {
+        request_id: "a013a354".into(),
+        callback_id: "hook_0".into(),
+        input,
+    };
+    assert_eq!(sample(3), hook);
+}
+
+#[test]
+fn other_and_bad_json() {
+    assert!(matches!(sample(4), Incoming::Turn(Turn::Message { role, .. }) if role == "user"));
+    assert!(matches!(sample(11), Incoming::Other(v) if v["type"] == "system"));
+    assert!(parse_line("not json").is_err());
+}
+
+fn turn(n: usize) -> Turn {
+    match sample(n) {
+        Incoming::Turn(t) => t,
+        // Matches no expected value below, so a sample that is not a turn fails its test.
+        _ => Turn::RateLimit {
+            kind: "not a turn".into(),
+            status: n.to_string(),
+        },
+    }
+}
+
+#[test]
+fn messages_text_tools_subagent() {
+    let want = Turn::Message {
+        role: "assistant".into(),
+        text: vec!["DONE".into()],
+        tool_uses: vec![("Bash".into(), "toolu_01".into())],
+        parent_tool_use_id: None,
+    };
+    assert_eq!(turn(6), want);
+    assert!(matches!(turn(7), Turn::Message { parent_tool_use_id: Some(p), .. } if p == "toolu_01"));
+    assert!(matches!(turn(8), Turn::Message { role, text, .. } if role == "user" && text.is_empty()));
+}
+
+#[test]
+fn compaction_and_limits() {
+    assert_eq!(sample(9), Incoming::Turn(Turn::CompactBoundary));
+    let limit = Turn::RateLimit {
+        kind: "seven_day".into(),
+        status: "allowed".into(),
+    };
+    assert_eq!(turn(10), limit);
+}
