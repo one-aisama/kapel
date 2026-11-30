@@ -3649,3 +3649,95 @@ files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/withdraw.rs"]
 size = 95
 check = "cargo test -p kapel-plan"
 what = """Module withdraw.rs (R-047, R-044). Struct `WithdrawFacts { unit: String, status: Option<UnitStatus>, run_ids: Vec<String>, in_merge_queue: bool, branch_open: bool }`; struct `WithdrawPlan { unit: String, cancel_runs: Vec<String>, leave_queue: bool, close_branch: bool, new_status: UnitStatus, record: String }`. `plan_withdraw(facts: &WithdrawFacts, who: Role, reason: &str) -> Result<WithdrawPlan, WithdrawError>`: a blank reason is WithdrawError::ReasonRequired; the move to Dropped goes through `check_move` of moves.rs (its MoveError is wrapped as WithdrawError::Move); the plan cancels every run in run_ids, leaves the queue only when in_merge_queue, closes the branch only when branch_open, new_status Dropped, record is a one-line text naming the unit and the reason. Tests: a running unit with 2 runs standing in the queue (use status InMergeQueue with 2 run ids): both runs cancelled, leaves the queue, branch closed, record names the unit; an InList unit without runs: nothing to cancel, no queue leave; a blank reason refused; an already Dropped unit refused; a unit at AtGate is refused by the move check (document in a test). Add the module to src/lib.rs (`mod` and `pub use`; module starts with a `//!` purpose line). Pure function, no git and no journal."""
+
+# ---------- units added by a sub-center for item P-016: SC-9: R-016 binding (sub-center = session started by the center's session) and wiring of the P-016 pure logic
+
+[[unit]]
+id = "U-259"
+item = "P-016"
+title = "Session record names the session that started it"
+deps = []
+files = ["crates/kapel-sessions/src/record.rs", "crates/kapel-sessions/src/registry.rs", "crates/kapel-sessions/src/stream.rs", "crates/kapel-wire/src/session.rs"]
+size = 60
+check = "cargo test -p kapel-sessions -p kapel-wire"
+what = """R-016: add `started_by: Option<String>` (the number of the session that started this one; None for the center's own session) to SessionRecord with #[serde(default)] so old journal events still parse, and to NewSession; SessionRecord::new copies it, resume keeps it. Do NOT add a role to kapel-model. Update every constructor of SessionRecord / NewSession in the workspace (tests in registry.rs, stream.rs, record.rs and the wire session.rs test). Tests: a record round-trips with started_by Some and None; an old JSON without the field parses as None; resume keeps the starter."""
+
+[[unit]]
+id = "U-260"
+item = "P-016"
+title = "Registry recognizes a sub-center by its starter"
+deps = ["U-259"]
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 70
+check = "cargo test -p kapel-sessions registry"
+what = """R-016: in registry.rs add Registry::started_by(number) -> Option<&str>, children_of(parent) -> Vec<&Entry> (sessions whose started_by is parent, list order), center_session() -> Option<&Entry> (the Center-role session with no starter; first by list order) and subcenters_of(center_number) -> Vec<&Entry> = children_of(center_number). A sub-center is NOT a role: no new Role value, no new field besides started_by. Tests: a center with two children and a grandchild: subcenters_of lists the two children only; a session with no starter and role Executor is not the center session; an unknown parent gives an empty list."""
+
+[[unit]]
+id = "U-261"
+item = "P-016"
+title = "Cost by role splits the sub-center by its binding"
+deps = []
+files = ["crates/kapel-metrics/src/cost.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 70
+check = "cargo test -p kapel-metrics"
+what = """R-016, R-105: in kapel-metrics cost.rs add `session: Option<String>` to TokenRecord, `CostRole::SubCenter` and `sub_center: u64` in UnitCost (with per_merged_unit). unit_cost gets a third argument `subcenters: &BTreeSet<String>` (session numbers recognized as sub-centers by the registry binding); a Center-role record whose session is in that set counts into sub_center, other Center-role records stay in center. kapel-model gets NO new role. Update the catalogue text of unit_cost to name sub-center. Tests: a center record of a sub-center session lands in sub_center; the same role without a session or with another session stays in center; per_merged_unit(SubCenter) works."""
+
+[[unit]]
+id = "U-262"
+item = "P-016"
+title = "Give-out refused at the usage threshold"
+deps = []
+files = ["crates/kapel-plan/src/giveout.rs", "crates/kapel-plan/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-plan giveout"
+what = """R-039: in kapel-plan giveout.rs add RefusalKind::UsageThreshold and `give_out_check_with_usage(plan, unit_id, facts, stop: &StopPlan) -> Result<(), Vec<Refusal>>` (StopPlan from usage.rs): when stop.refuse_give_out is true the first refusal is UsageThreshold with an English reason, followed by the ordinary refusals of give_out_check; otherwise the result equals give_out_check. give_out_check itself is unchanged. Fix any exhaustive match on RefusalKind. Tests: Proceed plan gives the same result as give_out_check; a stop plan refuses a unit that otherwise passes; a stop plan on an otherwise bad unit lists UsageThreshold first and the other refusals after."""
+
+[[unit]]
+id = "U-263"
+item = "P-016"
+title = "Wire: active lines, runs and merges name their starter"
+deps = []
+files = ["crates/kapel-wire/src/active.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire active"
+what = """R-016: new module active.rs in kapel-wire. ActiveKind {Line, Run, Merge}; active_started_event(kind, id, unit: Option<&str>, started_by: &str) -> Event (kind name `active_started`, data {kind, id, started_by}) and active_ended_event(kind, id) (`active_ended`); record_active_started / record_active_ended on Core; active_now(events: &[Recorded]) -> Vec<Active {kind, id, unit, started_by}> folded from the journal in order (an ended one is dropped). started_by is a session number and must not be empty. Use base::draft with Role::Program. Tests: two lines and a run started by different sessions are listed with their starters; an ended line is dropped; an empty starter is refused."""
+
+[[unit]]
+id = "U-264"
+item = "P-016"
+title = "Wire: merge events name the session that started the unit"
+deps = ["U-263"]
+files = ["crates/kapel-wire/src/merge.rs"]
+size = 60
+check = "cargo test -p kapel-wire merge"
+what = """R-016: in kapel-wire merge.rs add merged_events_by(adm, starters: &HashMap<String,String>) and failed_event_by(f, starters) that behave like merged_events / failed_event but add `started_by` (the starter of the entry's unit) to the event data when the map has it; record_merge_by / record_failure_by append them. Existing functions stay unchanged. Tests: a merged event of a unit with a starter carries started_by; a unit without a starter carries none; the failure event keeps counter_delta and recheck and adds started_by."""
+
+[[unit]]
+id = "U-265"
+item = "P-016"
+title = "Wire: what a sub-center leads, by the binding"
+deps = ["U-264", "U-260"]
+files = ["crates/kapel-wire/src/subcenter.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire subcenter"
+what = """R-016: new module subcenter.rs in kapel-wire. led_by(core: &Core, center_number) -> Vec<Led {subcenter: String, active: Vec<Active>}>: the sessions the registry (registry_of) lists as started by the center (Registry::subcenters_of) each with the active lines/runs/merges (active_now) whose started_by is that session, in registry list order; a sub-center with nothing active is still listed with an empty list. Tests with a Core on a temp journal: a center with two sub-centers, each starting a line, gives two entries with one line each; an item started by the center itself is in no entry; a sub-center with nothing active has an empty list."""
+
+[[unit]]
+id = "U-266"
+item = "P-016"
+title = "Wire: usage threshold decision into give-out with a journal event and notice"
+deps = ["U-265", "U-262"]
+files = ["crates/kapel-wire/src/usageguard.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire usageguard"
+what = """R-039: new module usageguard.rs in kapel-wire. check_usage(core, reading: UsageReading, settings: &Settings, running_subcenters: &[String]) -> Result<StopPlan, CoreError>: stop percent = settings.get("usage_stop_percent") (fallback 99 when absent), decide, stop_plan; on Stop record an event `usage_stop` (data {percent, stop_percent, stop: [..]}) and an event `waiting_notice` (data {text: the plan notice}) ; on Proceed record nothing. give_out(plan, unit_id, facts, stop: &StopPlan) just calls kapel_plan::give_out_check_with_usage. Tests: below the threshold nothing is recorded; at the threshold both events are recorded and the plan refuses give-out and lists the sub-centers; a changed setting moves the threshold."""
+
+[[unit]]
+id = "U-267"
+item = "P-016"
+title = "Wire: wake decision fed by the wake_margin_secs setting"
+deps = ["U-266"]
+files = ["crates/kapel-wire/src/waker.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire waker"
+what = """R-091: new module waker.rs in kapel-wire. decide_for_session(core, settings: &Settings, session: &str, idle_secs, cache_ttl_secs, expected_wait_secs: Option<u64>, wake_cost: f64, fresh_start_cost: f64) -> Result<WaitDecision, CoreError>: wake_margin_secs from settings (fallback 300), build WaitInput, call kapel_sessions::decide_wait; when the decision is not KeepWaiting record an event `wake_decision` (data {session, decision: wake_now | end_and_start_fresh, idle_secs}); KeepWaiting records nothing. Tests: keep waiting records nothing; wake now records one event; end-and-start-fresh records one; a changed wake_margin_secs moves the boundary."""
