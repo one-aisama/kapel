@@ -17,6 +17,9 @@ unit_size_limit = 150
 # Review-fix tolerance (R-035, center 2026-11-30 from the wave-2 review): the fix round after a failed review of a unit may
 # exceed the size limit by this many lines, only with the fix and its tests; no unit gets its own limit any more.
 review_fix_tolerance = 20
+# Cut target (R-035, owner's word 2026-11-30): the center cuts units to about this many estimated lines, below the limit,
+# because estimates before the edit run low (wave 2: 43 cuts for 95 merged units).
+cut_target_lines = 100
 
 [[item]]
 id = "P-001"
