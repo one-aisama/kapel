@@ -103,9 +103,10 @@ fn apply(
         "permission_request" => next(state, Trigger::PermissionRequested),
         "permission_answered" => next(state, Trigger::PermissionAnswered),
         "session_dropped" => next(state, Trigger::Dropped),
-        "session_start_rejected" => {
-            next(state, Trigger::Started).and_then(|working| next(Some(working), Trigger::Failed))
-        }
+        "session_start_rejected" => match state {
+            None => next(None, Trigger::Started).and_then(|working| next(Some(working), Trigger::Failed)),
+            Some(_) => next(state, Trigger::Failed),
+        },
         _ => return None,
     })
 }
@@ -257,6 +258,14 @@ mod tests {
                 vec![("session_start_rejected", json!({"reason": "missing_capabilities"}))],
                 SessionState::Error,
             ),
+            (
+                "5",
+                vec![
+                    ("session_init", json!({})),
+                    ("session_start_rejected", json!({"reason": "missing_capabilities"})),
+                ],
+                SessionState::Error,
+            ),
         ];
         for (number, steps, want) in others {
             let r = rec(number, "dev-a", Role::Executor, RoleVariant::Executor);
@@ -264,6 +273,7 @@ mod tests {
             events.extend(steps.into_iter().map(|(kind, data)| ev(&r, kind, data)));
             let reg = Registry::from_events(&journal_events(&format!("other{number}"), events));
             assert_eq!(reg.get(number).and_then(|e| e.state), Some(want));
+            assert!(reg.anomalies().is_empty());
         }
     }
 
