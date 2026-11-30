@@ -161,18 +161,14 @@ mod tests {
     fn empty_inputs_rejected() {
         assert_eq!(word(WordKind::View, "", None, None), Err(WordError::EmptyText));
         assert_eq!(word(WordKind::View, " \n\t", None, None), Err(WordError::EmptyText));
-        let s = Subject {
-            project: String::new(),
-            target: "t".into(),
-        };
-        let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
-        assert_eq!(r, Err(WordError::EmptySubject));
-        let s = Subject {
-            project: "p".into(),
-            target: String::new(),
-        };
-        let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
-        assert_eq!(r, Err(WordError::EmptySubject));
+        for (project, target) in [("", "t"), ("p", "")] {
+            let s = Subject {
+                project: project.into(),
+                target: target.into(),
+            };
+            let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
+            assert_eq!(r, Err(WordError::EmptySubject));
+        }
     }
 
     #[test]
