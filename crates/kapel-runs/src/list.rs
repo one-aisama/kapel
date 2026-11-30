@@ -1,0 +1,109 @@
+//! Run record and the run list in arrival order (R-065, R-069).
+
+use serde::{Deserialize, Serialize};
+
+use crate::run::{ProjectId, RequirementError, Requirements, RunId, RunKind};
+
+/// One queued run. `enqueued_at` is plain seconds given by the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    pub id: RunId,
+    pub project: ProjectId,
+    pub kind: RunKind,
+    pub requirements: Requirements,
+    pub enqueued_at: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRun {
+    id: RunId,
+    project: ProjectId,
+    kind: RunKind,
+    requirements: serde_json::Value,
+    enqueued_at: u64,
+}
+
+impl Run {
+    /// Reads a run from JSON; requirements go through `Requirements::from_json`.
+    pub fn from_json(text: &str) -> Result<Self, RequirementError> {
+        let raw: RawRun = serde_json::from_str(text).map_err(|e| RequirementError::Invalid(e.to_string()))?;
+        Ok(Self {
+            id: raw.id,
+            project: raw.project,
+            kind: raw.kind,
+            requirements: Requirements::from_json(&raw.requirements.to_string())?,
+            enqueued_at: raw.enqueued_at,
+        })
+    }
+}
+
+/// Runs in arrival order.
+#[derive(Debug, Default)]
+pub struct RunList {
+    runs: Vec<Run>,
+}
+
+impl RunList {
+    pub fn enqueue(&mut self, run: Run) {
+        self.runs.push(run);
+    }
+
+    pub fn runs(&self) -> &[Run] {
+        &self.runs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(id: u64, project: &str, kind: RunKind, programs: &[&str]) -> Run {
+        Run {
+            id: RunId(id),
+            project: ProjectId(project.to_owned()),
+            kind,
+            requirements: Requirements {
+                programs: programs.iter().map(|p| (*p).to_owned()).collect(),
+                ..Requirements::default()
+            },
+            enqueued_at: 100 + id,
+        }
+    }
+
+    #[test]
+    fn three_runs_keep_arrival_order_with_their_fields() {
+        let all = [
+            run(1, "alpha", RunKind::Short, &["git"]),
+            run(2, "beta", RunKind::Long, &[]),
+            run(3, "gamma", RunKind::HoldsOtherWork, &["cargo"]),
+        ];
+        let mut list = RunList::default();
+        for r in &all {
+            list.enqueue(r.clone());
+        }
+        assert_eq!(list.runs(), &all);
+    }
+
+    #[test]
+    fn run_round_trips_through_json() {
+        let r = run(7, "alpha", RunKind::Long, &["cargo", "git"]);
+        let back = serde_json::to_string(&r)
+            .map_err(|e| e.to_string())
+            .and_then(|t| Run::from_json(&t).map_err(|e| format!("{e:?}")));
+        assert_eq!(back, Ok(r));
+    }
+
+    #[test]
+    fn reading_a_run_uses_requirements_semantics() {
+        let head = r#"{"id":1,"project":"p","kind":"short","enqueued_at":5,"requirements":"#;
+        let bad = Run::from_json(&format!("{head}{{\"gpu\":1}}}}"));
+        assert_eq!(bad, Err(RequirementError::Unknown { field: "gpu".into() }));
+        let ok = Run::from_json(&format!("{head}{{\"programs\":[\"git\",\"cargo\",\"git\"]}}}}"));
+        assert_eq!(
+            ok.map(|r| r.requirements.programs),
+            Ok(vec!["cargo".to_owned(), "git".to_owned()])
+        );
+        assert!(Run::from_json(&format!("{head}[]}}")).is_err());
+    }
+}

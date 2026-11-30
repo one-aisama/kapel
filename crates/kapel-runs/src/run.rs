@@ -50,7 +50,14 @@ pub enum RequirementError {
 impl Requirements {
     /// Strict parse: an unknown field is refused with its name; programs are sorted and deduplicated.
     pub fn from_json(text: &str) -> Result<Self, RequirementError> {
-        let mut req: Self = serde_json::from_str(text).map_err(|e| {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| RequirementError::Invalid(e.to_string()))?;
+        if !value.is_object() {
+            return Err(RequirementError::Invalid(
+                "requirements must be a JSON object".to_owned(),
+            ));
+        }
+        let mut req: Self = serde_json::from_value(value).map_err(|e| {
             let msg = e.to_string();
             match msg.strip_prefix("unknown field `").and_then(|r| r.split('`').next()) {
                 Some(field) => RequirementError::Unknown {
@@ -79,6 +86,25 @@ mod tests {
     fn programs_are_sorted_and_deduplicated() {
         let req = Requirements::from_json(r#"{"programs":["git","cargo","git"],"min_memory_mb":5}"#);
         assert_eq!(req.map(|r| r.programs), Ok(vec!["cargo".to_owned(), "git".to_owned()]));
+    }
+
+    #[test]
+    fn non_object_requirements_are_refused() {
+        for text in ["[]", "[\"linux\"]", "null", "5"] {
+            assert!(
+                matches!(Requirements::from_json(text), Err(RequirementError::Invalid(_))),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_kind_json_names_are_pinned() {
+        let names: Vec<_> = [RunKind::HoldsOtherWork, RunKind::Short, RunKind::Long]
+            .iter()
+            .filter_map(|k| serde_json::to_string(k).ok())
+            .collect();
+        assert_eq!(names, ["\"holds_other_work\"", "\"short\"", "\"long\""]);
     }
 
     #[test]
