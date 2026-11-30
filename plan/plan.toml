@@ -2714,7 +2714,7 @@ what = """Serves R-003, R-004. registry.rs: Registry built purely from journal e
 id = "U-172"
 item = "P-012"
 title = "kapel-sessions: session registry - state history, anomalies and closed sessions"
-deps = ["U-171"]
+deps = ["U-179"]
 files = ["crates/kapel-sessions/src/registry.rs"]
 size = 100
 check = "cargo test -p kapel-sessions"
@@ -2763,3 +2763,35 @@ files = ["crates/kapel-device/src/pool.rs"]
 size = 85
 check = "cargo test -p kapel-device"
 what = """Serves R-062. retire(id) moves any state to retired, final: no transition leaves retired and a later add of the same id is an error; touch(id, now) and last_seen(id) keep the last sign of life, reusing the existing last_seen getter. Tests: retired is final and cannot be re-added; touch updates last_seen. Also (already in the draft, from the U-160 review): the three-device test asserts dev-b is present; a test that in_pool_ids() is sorted by id after devices enter the pool."""
+
+# ---------- cut of U-171 by the center: over size: 271 lines against 150 (Haiku draft complete). U-171 dropped; its draft is on unit/U-171.
+
+[[unit]]
+id = "U-177"
+item = "P-012"
+title = "kapel-sessions: session registry - creation and listing"
+deps = ["U-158"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/registry.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-003, R-004. New registry.rs, exported from lib.rs: Entry (record + state) and Registry::from_events(&[Recorded]) that folds session_created events (data holds the SessionRecord) into entries, so state survives a restart; unknown kinds are ignored; get(number) and list() sorted by number; created_event(rec) -> NewEvent of kind session_created. A small journal-backed test helper (temp journal file, Journal::append) because Recorded cannot be built outside kapel-journal. Tests: three sessions on two devices in one project keep their own role and device and one package version (the R-003 check on data); an unknown kind is ignored."""
+
+[[unit]]
+id = "U-178"
+item = "P-012"
+title = "kapel-sessions: session registry - state transitions and anomalies"
+deps = ["U-177"]
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """Serves R-003, R-004. Registry::from_events also folds session_init, session_result, permission_request, permission_answered, session_dropped and session_start_rejected using next(); an event that is an invalid transition goes to a list anomalies (session number, kind) and does not change the state. Tests: a session moves through its states by its events; an invalid transition lands in anomalies and leaves the state unchanged."""
+
+[[unit]]
+id = "U-179"
+item = "P-012"
+title = "kapel-sessions: session registry - queries and the next number"
+deps = ["U-178"]
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """Serves R-003, R-004. by_project_role(project, role), count_by_role(role), next_number() (the highest numeric session number plus one, as a decimal string). Tests: by_project_role and count_by_role on three sessions in two roles; next_number skips used numbers."""
