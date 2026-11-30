@@ -40,6 +40,7 @@
 | `crates/kapel-merge/src/snapshot.rs` | Snapshots of merged units and the one-full-run-per-snapshot state machine. |
 | `crates/kapel-merge/src/version.rs` | Version numbers and the fast channel: each green snapshot gets the next patch number. |
 | `crates/kapel-merge/src/window.rs` | Check window rule: how many items are checked at once, and how it moves. |
+| `crates/kapel-metrics/src/branch.rs` | Share of green time of the main branch, with the not-checked state (R-105). |
 | `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
 | `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 19 metrics and the value type (R-105). |
 | `crates/kapel-metrics/src/settings.rs` | Settings with built-in defaults and a history of changes (R-106). |

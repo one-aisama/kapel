@@ -1,8 +1,9 @@
 //! Event view, waiting time, attempts and rework share per unit (R-105).
 
 use crate::MetricValue;
+use crate::branch::MainState;
+use crate::kind::{MAIN_STATE, RUN_FINISHED, STATUS};
 use kapel_journal::Recorded;
-use kapel_journal::state::STATUS_KIND;
 use kapel_model::{RunOutcome, UnitStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,13 +16,19 @@ pub struct EventView {
     /// The new status, for status events only.
     pub status: Option<UnitStatus>,
     pub outcome: Option<RunOutcome>,
+    /// The main branch state, for main_state events only.
+    pub main_state: Option<MainState>,
 }
 
 impl From<&Recorded> for EventView {
     fn from(rec: &Recorded) -> Self {
         let e = rec.event();
-        let status = (e.kind == STATUS_KIND)
+        let status = (e.kind == STATUS)
             .then(|| e.data.as_ref()?.get("status").cloned())
+            .flatten()
+            .and_then(|v| serde_json::from_value(v).ok());
+        let main_state = (e.kind == MAIN_STATE)
+            .then(|| e.data.as_ref()?.get("state").cloned())
             .flatten()
             .and_then(|v| serde_json::from_value(v).ok());
         Self {
@@ -30,6 +37,7 @@ impl From<&Recorded> for EventView {
             at_ms: rec.at_ms(),
             status,
             outcome: e.outcome,
+            main_state,
         }
     }
 }
@@ -65,7 +73,7 @@ pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<String, u
 pub fn attempts_per_unit(events: &[EventView]) -> BTreeMap<String, u32> {
     let mut total = BTreeMap::new();
     for e in events {
-        if e.kind == "run_finished"
+        if e.kind == RUN_FINISHED
             && let (Some(unit), Some(outcome)) = (&e.unit, e.outcome)
             && outcome.counts_as_attempt()
         {
@@ -113,10 +121,11 @@ mod tests {
     fn st(unit: &str, status: UnitStatus, at_ms: u64) -> EventView {
         EventView {
             unit: Some(unit.to_string()),
-            kind: STATUS_KIND.to_string(),
+            kind: STATUS.to_string(),
             at_ms,
             status: Some(status),
             outcome: None,
+            main_state: None,
         }
     }
 
@@ -158,10 +167,11 @@ mod tests {
     fn run(unit: &str, outcome: RunOutcome) -> EventView {
         EventView {
             unit: Some(unit.to_string()),
-            kind: "run_finished".to_string(),
+            kind: RUN_FINISHED.to_string(),
             at_ms: 0,
             status: None,
             outcome: Some(outcome),
+            main_state: None,
         }
     }
 
@@ -207,6 +217,18 @@ mod tests {
             st("U-1", Running, 0),
             st("U-1", AtGate, 1),
             st("U-1", WaitsSlot, 2),
+            st("U-1", Running, 3),
+        ];
+        assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 1 });
+    }
+
+    #[test]
+    fn return_through_rolled_back_is_rework() {
+        use UnitStatus::{AtGate, RolledBack, Running};
+        let ev = [
+            st("U-1", Running, 0),
+            st("U-1", AtGate, 1),
+            st("U-1", RolledBack, 2),
             st("U-1", Running, 3),
         ];
         assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 1 });
@@ -270,7 +292,37 @@ mod tests {
             views
                 .iter()
                 .take(2)
-                .all(|v| v.unit.as_deref() == Some("U-1") && v.kind == STATUS_KIND)
+                .all(|v| v.unit.as_deref() == Some("U-1") && v.kind == STATUS)
         );
+    }
+
+    #[test]
+    fn view_reads_main_state_from_a_journal() {
+        let dir = std::env::temp_dir().join(format!("kapel-mainstate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("j.jsonl");
+        use MainState::{Green, Red, Unknown};
+        let mut journal = Journal::open(&path).unwrap();
+        for (seq, kind, state) in [
+            (1, "main_state", "green"),
+            (2, "main_state", "red"),
+            (3, "main_state", "unknown"),
+            (4, "note", "green"),
+        ] {
+            let event: Event = serde_json::from_value(serde_json::json!({
+                "seq": seq, "kind": kind, "project": "kapel",
+                "who": {"role": "program"}, "data": { "state": state },
+            }))
+            .unwrap();
+            journal.append(event).unwrap();
+        }
+        let recorded = read_all(&path).unwrap().events;
+        let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
+        let states: Vec<_> = views.iter().map(|v| v.main_state).collect();
+        let want = [Some(Green), Some(Red), Some(Unknown), None];
+        assert_eq!(states, want);
+        let now = views[3].at_ms + 1;
+        assert_eq!(crate::green_share(&views, now), MetricValue::NotChecked);
     }
 }

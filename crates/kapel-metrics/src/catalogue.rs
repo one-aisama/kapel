@@ -1,9 +1,10 @@
 //! Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
+use crate::kind::{CHECK_MARKED, MAIN_STATE, RELEASE, RUN_FINISHED, STATUS};
 use serde::{Deserialize, Serialize};
 
 macro_rules! metrics {
-    ($($variant:ident, $name:literal, $def:literal, [$($src:literal),+];)+) => {
+    ($($variant:ident, $name:literal, $def:literal, [$($src:expr),+];)+) => {
         /// The metrics of R-105, in the order of the requirement.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum MetricId {
@@ -33,22 +34,22 @@ macro_rules! metrics {
 }
 
 metrics! {
-    UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", ["status"];
+    UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", [STATUS];
     ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", ["run_queued", "run_started"];
-    MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", ["main_state"];
-    Repeats, "repeats", "Number of repeated attempts of the same unit.", ["run_finished"];
-    FailedReleaseShare, "failed_release_share", "Share of releases that failed.", ["release"];
-    RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", ["main_state"];
-    ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", ["status"];
-    DeviceLoad, "device_load", "Share of time each device is busy with runs.", ["run_started", "run_finished"];
-    ProjectShare, "project_share", "Share of all work that belongs to each project.", ["run_finished"];
+    MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", [MAIN_STATE];
+    Repeats, "repeats", "Number of repeated attempts of the same unit.", [RUN_FINISHED];
+    FailedReleaseShare, "failed_release_share", "Share of releases that failed.", [RELEASE];
+    RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", [MAIN_STATE];
+    ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", [STATUS];
+    DeviceLoad, "device_load", "Share of time each device is busy with runs.", ["run_started", RUN_FINISHED];
+    ProjectShare, "project_share", "Share of all work that belongs to each project.", [RUN_FINISHED];
     PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", ["plan_change"];
     ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", ["plan_change"];
     PlanGrowth, "plan_growth", "Growth of the number of plan items over time.", ["plan_change"];
     CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", ["codemap_built", "merge_finished"];
     OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", ["owner_appeal"];
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", ["guard_trigger"];
-    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", ["check_marked"];
+    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED];
     RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
@@ -124,8 +125,17 @@ mod tests {
             json(MetricValue::Share { part: 1, whole: 2 }),
             "{\"share\":{\"part\":1,\"whole\":2}}"
         );
-        assert_eq!(MetricId::UnitWaiting.sources(), [kapel_journal::state::STATUS_KIND]);
-        assert_eq!(MetricId::DidNotHelpShare.sources(), ["check_marked"]);
-        assert_eq!(MetricId::Repeats.sources(), ["run_finished"]);
+        assert_eq!(MetricId::UnitWaiting.sources(), [STATUS]);
+        assert_eq!(MetricId::DidNotHelpShare.sources(), [CHECK_MARKED]);
+        assert_eq!(MetricId::Repeats.sources(), [RUN_FINISHED]);
+    }
+
+    #[test]
+    fn kind_names_are_the_contract_with_producers() {
+        assert_eq!(crate::kind::STATUS, "status");
+        assert_eq!(crate::kind::RUN_FINISHED, "run_finished");
+        assert_eq!(crate::kind::MAIN_STATE, "main_state");
+        assert_eq!(crate::kind::RELEASE, "release");
+        assert_eq!(crate::kind::CHECK_MARKED, "check_marked");
     }
 }
