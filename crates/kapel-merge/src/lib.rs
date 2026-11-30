@@ -1,6 +1,7 @@
 //! Kapel merge queue, snapshots and versions.
 
 pub mod bisect;
+pub mod mapcheck;
 pub mod ownerno;
 pub mod queue;
 pub mod snapshot;
