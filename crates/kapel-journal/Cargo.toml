@@ -1,19 +1,19 @@
 [package]
-name = "bm-model"
+name = "kapel-journal"
 version = "0.1.0"
-description = "Build Manager data model: closed lists of statuses"
+description = "Event journal of Kapel: the event envelope (R-100)"
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+kapel-model = { path = "../kapel-model" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+
 [lints]
 workspace = true
-
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
-serde_json = "1"
-toml = "0.8"

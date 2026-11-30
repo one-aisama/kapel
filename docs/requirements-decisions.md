@@ -1,6 +1,6 @@
 # Center's decisions on the requirements (2026-11-30)
 
-The requirements were written the way Build Manager is meant to work (frame 7): an agent writes, a script `tools/req_check.py` checks the form, and a fresh agent reviews. The review went three rounds, which is the limit. After the third round the analysis was done by the center. Technical forks are decided by the center, under the owner's rule "technical forks are decided by the center". Questions of the owner's view are left to the owner with the mark "unclear — question to the owner".
+The requirements were written the way Kapel is meant to work (frame 7): an agent writes, a script `tools/req_check.py` checks the form, and a fresh agent reviews. The review went three rounds, which is the limit. After the third round the analysis was done by the center. Technical forks are decided by the center, under the owner's rule "technical forks are decided by the center". Questions of the owner's view are left to the owner with the mark "unclear — question to the owner".
 
 ## After the second round (applied in the third)
 

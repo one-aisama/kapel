@@ -1,4 +1,4 @@
-"""Plan of the Build Manager build (role of the BM plan file until BM exists): plan/plan.toml, written only by the
+"""Plan of the Kapel build (role of the BM plan file until BM exists): plan/plan.toml, written only by the
 center. Items have a parent requirement; units have dependencies, files, size and their own check.
 Statuses are not in the file: the program keeps them in the journal."""
 import os

@@ -67,7 +67,7 @@ mod tests {
     use crate::write::Journal;
 
     fn ev(seq: u64) -> Event {
-        let v = serde_json::json!({"seq": seq, "kind": "k", "project": "bm", "who": {"role": "program"}});
+        let v = serde_json::json!({"seq": seq, "kind": "k", "project": "kapel", "who": {"role": "program"}});
         serde_json::from_value(v).unwrap()
     }
 

@@ -1,6 +1,6 @@
 //! Event envelope per R-100: the event fields and a record with a time set only by the journal.
 
-use bm_model::{EnvValue, Role, RunOutcome};
+use kapel_model::{EnvValue, Role, RunOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -87,7 +87,7 @@ mod tests {
     use super::*;
 
     fn minimal() -> Event {
-        let v = serde_json::json!({"seq": 1, "kind": "unit_started", "project": "bm", "who": {"role": "program"}});
+        let v = serde_json::json!({"seq": 1, "kind": "unit_started", "project": "kapel", "who": {"role": "program"}});
         serde_json::from_value(v).unwrap()
     }
 

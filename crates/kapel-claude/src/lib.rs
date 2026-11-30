@@ -1,4 +1,4 @@
-//! Crate bm-claude: parsing and driving the `claude --output-format stream-json` stream.
+//! Crate kapel-claude: parsing and driving the `claude --output-format stream-json` stream.
 
 pub mod capabilities;
 pub mod incoming;

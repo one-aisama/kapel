@@ -2,7 +2,7 @@
 
 use crate::event::Recorded;
 use crate::read::{ReadError, read_all};
-use bm_model::UnitStatus;
+use kapel_model::UnitStatus;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -73,7 +73,7 @@ mod tests {
     use crate::write::Journal;
 
     fn ev(seq: u64, kind: &str, unit: Option<&str>, status: Option<&str>) -> Event {
-        let mut v = serde_json::json!({"seq": seq, "kind": kind, "project": "bm", "who": {"role": "program"}});
+        let mut v = serde_json::json!({"seq": seq, "kind": kind, "project": "kapel", "who": {"role": "program"}});
         if let Some(u) = unit {
             v["unit"] = u.into();
         }

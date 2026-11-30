@@ -1,9 +1,9 @@
 //! Live check: the example drives a real Claude Code session through the public API of the crate.
 
-use bm_claude::Incoming::{CanUseTool, HookCallback, Init, Other, Result as Res, Turn as T};
-use bm_claude::Turn;
-use bm_claude::outgoing::HookSpec;
-use bm_claude::session::{Answer, Rule, Session};
+use kapel_claude::Incoming::{CanUseTool, HookCallback, Init, Other, Result as Res, Turn as T};
+use kapel_claude::Turn;
+use kapel_claude::outgoing::HookSpec;
+use kapel_claude::session::{Answer, Rule, Session};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 const FLAGS: &str = "--output-format stream-json --verbose --input-format stream-json --model haiku \
@@ -34,7 +34,7 @@ fn rule() -> Rule {
         // Turn 2 and the resumed session (turn 4) deny every tool; only Bash requests are counted.
         CanUseTool { tool_name, .. } if matches!(TURN.load(SeqCst), 2 | 4) => {
             DENIED.fetch_add((tool_name == "Bash") as usize, SeqCst);
-            Some(Answer::Deny("Denied by Build Manager live check".into()))
+            Some(Answer::Deny("Denied by Kapel live check".into()))
         }
         // Turns 1 and 3: allow only Bash whose input.command equals the expected command of the
         // turn (exact string match, no substring), anything else is denied with a reason.

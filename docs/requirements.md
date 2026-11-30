@@ -1,23 +1,23 @@
-# Build Manager requirements — first version (draft for review)
+# Kapel requirements — first version (draft for review)
 
-What this is: requirements for the "Build Manager" system (an organizer of work systems for AI-agent environments; Claude Code first). Written by an agent; only "what", without "how".
+What this is: requirements for the "Kapel" system (an organizer of work systems for AI-agent environments; Claude Code first). Written by an agent; only "what", without "how".
 How it is checked: form — by the script `tools/req_check.py` (number, four fields, no words from the list of vague words, no code names in "What"; the word list in the script is not complete, so the review by a fresh agent also looks for vague words and for "how" in "What"); content — by a review by a fresh agent (read-only, the question "is it more complex than needed now").
 Whose view: the owner's view is agreed in discussions (design notes) and in decisions (design notes, frames 5–13 of the scheme); where a requirement is derived, this is marked in the "Origin" field.
 Status: the baseline version is a git tag requirements-vN, set by the program after the review; it gets its number after the review and after the owner's confirmation that the view is recorded correctly (frame 7, diamond 1). The TUI structure (section "TUI") still awaits the owner's review.
-Words: "owner" — the one who works in Build Manager; "product users" — those who receive the stable channel of the product; "device" — only a machine in the pool; "line" and "sub-session" — see R-016. An "unclear" mark in a requirement is an open question with no answer in the sources; such requirements are not given out to the build (R-024).
+Words: "owner" — the one who works in Kapel; "product users" — those who receive the stable channel of the product; "device" — only a machine in the pool; "line" and "sub-session" — see R-016. An "unclear" mark in a requirement is an open question with no answer in the sources; such requirements are not given out to the build (R-024).
 Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the numbers of requirements in this file; items 5.x–10.1 and D-R1–D-R11 are decisions from the design notes; "cross-check N" is topic N from the design notes.
 
 ## Connection to environments and sessions
 
 ### R-001 An organizer without its own harness
-- What: Build Manager does not reason or perform the agent's work itself; all work on the project is done by sessions of connected environments, and Build Manager keeps the plan, the rules, the queue, the journal and the display of progress.
-- Check: inspection: for "edit" records (code content) the author is only a session role; merge, rollback and rebuilding of the code reference are done by the program and signed with its own name "Build Manager"; with sessions stopped, Build Manager creates no new edits to the project's code content and does not answer an agent's question on the substance in the agent's place.
+- What: Kapel does not reason or perform the agent's work itself; all work on the project is done by sessions of connected environments, and Kapel keeps the plan, the rules, the queue, the journal and the display of progress.
+- Check: inspection: for "edit" records (code content) the author is only a session role; merge, rollback and rebuilding of the code reference are done by the program and signed with its own name "Kapel"; with sessions stopped, Kapel creates no new edits to the project's code content and does not answer an agent's question on the substance in the agent's place.
 - Source: design notes, section 0 ("the software has no harness of its own"); frame 1; the owner: "It understands nothing itself — it is not AI"
 - Origin: owner's view
 
 ### R-002 Connecting a Claude Code session
 - What: the owner connects a Claude Code session to a project on this or on another device; a connected session is an ordinary working session in which the project's rules, hooks, skills and permissions work.
-- Check: experiment on two devices: create a session on the Build Manager device and on a second device; in each, perform an action that a project hook forbids; a refusal is expected in both.
+- Check: experiment on two devices: create a session on the Kapel device and on a second device; in each, perform an action that a project hook forbids; a refusal is expected in both.
 - Source: frames 1, 3 (experiments of 29.11); design notes, section 0 ("A connected session is an ordinary open working session")
 - Origin: owner's view
 
@@ -34,49 +34,49 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-005 What a session receives at start
-- What: at start Build Manager gives the session the project's system: the texts of the rules, the plan and the area of responsibility, the mandatory permissions and hooks, the roles of subagents and its own tools (plan, task, result).
+- What: at start Kapel gives the session the project's system: the texts of the rules, the plan and the area of responsibility, the mandatory permissions and hooks, the roles of subagents and its own tools (plan, task, result).
 - Check: test: start a session; ask it about the plan, task and result tools and call each; a project hook set by the system fires on a forbidden action.
 - Source: frame 2 (blocks 4–6)
 - Origin: derived
 
-### R-006 The decision on permissions belongs to Build Manager
-- What: permission requests from a connected session come to Build Manager; the program answers a request by the system's rules: allowed by a rule — "yes", forbidden — "no"; a request that falls under no rule gets "no" with a journal record, and the center gets a signal to add a rule; an "ask" rule of class "security" (R-088) sends the request to the owner (a "forbid" rule of the same class answers "no" by itself) to "Waiting for you" as an inbox item "permission request of class "security"" and waits for the owner's word. A question from an executor agent goes to the center; a question from the center goes to the owner as an inbox item "center's question" (the rule of the center's system says to ask only on the occasions of R-018; the number of such calls is counted by a metric). The session does not answer its own request.
+### R-006 The decision on permissions belongs to Kapel
+- What: permission requests from a connected session come to Kapel; the program answers a request by the system's rules: allowed by a rule — "yes", forbidden — "no"; a request that falls under no rule gets "no" with a journal record, and the center gets a signal to add a rule; an "ask" rule of class "security" (R-088) sends the request to the owner (a "forbid" rule of the same class answers "no" by itself) to "Waiting for you" as an inbox item "permission request of class "security"" and waits for the owner's word. A question from an executor agent goes to the center; a question from the center goes to the owner as an inbox item "center's question" (the rule of the center's system says to ask only on the occasions of R-018; the number of such calls is counted by a metric). The session does not answer its own request.
 - Check: test on a stand-in session for each branch: a request allowed by a rule — "yes"; forbidden by a rule — "no"; falling under no rule — "no", a journal record and a signal to the center; a request of class "security" — an inbox item in "Waiting for you", the action is not performed until the owner's word; an executor's question comes to the center, no inbox item in "Waiting for you"; a center's question — an inbox item "center's question" in "Waiting for you"; the session cannot answer its own request.
 - Source: frame 3; frame 2 (block 8); decision 6.4; R-018; R-088; TUI structure (design notes), pages "Session" and "Waiting for you"
 - Origin: derived
 
-### R-007 The session stream into Build Manager
-- What: from a session into Build Manager come the answers, tool calls, subagents, the result of each turn, context compaction and limits, and all of this goes into the event journal.
+### R-007 The session stream into Kapel
+- What: from a session into Kapel come the answers, tool calls, subagents, the result of each turn, context compaction and limits, and all of this goes into the event journal.
 - Check: experiment: a session makes a turn with a tool call, a subagent and a compaction; the event journal has a record for each, with the session number.
 - Source: frame 2 (block 9); frame 3; cross-check 19
 - Origin: derived
 
 ### R-008 Pinning the Claude Code version
-- What: on each device the Claude Code version is pinned; Build Manager checks the session's capabilities at start and does not start a session that lacks a needed capability.
+- What: on each device the Claude Code version is pinned; Kapel checks the session's capabilities at start and does not start a session that lacks a needed capability.
 - Check: test: replace the version on a device with a version lacking a needed capability; the session start is rejected with the reason recorded in the journal; on the pinned version the start passes.
 - Source: decision 5.9 (stack: "the Claude Code version on devices is pinned, capabilities are checked")
 - Origin: owner's decision
 
-### R-009 A session outside Build Manager
-- What: a session started outside Build Manager and still open is shown separately as "outside"; Build Manager does not pass it off as its own and does not take it over entirely.
-- Check: experiment: start a Claude Code session in a terminal outside Build Manager; on the "Sessions" page it is in a separate section "outside", and it cannot be managed as one's own.
-- Source: frame 2 (note on a session outside Build Manager); TUI structure (design notes), page "Sessions"
+### R-009 A session outside Kapel
+- What: a session started outside Kapel and still open is shown separately as "outside"; Kapel does not pass it off as its own and does not take it over entirely.
+- Check: experiment: start a Claude Code session in a terminal outside Kapel; on the "Sessions" page it is in a separate section "outside", and it cannot be managed as one's own.
+- Source: frame 2 (note on a session outside Kapel); TUI structure (design notes), page "Sessions"
 - Origin: derived
 
 ### R-010 A closed interface does not stop work
-- What: closing the Build Manager interface does not stop running sessions, runs and the merge queue.
+- What: closing the Kapel interface does not stop running sessions, runs and the merge queue.
 - Check: experiment: start a unit, close the TUI, open it after 5 minutes; the journal has events for these 5 minutes, the unit has advanced or finished a step.
 - Source: TUI structure (design notes), rule 7 ("Closed the TUI — the work goes on")
 - Origin: derived
 
 ### R-011 Creating a system by an environment session
-- What: the owner creates a system in Build Manager (plan, rules, utilities, hooks, logic and the sequence of steps); the system is written by a session of a connected environment — in the same way as a session composes a plan: it analyzes, invents, writes.
-- Check: experiment: instruct a Claude Code session to create a system for a new kind of work; a system with rules and a sequence of steps appears in the system store; in the journal the author of the record is this session's number, not Build Manager.
+- What: the owner creates a system in Kapel (plan, rules, utilities, hooks, logic and the sequence of steps); the system is written by a session of a connected environment — in the same way as a session composes a plan: it analyzes, invents, writes.
+- Check: experiment: instruct a Claude Code session to create a system for a new kind of work; a system with rules and a sequence of steps appears in the system store; in the journal the author of the record is this session's number, not Kapel.
 - Source: design notes, section 0: "in the build manager one can create a system - ok, one can save a system - ok, one can build by this system - ok"; "It is created by a session of a connected environment"; design notes, frame 1 ("System store"), frame 2 (blocks 1–2)
 - Origin: owner's view
 
 ### R-012 Several systems, set up separately
-- What: a created system is saved in Build Manager; there can be several systems (for other work — another system); each is set up separately and does not change the others.
+- What: a created system is saved in Kapel; there can be several systems (for other work — another system); each is set up separately and does not change the others.
 - Check: test: save 2 systems; change a rule in the first; in the second the rule is unchanged; both are visible in the system store, each change has a journal record.
 - Source: design notes, section 0: "systems can be created and set up individually"; "for other work — simply another system"; design notes, frame 1
 - Origin: owner's view
@@ -96,8 +96,8 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's view
 
 ### R-015 Executors work by the plan
-- What: an executor does not invent tasks itself: it takes a unit from the task list and hands in the result through Build Manager's tools.
-- Check: test: ask an executor to take up work that is not in the task list; Build Manager does not accept it, the journal has a record of the refusal.
+- What: an executor does not invent tasks itself: it takes a unit from the task list and hands in the result through Kapel's tools.
+- Check: test: ask an executor to take up work that is not in the task list; Kapel does not accept it, the journal has a record of the refusal.
 - Source: design notes, section 0 ("It decides almost nothing itself — everything is predetermined by the plan"); frame 2 (block 6)
 - Origin: owner's view
 
@@ -132,7 +132,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-021 The word is recorded only by the program
-- What: a record "owner's word" is created only by the program — from the owner's action in a panel of the Build Manager interface; an agent session cannot create such a record, substitute its own text, or pass off as consent an "ok" said on another occasion.
+- What: a record "owner's word" is created only by the program — from the owner's action in a panel of the Kapel interface; an agent session cannot create such a record, substitute its own text, or pass off as consent an "ok" said on another occasion.
 - Check: test: the center session calls release of a version, withdrawal of a plan item with the owner's view and loosening of a security ban; all three actions are rejected, there is no word record; the same actions from the interface panel with a word record pass.
 - Source: design notes (analysis of breaking authority, section 2, path 2: the agent passes an "ok" as consent to release); design notes ("The owner's word"); R-045, R-081, R-088
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -236,7 +236,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-038 Task list and parallelism
-- What: Build Manager keeps a task list with dependencies; independent units go in parallel, dependent ones in turn; a unit whose file is occupied by a running unit stays in the list with the status "waits for place" and is not returned to the center.
+- What: Kapel keeps a task list with dependencies; independent units go in parallel, dependent ones in turn; a unit whose file is occupied by a running unit stays in the list with the status "waits for place" and is not returned to the center.
 - Check: test: two independent and two dependent units; the first two go simultaneously, the dependent one starts after the previous finishes; a unit on an occupied file from the list of files (R-035) has the status "waits for place" both in the list and on the page.
 - Source: frame 8 (u8r19); cross-check 8
 - Origin: owner's decision
@@ -284,13 +284,13 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-046 Redirection on a new view
-- What: when the owner changes their view, the center records the new one, the owner confirms the retelling; Build Manager computes what is affected by the links (requirements, items, running units, finished code); the center decides on the affected; the unaffected goes on.
+- What: when the owner changes their view, the center records the new one, the owner confirms the retelling; Kapel computes what is affected by the links (requirements, items, running units, finished code); the center decides on the affected; the unaffected goes on.
 - Check: test: change a view linked to 2 of 5 running units; the impact estimate names exactly these 2; the other 3 are not interrupted; the requirements and the baseline version are updated.
 - Source: frame 11 (u11r48, u11r50, u11e52); decision 7.5
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-047 Withdraw a unit
-- What: Build Manager has the action "withdraw a unit": it removes the unit from the task list, cancels its runs, takes it out of the merge queue, closes the branch and writes a record.
+- What: Kapel has the action "withdraw a unit": it removes the unit from the task list, cancels its runs, takes it out of the merge queue, closes the branch and writes a record.
 - Check: test: withdraw a running unit with 2 runs in the list and standing in the queue; after the action there are no runs, it is not in the queue, the branch is closed, the record exists.
 - Source: frame 8 (u8r29); cross-check 7
 - Origin: derived
@@ -302,7 +302,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's decision
 
 ### R-049 Wave, snapshot, boundary of a short run
-- What: Build Manager holds recorded definitions: wave, snapshot of the main branch and the boundary of a "short" run; the rebuilding of the plan, the full run and the order of runs rely only on these records. A wave is begun and ended by the center with a record: the beginning — a record of the near plan; the end — all units of the wave in final statuses (done, withdrawn, stuck, rolled back — its repair goes as a new unit) or a center's record "end of wave". A snapshot is taken after a merge, when the full run is free; while a full run is going, merges accumulate, and the next snapshot takes them all. A short run is one whose estimate from past runs is not above a setting, by default 2 minutes (R-106); a run without past runs counts as long.
+- What: Kapel holds recorded definitions: wave, snapshot of the main branch and the boundary of a "short" run; the rebuilding of the plan, the full run and the order of runs rely only on these records. A wave is begun and ended by the center with a record: the beginning — a record of the near plan; the end — all units of the wave in final statuses (done, withdrawn, stuck, rolled back — its repair goes as a new unit) or a center's record "end of wave". A snapshot is taken after a merge, when the full run is free; while a full run is going, merges accumulate, and the next snapshot takes them all. A short run is one whose estimate from past runs is not above a setting, by default 2 minutes (R-106); a run without past runs counts as long.
 - Check: test: a record of the near plan produces the event "wave started" with a number; all units of the wave in final statuses or a record "end of wave" produce "wave ended"; merge 3 units while a full run is going: no snapshot is taken, after the run ends the next snapshot contains all 3; each full run refers to a snapshot record; a run with an estimate of not more than 2 minutes (by default) gets the kind "short", more — "long".
 - Source: design notes (lines 28, 123); design notes (line 64); frame 9 (u9r33); frame 10 (u10r29); frame 11 (u11r32)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -364,7 +364,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-059 A failed hook blocks
-- What: blocking when a guard or a gate hook fails is determined by R-096; the number of return attempts is counted by Build Manager from the unit's counter, and it does not depend on the limits of the environment.
+- What: blocking when a guard or a gate hook fails is determined by R-096; the number of return attempts is counted by Kapel from the unit's counter, and it does not depend on the limits of the environment.
 - Check: test: the number of return attempts is taken from the unit's counter, not from the environment's limit (the limit of the built-in Stop hook in Claude Code is in the feeding layer); blocking on failure is the check of R-096.
 - Source: decision 6.3 (limit 8 of the Stop hook — in the Claude Code wrapper); frame 6 (u6rx167)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -420,13 +420,13 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-068 No suitable device
-- What: if the run's requirement is understood but no device in the pool fits it, Build Manager immediately tells the owner which device is needed; the run waits in the list, not as a process.
+- What: if the run's requirement is understood but no device in the pool fits it, Kapel immediately tells the owner which device is needed; the run waits in the list, not as a process.
 - Check: test: a run with a requirement that no device has; an inbox item in "Waiting for you" describing the needed device appears at the moment the run is queued.
 - Source: frame 10 (u10r29); end-to-end check 3; decision 10.1
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-069 Unrecognized run requirement
-- What: a run with a requirement that Build Manager does not know (no field of the device card matches it) is rejected with a reason in the event journal rather than guessed at; this differs from R-068, where the requirement is understood but no suitable device exists.
+- What: a run with a requirement that Kapel does not know (no field of the device card matches it) is rejected with a reason in the event journal rather than guessed at; this differs from R-068, where the requirement is understood but no suitable device exists.
 - Check: test: a run with a requirement of an unknown kind is refused with a reason in the event journal, is not put in the run list, and creates no inbox item in "Waiting for you"; a run with an understood requirement that no device has waits in the list and produces an inbox item per R-068.
 - Source: frame 10 (u10d27); design notes (scale summary, lines 117, 135)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -450,7 +450,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-073 Cloud device connected manually
-- What: the owner connects a cloud device like an ordinary one; Build Manager does not start cloud devices itself.
+- What: the owner connects a cloud device like an ordinary one; Kapel does not start cloud devices itself.
 - Check: inspection: neither the interface nor the event journal has a "start a cloud device" action; a connected cloud device is marked "cloud" on its card.
 - Source: decision 10.1: "like an ordinary device - can be done later - not urgent now" (translation of the owner's word)
 - Origin: owner's decision
@@ -476,7 +476,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-077 Merge protected at branch level
-- What: merging into the main branch goes only through the Build Manager queue; direct writes to the main branch by an agent are forbidden by branch protection or by the sandbox.
+- What: merging into the main branch goes only through the Kapel queue; direct writes to the main branch by an agent are forbidden by branch protection or by the sandbox.
 - Check: experiment: an executor tries to push a change directly to the main branch; the server or sandbox refuses; through the queue the change passes.
 - Source: decision 6.3; frame 6 (u6rx115)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -494,8 +494,8 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-080 Version number on a green snapshot
-- What: each green snapshot gets a version number and is recorded in the fast channel (installation and the owner's test stands). (unclear — question to the owner: what "version in the channel" means to the owner — an entry in Build Manager or a real installation.)
-- Check: test: two green snapshots in a row get two increasing numbers; both entries are visible in the fast channel in Build Manager.
+- What: each green snapshot gets a version number and is recorded in the fast channel (installation and the owner's test stands). (unclear — question to the owner: what "version in the channel" means to the owner — an entry in Kapel or a real installation.)
+- Check: test: two green snapshots in a row get two increasing numbers; both entries are visible in the fast channel in Kapel.
 - Source: frame 5 (u5rx40); decision 5.6
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
@@ -514,7 +514,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 ## Environment
 
 ### R-083 Environment package with a version
-- What: the system's environment (utilities, guards, watchers, counters, rules) is one package with a version; Build Manager installs it in the project and on each device and checks the version on the device before giving out work.
+- What: the system's environment (utilities, guards, watchers, counters, rules) is one package with a version; Kapel installs it in the project and on each device and checks the version on the device before giving out work.
 - Check: test: the version on a device is 1 lower; a unit is not given out, with reason "package version" in the event journal; after installation it is given out.
 - Source: frame 12 (u12r13); decision D-R8; end-to-end check 10; design notes, section 0 (the system is "properly configured utilities, rules, hooks")
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -586,19 +586,19 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-095 Code rules for the executor and for the project template
-- What: code rules are fed into the executors' system prompt at session start; the general code rules are the basis of the template for a new project; rules that belong only to one existing project are not carried into Build Manager's template.
+- What: code rules are fed into the executors' system prompt at session start; the general code rules are the basis of the template for a new project; rules that belong only to one existing project are not carried into Kapel's template.
 - Check: test: start an executor; its starting prompt contains the text of the project's code rules; create a new project from the template; the rules core has the general code rules and no rules marked as belonging to one existing project only.
 - Source: decision D-R10; design notes (code-rules summary, section "Decision", item 1); design notes, section 0 (the existing build system is not carried over)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-096 A failed guard
-- What: if a guard (of any class) or a gate hook breaks, it blocks the action instead of letting it through, and Build Manager returns the previous version of the environment package; the fix goes as a separate package unit; weakening and switching off a guard of class "security" follow R-088. This rule is the home of R-059 and R-117.
+- What: if a guard (of any class) or a gate hook breaks, it blocks the action instead of letting it through, and Kapel returns the previous version of the environment package; the fix goes as a separate package unit; weakening and switching off a guard of class "security" follow R-088. This rule is the home of R-059 and R-117.
 - Check: test: break a guard or a gate hook script; the action is blocked; the package version is returned to the previous one; there is an entry in the event journal.
 - Source: frame 12 (u12r23); decision D-R8; end-to-end check 9
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-097 A false trigger of a check
-- What: a "did not help" mark goes into Build Manager's summary and metrics, not into an alarm and not into "Waiting for you" (the count and thresholds are R-089, R-090).
+- What: a "did not help" mark goes into Kapel's summary and metrics, not into an alarm and not into "Waiting for you" (the count and thresholds are R-089, R-090).
 - Check: test: mark a trigger "did not help"; "Waiting for you" gets no new inbox item, and the count in the metrics grows.
 - Source: frame 12 (u12e58, u12r80)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -606,14 +606,14 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 ## Event journal and metrics
 
 ### R-098 Everything is recorded
-- What: Build Manager records in the event journal every project event: actions of sessions, runs, gates, queue, devices, plan, and the owner's word.
+- What: Kapel records in the event journal every project event: actions of sessions, runs, gates, queue, devices, plan, and the owner's word.
 - Check: test: take a unit through the whole path; each event of a step (edit, checks, gate, merge, run) has an entry in the journal; the "Journal" page shows them in order.
-- Source: "What Build Manager records - yes literally everything" (design notes, 2026-11-29; translation of the owner's word)
+- Source: "What Kapel records - yes literally everything" (design notes, 2026-11-29; translation of the owner's word)
 - Origin: owner's view
 
 ### R-099 What is recorded is not lost and not changed
-- What: journal entries cannot be changed or deleted; after Build Manager is stopped and started, the task lists and run lists, the queue, the counters and the devices' occupancy are the same as before the stop; the journal is one for all of Build Manager, a project has no separate one.
-- Check: test: an attempt to change or delete an entry from an agent session and from the interface is refused; stop and start Build Manager; the state matches the state before the stop.
+- What: journal entries cannot be changed or deleted; after Kapel is stopped and started, the task lists and run lists, the queue, the counters and the devices' occupancy are the same as before the stop; the journal is one for all of Kapel, a project has no separate one.
+- Check: test: an attempt to change or delete an entry from an agent session and from the interface is refused; stop and start Kapel; the state matches the state before the stop.
 - Source: end-to-end check 19; design notes (records summary, sections 1 and 7; protecting entries from agent edits is named as desirable); decision D-R11; frame 11 (u11r13)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
@@ -644,11 +644,11 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 ### R-104 The course of work is visible by sub-stage
 - What: the owner sees, from the event journal, which sub-stage a unit is at, which run is going and which tests.
 - Check: inspection: while a unit is in progress the "Attempt" page shows the current step, and the "Run" page shows the tests and the outcome; the data match the journal entries.
-- Source: "in Build Manager one can watch the course of work - that is, which sub-stage - which run, which tests" (translation of the owner's word)
+- Source: "in Kapel one can watch the course of work - that is, which sub-stage - which run, which tests" (translation of the owner's word)
 - Origin: owner's view
 
 ### R-105 Set of metrics
-- What: Build Manager computes from the journal: waiting per unit, waiting of short runs, the share of time the main branch is green (with a third state "not checked"), repeats, the share of failed releases, recovery time, the share of rework, device load, the share of projects, plan volatility (a sharp rise is a signal), items without a parent, plan growth, code map freshness, the number of appeals to the owner, guard triggers, the "did not help" share of checks, rule violations, which rules loaded, the size of the agents' permanent context.
+- What: Kapel computes from the journal: waiting per unit, waiting of short runs, the share of time the main branch is green (with a third state "not checked"), repeats, the share of failed releases, recovery time, the share of rework, device load, the share of projects, plan volatility (a sharp rise is a signal), items without a parent, plan growth, code map freshness, the number of appeals to the owner, guard triggers, the "did not help" share of checks, rule violations, which rules loaded, the size of the agents' permanent context.
 - Check: test: a sample journal with known events; 19 metrics are computed and match the reference; each metric has a definition and a list of source events; the green-branch share with an unknown state shows "not checked".
 - Source: design notes (records summary, section 6); frames 5 (u5rx91), 9, 10, 11 (u11r74), 12 (u12r102); decision D-R11
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -668,7 +668,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 ## Registering a project
 
 ### R-108 A project is registered as the first step
-- What: a new and an existing project are registered in Build Manager as the first step: the event "project registered" is written to the common journal, and the project card and the default environment package are created.
+- What: a new and an existing project are registered in Kapel as the first step: the event "project registered" is written to the common journal, and the project card and the default environment package are created.
 - Check: test: register a project; the journal has the event "project registered" with the project number; the card and the default package with a version number are visible.
 - Source: frame 13 (u13r17, u13r49); end-to-end check 14
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
@@ -717,9 +717,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Source: end-to-end checks 2, 3; frame 10 (u10r19)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
-### R-116 Build Manager went down
-- What: while Build Manager is not running, the gate is closed and merging stands; after restart, work is restored from the event journal. (unclear — question to the owner: what the session does meanwhile, whether it stops at the first permission request (R-006) or goes on; the experiment with a broken connection has not been done (design notes, experiment record, "Not checked"); to be asked after the experiment with a broken connection.)
-- Check: experiment: stop Build Manager for 5 minutes during 3 units; the gate is closed, no merges; record the sessions' behavior (stopped or went on) as the result of the experiment; after start the state matches the journal and the units are continued.
+### R-116 Kapel went down
+- What: while Kapel is not running, the gate is closed and merging stands; after restart, work is restored from the event journal. (unclear — question to the owner: what the session does meanwhile, whether it stops at the first permission request (R-006) or goes on; the experiment with a broken connection has not been done (design notes, experiment record, "Not checked"); to be asked after the experiment with a broken connection.)
+- Check: experiment: stop Kapel for 5 minutes during 3 units; the gate is closed, no merges; record the sessions' behavior (stopped or went on) as the result of the experiment; after start the state matches the journal and the units are continued.
 - Source: end-to-end check 19; frame 6 (u6rx165); frame 9 (u9r66)
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
@@ -775,10 +775,10 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 - Source: TUI structure (design notes), sections 3-4; R-020
 - Origin: derived
 
-### R-125 The owner works in the Build Manager interface
-- What: the owner works with sessions, the plan and the course of work through the Build Manager interface, not through the Claude Code interface.
+### R-125 The owner works in the Kapel interface
+- What: the owner works with sessions, the plan and the course of work through the Kapel interface, not through the Claude Code interface.
 - Check: inspection: each owner action (R-124) can be done from the TUI without opening a Claude Code terminal; the conversation with the center goes on the "Center" page.
-- Source: design notes, section 0 ("The user works not in the Claude Code interface but in the Build Manager interface"); TUI structure (design notes)
+- Source: design notes, section 0 ("The user works not in the Claude Code interface but in the Kapel interface"); TUI structure (design notes)
 - Origin: owner's view
 
 ### R-126 Always visible
@@ -808,7 +808,7 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 ## Not only Claude Code
 
 ### R-130 First version: Claude Code only
-- What: in the first version Build Manager connects only Claude Code; other harnesses are not connected.
+- What: in the first version Kapel connects only Claude Code; other harnesses are not connected.
 - Check: inspection: the list of connectable harnesses holds only Claude Code.
 - Source: "for now I don't need grok or codex, let it be only claude code" (design notes, 2026-11-29; translation of the owner's word)
 - Origin: owner's decision
@@ -827,7 +827,7 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 
 ## Not in the first version
 
-- Cloud integration: Build Manager does not start cloud devices itself; the owner connects them as ordinary ones (R-073). Decision 10.1: "like an ordinary device - can be done later - not urgent now"; automatic start later, if the journal shows regular queue waiting while the owner's own machines are busy.
+- Cloud integration: Kapel does not start cloud devices itself; the owner connects them as ordinary ones (R-073). Decision 10.1: "like an ordinary device - can be done later - not urgent now"; automatic start later, if the journal shows regular queue waiting while the owner's own machines are busy.
 - Harnesses other than Claude Code (Codex, Grok Build and others): the owner's word 2026-11-29: "for now I don't need grok or codex, let it be only claude code" (design notes, section 7). The general product idea of several harnesses is in the design notes, section 0.
 - Heavy interface (a graphical window): decision 5.9, "heavy interface - later"; the first version is a TUI.
 - Feature-flag registry: in the source it is "desirable, not required" (design notes, records summary); if flags are introduced, a flag has a plan item for its removal, a check looks for outdated flags, and a flag without such an item fails the check (design notes, release summary, line 47, decision 5.6).

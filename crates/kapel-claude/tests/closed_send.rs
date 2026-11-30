@@ -1,7 +1,7 @@
 //! Test: send errors for a message and an interrupt on a closed pipe (one process per test).
 
-use bm_claude::Incoming;
-use bm_claude::session::Session;
+use kapel_claude::Incoming;
+use kapel_claude::session::Session;
 use std::time::Duration;
 use tokio::time::timeout;
 

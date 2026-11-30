@@ -1,4 +1,4 @@
-# A device card example. Copy to ~/.config/build-manager/devices.toml and edit.
+# A device card example. Copy to ~/.config/kapel/devices.toml and edit.
 # Never commit the real file: it holds your machine addresses.
 
 [[device]]

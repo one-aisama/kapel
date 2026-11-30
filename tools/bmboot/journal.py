@@ -1,4 +1,4 @@
-"""Bootstrap event journal: the role of the Build Manager journal until BM exists. Append-only JSONL with fsync,
+"""Bootstrap event journal: the role of the Kapel journal until BM exists. Append-only JSONL with fsync,
 time set by the program, never by an agent. Lives in <main repo>/.bm/, shared by all worktrees of the repository."""
 import json
 import os

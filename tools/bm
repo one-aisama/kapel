@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bootstrap Build Manager tools: they play the roles of BM's own parts while BM is being built. Commands:
+"""Bootstrap Kapel tools: they play the roles of BM's own parts while BM is being built. Commands:
   bm journal <kind> [key=value ...]     append an event (time set here)
   bm start <unit>                       give out a unit: dependencies done → status "running"
   bm gate <unit> [--allow-test-removal] run the gate on HEAD of this worktree

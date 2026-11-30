@@ -1,7 +1,7 @@
-//! Build Manager event journal: the event envelope (R-100).
+//! Kapel event journal: the event envelope (R-100).
 //! Time cannot be set from outside: `Recorded` has no public `Deserialize`.
 //! ```compile_fail
-//! let _ = serde_json::from_str::<bm_journal::Recorded>(r#"{"at_ms":5}"#);
+//! let _ = serde_json::from_str::<kapel_journal::Recorded>(r#"{"at_ms":5}"#);
 //! ```
 
 pub mod chain;

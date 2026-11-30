@@ -1,7 +1,7 @@
-//! Entry point of the `bm` program: for now it only prints the version; commands come per the plan.
+//! Entry point of the `kapel` program: for now it only prints the version; commands come per the plan.
 
 fn main() {
-    println!("bm {}", version());
+    println!("kapel {}", version());
 }
 
 /// Version of the program, from the package manifest.

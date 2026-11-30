@@ -1,4 +1,4 @@
-"""Local machine config of the bootstrap tools: ~/.config/build-manager/config.toml (override: env BM_CONFIG).
+"""Local machine config of the bootstrap tools: ~/.config/kapel/config.toml (override: env BM_CONFIG).
 Optional keys: limiter (list, command prefix), limiter_env (table), limiter_busy_code (int, default 78),
 forbidden_words (list of words the repository must not contain). The file lives outside the repository."""
 import os
@@ -8,7 +8,7 @@ DEFAULT_BUSY_CODE = 78
 
 
 def path():
-    return os.environ.get("BM_CONFIG") or os.path.expanduser("~/.config/build-manager/config.toml")
+    return os.environ.get("BM_CONFIG") or os.path.expanduser("~/.config/kapel/config.toml")
 
 
 def load():

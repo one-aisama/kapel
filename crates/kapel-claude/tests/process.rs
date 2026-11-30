@@ -1,7 +1,7 @@
 //! Test of Process against the fake process fake_claude.sh.
 
-use bm_claude::process::{Event, Process};
-use bm_claude::{Incoming, outgoing, parse_line};
+use kapel_claude::process::{Event, Process};
+use kapel_claude::{Incoming, outgoing, parse_line};
 use std::time::Duration;
 
 type R = Result<(), Box<dyn std::error::Error>>;

@@ -1,6 +1,6 @@
 //! Test: a write error on a closed pipe comes out of `next()` (one process per test).
 
-use bm_claude::session::{Answer, Rule, Session, SessionError};
+use kapel_claude::session::{Answer, Rule, Session, SessionError};
 use std::time::Duration;
 use tokio::time::timeout;
 

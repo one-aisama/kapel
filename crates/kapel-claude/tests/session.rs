@@ -1,9 +1,9 @@
 //! Test of Session against the fake process fake_claude.sh (modes ctl, hook): whole answers, hooks, mismatch.
 
-use bm_claude::outgoing::{self as o, HookSpec};
-use bm_claude::process::ProcessError;
-use bm_claude::session::{Answer, Rule, Session, SessionError};
-use bm_claude::{Incoming, parse_line};
+use kapel_claude::outgoing::{self as o, HookSpec};
+use kapel_claude::process::ProcessError;
+use kapel_claude::session::{Answer, Rule, Session, SessionError};
+use kapel_claude::{Incoming, parse_line};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

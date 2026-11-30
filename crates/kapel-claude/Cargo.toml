@@ -1,5 +1,5 @@
 [package]
-name = "bm-claude"
+name = "kapel-claude"
 version = "0.1.0"
 description = "Parser for the Claude Code stream-json output lines"
 edition.workspace = true

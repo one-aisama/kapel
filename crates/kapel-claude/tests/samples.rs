@@ -1,6 +1,6 @@
 //! Test: parsing of recorded sample lines of the stream.
 
-use bm_claude::{Incoming, Turn, parse_line};
+use kapel_claude::{Incoming, Turn, parse_line};
 use serde_json::{Value, json};
 
 fn sample(n: usize) -> Incoming {

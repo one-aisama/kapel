@@ -1,6 +1,6 @@
-# Build Manager - rules for agents
+# Kapel - rules for agents
 
-Build Manager is built by its own rules. Until it exists, `tools/bm` plays its roles. Everything in this repository is in English.
+Kapel is built by its own rules. Until it exists, `tools/bm` plays its roles. Everything in this repository is in English.
 
 ## Work
 
@@ -9,12 +9,12 @@ Build Manager is built by its own rules. Until it exists, `tools/bm` plays its r
 - Statuses are set by the program; only the center changes the plan.
 - Every `.rs` file starts with `//! <purpose in one line>`. The code map `docs/code-map.md` is built from these lines (`python3 tools/bm codemap`). Read code narrowly: the map, the needed file, the needed place.
 - Code rules that a machine can check live in `[workspace.lints]` and `clippy.toml`, not in this text. Disable a rule only with `#[allow(..., reason = "...")]` and a real reason.
-- Heavy runs (build, tests) go through the run limiter configured in `~/.config/build-manager/config.toml` (key `limiter`); the gate does this itself.
+- Heavy runs (build, tests) go through the run limiter configured in `~/.config/kapel/config.toml` (key `limiter`); the gate does this itself.
 - Time in the journal is set by the program, never by hand.
 
 ## Repository hygiene
 
 - No secrets in code, journal or test data.
 - English only, for code, comments, docs, commit messages and test data. No Cyrillic outside `locales/`.
-- No machine addresses, host names or user names. Devices connect through local config (`~/.config/build-manager/`), never through values in the repository. Examples use placeholders such as `user@host`.
+- No machine addresses, host names or user names. Devices connect through local config (`~/.config/kapel/`), never through values in the repository. Examples use placeholders such as `user@host`.
 - Words listed in `forbidden_words` in the local config must not appear anywhere in the repository.

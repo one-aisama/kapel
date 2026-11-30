@@ -1,7 +1,7 @@
 [package]
-name = "bm"
+name = "kapel"
 version = "0.1.0"
-description = "Build Manager — organizer of work systems for AI agent environments"
+description = "Kapel — organizer of work systems for AI agent environments"
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
@@ -12,5 +12,5 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "bm"
+name = "kapel"
 path = "src/main.rs"

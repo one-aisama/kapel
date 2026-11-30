@@ -90,12 +90,12 @@ mod tests {
     use crate::event::parse_stored;
 
     fn ev(seq: u64) -> Event {
-        let v = serde_json::json!({"seq": seq, "kind": "k", "project": "bm", "who": {"role": "program"}});
+        let v = serde_json::json!({"seq": seq, "kind": "k", "project": "kapel", "who": {"role": "program"}});
         serde_json::from_value(v).unwrap()
     }
 
     fn tmp(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("bm-journal-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kapel-journal-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

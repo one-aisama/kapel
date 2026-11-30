@@ -1,4 +1,4 @@
-//! Build Manager data model: closed lists of values.
+//! Kapel data model: closed lists of values.
 
 pub mod outcome;
 pub mod role;
