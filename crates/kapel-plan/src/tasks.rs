@@ -15,6 +15,8 @@ pub enum TaskState {
         file: String,
         held_by: String,
     },
+    /// Ready, but the cap on ready units is reached; it still claims its files.
+    WaitsForCapacity,
     /// Past `InList` and not final; `Stuck`, `RolledBack` and `Merged` count as active (chosen: they still need attention or a final status).
     Active,
     /// `Done` or `Dropped`.
@@ -33,7 +35,8 @@ fn holds_files(s: UnitStatus) -> bool {
 
 /// Task list in plan file order; a unit missing from `statuses` is `InList`.
 /// Of two ready units sharing a file the earlier one is `Ready`, the later waits for a place.
-pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<TaskEntry> {
+/// `limit` caps `Ready` entries; the extra ones become `WaitsForCapacity` and still claim their files.
+pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>, limit: Option<usize>) -> Vec<TaskEntry> {
     let status = |id: &str| statuses.get(id).copied().unwrap_or(UnitStatus::InList);
     let mut claimed: Vec<(&str, &str)> = plan
         .units
@@ -42,6 +45,7 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
         .flat_map(|u| u.files.iter().map(|f| (f.as_str(), u.id.as_str())))
         .collect();
     let mut out = Vec::new();
+    let mut ready = 0usize;
     for u in &plan.units {
         let state = match status(&u.id) {
             UnitStatus::Done | UnitStatus::Dropped => TaskState::Final,
@@ -61,7 +65,12 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
                     wait
                 } else {
                     claimed.extend(u.files.iter().map(|f| (f.as_str(), u.id.as_str())));
-                    TaskState::Ready
+                    ready += 1;
+                    if limit.is_some_and(|l| ready > l) {
+                        TaskState::WaitsForCapacity
+                    } else {
+                        TaskState::Ready
+                    }
                 }
             }
             _ => TaskState::Active,
@@ -76,7 +85,7 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
 
 /// Ids of the units that are `Ready`, in plan order.
 pub fn ready_units<'a>(plan: &'a PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str> {
-    let list = task_list(plan, statuses);
+    let list = task_list(plan, statuses, None);
     let ready = plan.units.iter().zip(list);
     ready
         .filter(|(_, e)| e.state == TaskState::Ready)
@@ -114,9 +123,16 @@ mod tests {
         }
     }
 
-    fn states(units: Vec<Unit>, st: &[(&str, UnitStatus)]) -> Vec<TaskState> {
+    fn states_with(units: Vec<Unit>, st: &[(&str, UnitStatus)], limit: Option<usize>) -> Vec<TaskState> {
         let map = st.iter().map(|(k, v)| (k.to_string(), *v)).collect();
-        task_list(&plan_of(units), &map).into_iter().map(|e| e.state).collect()
+        task_list(&plan_of(units), &map, limit)
+            .into_iter()
+            .map(|e| e.state)
+            .collect()
+    }
+
+    fn states(units: Vec<Unit>, st: &[(&str, UnitStatus)]) -> Vec<TaskState> {
+        states_with(units, st, None)
     }
 
     #[test]
@@ -169,5 +185,67 @@ mod tests {
         assert_eq!(got, [TaskState::Active]);
         let plan = plan_of(vec![unit("U-1", &[], &[]), unit("U-2", &["U-1"], &[])]);
         assert_eq!(ready_units(&plan, &HashMap::new()), ["U-1"]);
+    }
+
+    #[test]
+    fn limit_makes_extra_ready_units_wait_for_capacity() {
+        let units = || vec![unit("U-1", &[], &["a"]), unit("U-2", &[], &["b"])];
+        let got = states_with(units(), &[], Some(1));
+        assert_eq!(got, [TaskState::Ready, TaskState::WaitsForCapacity]);
+        assert_eq!(
+            states_with(units(), &[], Some(0)),
+            [TaskState::WaitsForCapacity, TaskState::WaitsForCapacity]
+        );
+        assert_eq!(states_with(units(), &[], Some(2)), [TaskState::Ready, TaskState::Ready]);
+    }
+
+    #[test]
+    fn capacity_waiting_unit_still_claims_files() {
+        let units = vec![
+            unit("U-1", &[], &["a"]),
+            unit("U-2", &[], &["b"]),
+            unit("U-3", &[], &["b"]),
+        ];
+        let got = states_with(units, &[], Some(1));
+        let held = TaskState::WaitsForPlace {
+            file: "b".into(),
+            held_by: "U-2".into(),
+        };
+        assert_eq!(got, [TaskState::Ready, TaskState::WaitsForCapacity, held]);
+    }
+
+    #[test]
+    fn stuck_is_active_under_a_limit() {
+        let got = states_with(vec![unit("U-1", &[], &["a"])], &[("U-1", UnitStatus::Stuck)], Some(0));
+        assert_eq!(got, [TaskState::Active]);
+    }
+
+    #[test]
+    fn gate_and_merge_queue_hold_files_and_blocked_unit_does_not() {
+        for held in [UnitStatus::AtGate, UnitStatus::InMergeQueue] {
+            let got = states(
+                vec![unit("U-1", &[], &["a"]), unit("U-2", &[], &["a"])],
+                &[("U-1", held)],
+            );
+            assert_eq!(got[0], TaskState::Active);
+            assert!(matches!(&got[1], TaskState::WaitsForPlace { held_by, .. } if held_by == "U-1"));
+        }
+        let units = vec![unit("U-1", &["U-9"], &["a"]), unit("U-2", &[], &["a"])];
+        let got = states(units, &[]);
+        assert_eq!(got, [TaskState::BlockedByDeps(vec!["U-9".into()]), TaskState::Ready]);
+    }
+
+    #[test]
+    fn rolled_back_and_merged_are_active_dropped_is_final() {
+        let units = vec![unit("U-1", &[], &[]), unit("U-2", &[], &[]), unit("U-3", &[], &[])];
+        let st = [
+            ("U-1", UnitStatus::RolledBack),
+            ("U-2", UnitStatus::Merged),
+            ("U-3", UnitStatus::Dropped),
+        ];
+        assert_eq!(
+            states(units, &st),
+            [TaskState::Active, TaskState::Active, TaskState::Final]
+        );
     }
 }
