@@ -23,6 +23,7 @@
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
 | `crates/kapel-merge/src/lib.rs` | Kapel merge queue, snapshots and versions. |
+| `crates/kapel-merge/src/queue.rs` | Merge queue logic: admission of a checked change stack on the fresh main branch. |
 | `crates/kapel-merge/src/window.rs` | Check window rule: how many items are checked at once, and how it moves. |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
