@@ -4447,7 +4447,7 @@ what = """Module stepcheck (R-109). enum Evidence<'a> with one variant per templ
 id = "U-334"
 item = "P-019"
 title = "kapel-project: template steps in the journal"
-deps = ["U-333"]
+deps = ["U-418"]
 files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/steplog.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-project"
@@ -5348,3 +5348,35 @@ files = ["crates/kapel-reqs/src/baseline.rs", "crates/kapel-reqs/src/lib.rs", "d
 size = 100
 check = "cargo test -p kapel-reqs"
 what = """R-028. In baseline.rs: a new baseline version is made only when: the form report of form.rs for the requirements text has exit code 0; the project review kapel_gate::review::Verdict is accepted and is_current for the fingerprint of the reviewed commit (given by the caller); the fingerprint differs from that of the previous baseline (no change, no new version); and a record with non-empty 'what' and non-empty 'why' is given. Each version appends a history record (number, fingerprint, what, why); numbers grow by one and history is never rewritten. Each refusal is its own error value and changes nothing. Tests for each."""
+
+# ---------- cut of U-333 by the center: over size: about 206 added lines against 150. U-333 dropped; its draft is on unit/U-333.
+
+[[unit]]
+id = "U-416"
+item = "P-019"
+title = "kapel-project: the evidence of each template step and its check"
+deps = ["U-332"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/stepcheck.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Module stepcheck (R-109). enum Evidence<'a> with one variant per template Step: Description(&Description), Principles(&[String]), Requirements {form_check: RunOutcome} (outcome of the requirements form check, R-025), ViewConfirmation {project: &str, retelling: &Retelling, words: &[OwnerWord]}, Stack {project: &str, record: &StackRecord, words: &[OwnerWord]}, Structure(&Structure), Skeleton(&Skeleton), BaseVersion {number: u32, review_passed: bool}, Plan {items: usize}. fn step(&self) -> Step. fn passes(&self) -> bool: Description - problems() empty; Principles - at least one non-blank; Requirements - Green; ViewConfirmation - retelling::confirmed; Stack - chosen() is some; Structure - missing() empty; Skeleton - ready(); BaseVersion - number above 0 and review_passed; Plan - items above 0. Do not add StepError or advance (next unit). Tests, compact (a sample with all nine good evidences comes in a later unit, do not build it): each of Principles, Requirements, BaseVersion, Plan passes with good data and fails with bad, and names its step. Hard limit 150 added lines of .rs after rustfmt."""
+
+[[unit]]
+id = "U-417"
+item = "P-019"
+title = "kapel-project: a template step advances only by order and check"
+deps = ["U-416"]
+files = ["crates/kapel-project/src/stepcheck.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """In module stepcheck (R-109): enum StepError {Order(OrderError), CheckFailed(Step)}; fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, StepError>: first the order (Progress::complete rules), then the check; progress changes only on success. Tests: good evidence for the next step advances; a failed check keeps progress; a later step with good evidence is rejected as skipping."""
+
+[[unit]]
+id = "U-418"
+item = "P-019"
+title = "kapel-project: a sample new project passes all nine template steps"
+deps = ["U-417"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/sample.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Test support module sample (R-109), declared in lib.rs as #[cfg(test)] mod sample: pub(crate) values of a sound sample project "p" (a description without problems, a retelling, owner words with a yes View word for the retelling and a yes Stack word, a stack record, a structure with both diagrams, a green skeleton), held in one struct with a method that returns the nine Evidence values in template order, so a later journal test can reuse it. Test (in sample.rs): all nine advance a fresh Progress in order and Progress::next() is then None. Hard limit 150 added lines of .rs after rustfmt."""
