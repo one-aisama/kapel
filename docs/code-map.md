@@ -9,6 +9,8 @@
 | `crates/kapel-claude/src/process.rs` | Run a Claude Code process: lines in, parsed output events on a channel. |
 | `crates/kapel-claude/src/session.rs` | Claude Code session: initialize with hooks, user message, interrupt, rule answers to requests. |
 | `crates/kapel-claude/src/turn.rs` | Parse turn messages: text, tools, subagents, compaction, limits. |
+| `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
+| `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
 | `crates/kapel-journal/src/chain.rs` | Fingerprint chain: each line stores the SHA-256 of the previous line (R-099). |
 | `crates/kapel-journal/src/event.rs` | Event envelope per R-100: the event fields and a record with a time set only by the journal. |
 | `crates/kapel-journal/src/lib.rs` | Kapel event journal: the event envelope (R-100). |

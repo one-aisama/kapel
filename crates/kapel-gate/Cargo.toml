@@ -1,0 +1,18 @@
+[package]
+name = "kapel-gate"
+version = "0.1.0"
+description = "The fixed path of a unit: attempt steps and post-merge steps (R-050)"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
