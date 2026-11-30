@@ -28,12 +28,10 @@ impl SizeVerdict {
     /// A record for `WithinTolerance` with a non-blank reason; otherwise `None`.
     pub fn record(&self, reason: &str) -> Option<ToleranceRecord> {
         match self {
-            SizeVerdict::WithinTolerance { excess } if !reason.trim().is_empty() => {
-                Some(ToleranceRecord {
-                    excess: *excess,
-                    reason: reason.to_string(),
-                })
-            }
+            SizeVerdict::WithinTolerance { excess } if !reason.trim().is_empty() => Some(ToleranceRecord {
+                excess: *excess,
+                reason: reason.to_string(),
+            }),
             _ => None,
         }
     }
@@ -80,18 +78,12 @@ mod tests {
 
     #[test]
     fn one_line_beyond_tolerance_is_red() {
-        assert_eq!(
-            size_verdict(&facts(171, true)),
-            SizeVerdict::Red { excess: 21 }
-        );
+        assert_eq!(size_verdict(&facts(171, true)), SizeVerdict::Red { excess: 21 });
     }
 
     #[test]
     fn same_excess_outside_fix_round_is_red() {
-        assert_eq!(
-            size_verdict(&facts(160, false)),
-            SizeVerdict::Red { excess: 10 }
-        );
+        assert_eq!(size_verdict(&facts(160, false)), SizeVerdict::Red { excess: 10 });
     }
 
     #[test]
