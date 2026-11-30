@@ -13,7 +13,8 @@
 | `crates/kapel-core/src/lib.rs` | Kapel core: the client protocol and, later, the core loop that serves it. |
 | `crates/kapel-core/src/protocol.rs` | Client protocol of the core: request and response messages. |
 | `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
-| `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and parsing of the local device config. |
+| `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and the device probe plan. |
+| `crates/kapel-device/src/probe.rs` | Device probe plan: the commands that read a device, as data; nothing is executed here (R-062). |
 | `crates/kapel-env/src/change.rs` | Who may change a guard or check: the center, or the owner's word for security-class elements. |
 | `crates/kapel-env/src/class.rs` | Class of a guard or check and the mechanical security rule applied when one is created. |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
