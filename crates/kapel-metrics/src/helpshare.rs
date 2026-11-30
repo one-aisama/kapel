@@ -83,6 +83,17 @@ mod tests {
     }
 
     #[test]
+    fn more_marks_than_triggers_is_reported_as_recorded() {
+        let counts = CheckCounts {
+            triggers: names("lint", 1),
+            marks: names("lint", 2),
+        };
+        let expected = MetricValue::Share { part: 2, whole: 1 };
+        assert_eq!(did_not_help_share(&counts)["lint"], expected);
+        assert_eq!(overall_did_not_help(&counts), expected);
+    }
+
+    #[test]
     fn empty_gives_empty_map_and_no_data() {
         let counts = CheckCounts::default();
         assert!(did_not_help_share(&counts).is_empty());
