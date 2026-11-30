@@ -1,7 +1,7 @@
 //! Rule violations per rule and the rules loaded per session, from rule_violated and rules_loaded events (R-105).
 
-use crate::datafield::text_field;
-use crate::kind::RULE_VIOLATED;
+use crate::datafield::{no_data, text_field};
+use crate::kind::{RULE_VIOLATED, RULES_LOADED};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One rules_loaded event: the session and the rule names it loaded; `None` means the harness could not give them ('no data').
@@ -26,6 +26,31 @@ pub fn violated_rules(events: &[kapel_journal::Recorded]) -> Vec<String> {
         .filter_map(|e| text_field(e, "rule"))
         .map(str::to_string)
         .collect()
+}
+
+/// One entry per usable rules_loaded event, in journal order. An event without a session, with a malformed `no_data`,
+/// or without a usable `rules` list that `no_data` does not excuse is skipped.
+pub fn rules_loaded(events: &[kapel_journal::Recorded]) -> Vec<RulesLoaded> {
+    events
+        .iter()
+        .filter(|e| e.event().kind == RULES_LOADED)
+        .filter_map(loaded_event)
+        .collect()
+}
+
+fn loaded_event(event: &kapel_journal::Recorded) -> Option<RulesLoaded> {
+    let session = event.event().who.session.as_ref().filter(|s| !s.trim().is_empty())?;
+    let rules = if no_data(event, "rules")? {
+        None
+    } else {
+        let list = event.event().data.as_ref()?.get("rules")?.as_array()?;
+        let name = |v: &serde_json::Value| v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_string);
+        Some(list.iter().map(name).collect::<Option<Vec<_>>>()?)
+    };
+    Some(RulesLoaded {
+        session: session.clone(),
+        rules,
+    })
 }
 
 /// Violations per rule name; an empty name counts as "unknown". No events give an empty map.
@@ -110,6 +135,66 @@ mod tests {
             ],
         );
         assert_eq!(found, names(&["a"]));
+    }
+
+    fn read_loads(name: &str, given: &[(Option<&str>, serde_json::Value)]) -> Vec<RulesLoaded> {
+        let envelopes = given.iter().map(|(session, data)| {
+            let who = json!({"role": "program", "session": session});
+            json!({"kind": RULES_LOADED, "project": "p", "who": who, "data": data})
+        });
+        rules_loaded(&appended(name, envelopes.collect()))
+    }
+
+    #[test]
+    fn rules_loaded_reads_lists_and_no_data_in_journal_order() {
+        let found = read_loads(
+            "rules-loaded",
+            &[
+                (Some("s2"), json!({"rules": ["b", "a"]})),
+                (Some("s1"), json!({"rules": [], "no_data": []})),
+                (Some("s3"), json!({"no_data": ["rules"]})),
+                (Some("s4"), json!({"rules": ["a"], "no_data": ["other", "rules"]})),
+                (Some("s5"), json!({"rules": 7, "no_data": ["rules"]})),
+                (Some("s6"), json!({"rules": ["a"], "no_data": ["other"]})),
+            ],
+        );
+        let expected = [
+            load("s2", &["b", "a"]),
+            load("s1", &[]),
+            no_data("s3"),
+            no_data("s4"),
+            no_data("s5"),
+            load("s6", &["a"]),
+        ];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn rules_loaded_skips_missing_or_malformed_fields() {
+        let found = read_loads(
+            "rules-loaded-malformed",
+            &[
+                (None, json!({"rules": ["a"]})),
+                (Some("  "), json!({"rules": ["a"]})),
+                (Some("s"), serde_json::Value::Null),
+                (Some("s"), json!({})),
+                (Some("s"), json!({"rules": "a"})),
+                (Some("s"), json!({"rules": ["a", 7]})),
+                (Some("s"), json!({"rules": ["a", "  "]})),
+                (Some("s"), json!({"rules": ["a"], "no_data": "rules"})),
+                (Some("s"), json!({"rules": ["a"], "no_data": null})),
+                (Some("s"), json!({"no_data": ["rules", 7]})),
+                (Some("s"), json!({"no_data": ["other"]})),
+            ],
+        );
+        assert_eq!(found, []);
+    }
+
+    #[test]
+    fn rules_loaded_ignores_other_kinds() {
+        let envelope = json!({"kind": RULE_VIOLATED, "project": "p", "who": {"role": "program", "session": "s"},
+            "data": {"rules": ["a"]}});
+        assert!(rules_loaded(&appended("rules-loaded-kinds", vec![envelope])).is_empty());
     }
 
     fn names(items: &[&str]) -> Vec<String> {
