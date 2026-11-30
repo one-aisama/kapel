@@ -34,9 +34,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-005 What a session receives at start
-- What: at start Kapel gives the session the project's system: the texts of the rules, the plan and the area of responsibility, the mandatory permissions and hooks, the roles of subagents and its own tools (plan, task, result).
+- What: at start Kapel gives the session the project's system: the texts of the rules, the plan and the area of responsibility, the mandatory permissions and hooks, the roles of subagents and its own tools (plan, task, result), and nothing else: the owner's personal instruction files and memory of the harness are not given to executor and reviewer sessions.
 - Check: test: start a session; ask it about the plan, task and result tools and call each; a project hook set by the system fires on a forbidden action.
-- Source: frame 2 (blocks 4–6)
+- Source: frame 2 (blocks 4–6); review of the Kapel build, wave 2: agents received the owner's personal rules and answered outside the repository language
 - Origin: derived
 
 ### R-006 The decision on permissions belongs to Kapel
@@ -90,9 +90,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 ## The center session and "Waiting for you"
 
 ### R-014 The main session leads the project
-- What: a project has a main session (the center): it cuts the work into units, composes and changes the plan, and sorts out what is stuck; center helpers for orchestration are allowed and set by the system.
+- What: a project has a main session (the center): it cuts the work into units, composes and changes the plan, and sorts out what is stuck; center helpers for orchestration are allowed and set by the system. The center does not make its own process rules: a gap in the rules found during work is written as a plan item for the system (an environment rule), and while it is open the existing rule holds; a gap that changes how the product is built goes to the owner.
 - Check: inspection: on the "Sessions" page the project has exactly one session with the role "center"; only it changes the plan (in the journal the author of plan-change records is the role "center").
-- Source: frame 1 ("The main session is appointed, leads the project, orchestrates"); frame 8 (u8r13); decision D-R1
+- Source: frame 1 ("The main session is appointed, leads the project, orchestrates"); frame 8 (u8r13); decision D-R1; review of the Kapel build, wave 2: the center closed gaps with its own rules
 - Origin: owner's view
 
 ### R-015 Executors work by the plan
@@ -114,9 +114,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-018 When the owner is called
-- What: the owner is called only on four occasions: how the product is built (the owner's view, including an unclear view, and the stack choice — the owner's rule on stack choice), money, risk to data or security, release of a version to product users (decision 5.7); stuck work is sorted out by the center itself.
-- Check: test: bring a unit to the state "stuck"; no new inbox item in "Waiting for you", the journal has a record of the center's analysis; produce a "security risk" event — an inbox item appears; produce a stack choice — an inbox item appears.
-- Source: decision 6.4 ("I just say do it"); decision 5.7; the owner's rule on stack choice; frame 6 (u6rx150); frame 12 (u12d70)
+- What: the owner is called only on four occasions: how the product is built (the owner's view, including an unclear view, and the stack choice — the owner's rule on stack choice), money, risk to data or security, release of a version to product users (decision 5.7); stuck work is sorted out by the center itself. A question that needs the owner's word goes to "Waiting for you" at once; it is never held until the end of a wave.
+- Check: test: bring a unit to the state "stuck"; no new inbox item in "Waiting for you", the journal has a record of the center's analysis; produce a "security risk" event — an inbox item appears; produce a stack choice — an inbox item appears; a question raised in the middle of a wave appears in "Waiting for you" before the wave ends.
+- Source: decision 6.4 ("I just say do it"); decision 5.7; the owner's rule on stack choice; frame 6 (u6rx150); frame 12 (u12d70); review of the Kapel build, wave 2: a question to the owner was held until the end of the wave
 - Origin: owner's decision
 
 ### R-019 A question on an unclear view
@@ -218,9 +218,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's decision
 
 ### R-035 Cutting a unit
-- What: a unit is one finished thing, code and tests together, of a size not above the size limit (a setting per R-106, by default 100 lines of code and tests together; the size estimate before the edit is given by the center at cutting); it specifies the list of files to be edited, dependencies, a link to a requirement, a way of checking, and requirements for the run (OS, programs, memory).
-- Check: test: a unit without a way of checking, without a list of files, with a link that does not exist, or with a size estimate above the limit does not pass the give-out check, the reason is named in the journal.
-- Source: frame 5 (u5rx21); frame 7 (u7rx41, u7rx43); frame 8 (u8r15); design notes (nobody composes the unit's list of files before the edit)
+- What: a unit is one finished thing, code and tests together, of a size not above the size limit (a setting per R-106, by default 100 lines of code and tests together; the size estimate before the edit is given by the center at cutting); it specifies the list of files to be edited, dependencies, a link to a requirement, a way of checking, and requirements for the run (OS, programs, memory). The size is counted on formatted code, without blank and comment lines; an edit that turns formatting off is refused. Above the limit the center cuts; a unit never gets its own raised limit. One exception, checked by the program: the fix round after a failed review of this unit may exceed the limit by a tolerance (a setting per R-106, by default 20 lines), only with the fix and its tests; the excess is written to the journal with the reason and counted in the metrics. A unit that cannot be cut without splitting one whole thing is decided by the center at cutting, before the work. Before cutting, the center looks in the code map (R-092) for an existing home of the same mechanism; a unit that would build a second home is not cut.
+- Check: test: a unit without a way of checking, without a list of files, with a link that does not exist, or with a size estimate above the limit does not pass the give-out check, the reason is named in the journal; a fix round within the tolerance passes with a journal record, beyond it or outside a fix round it is red; a per-unit limit in the plan is refused by the give-out check; an edit that turns formatting off is red.
+- Source: frame 5 (u5rx21); frame 7 (u7rx41, u7rx43); frame 8 (u8r15); design notes (nobody composes the unit's list of files before the edit); review of the Kapel build, wave 2 (owner's word 2026-11-30: record every shortcoming and improve the future mechanisms): four of five raised limits came from the unit's own review fix, one from a thing that could not be cut; a size was fitted by turning formatting off; a second failure counter was nearly built beside the existing one
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-036 The kind of cutting
@@ -316,9 +316,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (the steps are the center's decision from frame 5)
 
 ### R-051 A small obvious edit
-- What: the fork "is the solution obvious and the edit small?" stands at an edit that did not come from the Spec (a defect, a line's finding, an owner's remark): "yes" — the edit becomes a unit and goes into editing at once; "no" — it goes into the "Project" process and the Spec and returns from there as ordinary units. A unit cut in the Spec and passed through the give-out check (R-037) does not go through this fork. The mark "small obvious" is set by the center, the program checks the numbers: size not above a setting (by default 30 lines, R-106), one file is edited, a way of checking exists.
-- Check: test: an edit not from the Spec with the mark "small obvious", 30 lines, one file and a way of checking gets the status "running"; the same with 31 lines, two files or without a way of checking goes into the "Project" process with a journal record; a unit from the Spec of 80 lines and two files is given out under R-037 without this fork.
-- Source: frame 5 (u5ex17, u5dx19, arrow "Spec → edit"); frame 7 (u7ex47); design notes; decision of the center 2026-11-30 after the third round of review (the fork is for an edit not from the Spec)
+- What: the fork "is the solution obvious and the edit small?" stands at an edit that did not come from the Spec (a defect, a line's finding, an owner's remark): "yes" — the edit becomes a unit and goes into editing at once; "no" — it goes into the "Project" process and the Spec and returns from there as ordinary units. A unit cut in the Spec and passed through the give-out check (R-037) does not go through this fork. A non-blocking finding of a review is such an edit: it goes through this fork on its own and is never appended to the task of another unit. The mark "small obvious" is set by the center, the program checks the numbers: size not above a setting (by default 30 lines, R-106), one file is edited, a way of checking exists.
+- Check: test: an edit not from the Spec with the mark "small obvious", 30 lines, one file and a way of checking gets the status "running"; the same with 31 lines, two files or without a way of checking goes into the "Project" process with a journal record; a unit from the Spec of 80 lines and two files is given out under R-037 without this fork; a non-blocking review finding appears as its own edit at the fork, and the task text of the next unit is unchanged.
+- Source: frame 5 (u5ex17, u5dx19, arrow "Spec → edit"); frame 7 (u7ex47); design notes; decision of the center 2026-11-30 after the third round of review (the fork is for an edit not from the Spec); review of the Kapel build, wave 2 (owner's word 2026-11-30: record every shortcoming and improve the future mechanisms): findings appended to the next units made them grow and caused extra cuts
 - Origin: derived
 
 ### R-052 Linter and types right after an edit
@@ -352,9 +352,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-057 Review of a unit by a fresh agent
-- What: the review of a unit is done by a fresh agent without write permissions; its assignment poses the question "is it more complex than needed now", style is not assessed; "fresh" — by the journal, the reviewer's session number differs from the executor's session number, the reviewer is started after the commit and without the history of this work; the verdict is returned as an answer, the verdict file with the tip's fingerprint is written by the program.
+- What: the review of a unit is done by a fresh agent without write permissions (the ban is set by the tool set of the reviewer's session, not by the text of its assignment); its assignment poses the question "is it more complex than needed now", style is not assessed; "fresh" — by the journal, the reviewer's session number differs from the executor's session number, the reviewer is started after the commit and without the history of this work; the verdict is returned as an answer, the verdict file with the tip's fingerprint is written by the program.
 - Check: test: the text of the reviewer's assignment contains this question; by the journal the reviewer's session number is not equal to the executor's session number, the reviewer's start is later than the commit, the reviewer has no history of the work; the reviewer tries to write a file — refusal; the verdict appears as a file, the file has the tip's fingerprint; when the tip changes the verdict is stale.
-- Source: frame 5 (u5rx25); frame 6 (u6rx91, u6rx93); decisions 5.3, 7.3
+- Source: frame 5 (u5rx25); frame 6 (u6rx91, u6rx93); decisions 5.3, 7.3; review of the Kapel build, wave 2: the write ban was only in the task text
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-058 The gate is decided by the program
@@ -562,9 +562,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-091 A repeated answer of the center becomes a script
-- What: when the center answers one kind of signal with the same recorded action a number of times equal to the setting (3 by default), the answer is made into a script; the source says "time after time", the default number 3 was chosen by the agent (derived).
-- Check: inspection: for a signal kind for which the event journal has accumulated a number of identical recorded center actions equal to the setting, there is a plan item "make into a script" whose parent is an environment rule (the counter rule, R-090).
-- Source: frame 12 (u12r78)
+- What: the build loop (give out the next unit, gate, review, merge, start the dependent unit) is the program's from the start and never goes through the center; the center is called only on decision events (a cut, a failed review, a stuck unit, a question to the owner), each in a fresh session with a short context: the event, the unit, its code, the requirements, earlier decisions. When the center answers one kind of signal with the same recorded action a number of times equal to the setting (3 by default), the answer is made into a script; the source says "time after time", the default number 3 was chosen by the agent (derived).
+- Check: inspection: for a signal kind for which the event journal has accumulated a number of identical recorded center actions equal to the setting, there is a plan item "make into a script" whose parent is an environment rule (the counter rule, R-090); test: a wave of 10 units runs from give-out to merge with the center called only on decision events, each center session starts fresh.
+- Source: frame 12 (u12r78); review of the Kapel build, wave 2: the center ran the loop as one long conversation, the main use of limits
 - Origin: derived
 
 ### R-092 Code map from module headers
@@ -648,9 +648,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's view
 
 ### R-105 Set of metrics
-- What: Kapel computes from the journal: waiting per unit, waiting of short runs, the share of time the main branch is green (with a third state "not checked"), repeats, the share of failed releases, recovery time, the share of rework, device load, the share of projects, plan volatility (a sharp rise is a signal), items without a parent, plan growth, code map freshness, the number of appeals to the owner, guard triggers, the "did not help" share of checks, rule violations, which rules loaded, the size of the agents' permanent context.
-- Check: test: a sample journal with known events; 19 metrics are computed and match the reference; each metric has a definition and a list of source events; the green-branch share with an unknown state shows "not checked".
-- Source: design notes (records summary, section 6); frames 5 (u5rx91), 9, 10, 11 (u11r74), 12 (u12r102); decision D-R11
+- What: Kapel computes from the journal: waiting per unit, waiting of short runs, the share of time the main branch is green (with a third state "not checked"), repeats, the share of failed releases, recovery time, the share of rework, device load, the share of projects, plan volatility (a sharp rise is a signal), items without a parent, plan growth, code map freshness, the number of appeals to the owner, guard triggers, the "did not help" share of checks, rule violations, which rules loaded, the size of the agents' permanent context, the cost of a merged unit in tokens by role (center, executor, reviewer, other) with the share of runs that ended without a merge.
+- Check: test: a sample journal with known events; 20 metrics are computed and match the reference; each metric has a definition and a list of source events; the green-branch share with an unknown state shows "not checked".
+- Source: design notes (records summary, section 6); frames 5 (u5rx91), 9, 10, 11 (u11r74), 12 (u12r102); decision D-R11; review of the Kapel build, wave 2: the use of limits was not visible until the owner asked
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-106 Settings with history

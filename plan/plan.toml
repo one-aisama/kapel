@@ -1522,6 +1522,18 @@ title = "Core as a service: journal-backed state, local client protocol, kapel s
 parent = ["R-099", "R-101", "R-115", "R-116", "R-117", "R-118", "R-119"]
 wave = 2
 
+# Item added by the center on 2026-11-30 from the review of the wave-2 build (owner's word: record every shortcoming and
+# improve the future mechanisms). It carries the amended parts of R-005, R-014, R-018, R-035, R-051, R-057, R-091, R-105:
+# size on formatted code with a review-fix tolerance and no per-unit limits; one home per mechanism at cutting; review
+# findings as their own small edits; the reviewer's write ban by its tool set; owner questions at once; no process rules
+# invented by the center; sessions get only the project's system; the build loop run by the program with the center on
+# decision events only; the token cost of a merged unit as a metric. Its units are cut in wave 3.
+[[item]]
+id = "P-014"
+title = "Amendments from the wave-2 build review: size rule, review findings, reviewer write ban, owner questions, program-run build loop, unit cost metric"
+parent = ["R-005", "R-014", "R-018", "R-035", "R-051", "R-057", "R-091", "R-105"]
+wave = 3
+
 [[unit]]
 id = "U-080"
 item = "P-013"
