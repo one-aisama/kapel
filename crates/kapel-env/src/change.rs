@@ -38,6 +38,8 @@ pub enum ChangeError {
     OwnerWordRequired,
     /// The class is derived from the topic and cannot be lowered.
     TopicForcesSecurity,
+    /// The new text of an element must not be empty.
+    EmptyText,
 }
 
 /// Returns the changed element without touching the input.
@@ -51,6 +53,11 @@ pub fn apply_change(element: &Element, change: Change, actor: &Actor) -> Result<
         || matches!(change, Change::SwitchOn | Change::SetClass(Class::Security));
     if !free {
         return Err(ChangeError::OwnerWordRequired);
+    }
+    if let Change::Weaken { new_text } | Change::Edit { new_text } = &change
+        && new_text.is_empty()
+    {
+        return Err(ChangeError::EmptyText);
     }
     let mut next = element.clone();
     match change {
@@ -121,6 +128,25 @@ mod tests {
         let e = el(Topic::Secrets, Class::Security);
         let r = apply_change(&e, Change::SetClass(Class::Quality), &owner());
         assert_eq!(r, Err(ChangeError::TopicForcesSecurity));
+    }
+
+    #[test]
+    fn empty_text_is_refused_and_input_unchanged() {
+        for (class, actor, refusal) in [
+            (Class::Quality, Actor::Center, ChangeError::EmptyText),
+            (Class::Security, owner(), ChangeError::EmptyText),
+            (Class::Security, Actor::Center, ChangeError::OwnerWordRequired),
+        ] {
+            let e = el(Topic::Other, class);
+            let before = e.clone();
+            for c in [
+                Change::Edit { new_text: "".into() },
+                Change::Weaken { new_text: "".into() },
+            ] {
+                assert_eq!(apply_change(&e, c, &actor), Err(refusal));
+            }
+            assert_eq!(e, before);
+        }
     }
 
     #[test]
