@@ -4,10 +4,11 @@ use crate::{CutKind, PlanFile};
 use kapel_model::UnitStatus;
 use std::collections::HashMap;
 
-/// The eight conditions of R-037, in the order they are reported.
+/// The nine conditions of R-037, in the order they are reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Condition {
     Size,
+    OwnSizeLimit,
     FileList,
     OwnBase,
     Check,
@@ -22,6 +23,7 @@ impl Condition {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Size => "size",
+            Self::OwnSizeLimit => "own_size_limit",
             Self::FileList => "file_list",
             Self::OwnBase => "own_base",
             Self::Check => "check",
@@ -82,6 +84,11 @@ pub fn give_out_check(plan: &PlanFile, unit_id: &str, facts: &GiveOutFacts) -> R
             Condition::Size,
             u.size > limit,
             format!("Unit {unit_id} size {} is above the limit {limit}.", u.size),
+        ),
+        (
+            Condition::OwnSizeLimit,
+            u.size_limit.is_some(),
+            format!("Unit {unit_id} has its own size limit; a unit never gets one."),
         ),
         (
             Condition::FileList,
@@ -163,6 +170,8 @@ mod tests {
     fn each_condition_alone_is_refused() {
         let chk = |p: PlanFile, f: GiveOutFacts| kinds(give_out_check(&p, "U-1", &f));
         assert_eq!(chk(plan(("size = 50", "size = 500")), facts()), one(Condition::Size));
+        let own = plan(("size = 50,", "size = 50, size_limit = 120,"));
+        assert_eq!(chk(own, facts()), one(Condition::OwnSizeLimit));
         assert_eq!(chk(plan(("[\"a.rs\"]", "[]")), facts()), one(Condition::FileList));
         assert_eq!(chk(plan(("\"cargo test\"", "\"  \"")), facts()), one(Condition::Check));
         let mut f = facts();
@@ -271,9 +280,19 @@ mod tests {
     }
 
     #[test]
+    fn own_size_limit_reason_names_the_unit() {
+        let own = plan(("size = 50,", "size = 50, size_limit = 120,"));
+        let err = give_out_check(&own, "U-1", &facts()).err().unwrap_or_default();
+        assert_eq!(err.len(), 1);
+        assert_eq!(err[0].reason, "Unit U-1 has its own size limit; a unit never gets one.");
+        assert_eq!(give_out_check(&plan(("", "")), "U-1", &facts()), Ok(()));
+    }
+
+    #[test]
     fn names_are_pinned() {
         let all = [
             Condition::Size,
+            Condition::OwnSizeLimit,
             Condition::FileList,
             Condition::OwnBase,
             Condition::Check,
@@ -284,6 +303,7 @@ mod tests {
         ];
         let want = [
             "size",
+            "own_size_limit",
             "file_list",
             "own_base",
             "check",
