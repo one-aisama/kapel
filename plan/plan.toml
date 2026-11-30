@@ -3533,3 +3533,75 @@ files = ["crates/kapel-wire/src/failure.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """Serves R-116, R-119, R-099. failure.rs: record_counter_action(core: &mut Core, unit: &str, action: CounterAction) -> Result<Option<Recorded>, CoreError>: a Stuck action with analysis_required builds kapel_core::failures::stuck_analysis(unit, cause, cause_seq) (cause names the StuckReason; cause_seq is the seq of the last merge_failed event of the unit when one exists) and appends it; Continue and CutFiner record nothing. Also record_guard_crash(core, guard, exit) calling failures::guard_crashed. Tests with a real Core: TwoCutsFailed and NoMovement record one stuck_analysis each with the right cause; Continue records nothing; the stuck_analysis cause_seq points at the merge_failed event; a guard crash is recorded with the exit code."""
+
+# ---------- units added by a sub-center for item P-011: SC-7: the remaining R-105 metrics get pure computations
+
+[[unit]]
+id = "U-248"
+item = "P-011"
+title = "kapel-metrics: waiting of short runs"
+deps = []
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/shortrun.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module shortrun.rs (metric short_run_waiting, sources run_queued and run_started). Struct `RunTimes { run: String, queued_ms: u64, started_ms: Option<u64>, finished_ms: Option<u64> }`. `wait_ms(&RunTimes) -> Option<u64>` is started minus queued (saturating), None when not started. `is_short(&RunTimes, limit_ms) -> bool`: started and finished are known and finished minus started is at most the limit. `short_run_waiting(runs, limit_ms) -> MetricValue`: Number(mean wait in ms) over the short runs that started; no such run gives NoData. Tests: two short runs waiting 100 and 300 give 200.0; a long run is excluded; a run not started or not finished is excluded; empty gives NoData; a started time before the queued time counts 0. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+[[unit]]
+id = "U-249"
+item = "P-011"
+title = "kapel-metrics: device load"
+deps = ["U-248"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/load.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module load.rs (metric device_load, sources run_started and run_finished). Struct `RunSpan { device: String, started_ms: u64, finished_ms: Option<u64> }`. `device_load(spans, from_ms, to_ms) -> BTreeMap<String, MetricValue>`: per device a Share { part: busy ms, whole: to_ms - from_ms } inside the half-open window; an open span ends at to_ms; overlapping spans of one device are merged so a moment is counted once; a span outside the window adds 0; an empty window (from >= to) gives an empty map. Tests: one span of 40 of 100 ms gives 0.4; two overlapping spans 0-30 and 20-50 give 50; an open span closes at the window end; a span partly outside is clipped; two devices do not mix; empty window gives an empty map. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+[[unit]]
+id = "U-250"
+item = "P-011"
+title = "kapel-metrics: share of work per project"
+deps = ["U-249"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/projshare.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module projshare.rs (metric project_share, source run_finished). `project_share(finished_runs: &[String]) -> BTreeMap<String, MetricValue>` where each item is the project name of one finished run: per project a Share { part: its runs, whole: all runs }; empty input gives an empty map; an empty project name is counted under the name "unknown". Tests: 3 runs of project a and 1 of b give 0.75 and 0.25 and the parts add up to the whole; empty gives an empty map; an empty name goes to unknown; the same name in two orders gives the same map. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+[[unit]]
+id = "U-251"
+item = "P-011"
+title = "kapel-metrics: code map freshness"
+deps = ["U-250"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/freshness.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module freshness.rs (metric code_map_freshness, sources codemap_built and merge_finished). `code_map_freshness(codemap_built_ms: &[u64], merge_finished_ms: &[u64], now_ms) -> Freshness { merges_since: u64, age_ms: u64 }` wrapped in a `MetricValue` helper `code_map_staleness(..) -> MetricValue`: no codemap_built event gives NotChecked (the map was never checked); otherwise Number(merges since the latest build, as f64). `freshness(...) -> Option<Freshness>` gives both values (age is now minus the latest build, saturating) and None when there was no build. Merges at the same millisecond as the build count as before it (not since). Tests: build at 100, merges at 50 150 200 gives 2 since; none built gives None and NotChecked; age is now minus the build; unsorted input gives the same result; a merge at the build time is not counted. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+[[unit]]
+id = "U-252"
+item = "P-011"
+title = "kapel-metrics: did-not-help share of checks"
+deps = ["U-251"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/helpshare.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module helpshare.rs (metric did_not_help_share, source check_marked, R-089, R-097). Struct `CheckMark { check: String, helped: bool }`, one per check_marked event. `did_not_help_share(marks) -> BTreeMap<String, MetricValue>`: per check Share { part: marks with helped false, whole: all its marks }; plus `overall_did_not_help(marks) -> MetricValue` over all marks (NoData when empty). Tests: 1 of 4 marks not helped gives 0.25 for that check; two checks do not mix; the overall share counts all marks; empty gives an empty map and NoData; a check whose marks are all helped gives part 0. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+[[unit]]
+id = "U-253"
+item = "P-011"
+title = "kapel-metrics: rule violations and loaded rules"
+deps = ["U-252"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/rules.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module rules.rs (metrics rule_violations, source rule_violated, and loaded_rules, source rules_loaded). `rule_violations(rules: &[String]) -> BTreeMap<String, u64>`: count per rule name over the rule_violated events (each item is the rule name; an empty name is counted as "unknown"); `total_violations(rules) -> u64`. Struct `RulesLoaded { session: String, rules: Vec<String> }`; `loaded_rules(events: &[RulesLoaded]) -> BTreeMap<String, BTreeSet<String>>`: per session the union of the rules of all its rules_loaded events. `never_loaded(all_rules: &[String], events) -> Vec<String>`: rules in the list that no session loaded, sorted. Tests: counts per rule and the total; empty name goes to unknown; two loads of one session unite; a rule loaded by no session is listed; empty inputs give empty results. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+[[unit]]
+id = "U-254"
+item = "P-011"
+title = "kapel-metrics: permanent context size of agents"
+deps = ["U-253"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/context.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Module context.rs (metric permanent_context_size, source session_started). Struct `ContextSize { role: Role (kapel_model), chars: u64 }`, one per session_started event that reports the size of the permanent context (rules and memory loaded at the start); a session that did not report a size is simply not in the list. `context_size(sizes) -> BTreeMap<String, MetricValue>`: per role name (the machine name of the role) Number(mean chars); `largest_context(sizes) -> MetricValue` Number(max chars) or NoData when empty. Tests: two executor sessions of 1000 and 3000 give 2000.0; roles do not mix; the largest over all roles; empty gives an empty map and NoData. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
