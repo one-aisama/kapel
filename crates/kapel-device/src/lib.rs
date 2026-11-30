@@ -1,7 +1,9 @@
 //! Kapel device pool: the device card and the device probe plan.
 pub mod card;
 pub mod confirm;
+pub mod pool;
 pub mod probe;
 pub use card::*;
 pub use confirm::*;
+pub use pool::*;
 pub use probe::*;
