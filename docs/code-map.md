@@ -45,6 +45,7 @@
 | `crates/kapel-gate/src/reviewtask.rs` | Reviewer task with the plan item and parent requirement texts (R-057). |
 | `crates/kapel-gate/src/selection.rs` | Fast-check test set: a wider set when the selection is empty, failed or uncertain (R-053). |
 | `crates/kapel-gate/src/steps.rs` | Gate steps: exit codes of steps and aggregation into one run outcome (R-053, R-058). |
+| `crates/kapel-gate/src/weaken.rs` | Detect weakening of tests against recorded signs: deleted, skipped, fewer checks, lower threshold (R-054). |
 | `crates/kapel-journal/src/chain.rs` | Fingerprint chain: each line stores the SHA-256 of the previous line (R-099). |
 | `crates/kapel-journal/src/event.rs` | Event envelope per R-100: the event fields and a record with a time set only by the journal. |
 | `crates/kapel-journal/src/lib.rs` | Kapel event journal: the event envelope (R-100). |
