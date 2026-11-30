@@ -218,7 +218,10 @@ mod tests {
         let dir = tmp("maxseq")?;
         let path = dir.join("j.jsonl");
         Core::open(&path)?.append(ev(u64::MAX)?)?;
-        std::fs::OpenOptions::new().append(true).open(&path)?.write_all(b"{\"seq\":")?;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)?
+            .write_all(b"{\"seq\":")?;
         let before = std::fs::read(&path)?;
         assert!(matches!(Core::open(&path), Err(CoreError::SeqExhausted)));
         assert_eq!(std::fs::read(&path)?, before);
