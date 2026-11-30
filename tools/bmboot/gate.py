@@ -84,6 +84,33 @@ def code_lines_added(base):
     return n
 
 
+def read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def modules_check():
+    """Every .rs file under crates/*/src is part of the build: a file other than lib.rs, main.rs and mod.rs is declared
+    by `mod <name>;` in a sibling file (or in the parent's mod.rs for a directory), so no code escapes compile, lint
+    and tests (found by the U-116 review: an undeclared tasks.rs passed a green gate). Files under src/bin/ are their
+    own crates and are skipped. Returns (exit code, the undeclared files)."""
+    names = subprocess.run(["git", "ls-files", "-z", "crates"], capture_output=True, text=True).stdout.split("\0")
+    rs = [f for f in names if re.fullmatch(r"crates/[^/]+/src/.+\.rs", f) and "/src/bin/" not in f]
+    missing = []
+    for f in rs:
+        d, name = os.path.split(f)
+        stem = name[:-3]
+        if stem in ("lib", "main", "mod"):
+            continue
+        # A module file is declared in a file of its own directory (lib.rs, main.rs, mod.rs or a sibling) or in the
+        # parent module file `<dir>.rs`.
+        owners = [s for s in rs if os.path.dirname(s) == d and s != f] + [s for s in rs if s == d + ".rs"]
+        decl = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+" + re.escape(stem) + r"\s*;", re.M)
+        if not any(decl.search(read_text(o)) for o in owners):
+            missing.append(f)
+    return (1 if missing else 0), "\n".join(f"{m}: not declared by any mod, so it is not built" for m in missing)
+
+
 def steps(unit_check):
     s = []
     if os.path.exists("Cargo.toml"):
@@ -92,6 +119,7 @@ def steps(unit_check):
               ("tests", "cargo test --workspace", True)]
     if unit_check:
         s.append(("unit check", unit_check, "cargo" in unit_check))
+    s.append(("every file is built", modules_check, False))
     s.append(("code map", lambda: codemap.run(check=True), False))
     s.append(("repository is clean", clean_check, False))
     return s

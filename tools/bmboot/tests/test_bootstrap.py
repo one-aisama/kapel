@@ -80,6 +80,19 @@ class Repo(unittest.TestCase):
         self.assertEqual(outcome, "red")
         self.assertIn("one commit one outcome", [r["name"] for r in res])
 
+    def test_undeclared_module_is_red(self):
+        os.makedirs("crates/k/src", exist_ok=True)
+        open("crates/k/src/lib.rs", "w").write("mod a;\n")
+        open("crates/k/src/a.rs", "w").write("fn a() {}\n")
+        open("crates/k/src/b.rs", "w").write("fn b() {}\n")
+        git("add", "-A")
+        code, tail = gate.modules_check()
+        self.assertEqual(code, 1)
+        self.assertIn("crates/k/src/b.rs", tail)
+        self.assertNotIn("a.rs", tail)
+        open("crates/k/src/lib.rs", "w").write("mod a;\npub mod b;\n")
+        self.assertEqual(gate.modules_check()[0], 0)
+
     def test_size_counts_code_not_comments_or_blank_lines(self):
         base = git("rev-parse", "HEAD")
         open("a.rs", "w").write("//! purpose\n\n/// doc\nfn a() {}\n// note\nfn b() {}\n")
@@ -106,8 +119,8 @@ class Repo(unittest.TestCase):
     def test_merge_regenerates_conflicting_code_map(self):
         for name, txt in (("U-001", "a"), ("U-002", "b")):
             git("checkout", "-q", "-b", f"unit/{name}", "main")
-            os.makedirs("crates/x/src", exist_ok=True)
-            open(f"crates/x/src/{name.lower().replace('-', '')}.rs", "w").write(f"//! module {txt}\n")
+            os.makedirs("crates/x/src/bin", exist_ok=True)
+            open(f"crates/x/src/bin/{name.lower().replace('-', '')}.rs", "w").write(f"//! module {txt}\n")
             codemap.run()
             git("add", "-A")
             git("commit", "-q", "-m", name)
