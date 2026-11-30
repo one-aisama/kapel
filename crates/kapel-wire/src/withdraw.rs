@@ -72,11 +72,21 @@ mod tests {
         }
     }
 
-    fn setup(name: &str) -> Result<(Core, RunList, Queue), WithdrawApplyError> {
+    /// Removes the temp folder when the test ends, also when it fails.
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn setup(name: &str) -> Result<(TempDir, Core, RunList, Queue), WithdrawApplyError> {
         let dir = std::env::temp_dir().join(format!("kapel-wire-withdraw-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        let core = Core::open(&dir.join("journal.jsonl"))?;
+        let dir = TempDir(dir);
+        let core = Core::open(&dir.0.join("journal.jsonl"))?;
         let mut list = RunList::default();
         for id in 1..=3 {
             list.enqueue(Run {
@@ -95,11 +105,11 @@ mod tests {
             };
             queue.push(entry).map_err(|_| CoreError::SeqExhausted)?;
         }
-        Ok((core, list, queue))
+        Ok((dir, core, list, queue))
     }
 
     fn kinds(core: &Core) -> Vec<String> {
-        core.events_after(0).iter().map(|r| r.event().kind.clone()).collect()
+        core.events_after(1).iter().map(|r| r.event().kind.clone()).collect()
     }
 
     fn queued(q: &Queue) -> Vec<&str> {
@@ -108,28 +118,28 @@ mod tests {
 
     #[test]
     fn runs_are_cancelled_with_one_event_each() -> R {
-        let (mut core, mut list, mut queue) = setup("runs")?;
+        let (_dir, mut core, mut list, mut queue) = setup("runs")?;
         apply_withdraw_effects(&mut core, &mut list, &mut queue, &plan(&["1", "3"], false))?;
         let left: Vec<u64> = list.runs().iter().map(|r| r.id.0).collect();
         assert_eq!(left, vec![2]);
         assert_eq!(kinds(&core), vec!["run_cancelled", "run_cancelled"]);
-        assert_eq!(core.events_after(0)[1].event().data, Some(json!({"run": 3})));
+        assert_eq!(core.events_after(1)[1].event().data, Some(json!({"run": 3})));
         Ok(())
     }
 
     #[test]
     fn queue_entry_leaves_and_the_others_keep_order() -> R {
-        let (mut core, mut list, mut queue) = setup("queue")?;
+        let (_dir, mut core, mut list, mut queue) = setup("queue")?;
         apply_withdraw_effects(&mut core, &mut list, &mut queue, &plan(&[], true))?;
         assert_eq!(queued(&queue), vec!["U-1", "U-3"]);
         assert_eq!(kinds(&core), vec!["queue_left"]);
-        assert_eq!(core.events_after(0)[0].event().unit.as_deref(), Some("U-2"));
+        assert_eq!(core.events_after(1)[0].event().unit.as_deref(), Some("U-2"));
         Ok(())
     }
 
     #[test]
     fn leave_queue_false_does_not_touch_the_queue() -> R {
-        let (mut core, mut list, mut queue) = setup("keep")?;
+        let (_dir, mut core, mut list, mut queue) = setup("keep")?;
         apply_withdraw_effects(&mut core, &mut list, &mut queue, &plan(&[], false))?;
         assert_eq!(queued(&queue), vec!["U-1", "U-2", "U-3"]);
         assert!(kinds(&core).is_empty());
@@ -138,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_bad_run_id_changes_nothing() -> R {
-        let (mut core, mut list, mut queue) = setup("bad")?;
+        let (_dir, mut core, mut list, mut queue) = setup("bad")?;
         let r = apply_withdraw_effects(&mut core, &mut list, &mut queue, &plan(&["1", "x"], true));
         assert!(matches!(r, Err(WithdrawApplyError::BadRunId(s)) if s == "x"));
         assert_eq!(list.runs().len(), 3);
