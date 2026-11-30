@@ -46,7 +46,8 @@ pub struct RunList {
     pub(crate) runs: Vec<Run>,
     /// Started runs with the device each one is on.
     pub(crate) running: BTreeMap<RunId, (Run, String)>,
-    /// Devices a run must avoid on its next try (they were lost under it).
+    /// Devices a run should avoid on its next try (they were lost under it); a preference,
+    /// not a ban: `start` ignores it.
     pub(crate) excluded: BTreeMap<RunId, Vec<String>>,
 }
 
