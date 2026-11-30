@@ -2112,7 +2112,7 @@ what = """Serves R-064. pub mod outcome, using kapel_model::RunOutcome. RunList:
 id = "U-124"
 item = "P-007"
 title = "kapel-runs: a lost device returns all its runs to the list"
-deps = ["U-123"]
+deps = ["U-137"]
 files = ["crates/kapel-runs/src/outcome.rs"]
 size = 45
 check = "cargo test -p kapel-runs"
@@ -2235,3 +2235,25 @@ files = ["crates/kapel-env/src/rollback.rs"]
 size = 70
 check = "cargo test -p kapel-env"
 what = """Serves R-096. GuardOutcome { Passed, Broke { guard_id, why } } (a guard that panics or errors is reported as Broke by the caller). on_guard_result(outcome, history: &mut PackageHistory, device: &str) -> GuardResponse { allow_action, restored: Option<RestorePlan>, events: Vec<EnvEvent> }: Passed gives allow_action true and no events; Broke gives allow_action false (the action is blocked, never let through), restores the previous version and emits guard_broke and package_restored with the guard id, the device and both versions; with no previous version the action is still blocked and package_restore_failed is emitted. The fix goes as a new higher version through install. Tests: a broken guard blocks, the version goes back by one, two events; a passed guard changes nothing; a broken guard on the first version blocks and reports restore failed."""
+
+# ---------- cut of U-123 by the center: too large with the review additions (start and finish plus order tests and device_back); cut before work. U-123 dropped; its draft is on unit/U-048.
+
+[[unit]]
+id = "U-136"
+item = "P-007"
+title = "kapel-runs: start and finish a run; no result returns it to the list"
+deps = ["U-122"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/outcome.rs", "crates/kapel-runs/src/list.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Serves R-064. pub mod outcome, using kapel_model::RunOutcome. RunList::start(run_id, device) moves a waiting run to running on that device (error if unknown or already started); finish(run_id, outcome) -> Result<Finished, RunError>: Green and Red remove the run and return Finished::Done { counts_as_attempt } (RunOutcome::counts_as_attempt); NoResult puts the run back as waiting with its original enqueued_at, adds the device to the run's excluded devices (kept in a RunList map, excluded_devices(id)), returns Finished::Requeued, never counts as an attempt and is never reported as red. Tests: a run with a broken connection ends NoResult, the attempt flag is false, the run waits again and place() with its excluded devices avoids the lost device; green and red leave the list; finishing an unknown run is an error."""
+
+[[unit]]
+id = "U-137"
+item = "P-007"
+title = "kapel-runs: returned device takes work again; order rule fields closed; order key tests"
+deps = ["U-136"]
+files = ["crates/kapel-runs/src/outcome.rs", "crates/kapel-runs/src/order.rs", "crates/kapel-runs/src/device.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """Center decision and the U-122 review (R-064, R-066, R-067). RunList::device_back(device) removes that device from every waiting run's excluded devices (a returned, re-confirmed device takes work again). OrderRule fields become private with read methods, so a zero weight can only be refused by new(). Tests: device_back lets an excluded run be placed on the device again; order tests that tell the key apart from id order: raised runs where the longest wait has the largest id (ids 8 and 7 at enqueued_at 5, id 9 at 1, expect 9, 7, 8), a lower id that arrived later (the earlier arrival first), equal enqueued_at with reversed slice order (id order); place() with an excluded device that is busy gives WaitBusy."""
