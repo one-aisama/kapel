@@ -3307,5 +3307,5 @@ what = """In counter.rs the test two_cuts_stuck_is_sticky_and_resolve_clears_sin
 [[item]]
 id = "P-016"
 title = "Amendments from the build-flow review: role models, usage threshold, program-read facts, worker isolation, program-run steps"
-parent = ["R-005", "R-013", "R-039", "R-057", "R-058", "R-072", "R-091"]
+parent = ["R-005", "R-013", "R-016", "R-039", "R-057", "R-058", "R-072", "R-091", "R-105"]
 wave = 3
