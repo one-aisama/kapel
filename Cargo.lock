@@ -226,12 +226,17 @@ dependencies = [
 name = "kapel-wire"
 version = "0.1.0"
 dependencies = [
+ "kapel-claude",
  "kapel-core",
  "kapel-device",
+ "kapel-gate",
  "kapel-journal",
  "kapel-merge",
+ "kapel-metrics",
  "kapel-model",
  "kapel-plan",
+ "kapel-runs",
+ "kapel-sessions",
  "kapel-word",
  "serde_json",
 ]
