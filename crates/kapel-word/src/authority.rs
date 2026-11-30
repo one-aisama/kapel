@@ -107,7 +107,7 @@ pub fn authorize(action: ProtectedAction, subject: &Subject, word: Option<&Owner
     if &word.subject != subject {
         return Err(AuthError::WrongSubject);
     }
-    if word.kind == WordKind::Version && word.verdict == Some(Verdict::No) {
+    if word.verdict == Some(Verdict::No) {
         return Err(AuthError::Refused);
     }
     Ok(())
@@ -220,6 +220,27 @@ mod tests {
         assert_eq!(authorize(a, &subj("a"), Some(&stack)), Err(AuthError::WrongKind));
         let no = say(&mut r, WordKind::Version, "a", Some(Verdict::No));
         assert_eq!(authorize(a, &subj("a"), Some(&no)), Err(AuthError::Refused));
+    }
+
+    #[test]
+    fn action_to_kind_mapping_is_pinned() {
+        use ProtectedAction::*;
+        assert_eq!(ReleaseVersion.required_word_kind(), WordKind::Version);
+        for a in [WithdrawOwnerViewItem, OverrideOwnerViewItem, DeferOwnerViewItem] {
+            assert_eq!(a.required_word_kind(), WordKind::PlanItem);
+        }
+        assert_eq!(LoosenSecurityBan.required_word_kind(), WordKind::SecurityBan);
+    }
+
+    #[test]
+    fn no_verdict_refuses_for_every_kind() {
+        let mut r = WordRecorder::new();
+        let ban = say(&mut r, WordKind::SecurityBan, "a", Some(Verdict::No));
+        let item = say(&mut r, WordKind::PlanItem, "a", Some(Verdict::No));
+        let l = ProtectedAction::LoosenSecurityBan;
+        let w = ProtectedAction::WithdrawOwnerViewItem;
+        assert_eq!(authorize(l, &subj("a"), Some(&ban)), Err(AuthError::Refused));
+        assert_eq!(authorize(w, &subj("a"), Some(&item)), Err(AuthError::Refused));
     }
 
     #[test]
