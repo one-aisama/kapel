@@ -39,7 +39,7 @@ impl fmt::Display for DirectWriteRefused {
 
 impl std::error::Error for DirectWriteRefused {}
 
-fn short_name(reference: &str) -> &str {
+pub(crate) fn short_name(reference: &str) -> &str {
     reference
         .strip_prefix("refs/heads/")
         .or_else(|| reference.strip_prefix("heads/"))

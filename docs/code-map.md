@@ -76,6 +76,7 @@
 | `crates/kapel-merge/src/mapqueue.rs` | The queue rebuilds the code map on the fresh main branch and refuses a stale one (R-076). |
 | `crates/kapel-merge/src/ownerno.rs` | The owner's no on a stable version: a project setting chooses correction or rollback. |
 | `crates/kapel-merge/src/protect.rs` | Main branch protection: the decision that refuses a direct write to the main branch (R-077). |
+| `crates/kapel-merge/src/protection.rs` | Required server side protection of the main branch, as data, and its weaknesses (R-077). |
 | `crates/kapel-merge/src/queue.rs` | Merge queue logic: admission of a checked change stack on the fresh main branch. |
 | `crates/kapel-merge/src/snapshot.rs` | Snapshots of merged units and the one-full-run-per-snapshot state machine. |
 | `crates/kapel-merge/src/version.rs` | Version numbers and the fast channel: each green snapshot gets the next patch number. |
