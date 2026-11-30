@@ -1353,7 +1353,7 @@ what = """Module settings.rs (R-106). Type `Settings`: a map from setting name t
 id = "U-070"
 item = "P-011"
 title = "kapel-metrics: waiting and attempt-flow metrics from status events"
-deps = ["U-069"]
+deps = ["U-102"]
 files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/waiting.rs"]
 size = 140
 check = "cargo test -p kapel-metrics"
@@ -1853,3 +1853,25 @@ files = ["crates/kapel-env/src/package.rs"]
 size = 80
 check = "cargo test -p kapel-env"
 what = """Serves R-083. plan_install(target: &Package, installed: Option<&Package>) -> Result<InstallPlan, InstallError>; InstallPlan { add, replace (same id, different content), remove, from: Option<Version>, to: Version }, each list sorted by id. The same version with identical content gives an empty plan (is_noop() true); a lower version than the installed one is InstallError::Downgrade (rollback is a separate unit); plan.removes_security() is true when the plan removes a Security element, so the caller can require the owner's word. Tests: fresh install adds all; one changed element is in replace; a removed element is in remove; identical is noop; downgrade refused; removes_security true only when a security element is removed."""
+
+# ---------- cut of U-069 by the center: 185 code lines over the limit 150. U-069 dropped; its draft is on unit/U-069.
+
+[[unit]]
+id = "U-101"
+item = "P-011"
+title = "kapel-metrics: catalogue fixes; settings with defaults and change history"
+deps = ["U-068"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/settings.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 130
+check = "cargo test -p kapel-metrics"
+what = """First, from the U-068 review (catalogue.rs): MetricValue serializes in snake_case (not_checked, no_data, number, share); did_not_help_share is the share of a check's triggers that the center marked 'did not help' (R-089, R-097), source kind check_marked; the source of repeats is run_finished; a test compares the status source with kapel_journal's STATUS_KIND constant. Then settings.rs (R-106): Settings, a map from setting name to u64, built from DEFAULTS: &[(&str, u64)] with at least unit_size_limit 100, small_edit_lines 30, short_run_seconds 120, merge_window 4, stuck_red_attempts 3, plan_volatility_percent 50, owner_appeal_per_day 20 (each commented as a placeholder refinable by metrics). get(name) -> Option<u64>, default_of(name), change(name, new, who, why, at_ms) -> Result<(), SettingsError> (thiserror): rejects an unknown name, an empty who, an empty or whitespace-only why, a value equal to the current one; on success appends Change { name, was, became, who, why, at_ms } (Serialize, Deserialize, deny_unknown_fields) to the history; the caller gives the time. history() -> &[Change]. Tests: defaults are readable; a change updates get and adds one history entry with all fields; empty who, empty why, unknown name and same value are each an error and leave the history unchanged."""
+
+[[unit]]
+id = "U-102"
+item = "P-011"
+title = "kapel-metrics: settings history by name and replay"
+deps = ["U-101"]
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 60
+check = "cargo test -p kapel-metrics"
+what = """Serves R-106. history_of(name) returns the changes of one setting in order. Settings::replay(defaults, &[Change]) -> Result<Settings, SettingsError> rebuilds the state from a history and rejects a change whose was does not match the replayed current value (and an unknown name). Tests: history_of filters by name; replay of a history gives the same settings and history; replay with a wrong was is an error; Change JSON round trip."""
