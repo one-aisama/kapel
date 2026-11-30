@@ -60,6 +60,9 @@ fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>) -> Result<()
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+        return Err(format!("a core is already running on {}", socket.display()));
+    }
     let core = Core::open(journal).map_err(|e| e.to_string())?;
     serve(core, socket, stop).map_err(|e| e.to_string())
 }
@@ -221,6 +224,29 @@ mod tests {
         std::fs::remove_dir_all(&dir)?;
         served?;
         assert_eq!((code, String::from_utf8(out)?), (0, "U-1 running\n".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_serve_is_refused_and_leaves_the_journal_intact() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("twice")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag));
+        while !socket.exists() && !server.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let served = server.join().map_err(|_| "server thread panicked")?;
+        served?;
+        assert!(second.is_err_and(|e| e.contains("already running")));
+        let core = Core::open(&journal)?;
+        let seqs: Vec<u64> = core.events_after(0).iter().map(|r| r.event().seq).collect();
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
+        assert!(seqs.len() >= 3);
         Ok(())
     }
 
