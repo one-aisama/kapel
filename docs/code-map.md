@@ -75,6 +75,7 @@
 | `crates/kapel-plan/src/moves.rs` | Unit status moves as a pure check (R-041, R-044). |
 | `crates/kapel-plan/src/tasks.rs` | Task list: which plan units are ready, blocked, waiting for a place or active (R-038). |
 | `crates/kapel-plan/src/types.rs` | Plan file types (settings, items, units) and `parse_plan` from TOML text. |
+| `crates/kapel-plan/src/usage.rs` | Usage threshold decision and the stop plan that follows from it (R-039). |
 | `crates/kapel-plan/src/validate.rs` | Plan validation: ids, parents, items and dependencies of units. |
 | `crates/kapel-plan/src/wave.rs` | Wave start and end events and stalled-item detection (R-049). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
