@@ -83,21 +83,38 @@ mod tests {
             system_tool("icacls.exe", args).map(drop)
         }
 
-        /// The entries `icacls <path>` lists: the lines before the first empty one, without the path.
+        /// The access entries of the file as SDDL, which names accounts by SID. `icacls /save` writes them to a
+        /// UTF-16 file, so neither the console code page nor the user name (also part of the path) matters.
         fn entries(path: &Path) -> io::Result<Vec<String>> {
-            let out = system_tool("icacls.exe", [path])?;
-            let name = path.display().to_string();
-            let listed = out.lines().take_while(|line| !line.trim().is_empty());
+            let saved = path.with_extension("sddl");
+            let args = [path.as_os_str(), "/save".as_ref(), saved.as_os_str()];
+            system_tool("icacls.exe", args)?;
+            let bytes = std::fs::read(&saved)?;
+            let pairs = bytes.as_chunks::<2>().0.iter();
+            let units: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
+            // The first line is the file name, the second its security descriptor.
+            let text = String::from_utf16(&units).map_err(io::Error::other)?;
+            let sddl = text.lines().nth(1).ok_or_else(|| io::Error::other("no SDDL saved"))?;
+            let listed = sddl.split('(').skip(1);
             Ok(listed
-                .map(|line| line.strip_prefix(&name).unwrap_or(line).trim().to_lowercase())
+                .filter_map(|e| e.split_once(')'))
+                .map(|e| e.0.to_owned())
                 .collect())
         }
 
-        /// The only entry that must be left: full access of the current user, by the name `whoami` gives.
-        fn own_entry() -> io::Result<String> {
+        fn own_sid() -> io::Result<String> {
             let row = system_tool("whoami.exe", ["/user", "/fo", "csv", "/nh"])?;
-            let user = row.trim().trim_start_matches('"').split('"').next();
-            Ok(format!("{}:(f)", user.unwrap_or_default()).to_lowercase())
+            let sid = parse_sid(&row).ok_or_else(|| io::Error::other("no SID"))?;
+            Ok(sid.to_owned())
+        }
+
+        /// The only entry that must be left: allow, not inherited, full access, the current user.
+        fn own_entry() -> io::Result<String> {
+            let sid = own_sid()?;
+            // SDDL writes the built-in Administrator account (RID 500) by its alias.
+            let builtin = sid.starts_with("S-1-5-21-") && sid.ends_with("-500");
+            let account = if builtin { "LA" } else { &sid };
+            Ok(format!("A;;FA;;;{account}"))
         }
 
         #[test]
@@ -125,9 +142,7 @@ mod tests {
         fn a_denied_user_cannot_open_the_file() -> R {
             let (_dir, path) = file("deny")?;
             restrict_to_user(&path)?;
-            let row = system_tool("whoami.exe", ["/user", "/fo", "csv", "/nh"])?;
-            let sid = parse_sid(&row).ok_or_else(|| io::Error::other("no SID"))?;
-            icacls(&path, "/deny", &format!("*{sid}:(R)"))?;
+            icacls(&path, "/deny", &format!("*{}:(R)", own_sid()?))?;
             let opened = std::fs::File::open(&path).map(drop).map_err(|e| e.kind());
             // Lift the deny entry before the assert, so that the folder can be removed.
             system_tool("icacls.exe", [path.as_os_str(), "/reset".as_ref()])?;
