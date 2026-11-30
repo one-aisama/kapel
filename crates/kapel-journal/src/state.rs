@@ -83,11 +83,10 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
-    fn file(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("bm-state-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("j.jsonl")
+    fn file(name: &str) -> (crate::testdir::TestDir, std::path::PathBuf) {
+        let dir = crate::testdir::TestDir::new("state", name);
+        let path = dir.join("j.jsonl");
+        (dir, path)
     }
 
     fn write(path: &Path, events: Vec<Event>) {
@@ -99,7 +98,7 @@ mod tests {
 
     #[test]
     fn statuses_change_in_order() {
-        let p = file("order");
+        let (_dir, p) = file("order");
         write(
             &p,
             vec![
@@ -130,7 +129,7 @@ mod tests {
 
     #[test]
     fn same_file_read_twice_gives_equal_state() {
-        let p = file("twice");
+        let (_dir, p) = file("twice");
         write(
             &p,
             vec![
