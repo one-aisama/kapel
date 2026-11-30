@@ -2626,7 +2626,7 @@ request (R-006). `pub fn to_inbox_item(&Question, id) -> Option<InboxItem>` buil
 the text, project kept). Tests (the R-006 check): executor question -> ToCenter and no inbox item built; center question with a
 reason -> inbox item of kind CenterQuestion built and added to an Inbox; center question without a reason refused; security
 ask request -> SecurityPermission item; security forbid rule -> refused, no item; a session cannot answer its own request, a
-different session can; counter from unit 4 can be fed by the caller (not coupled here)."""
+different session can; counter from unit 4 can be fed by the caller (not coupled here). Also first, from the U-165 review (inbox.rs): the constructors refuse an empty subject (an item that could never be answered); a test that an answer's word authorizes a release of that version through authorize()."""
 
 # ---------- cut of U-032 by the center: the review decisions go first as their own part; the whole is clearly over the limit 150. U-032 dropped; cut before work.
 
