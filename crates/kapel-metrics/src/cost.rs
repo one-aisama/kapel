@@ -10,12 +10,15 @@ pub struct TokenRecord {
     pub unit: String,
     pub role: Role,
     pub tokens: u64,
+    /// The session number the report came from, when known.
+    pub session: Option<String>,
 }
 
 /// The roles the cost is split by; program and owner fall into `Other`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CostRole {
     Center,
+    SubCenter,
     Executor,
     Reviewer,
     Other,
@@ -25,6 +28,7 @@ pub enum CostRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UnitCost {
     pub center: u64,
+    pub sub_center: u64,
     pub executor: u64,
     pub reviewer: u64,
     pub other: u64,
@@ -36,6 +40,7 @@ impl UnitCost {
     pub fn per_merged_unit(&self, role: CostRole) -> Option<f64> {
         let tokens = match role {
             CostRole::Center => self.center,
+            CostRole::SubCenter => self.sub_center,
             CostRole::Executor => self.executor,
             CostRole::Reviewer => self.reviewer,
             CostRole::Other => self.other,
@@ -44,14 +49,16 @@ impl UnitCost {
     }
 }
 
-/// Sums the tokens of merged units only.
-pub fn unit_cost(records: &[TokenRecord], merged: &BTreeSet<String>) -> UnitCost {
+/// Sums the tokens of merged units only; a center record of a session in `subcenters` counts as sub-center.
+pub fn unit_cost(records: &[TokenRecord], merged: &BTreeSet<String>, subcenters: &BTreeSet<String>) -> UnitCost {
     let mut cost = UnitCost {
         merged_units: merged.len() as u64,
         ..UnitCost::default()
     };
     for rec in records.iter().filter(|r| merged.contains(&r.unit)) {
+        let is_sub = rec.session.as_ref().is_some_and(|s| subcenters.contains(s));
         let slot = match rec.role {
+            Role::Center if is_sub => &mut cost.sub_center,
             Role::Center => &mut cost.center,
             Role::Executor => &mut cost.executor,
             Role::Reviewer => &mut cost.reviewer,
@@ -81,6 +88,7 @@ mod tests {
             unit: unit.to_string(),
             role,
             tokens,
+            session: None,
         }
     }
 
@@ -97,7 +105,7 @@ mod tests {
             rec("U-2", Role::Reviewer, 200),
             rec("U-2", Role::Program, 10),
         ];
-        let cost = unit_cost(&records, &set(&["U-1", "U-2"]));
+        let cost = unit_cost(&records, &set(&["U-1", "U-2"]), &set(&[]));
         assert_eq!(cost.per_merged_unit(CostRole::Center), Some(50.0));
         assert_eq!(cost.per_merged_unit(CostRole::Executor), Some(2000.0));
         assert_eq!(cost.per_merged_unit(CostRole::Reviewer), Some(100.0));
@@ -107,13 +115,30 @@ mod tests {
     #[test]
     fn unmerged_tokens_are_not_counted() {
         let records = [rec("U-1", Role::Executor, 10), rec("U-9", Role::Executor, 500)];
-        let cost = unit_cost(&records, &set(&["U-1"]));
+        let cost = unit_cost(&records, &set(&["U-1"]), &set(&[]));
         assert_eq!(cost.executor, 10);
     }
 
     #[test]
+    fn center_record_of_a_subcenter_session_counts_as_sub_center() {
+        let sub = TokenRecord {
+            session: Some("7".to_string()),
+            ..rec("U-1", Role::Center, 40)
+        };
+        let other = TokenRecord {
+            session: Some("8".to_string()),
+            ..rec("U-1", Role::Center, 5)
+        };
+        let records = [sub, other, rec("U-1", Role::Center, 3)];
+        let cost = unit_cost(&records, &set(&["U-1"]), &set(&["7"]));
+        assert_eq!(cost.sub_center, 40);
+        assert_eq!(cost.center, 8);
+        assert_eq!(cost.per_merged_unit(CostRole::SubCenter), Some(40.0));
+    }
+
+    #[test]
     fn no_merged_unit_gives_none() {
-        let cost = unit_cost(&[rec("U-1", Role::Center, 5)], &set(&[]));
+        let cost = unit_cost(&[rec("U-1", Role::Center, 5)], &set(&[]), &set(&[]));
         assert_eq!(cost.per_merged_unit(CostRole::Center), None);
     }
 
