@@ -33,25 +33,25 @@ macro_rules! metrics {
 }
 
 metrics! {
-    UnitWaiting, "unit_waiting", "Time a unit waits between being queued and being started.", ["unit.queued", "unit.started"];
-    ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", ["run.queued", "run.started"];
-    MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", ["gate.finished", "merge.finished"];
-    Repeats, "repeats", "Number of repeated attempts of the same unit.", ["attempt.started"];
-    FailedReleaseShare, "failed_release_share", "Share of releases that failed.", ["release.finished"];
-    RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", ["gate.finished", "merge.finished"];
-    ReworkShare, "rework_share", "Share of attempts that redo earlier work.", ["attempt.started", "attempt.finished"];
-    DeviceLoad, "device_load", "Share of time each device is busy with runs.", ["run.started", "run.finished"];
-    ProjectShare, "project_share", "Share of all work that belongs to each project.", ["run.finished"];
-    PlanVolatility, "plan_volatility", "Number of plan changes in a window; a sharp rise is a signal.", ["plan.changed"];
-    ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", ["plan.changed"];
-    PlanGrowth, "plan_growth", "Growth of the number of plan items over time.", ["plan.changed"];
-    CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", ["codemap.built", "merge.finished"];
-    OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", ["owner.asked"];
-    GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", ["guard.triggered"];
-    DidNotHelpShare, "did_not_help_share", "Share of checks that did not help to find a defect.", ["check.finished"];
-    RuleViolations, "rule_violations", "Number of rule violations found.", ["rule.violated"];
-    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules.loaded"];
-    PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session.started"];
+    UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", ["status"];
+    ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", ["run_queued", "run_started"];
+    MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", ["main_state"];
+    Repeats, "repeats", "Number of repeated attempts of the same unit.", ["attempt_started"];
+    FailedReleaseShare, "failed_release_share", "Share of releases that failed.", ["release"];
+    RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", ["main_state"];
+    ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", ["status"];
+    DeviceLoad, "device_load", "Share of time each device is busy with runs.", ["run_started", "run_finished"];
+    ProjectShare, "project_share", "Share of all work that belongs to each project.", ["run_finished"];
+    PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", ["plan_change"];
+    ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", ["plan_change"];
+    PlanGrowth, "plan_growth", "Growth of the number of plan items over time.", ["plan_change"];
+    CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", ["codemap_built", "merge_finished"];
+    OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", ["owner_appeal"];
+    GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", ["guard_trigger"];
+    DidNotHelpShare, "did_not_help_share", "Share of checks that did not help to find a defect.", ["check_finished"];
+    RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
+    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
+    PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
 }
 
 /// A computed metric value; the third state of R-105 is `NotChecked`.
