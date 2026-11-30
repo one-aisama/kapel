@@ -4,6 +4,7 @@ pub mod active;
 mod base;
 pub mod counter;
 pub mod device;
+pub mod diffcheck;
 pub mod failure;
 pub mod gateresult;
 pub mod giveout;
