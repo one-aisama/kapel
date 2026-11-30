@@ -80,7 +80,30 @@ pub fn parse_diff(diff: &str) -> Result<Vec<FileDiff>, DiffError> {
 fn path(header: &str, prefix: &str) -> Option<String> {
     // git ends a path that contains spaces with a tab.
     let path = header.strip_suffix('\t').unwrap_or(header);
-    (path != "/dev/null").then(|| path.strip_prefix(prefix).unwrap_or(path).to_string())
+    let path = unquote(path).unwrap_or_else(|| path.to_string());
+    (path != "/dev/null").then(|| path.strip_prefix(prefix).unwrap_or(&path).to_string())
+}
+
+/// The text of a path that git printed in quotes with C-style escapes (`core.quotePath`);
+/// nothing if it is not quoted. Unknown or cut-off escapes stay as written.
+fn unquote(path: &str) -> Option<String> {
+    let mut rest = path.strip_prefix('"')?.strip_suffix('"')?.as_bytes();
+    let mut bytes = Vec::with_capacity(rest.len());
+    while let [first, tail @ ..] = rest {
+        let (byte, next) = match (*first, tail) {
+            (b'\\', [same @ (b'\\' | b'"'), next @ ..]) => (*same, next),
+            (b'\\', [b't', next @ ..]) => (b'\t', next),
+            (b'\\', [b'n', next @ ..]) => (b'\n', next),
+            (b'\\', [b'r', next @ ..]) => (b'\r', next),
+            (b'\\', [h @ b'0'..=b'3', m @ b'0'..=b'7', l @ b'0'..=b'7', next @ ..]) => {
+                ((h - b'0') * 64 + (m - b'0') * 8 + (l - b'0'), next)
+            }
+            (other, _) => (other, tail),
+        };
+        bytes.push(byte);
+        rest = next;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn hunk_header(line: &str) -> Option<(Side, Side)> {
@@ -162,6 +185,14 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].removed, [line(1, "-- was")]);
         assert_eq!(files[0].added, [line(1, "++ now")]);
+    }
+
+    #[test]
+    fn quoted_paths_are_decoded_without_the_prefix() {
+        let diff = "--- \"a/caf\\303\\251\"\n+++ \"b/say \\\"hi\\\"\"\t\n";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files[0].old_path.as_deref(), Some("caf\u{e9}"));
+        assert_eq!(files[0].new_path.as_deref(), Some("say \"hi\""));
     }
 
     #[test]
