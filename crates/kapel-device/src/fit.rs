@@ -1,4 +1,4 @@
-//! Fit of a run to the devices of the pool: admission, OS and programs (R-061, R-067).
+//! Fit of a run to the devices of the pool: admission and OS (R-061, R-067).
 
 use crate::card::{DeviceCard, DeviceId, Os};
 use crate::pool::Pool;
@@ -52,8 +52,7 @@ pub fn admits(card: &DeviceCard, project: &str) -> bool {
 }
 
 /// Returns the in-pool devices that fit the run, sorted by id.
-/// A device without a load entry counts as idle.
-pub fn fit(pool: &Pool, loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
+pub fn fit(pool: &Pool, _loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
     let mut cards: Vec<&DeviceCard> = pool
         .in_pool_ids()
         .into_iter()
@@ -70,19 +69,6 @@ pub fn fit(pool: &Pool, loads: &BTreeMap<String, Load>, need: &Need) -> Result<V
     cards.retain(|c| need.os.is_none_or(|os| c.os == os));
     if cards.is_empty() {
         return Err(NoFit::NoDeviceWithOs);
-    }
-    cards.retain(|c| need.programs.iter().all(|p| c.programs.contains_key(p)));
-    if cards.is_empty() {
-        return Err(NoFit::NoDeviceWithProgram);
-    }
-    let load = |c: &DeviceCard| loads.get(c.id.as_str()).copied().unwrap_or_default();
-    cards.retain(|c| c.memory_mib.saturating_sub(load(c).used_memory_mib) >= need.memory_mib);
-    if cards.is_empty() {
-        return Err(NoFit::NotEnoughFreeMemory);
-    }
-    cards.retain(|c| c.processor.cores.saturating_sub(load(c).busy_cores) >= need.cores);
-    if cards.is_empty() {
-        return Err(NoFit::NotEnoughFreeCores);
     }
     Ok(cards.into_iter().map(|c| c.id.clone()).collect())
 }
