@@ -881,7 +881,7 @@ journal write is the caller's job, this crate returns the list of affected run i
 `attempts(unit_run_key)` is not here: the unit counter belongs to the caller; this crate only reports `counts_as_attempt`.
 Tests: a run with a broken connection ends NoResult, the attempt flag is false, the run is waiting again and the retry avoids
 the lost device when passed to `place` with `exclude` (R-064); red and green leave the list; finishing an unknown run is an
-error; losing a device with 2 runs requeues both and keeps their wait time. Serves R-064. Also, from the U-046 review: decide the case where the only fitting device is in exclude (it was lost): place() now returns NoSuitableDevice; a lost device may come back, so the retry waits (WaitBusy-like) instead of an inbox item until the device is removed from the pool; pin it with a test."""
+error; losing a device with 2 runs requeues both and keeps their wait time. Serves R-064. Also, from the U-046 review: decide the case where the only fitting device is in exclude (it was lost): place() now returns NoSuitableDevice; a lost device may come back, so the retry waits (WaitBusy-like) instead of an inbox item until the device is removed from the pool; pin it with a test. Also first, from the U-047 review (order.rs), center decisions: inside a project runs go by enqueued_at then id (not by slice position), so a no-result run that returns to the list with its original enqueued_at gets its place back; OrderRule has no Default derive; a weight of 0 is refused by an OrderRule constructor (weights are at least 1). Tests: holds_other_work before short before long; several raised runs by longest wait then id (two with equal wait); an empty weights map gives plain alternation."""
 
 [[unit]]
 id = "U-049"
