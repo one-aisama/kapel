@@ -46,6 +46,17 @@ mod tests {
     }
 
     #[test]
+    fn map_of_one_file_matches_the_literal_text() {
+        let files = [file("a.rs", "//! First.\n")];
+        let expected = "# Code map — built by `tools/bm codemap` from module headers; do not edit by hand\n\
+                        \n\
+                        | File | Purpose |\n\
+                        |---|---|\n\
+                        | `a.rs` | First. |\n";
+        assert_eq!(build_map(&files), Ok(expected.to_string()));
+    }
+
+    #[test]
     fn rows_are_sorted_by_path() {
         let files = [file("b.rs", "//! Second.\n"), file("a.rs", "//! First.\n")];
         let expected = format!("{HEAD}| `a.rs` | First. |\n| `b.rs` | Second. |\n");
