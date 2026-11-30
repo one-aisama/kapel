@@ -1,6 +1,8 @@
-//! Core state: the journal opened and its recorded events read; a tampered journal is refused.
+//! Core state: the journal opened, its events read, and the unit list rebuilt from them.
 
-use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, read_all};
+use crate::protocol::{Response, UnitView};
+use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, State, read_all};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Why the core cannot start or record.
@@ -10,6 +12,8 @@ pub enum CoreError {
     Read(#[from] ReadError),
     #[error("cannot write the journal: {0}")]
     Write(#[from] JournalError),
+    #[error("the journal's last seq is the maximum; no next seq exists")]
+    SeqExhausted,
 }
 
 /// The core: the open journal and everything recorded in it.
@@ -35,12 +39,14 @@ impl Core {
         );
         let outcome = read_all(path)?;
         let journal = Journal::open(path)?;
-        Ok(Self {
+        let core = Self {
             journal,
             path: path.to_path_buf(),
             events: outcome.events,
             torn_tail: outcome.torn_tail,
-        })
+        };
+        core.next_seq()?;
+        Ok(core)
     }
 
     pub fn path(&self) -> &Path {
@@ -53,8 +59,11 @@ impl Core {
     }
 
     /// Seq for the next event: last seq + 1, or 1 for an empty journal.
-    pub fn next_seq(&self) -> u64 {
-        self.events.last().map_or(1, |r| r.event().seq + 1)
+    pub fn next_seq(&self) -> Result<u64, CoreError> {
+        self.events
+            .last()
+            .map_or(Some(1), |r| r.event().seq.checked_add(1))
+            .ok_or(CoreError::SeqExhausted)
     }
 
     /// Appends an event to the journal and to the in-memory copy.
@@ -63,19 +72,44 @@ impl Core {
         self.events.push(rec);
         Ok(&self.events[self.events.len() - 1])
     }
+
+    /// All units named by events, sorted by id, rebuilt from the recorded events.
+    pub fn units(&self) -> Vec<UnitView> {
+        let state = State::from_events(&self.events);
+        let ids: BTreeSet<&String> = self.events.iter().filter_map(|r| r.event().unit.as_ref()).collect();
+        ids.into_iter()
+            .map(|id| UnitView {
+                id: id.clone(),
+                status: state.status(id),
+                last_move_ms: state.last_move_ms(id).unwrap_or(0),
+            })
+            .collect()
+    }
+
+    pub fn handle_state(&self) -> Response {
+        Response::State { units: self.units() }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::UnitStatus;
+    use serde_json::json;
     use std::io::Write;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
     fn ev(seq: u64) -> Result<Event, serde_json::Error> {
-        serde_json::from_value(
-            serde_json::json!({"seq": seq, "kind": "note", "project": "kapel", "who": {"role": "program"}}),
-        )
+        serde_json::from_value(json!({"seq": seq, "kind": "note", "project": "kapel", "who": {"role": "program"}}))
+    }
+
+    fn unit_ev(seq: u64, kind: &str, unit: &str, status: Option<&str>) -> Result<Event, serde_json::Error> {
+        let mut v = json!({"seq": seq, "kind": kind, "project": "kapel", "who": {"role": "program"}, "unit": unit});
+        if let Some(s) = status {
+            v["data"] = json!({"status": s});
+        }
+        serde_json::from_value(v)
     }
 
     fn tmp(name: &str) -> Result<PathBuf, std::io::Error> {
@@ -90,7 +124,7 @@ mod tests {
         let dir = tmp("empty")?;
         let core = Core::open(&dir.join("j.jsonl"))?;
         assert!(!core.torn_tail());
-        assert_eq!(core.next_seq(), 1);
+        assert_eq!(core.next_seq()?, 1);
         assert!(core.path().ends_with("j.jsonl"));
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -109,12 +143,12 @@ mod tests {
             .write_all(b"{\"seq\":2,\"ki")?;
         let mut core = Core::open(&path)?;
         assert!(core.torn_tail());
-        assert_eq!(core.next_seq(), 2);
+        assert_eq!(core.next_seq()?, 2);
         core.append(ev(2)?)?;
         drop(core);
         let core = Core::open(&path)?;
         assert!(!core.torn_tail());
-        assert_eq!(core.next_seq(), 3);
+        assert_eq!(core.next_seq()?, 3);
         assert_eq!(read_all(&path)?.events.len(), 2);
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -131,7 +165,60 @@ mod tests {
         drop(core);
         let text = std::fs::read_to_string(&path)?;
         std::fs::write(&path, text.replacen("note", "nope", 1))?;
-        assert!(matches!(Core::open(&path), Err(CoreError::Read(_))));
+        assert!(matches!(
+            Core::open(&path),
+            Err(CoreError::Read(ReadError::Chain { .. }))
+        ));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn empty_journal_has_no_units() -> R {
+        let dir = tmp("nounits")?;
+        let core = Core::open(&dir.join("j.jsonl"))?;
+        assert!(core.units().is_empty());
+        assert_eq!(core.handle_state(), Response::State { units: vec![] });
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn units_survive_reopen_and_agree_with_state() -> R {
+        let dir = tmp("reopen")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        core.append(unit_ev(1, "status", "U-2", Some("running"))?)?;
+        core.append(unit_ev(2, "status", "U-1", Some("running"))?)?;
+        core.append(unit_ev(3, "status", "U-2", Some("done"))?)?;
+        core.append(unit_ev(4, "note", "U-3", None)?)?;
+        assert_eq!(core.next_seq()?, 5);
+        assert_eq!(core.events, read_all(&path)?.events);
+        let before = core.units();
+        drop(core);
+        let core = Core::open(&path)?;
+        assert_eq!(core.units(), before);
+        assert_eq!(core.next_seq()?, 5);
+        let ids: Vec<&str> = before.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["U-1", "U-2", "U-3"]);
+        let state = State::from_file(&path)?;
+        for u in &before {
+            assert_eq!(state.status(&u.id), u.status);
+            assert_eq!(state.last_move_ms(&u.id), Some(u.last_move_ms));
+        }
+        assert_eq!(before[1].status, Some(UnitStatus::Done));
+        assert_eq!(before[2].status, None);
+        assert_eq!(core.handle_state(), Response::State { units: before });
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn last_seq_at_maximum_is_refused() -> R {
+        let dir = tmp("maxseq")?;
+        let path = dir.join("j.jsonl");
+        Core::open(&path)?.append(ev(u64::MAX)?)?;
+        assert!(matches!(Core::open(&path), Err(CoreError::SeqExhausted)));
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
