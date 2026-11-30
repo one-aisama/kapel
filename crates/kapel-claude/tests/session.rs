@@ -1,4 +1,8 @@
-//! Test of Session against the fake process fake_claude.sh (modes ctl, hook): whole answers, hooks, mismatch.
+//! Test of Session against the stand-in for claude (examples/fake_claude.rs): whole answers, hooks, mismatch.
+
+mod common;
+
+use common::{alive, fake_claude};
 
 use kapel_claude::outgoing::{self as o, HookSpec};
 use kapel_claude::process::ProcessError;
@@ -12,10 +16,14 @@ use tokio::time::timeout;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// Path of the stand-in, as `Session::start` takes it.
+fn program() -> Result<String, Box<dyn std::error::Error>> {
+    Ok(fake_claude()?.to_str().ok_or("path is not UTF-8")?.to_string())
+}
+
 async fn start(rule: Rule) -> Result<Session, Box<dyn std::error::Error>> {
-    let script = format!("{}/tests/fake_claude.sh", env!("CARGO_MANIFEST_DIR"));
-    let args = [script, "ctl".into(), "--resume".into(), "abc".into()];
-    Ok(Session::start("sh", &args, &[], &[], rule).await?)
+    let args = ["ctl".into(), "--resume".into(), "abc".into()];
+    Ok(Session::start(&program()?, &args, &[], &[], rule).await?)
 }
 
 /// Read lines until one equals the outgoing line `want` (5 s limit).
@@ -99,8 +107,7 @@ fn hooks() -> Vec<HookSpec> {
 }
 
 async fn start_hook(rule: Rule) -> Result<Session, Box<dyn std::error::Error>> {
-    let script = format!("{}/tests/fake_claude.sh", env!("CARGO_MANIFEST_DIR"));
-    Ok(Session::start("sh", &[script, "hook".into()], &hooks(), &[], rule).await?)
+    Ok(Session::start(&program()?, &["hook".into()], &hooks(), &[], rule).await?)
 }
 
 #[tokio::test]
@@ -147,8 +154,7 @@ async fn deny_on_a_hook_and_continue_on_a_tool_are_mismatch_and_send_nothing() -
 
 #[tokio::test]
 async fn user_message_and_interrupts_reach_the_process_whole_with_distinct_ids() -> R {
-    let script = format!("{}/tests/fake_claude.sh", env!("CARGO_MANIFEST_DIR"));
-    let mut s = Session::start("sh", &[script, "wrap".into()], &[], &[], Box::new(|_| None)).await?;
+    let mut s = Session::start(&program()?, &["wrap".into()], &[], &[], Box::new(|_| None)).await?;
     s.send_user_message("hello").await?;
     let sent: serde_json::Value = serde_json::from_str(&o::user_message("hello"))?;
     until(&mut s, &json!({"type":"echo","line":sent}).to_string()).await?;
@@ -164,9 +170,8 @@ async fn user_message_and_interrupts_reach_the_process_whole_with_distinct_ids()
 
 #[tokio::test]
 async fn resume_argument_reaches_the_process() -> R {
-    let script = format!("{}/tests/fake_claude.sh", env!("CARGO_MANIFEST_DIR"));
-    let args = [script, "args".into(), "--resume".into(), "abc".into()];
-    let mut s = Session::start("sh", &args, &[], &[], Box::new(|_| None)).await?;
+    let args = ["args".into(), "--resume".into(), "abc".into()];
+    let mut s = Session::start(&program()?, &args, &[], &[], Box::new(|_| None)).await?;
     let line = parse_line(r#"{"type":"system","subtype":"args","args":"args --resume abc"}"#)?;
     timeout(Duration::from_secs(5), async {
         while let Some(item) = s.next().await {
@@ -229,11 +234,9 @@ async fn allow_on_a_hook_from_the_rule_is_mismatch_with_the_hook_and_sends_nothi
 
 /// Fake process: prints `init` with the given capabilities (session_id is its pid) and stays alive.
 async fn init_with(caps: &str, required: &[&str]) -> Result<Session, Box<dyn std::error::Error>> {
-    let sh = format!(
-        "echo '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"'$$'\",\"model\":\"m\",\"capabilities\":{caps}}}'; exec sleep 60"
-    );
     let req: Vec<String> = required.iter().map(|s| s.to_string()).collect();
-    let s = Session::start("sh", &["-c".into(), sh], &[], &req, Box::new(|_| None)).await?;
+    let args = ["caps".into(), caps.into()];
+    let s = Session::start(&program()?, &args, &[], &req, Box::new(|_| None)).await?;
     Ok(s)
 }
 
@@ -263,10 +266,9 @@ async fn init_without_a_required_capability_names_it_and_kills_the_process() -> 
 
 /// Pid the fake process wrote to `file`, and whether that process is gone within 5 seconds.
 async fn gone_within_5s(file: &std::path::Path) -> Result<bool, Box<dyn std::error::Error>> {
-    let pid = std::fs::read_to_string(file)?.trim().to_string();
+    let pid: u32 = std::fs::read_to_string(file)?.trim().parse()?;
     for _ in 0..100 {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        if stat.is_empty() || stat.contains(") Z") {
+        if !alive(pid) {
             return Ok(true);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -277,17 +279,15 @@ async fn gone_within_5s(file: &std::path::Path) -> Result<bool, Box<dyn std::err
 #[tokio::test]
 async fn after_the_closing_error_lines_left_in_the_channel_do_not_reach_the_rule() -> R {
     let pid_file = std::env::temp_dir().join(format!("bm-u023-cap-{}", std::process::id()));
-    let sh = format!(
-        r#"echo $$ > {}; echo '{{"type":"system","subtype":"init","session_id":"1","model":"m","capabilities":[]}}'; echo '{{"type":"control_request","request_id":"q1","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{}}}}}}'; exec sleep 60"#,
-        pid_file.display()
-    );
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let rule: Rule = Box::new(move |_| {
         seen.fetch_add(1, Ordering::SeqCst);
         None
     });
-    let mut s = Session::start("sh", &["-c".into(), sh], &[], &["y".into()], rule).await?;
+    let file = pid_file.to_str().ok_or("path is not UTF-8")?;
+    let args = ["pid-ask".into(), file.into()];
+    let mut s = Session::start(&program()?, &args, &[], &["y".into()], rule).await?;
     let first = timeout(Duration::from_secs(5), s.next()).await?;
     assert!(matches!(first, Some(Err(SessionError::MissingCapabilities(_)))));
     assert!(timeout(Duration::from_secs(5), s.next()).await?.is_none());
@@ -301,8 +301,9 @@ async fn after_the_closing_error_lines_left_in_the_channel_do_not_reach_the_rule
 #[tokio::test]
 async fn a_read_error_closes_the_process_and_then_only_none_even_if_it_lives() -> R {
     let pid_file = std::env::temp_dir().join(format!("bm-u023-read-{}", std::process::id()));
-    let sh = format!(r#"echo $$ > {}; printf '\377\n'; exec sleep 60"#, pid_file.display());
-    let mut s = Session::start("sh", &["-c".into(), sh], &[], &[], Box::new(|_| None)).await?;
+    let file = pid_file.to_str().ok_or("path is not UTF-8")?;
+    let args = ["pid-bad".into(), file.into()];
+    let mut s = Session::start(&program()?, &args, &[], &[], Box::new(|_| None)).await?;
     let first = timeout(Duration::from_secs(5), s.next()).await?;
     assert!(matches!(first, Some(Err(SessionError::Process(ProcessError::Io(_))))));
     assert!(timeout(Duration::from_secs(5), s.next()).await?.is_none());
