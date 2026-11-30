@@ -139,6 +139,7 @@
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
 | `crates/kapel-system/src/lib.rs` | Kapel system: the harness-neutral parts a system consists of. |
 | `crates/kapel-system/src/record.rs` | Author and journal record of a system change: a session writes systems, not Kapel (R-011, R-012). |
+| `crates/kapel-system/src/store.rs` | The system store: saves several systems by name, with every version and its writing session (R-011, R-012). |
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
