@@ -1,7 +1,7 @@
 //! Results per system: a result of one system is never reused for another (R-133).
 
 use crate::mark::{Fingerprint, GateMark};
-use crate::required::RequiredSystems;
+use crate::required::{RequiredSystems, system_name};
 use crate::results::{Recorded, ResultStore, RunDecision};
 use crate::systems::{SystemResult, SystemsVerdict, judge};
 use kapel_device::card::Os;
@@ -47,6 +47,22 @@ impl SystemStore {
     pub fn verdict(&self, fp: &Fingerprint, required: &RequiredSystems) -> SystemsVerdict {
         judge(fp, required, &self.results(fp))
     }
+
+    /// The one mark of this input over the required systems; a failed step names its system.
+    pub fn gate_mark(&self, fp: &Fingerprint, required: &RequiredSystems) -> GateMark {
+        let results = self.results(fp);
+        let verdict = judge(fp, required, &results);
+        let failed_steps = verdict
+            .red()
+            .iter()
+            .flat_map(|&os| results.iter().filter(move |r| r.system == os))
+            .flat_map(|r| {
+                let name = system_name(r.system);
+                r.mark.failed_steps().iter().map(move |step| format!("{name}: {step}"))
+            })
+            .collect();
+        GateMark::combined(fp.clone(), verdict.outcome(), failed_steps)
+    }
 }
 
 #[cfg(test)]
@@ -61,13 +77,56 @@ mod tests {
     }
 
     fn mark(exit: Option<i32>) -> GateMark {
-        let steps = vec![StepResult { name: "s".into(), exit }];
+        let steps = vec![StepResult {
+            name: "test".into(),
+            exit,
+        }];
         GateMark::from_gate(&Gate { steps }, fp())
     }
 
     fn verdict(store: &SystemStore) -> SystemsVerdict {
         let required = RequiredSystems::new(vec![Linux, Windows]).unwrap();
         store.verdict(&fp(), &required)
+    }
+
+    fn gate_mark(runs: &[(Os, Option<i32>)]) -> GateMark {
+        let mut store = SystemStore::default();
+        for &(system, exit) in runs {
+            store.record(system, mark(exit));
+        }
+        let required = RequiredSystems::new(vec![Linux, Windows]).unwrap();
+        store.gate_mark(&fp(), &required)
+    }
+
+    #[test]
+    fn gate_mark_of_windows_red_names_windows_and_does_not_pass() {
+        let red = gate_mark(&[(Linux, Some(0)), (Windows, Some(1))]);
+        assert_eq!(red.outcome(), RunOutcome::Red);
+        assert_eq!(red.failed_steps(), ["windows: test"]);
+        assert!(!red.lets_pass(&fp()));
+    }
+
+    #[test]
+    fn gate_mark_of_both_green_passes_this_fingerprint_only() {
+        let green = gate_mark(&[(Linux, Some(0)), (Windows, Some(0))]);
+        assert_eq!(green.outcome(), RunOutcome::Green);
+        assert!(green.lets_pass(&fp()));
+        assert!(!green.lets_pass(&Fingerprint::of("abd", "1")));
+    }
+
+    #[test]
+    fn gate_mark_with_windows_missing_is_no_result_and_does_not_pass() {
+        let missing = gate_mark(&[(Linux, Some(0))]);
+        assert_eq!(missing.outcome(), RunOutcome::NoResult);
+        assert!(missing.failed_steps().is_empty());
+        assert!(!missing.lets_pass(&fp()));
+    }
+
+    #[test]
+    fn gate_mark_of_both_red_lists_both_in_required_order() {
+        let red = gate_mark(&[(Windows, Some(1)), (Linux, Some(1))]);
+        assert_eq!(red.outcome(), RunOutcome::Red);
+        assert_eq!(red.failed_steps(), ["linux: test", "windows: test"]);
     }
 
     #[test]
