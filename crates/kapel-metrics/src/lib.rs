@@ -4,6 +4,7 @@ pub mod branch;
 pub mod catalogue;
 pub mod plan;
 pub mod settings;
+pub mod threshold;
 pub mod waiting;
 
 /// Journal event kinds the metrics read: the contract with the producers, shared by the catalogue and the functions.
@@ -28,4 +29,5 @@ pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
 pub use settings::{Change, Settings, SettingsError};
+pub use threshold::{Direction, Rule, Signal, ThresholdError, evaluate};
 pub use waiting::{EventView, attempts_per_unit, rework_share, waiting_per_unit};
