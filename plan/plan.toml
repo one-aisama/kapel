@@ -974,7 +974,7 @@ a check skipping an entry ahead is NotPrefix; green merge advances head and empt
 id = "U-053"
 item = "P-008"
 title = "kapel-merge: snapshots and one full run per snapshot"
-deps = ["U-052"]
+deps = ["U-093"]
 files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/snapshot.rs"]
 size = 130
 check = "cargo test -p kapel-merge"
@@ -1755,3 +1755,25 @@ files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/list.rs"]
 size = 70
 check = "cargo test -p kapel-runs"
 what = """list.rs: Run { id, project, kind, requirements, enqueued_at: u64 } (time is plain seconds passed in by the caller; the crate never reads a clock). RunList holds runs in arrival order: enqueue(run) and runs(); a run whose requirements failed strict parsing never reaches the list (R-069). Tests: three runs of different projects queued give 3 records with project, requirements and kind in arrival order (R-065); JSON round trip of Run. Serves R-065, R-069."""
+
+# ---------- cut of U-052 by the center: 165 code lines over the limit 150. U-052 dropped; its draft is on unit/U-052.
+
+[[unit]]
+id = "U-092"
+item = "P-008"
+title = "kapel-merge: queue admission on the fresh main branch"
+deps = ["U-051"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/queue.rs"]
+size = 110
+check = "cargo test -p kapel-merge"
+what = """Pure queue logic, no git. Serves R-074. queue.rs: Entry { unit, change } (change = an opaque id, e.g. a commit id); Check { base, stack: Vec<String> } (the main branch head the joint check ran on and the ordered change ids checked together); Queue { entries, head, stopped } with new(head), push(entry) (a duplicate unit or change is an error), window(size) (the first size entries), admit(check, green) -> Result<Admitted, AdmitError>: StaleBase when check.base != head; NotPrefix when check.stack is not exactly the first n entries by change id; Stopped when the queue is stopped; on green the checked entries leave the queue and head becomes the last change id, result Admitted { merged }; admit with green = false changes nothing. Tests: a check with another base is StaleBase and nothing changes; a check skipping an entry ahead is NotPrefix; a green admit advances head and removes the checked entries; a stopped queue refuses; a duplicate push is an error."""
+
+[[unit]]
+id = "U-093"
+item = "P-008"
+title = "kapel-merge: removing the failed change from the queue"
+deps = ["U-092"]
+files = ["crates/kapel-merge/src/queue.rs"]
+size = 60
+check = "cargo test -p kapel-merge"
+what = """Serves R-075. Queue::fail(check, culprit) -> Result<Failed, AdmitError>: the culprit entry is removed from the queue, the rest keep their order and must be re-checked; Failed { removed, recheck, counter_delta } with counter_delta = 1; a culprit not in the check stack is AdmitError::NotInStack; the same base and prefix rules as admit apply. Tests: queue of 4, the 2nd red: the 2nd removed, recheck is [1, 3, 4], counter_delta 1; a culprit outside the stack is an error and nothing changes."""
