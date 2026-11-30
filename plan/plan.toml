@@ -671,7 +671,7 @@ the numbers, the mark alone is not enough).
 Tests: prompt contains the question and the no-write statement; same session id fails; start before commit fails; history fails;
 fresh reviewer gives a verdict carrying the fingerprint; verdict is stale for a new tip; 30 lines one file with a check is
 RunningAtOnce; 31 lines, 2 files, no check and a missing mark each go to ToProject with their own reason; an 80 line two-file edit from
-the Spec is NotApplicable."""
+the Spec is NotApplicable. Also first, from the U-108 review, center decisions (counter.rs, R-048 says: at the threshold cut finer; stuck when cuts did not help or no movement): NoMovement counts only after at least one cut (cuts >= 1), so the first response to the same failing steps is CutFiner; Stuck is sticky - once Stuck, record() keeps returning the same Stuck until the center calls resolve() after its analysis; the field comment of no_movement_threshold matches this. Tests: x, x, x at cuts 0 gives CutFiner; after a cut x, x, x gives Stuck(NoMovement); after Stuck a different red still gives Stuck; resolve() clears it."""
 
 [[item]]
 id = "P-006"
