@@ -753,7 +753,7 @@ to retired, final (a retired id cannot be re-added; a later connect of the same 
 apply_check on an in_pool device) return a typed error and change nothing. `state(id)`, `in_pool_ids()` sorted by id for stable order.
 Tests: new device is checking and not listed in in_pool_ids; confirmed enters, rejected does not and keeps reasons (R-062); recheck moves back;
 retired is final; an illegal transition changes nothing; two projects and three devices are all in one registry (R-060).
-Serves R-060, R-062."""
+Serves R-060, R-062. Also first, center decision after the U-139 review (card.rs, confirm.rs): a program version on the card must start with a digit and be non-empty (the bare version, like 29.7.2); card parsing refuses an empty version or one with a prefix (v26.8.1) with an error naming the program, so the version match never succeeds by accident. Tests for both refusals."""
 
 [[unit]]
 id = "U-043"
