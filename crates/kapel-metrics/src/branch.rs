@@ -20,10 +20,10 @@ fn durations(events: &[EventView], now_ms: u64) -> Option<[u64; 3]> {
         total[state as usize] += end.saturating_sub(since);
     };
     for e in events {
-        if let Some(state) = e.main_state {
-            if let Some(prev) = open.replace((state, e.at_ms)) {
-                add(prev, e.at_ms);
-            }
+        if let Some(state) = e.main_state
+            && let Some(prev) = open.replace((state, e.at_ms))
+        {
+            add(prev, e.at_ms);
         }
     }
     add(open?, now_ms);
@@ -71,7 +71,10 @@ mod tests {
     #[test]
     fn green_then_red_gives_known_share() {
         let ev = [ms(Green, 0), ms(Red, 60_000)];
-        let want = MetricValue::Share { part: 60_000, whole: 100_000 };
+        let want = MetricValue::Share {
+            part: 60_000,
+            whole: 100_000,
+        };
         assert_eq!(green_share(&ev, 100_000), want);
         assert_eq!(green_share_known(&ev, 100_000).ratio(), Some(0.6));
     }

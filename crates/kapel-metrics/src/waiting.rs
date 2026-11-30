@@ -1,9 +1,9 @@
 //! Event view, waiting time, attempts and rework share per unit (R-105).
 
 use crate::MetricValue;
-use kapel_journal::Recorded;
 use crate::branch::MainState;
 use crate::kind::{MAIN_STATE, RUN_FINISHED, STATUS};
+use kapel_journal::Recorded;
 use kapel_model::{RunOutcome, UnitStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
