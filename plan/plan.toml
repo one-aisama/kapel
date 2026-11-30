@@ -3605,3 +3605,35 @@ files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/context.rs
 size = 90
 check = "cargo test -p kapel-metrics"
 what = """Module context.rs (metric permanent_context_size, source session_started). Struct `ContextSize { role: Role (kapel_model), chars: u64 }`, one per session_started event that reports the size of the permanent context (rules and memory loaded at the start); a session that did not report a size is simply not in the list. `context_size(sizes) -> BTreeMap<String, MetricValue>`: per role name (the machine name of the role) Number(mean chars); `largest_context(sizes) -> MetricValue` Number(max chars) or NoData when empty. Tests: two executor sessions of 1000 and 3000 give 2000.0; roles do not mix; the largest over all roles; empty gives an empty map and NoData. Serves R-105. Pure function over plain input structs defined in the module (as cost.rs does; no journal reading, no clock: times are parameters). Add the module to src/lib.rs (`pub mod` and `pub use` of its items; the module starts with a `//!` purpose line). Every empty or unknown state gives NoData or NotChecked, never a made-up number. Tests use a sample list of events with known values."""
+
+# ---------- units added by a sub-center for item P-005: SC-8: R-053 wider test set, R-054 test weakening
+
+[[unit]]
+id = "U-255"
+item = "P-005"
+title = "kapel-gate: wider test set when the selection is empty, failed or uncertain"
+deps = []
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/selection.rs"]
+size = 80
+check = "cargo test -p kapel-gate"
+what = """Module selection.rs (R-053). Enum `Selection { Chosen(Vec<String>), Empty, Failed, Uncertain }`; enum `TestSet { Selected(Vec<String>), Wider }`; `fast_test_set(sel: &Selection) -> TestSet`: Chosen with at least one test gives Selected, a Chosen with an empty list, Empty, Failed and Uncertain all give Wider. `fast_steps() -> [&'static str; 5]`: build, types, unit_check, selected_tests, code_reference. Test with Gate (steps.rs): a gate planned from fast_steps where unit_check has exit Some(1) and all others Some(0) is Red and failed_steps names unit_check. Tests: the four selection states, a Chosen list stays as given, the red unit check. Add the module to src/lib.rs (`pub mod`; module starts with a `//!` purpose line). Pure function, no process running."""
+
+[[unit]]
+id = "U-256"
+item = "P-005"
+title = "kapel-gate: detect weakening of tests against recorded signs"
+deps = ["U-255"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/weaken.rs"]
+size = 90
+check = "cargo test -p kapel-gate"
+what = """Module weaken.rs (R-054). Struct `TestSigns { checks: BTreeMap<String, u32>, thresholds: BTreeMap<String, u64>, skipped: BTreeSet<String> }`: per test name the number of checks (assertions), per test a threshold value, and the set of skipped tests. Enum `Weakening { Deleted(String), Skipped(String), FewerChecks { test: String, from: u32, to: u32 }, LowerThreshold { test: String, from: u64, to: u64 } }`. `detect_weakening(old: &TestSigns, new: &TestSigns) -> Vec<Weakening>`: a test of old absent in new is Deleted; a test newly in skipped is Skipped; fewer checks than before is FewerChecks; a lower threshold is LowerThreshold; added tests, more checks and higher thresholds are not reported. Output sorted by test name then kind. Tests: an edit that deletes one test and lowers the threshold of another reports both by name; an unchanged set gives an empty list; added tests and raised thresholds give an empty list; skipping and fewer checks are reported. Add the module to src/lib.rs (`pub mod`; module starts with a `//!` purpose line). Pure function over plain structs."""
+
+[[unit]]
+id = "U-257"
+item = "P-005"
+title = "kapel-gate: weakening edits need a separate review mark"
+deps = ["U-256"]
+files = ["crates/kapel-gate/src/weaken.rs"]
+size = 60
+check = "cargo test -p kapel-gate"
+what = """In module weaken.rs (R-054, added by the previous unit; read it first). `weaken_gate(found: &[Weakening], review_marked: bool) -> WeakenGate` with enum `WeakenGate { Open, Red(Vec<String>), Closed(Vec<String>) }` where the strings are the names of the weakened tests in order: no findings gives Open; findings without the review mark give Closed (the gate is closed); findings with the review mark give Open. Also `WeakenGate::step_exit(&self) -> Option<i32>`: Open gives Some(0), Closed gives Some(1) (red check), so it feeds steps.rs StepResult. Drop the `Red` variant if it is not needed: keep only Open and Closed. Tests: delete plus lower threshold without the mark is Closed and names both; with the mark is Open; no findings is Open regardless of the mark; step_exit values. Pure function."""
