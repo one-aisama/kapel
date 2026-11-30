@@ -4,6 +4,7 @@ pub mod codemap;
 pub mod diff;
 pub mod mapfs;
 pub mod mask;
+pub mod mutants;
 pub mod testchange;
 pub mod testsigns;
 pub mod types;
