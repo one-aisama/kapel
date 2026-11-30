@@ -1940,7 +1940,7 @@ deps = ["U-107"]
 files = ["crates/kapel-gate/src/counter.rs"]
 size = 70
 check = "cargo test -p kapel-gate"
-what = """Serves R-048. UnitCounter::record returns Stuck { reason, analysis_required: true } (the center must analyse) when: TwoCutsFailed - a CutFiner would make cuts exceed cuts_before_stuck; NoMovement - no_movement_threshold failed attempts in a row since the last cut with an identical failed step set (sets compared sorted; an empty set never counts as no movement). NoMovement is checked before the threshold. Tests: two unsuccessful cuts give Stuck(TwoCutsFailed); the same failed steps repeated give Stuck(NoMovement), changing failed steps does not; analysis_required is always true."""
+what = """Serves R-048. UnitCounter::record returns Stuck { reason, analysis_required: true } (the center must analyse) when: TwoCutsFailed - a CutFiner would make cuts exceed cuts_before_stuck; NoMovement - no_movement_threshold failed attempts in a row since the last cut with an identical failed step set (sets compared sorted; an empty set never counts as no movement). NoMovement is checked before the threshold. Tests: two unsuccessful cuts give Stuck(TwoCutsFailed); the same failed steps repeated give Stuck(NoMovement), changing failed steps does not; analysis_required is always true. Also, from the U-107 review: a test asserts the contents of since_cut (sorted failed step sets, cleared on a cut) and the never-below-0 branch of returns_left (threshold lowered below the current failures)."""
 
 # ---------- cut of U-081 by the center: 164 code lines over the limit 150, and the review found that the journal itself must repair a torn tail. U-081 dropped; its draft is on unit/U-081.
 
