@@ -519,7 +519,7 @@ after Done is legal; a move out of Dropped is refused; the counter gives Continu
 id = "U-032"
 item = "P-004"
 title = "kapel-plan: waves, end-of-wave outcomes, the owner's word"
-deps = ["U-031"]
+deps = ["U-164"]
 files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/wave.rs"]
 size = 140
 check = "cargo test -p kapel-plan"
@@ -2569,3 +2569,25 @@ files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs"]
 size = 120
 check = "cargo test -p kapel-metrics"
 what = """Serves R-105. plan.rs over &[EventView]: Window { from_ms, to_ms } (half open; from >= to is empty) applied to the event time. plan_volatility(events, window) -> MetricValue: Share of plan_change events of kind removed or changed over all plan_change events in the window; none gives NoData. plan_growth(events, window) -> i64: added minus removed in the window. items_without_parent(events) -> u64: added events with no parent. count_kind(events, kind, window) -> u64 with owner_appeals and guard_triggers wrappers (owner_appeals counts every owner_appeal event, as count_kind does). Tests: 2 changed of 4 events gives 0.5; the window excludes events at to_ms and includes from_ms; an empty window gives NoData and zero counts; growth can be negative; an added event with an empty parent counts as without parent; appeals and guard triggers count only their own kind."""
+
+# ---------- cut of U-031 by the center: 162 code lines over the limit 150; the failure counter duplicated the kapel-gate counter (R-048) and is dropped. U-031 dropped; its draft is on unit/U-031.
+
+[[unit]]
+id = "U-164"
+item = "P-004"
+title = "kapel-plan: unit status moves and the program-only done"
+deps = ["U-146"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/moves.rs"]
+size = 120
+check = "cargo test -p kapel-plan"
+what = """Unit status moves as a pure function: fn check_move(from: Option<UnitStatus>, to: UnitStatus, who: kapel_model::Role, proof: &MoveProof) -> Result<(), MoveError>.
+None means the unit has no status yet (it counts as InList for the first move; the only legal first status is InList). Legal moves (document them in a
+table in the code): InList to WaitsSlot or Running or Dropped; WaitsSlot to Running or InList or Dropped; Running to AtGate, WaitsAnswer, Stuck, Dropped;
+WaitsAnswer to Running or Dropped; AtGate to InMergeQueue, Running (red gate: back to work), Stuck; InMergeQueue to Merged, Running, Dropped;
+Merged to Done or RolledBack; Done to RolledBack (R-041: a rollback removes done); RolledBack to InList (repair goes as a new unit, so only Dropped is
+also legal); Stuck to InList (after cutting) or Dropped; Dropped is final (R-044: never erased, no move out). Any other pair is MoveError::IllegalMove
+{from, to}. R-041: moving to Done needs who == Program and proof.merged && proof.full_run_green, otherwise MoveError::DoneNotAllowed with the missing reason
+(role, merge, full run named separately); an Executor or Reviewer role may never record Done, Merged, RolledBack or Stuck (program or center only for
+Stuck and Dropped; Dropped by the center or owner). MoveProof { merged: bool, full_run_green: bool }. Tests: every legal move passes; a table of illegal moves is
+rejected; Done by an Executor is refused; Done without a green full run is refused and names it; Done by Program with both proofs passes; RolledBack
+after Done is legal; a move out of Dropped is refused. The failure counter of R-048 is not part of this unit: kapel-gate counter.rs already holds the one counter across all gates (center decision, one source)."""
