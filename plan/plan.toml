@@ -1250,7 +1250,7 @@ does not authorize an action on subject B; word of kind Stack does not authorize
 id = "U-065"
 item = "P-010"
 title = "kapel-word: the four reasons to call the owner"
-deps = ["U-064"]
+deps = ["U-104"]
 files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/reason.rs"]
 size = 110
 check = "cargo test -p kapel-word"
@@ -1875,3 +1875,25 @@ files = ["crates/kapel-metrics/src/settings.rs"]
 size = 60
 check = "cargo test -p kapel-metrics"
 what = """Serves R-106. history_of(name) returns the changes of one setting in order. Settings::replay(defaults, &[Change]) -> Result<Settings, SettingsError> rebuilds the state from a history and rejects a change whose was does not match the replayed current value (and an unknown name). Tests: history_of filters by name; replay of a history gives the same settings and history; replay with a wrong was is an error; Change JSON round trip."""
+
+# ---------- cut of U-064 by the center: 206 code lines over the limit 150. U-064 dropped; its draft is on unit/U-064.
+
+[[unit]]
+id = "U-103"
+item = "P-010"
+title = "kapel-word: word labels; only an owner action records a word"
+deps = ["U-063"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/word.rs", "crates/kapel-word/src/authority.rs"]
+size = 135
+check = "cargo test -p kapel-word"
+what = """First, from the U-063 review (word.rs): label() is a short spaced English display label (for example 'plan item'), machine_name() is the snake_case serde name, as in InboxKind and kapel-model; the test comparing a kind with its name uses machine_name(); a test checks that the ten entries of WordKind::all() are distinct (a HashSet of 10); a test shows that a No without a reason is accepted for a kind other than Version. Then authority.rs (R-021): enum Origin { OwnerPanel { panel: String }, Session { role: kapel_model::Role, session: String } }; struct WordRecorder with record(origin, kind, text, subject, at_ms, verdict, reason) -> Result<OwnerWord, RecordError>: Origin::Session of any role (center, executor, reviewer, program) is RecordError::NotOwnerAction; OwnerPanel with an empty panel name is rejected; otherwise it delegates to OwnerWord::new. Rejected attempts are kept as data: rejections() -> &[Rejection] with origin, kind, subject; no word is created for them. Tests: a center session tries three words, all rejected, rejections() has 3 entries; executor, reviewer and program origins rejected; empty panel name rejected; OwnerPanel records."""
+
+[[unit]]
+id = "U-104"
+item = "P-010"
+title = "kapel-word: protected actions need the owner's word on the same subject"
+deps = ["U-103"]
+files = ["crates/kapel-word/src/authority.rs"]
+size = 70
+check = "cargo test -p kapel-word"
+what = """Serves R-021. enum ProtectedAction { ReleaseVersion, WithdrawOwnerViewItem, OverrideOwnerViewItem, DeferOwnerViewItem, LoosenSecurityBan } with required_word_kind() (ReleaseVersion -> Version; the three item changes -> PlanItem; LoosenSecurityBan -> SecurityBan). authorize(action, subject: &Subject, word: Option<&OwnerWord>) -> Result<(), AuthError>: no word -> NoWord; another kind -> WrongKind; a different subject (project and target) -> WrongSubject, so an ok said on another occasion cannot pass as consent; a Version word with verdict No -> Refused; otherwise Ok. Tests (the R-021 check): authorize with None fails for ReleaseVersion, WithdrawOwnerViewItem and LoosenSecurityBan; the same three with words recorded through OwnerPanel pass; a word for subject A does not authorize an action on subject B; a Stack word does not authorize ReleaseVersion; a Version No is Refused."""
