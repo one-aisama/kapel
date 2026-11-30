@@ -4581,3 +4581,105 @@ files = ["crates/kapel-reqs/src/ready.rs", "crates/kapel-reqs/src/lib.rs", "docs
 size = 70
 check = "cargo test -p kapel-reqs"
 what = """R-042. Module ready.rs: a version is ready only when it is in the stable channel (kapel_merge::version::Channels.stable; moving there is done by Channels::release, do not build it again) and there is the owner's word record (kapel_word OwnerWord) of kind Version with verdict Yes whose subject has this project and the version number text as target. The ready answer carries that word. The function takes versions only; there is no way to ask it about a unit. Tests: ready; not in stable; no word; a No; a word for another version or project or kind; and no value of kapel_model::UnitStatus serializes or is labelled as 'ready' (list all 11 values)."""
+
+# ---------- units added by a sub-center for item P-016: SC-17: the build loop of R-091 as a library with the run events of the metrics
+
+[[unit]]
+id = "U-347"
+item = "P-016"
+title = "Run, merge and code map events that the metrics read"
+deps = ["U-324"]
+files = ["crates/kapel-wire/src/runevents.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. New module runevents.rs (pub in lib.rs), writing the events kapel-metrics reads (kind names: the constants of kapel_metrics::kind; see the kind docs and catalogue.rs there; do not change kapel-metrics). Build on crate::base::draft (role Program) and set the envelope fields: project is a parameter (it replaces the draft's default), run is the decimal text of the run number, device, unit, outcome. Functions, each returns Result<(), CoreError>: record_run_queued(core, project, run: RunId, unit), record_run_started(core, project, run, unit, device), record_run_finished(core, project, run, unit, device: Option<&str>, outcome: RunOutcome) (envelope outcome), record_merge_finished(core, project, unit), record_codemap_built(core, project) (no unit). data is an empty object. pub fn next_run_id(events: &[Recorded]) -> RunId: one above the largest envelope run that parses as u64 and above the largest data.run number of run_cancelled and run_returned events; RunId(1) for none; saturating. Tests are the contract with the readers: after queued, started, finished, kapel_metrics::run_times and run_spans give the run with its device and both ends, and finished_runs names the project; after merge_finished, codemap_built, merge_finished, kapel_metrics::codemap_times(project) gives one build and two merges; next_run_id continues after a reopen of the journal. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-348"
+item = "P-016"
+title = "Starting the line of a given-out unit: executor session and run events"
+deps = ["U-347"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. New module linestart.rs (pub in lib.rs). pub struct ExecutorStart { pub session: SessionRecord, pub device: String }. pub trait Executor { fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>; } (the real session launch implements it later; tests use a stand-in). pub enum LineStart { Started(RunId), Failed(String) }. pub fn start_line(core, project, executor: &mut dyn Executor, unit) -> Result<LineStart, MoveRecordError>, for a unit already in status running: run = runevents::next_run_id; record run_queued; call executor.start. On success: crate::session::record_created(core, &session, project), run_started with the device, crate::active::record_active_started(ActiveKind::Line, run number as text, Some(unit), started_by = the session's started_by, or its number when None) so the journal names the line of each running unit (R-016); Started. On failure: run_finished with outcome NoResult and no device, move the unit to Stuck (crate::status::record_move, role Program; a stuck unit is a decision event for the center), Failed(reason); the reason is not copied into the journal. Tests: success writes in order run_queued, session_created, run_started, active_started with the unit; a failing stand-in leaves the unit stuck, writes no session and no run_started. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-349"
+item = "P-016"
+title = "Build loop: give out the next ready unit from the journal"
+deps = ["U-348"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. New module pick.rs (pub in lib.rs). pub struct LoopContext<'a> { pub plan: &'a PlanFile, pub project: &'a str, pub inputs: &'a GiveOutInputs, pub settings: &'a Settings, pub running_subcenters: &'a [String] }. pub fn enlist(core, plan) -> Result<(), MoveRecordError>: every plan unit that has no status in the journal gets the move to in_list (role Program), in plan order. pub struct Picked { pub unit: Option<String>, pub refused: Vec<(String, Vec<Refusal>)> }. pub fn give_out_ready(core, ctx, reading: UsageReading) -> Result<Picked, MoveRecordError>: enlist, then take kapel_plan::ready_units over the journal's statuses in plan order and try crate::giveout::give_out_next on each; the first success is Picked.unit (at most one unit per call; give_out_next moves it to running). A Refused result is collected and the next ready unit is tried, except a refusal of kind UsageThreshold, which ends the call at once (usage events written once). Other GiveOutError variants become the returned error. Nothing ready: unit None, refused empty. Tests with a plan from kapel_plan::parse_plan, U-1 and U-2 depending on U-1: first call gives U-1 (journal: running; U-2 in_list); second call gives none; at usage 99 nothing is given, exactly one usage_stop event; enlist twice records nothing the second time. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-350"
+item = "P-016"
+title = "Build loop: the step function with its first signal"
+deps = ["U-349"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. New module buildloop.rs (pub in lib.rs): the one step function of the loop. #[derive] pub enum Signal { Next } (later units add signals). pub enum StepOutcome { Started { unit: String, run: RunId }, StartFailed { unit: String, reason: String }, Refused { unit: String, refusals: Vec<Refusal> }, Idle }. pub enum LoopError { Move(MoveRecordError), Core(CoreError) } with From impls. pub fn step(core, ctx: &LoopContext, executor: &mut dyn Executor, reading: UsageReading, signal: Signal) -> Result<Vec<StepOutcome>, LoopError>. Next: crate::pick::give_out_ready; one Refused outcome per refused unit; when a unit was given out, crate::linestart::start_line, giving Started or StartFailed; when there is nothing to report at all, [Idle]. Tests with a stand-in executor (returns a SessionRecord of role Executor started by session S-0 on device dev-a): Next gives Started for U-1 with the journal holding running status, run_queued, session_created, run_started for it; a second Next is [Idle]; a failing stand-in gives StartFailed and a stuck unit; at usage 99 Next gives Refused and starts no session. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-351"
+item = "P-016"
+title = "Build loop: gate result and review verdict end the executor's run"
+deps = ["U-350"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/linestart.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. In linestart.rs add pub fn open_run(events: &[Recorded], unit) -> Option<(RunId, String)>: the run and device of the latest run_started of the unit that has no later run_finished with the same run. In buildloop.rs add Signal::Worked { unit: String, mark: GateMark, verdict: Verdict, tip: Fingerprint }, outcomes Queued { unit } and NeedsCenter { unit }, and LoopError::NotRunning(String). Worked: unless the journal status is running and open_run exists, return NotRunning with nothing recorded. Then runevents::record_run_finished (envelope outcome = mark.outcome(), the open run's device), crate::active::record_active_ended(Line, run text), record_move to at_gate (Program), crate::gateresult::settle_at_gate. Result in_merge_queue gives [Queued]; otherwise [NeedsCenter] (a failed gate or review is a decision event for the center, R-091). Tests after a Next: green mark and accepted verdict give Queued, run_times shows the run finished, no active line remains; rejected verdict gives NeedsCenter and status running; Worked twice: the second is NotRunning and records nothing. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-352"
+item = "P-016"
+title = "Build loop: a rework run after the center's decision"
+deps = ["U-351"]
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. In buildloop.rs add Signal::Rework { unit: String }: the center decided the unit gets another run. Only for a unit whose journal status is running and that has no linestart::open_run; otherwise LoopError::NotRunning with nothing recorded. It reads the usage with crate::usageguard::check_usage first: when the plan refuses give-out, the outcome is Refused { unit, refusals } with one Refusal of kind UsageThreshold and no session starts. Else linestart::start_line, outcome Started or StartFailed. Tests: after a rejected verdict Rework starts a new run with a higher number; while a run is open Rework is NotRunning; at usage 99 it is Refused and records no run_queued. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-353"
+item = "P-016"
+title = "Build loop: a green merge is applied, with merge_finished and codemap_built"
+deps = ["U-352"]
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. In buildloop.rs add Signal::Merged { admitted: Admitted, codemap_built: bool } (codemap_built: the caller's program rebuilt the code map for this merge), outcome Merged { unit }, and LoopError::NotQueued(String). First check every admitted unit has journal status in_merge_queue; else NotQueued with nothing recorded. Then crate::mergeapply::apply_merge with the starters map built from the journal's active_started events (unit -> data started_by; the latest wins), then runevents::record_merge_finished for each merged unit in order, then, when codemap_built is true and the admission is not empty, one record_codemap_built after them. One Merged outcome per unit. Tests: after Next and a green Worked, Merged gives the unit status merged, a merged event naming started_by S-0, one merge_finished and one codemap_built; with codemap_built false there is none; an admitted unit that is not queued is NotQueued and records nothing. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-354"
+item = "P-016"
+title = "Build loop: a failed merge goes back to rework and calls the center"
+deps = ["U-353"]
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. In buildloop.rs add Signal::MergeFailed(Failed). Check the removed unit has journal status in_merge_queue (else NotQueued, nothing recorded). Then crate::mergeapply::apply_merge_failure with the same starters map; if the unit's status is still in_merge_queue after it, record_move to running (Program) so a Rework can start; outcome [NeedsCenter]. No merge_finished is written. Tests: after a queued unit, MergeFailed gives NeedsCenter, a merge_failed event, status running, no merge_finished, and a following Rework starts a run; MergeFailed for a unit not queued records nothing. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-355"
+item = "P-016"
+title = "Build loop: a green full run finishes the unit and starts its dependents"
+deps = ["U-354"]
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. In buildloop.rs add Signal::FullRun { unit: String, green: bool }, outcome Done { unit } and LoopError::NotMerged(String). The unit's journal status must be merged, else NotMerged with nothing recorded. Red: [NeedsCenter], nothing recorded here. Green: crate::pick::enlist, then crate::mergeapply::finish_and_give_out (it moves the unit to done and gives out every ready unit, usage threshold and give-out check included); the outcomes are Done first, then for each given-out unit crate::linestart::start_line giving Started or StartFailed, and Refused for each refused one; a GiveOutError that is not Refused is returned as the error only after the lines of the units already given out were started. Tests: green after Merged gives Done and Started for the dependent U-2; red gives NeedsCenter and U-2 stays in_list; at usage 99 Done and Refused for U-2, no new session. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+[[unit]]
+id = "U-356"
+item = "P-016"
+title = "Build loop: two dependent units run from give-out to done with no center"
+deps = ["U-355"]
+files = ["crates/kapel-wire/tests/loop.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. Add one end-to-end test module for the loop: crates/kapel-wire/tests/loop.rs, using only the public API of kapel-wire (start the file with a //! purpose line; its own small temp folder guard that removes the folder on drop; the dev-dependencies it needs are already normal dependencies of the crate). Plan: U-1, and U-2 depending on U-1. Drive both units only through step: Next, Worked (green, accepted), Merged with codemap_built true, FullRun green (this starts U-2), then the same three for U-2. Assert: no NeedsCenter outcome appears; both units done; kapel_metrics::run_times gives two runs, each started and finished; run_spans gives two closed spans on the stand-in device; codemap_times gives two builds and two merges and code_map_staleness is 0; finished_runs names the project twice; the journal reopens (Core::open on the same file) with the same statuses. If product code must change for this to pass, make the smallest fix and name it in the summary. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
