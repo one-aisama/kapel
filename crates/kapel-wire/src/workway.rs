@@ -57,6 +57,7 @@ pub fn way_table_from_events(default: WayOfWork, events: &[Recorded]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -69,33 +70,29 @@ mod tests {
         max_unit_lines: 400,
     };
 
-    fn open(name: &str) -> Result<(std::path::PathBuf, Core), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-workway-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+    fn open(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("workway", name)?;
         let core = Core::open(&dir.join("j.jsonl"))?;
         Ok((dir, core))
     }
 
     #[test]
     fn recorded_way_is_returned_and_unknown_model_gets_default() -> R {
-        let (dir, mut core) = open("known")?;
+        let (_dir, mut core) = open("known")?;
         record_way_set(&mut core, "opus", BATCH, "owner", "big model")?;
         let table = way_table_from_events(DEFAULT, core.events_after(0))?;
         assert_eq!(table.way_for("opus"), BATCH);
         assert_eq!(table.way_for("haiku"), DEFAULT);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
     #[test]
     fn later_event_for_the_same_model_wins() -> R {
-        let (dir, mut core) = open("later")?;
+        let (_dir, mut core) = open("later")?;
         record_way_set(&mut core, "opus", BATCH, "owner", "first")?;
         record_way_set(&mut core, "opus", DEFAULT, "owner", "second")?;
         let table = way_table_from_events(DEFAULT, core.events_after(0))?;
         assert_eq!(table.way_for("opus"), DEFAULT);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

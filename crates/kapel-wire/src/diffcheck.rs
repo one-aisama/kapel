@@ -147,6 +147,7 @@ pub fn gate_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_model::RunOutcome;
     use serde_json::Value;
 
@@ -180,21 +181,9 @@ new file mode 100644
         format!("--- /dev/null\n+++ b/big.rs\n@@ -0,0 +1,{n} @@\n{body}")
     }
 
-    /// Removes the temp folder when the test ends, also when it fails.
-    struct TempDir(std::path::PathBuf);
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn open(name: &str) -> Result<(TempDir, Core), CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-diffcheck-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        let dir = TempDir(dir);
-        let core = Core::open(&dir.0.join("journal.jsonl"))?;
+    fn open(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("diffcheck", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
         Ok((dir, core))
     }
 
