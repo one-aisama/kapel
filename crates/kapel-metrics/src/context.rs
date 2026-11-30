@@ -39,11 +39,11 @@ fn size_event(event: &kapel_journal::Recorded) -> Option<ContextSize> {
 /// Mean of the known context sizes per role, keyed by the machine name of the role; roles without a report are
 /// absent, and a role whose reports are all unknown has no data.
 pub fn context_size(sizes: &[ContextSize]) -> BTreeMap<String, MetricValue> {
-    let mut sums: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    let mut sums: BTreeMap<&str, (u128, u64)> = BTreeMap::new();
     for s in sizes {
         let slot = sums.entry(s.role.label()).or_default();
         if let Some(chars) = s.chars {
-            slot.0 += chars;
+            slot.0 += u128::from(chars);
             slot.1 += 1;
         }
     }
@@ -143,6 +143,12 @@ mod tests {
     fn mean_of_two_executor_sessions() {
         let map = context_size(&[size(Role::Executor, 1000), size(Role::Executor, 3000)]);
         assert_eq!(map["executor"], MetricValue::Number(2000.0));
+    }
+
+    #[test]
+    fn mean_of_largest_sizes_does_not_overflow() {
+        let map = context_size(&[size(Role::Executor, u64::MAX), size(Role::Executor, u64::MAX)]);
+        assert_eq!(map["executor"], MetricValue::Number(u64::MAX as f64));
     }
 
     #[test]
