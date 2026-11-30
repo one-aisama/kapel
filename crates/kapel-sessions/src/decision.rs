@@ -165,7 +165,7 @@ mod tests {
     fn security_ask_and_deny_on_same_tool_give_deny() {
         let rules = [
             rule("Bash", Effect::Ask, Some(Class::Security)),
-            rule("Bash", Effect::Deny, None),
+            rule("Bash", Effect::Deny, Some(Class::Security)),
         ];
         assert!(matches!(run(&rules, "Bash"), Decision::Deny { .. }));
     }
