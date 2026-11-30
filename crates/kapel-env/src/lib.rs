@@ -6,3 +6,4 @@ pub mod devicecheck;
 pub mod helpcount;
 pub mod package;
 pub mod rollback;
+pub mod violation;
