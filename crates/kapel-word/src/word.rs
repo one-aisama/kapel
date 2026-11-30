@@ -1,7 +1,7 @@
 //! The owner's word: ten kinds and the verbatim word record (R-020).
 
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use thiserror::Error;
 
 /// Kind of the owner's word; closed list of 10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -85,24 +85,15 @@ pub struct OwnerWord {
 }
 
 /// Why a word was rejected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum WordError {
+    #[error("the text of the word is empty")]
     EmptyText,
+    #[error("the project or target is empty")]
     EmptySubject,
+    #[error("a no on a version needs a reason")]
     VersionNoWithoutReason,
 }
-
-impl fmt::Display for WordError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::EmptyText => "the text of the word is empty",
-            Self::EmptySubject => "the project or target is empty",
-            Self::VersionNoWithoutReason => "a no on a version needs a reason",
-        })
-    }
-}
-
-impl std::error::Error for WordError {}
 
 impl OwnerWord {
     /// Builds a word; `at_ms` comes from the caller. The text is kept verbatim.
