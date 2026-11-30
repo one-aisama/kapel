@@ -79,6 +79,7 @@ pub fn record_failure_by(core: &mut Core, f: &Failed, starters: &HashMap<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_merge::queue::{Check, Queue};
 
     fn queue() -> Queue {
@@ -100,16 +101,15 @@ mod tests {
         }
     }
 
-    fn core(name: &str) -> Result<(Core, std::path::PathBuf), CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-merge-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        Ok((Core::open(&dir.join("journal.jsonl"))?, dir))
+    fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("merge", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     #[test]
     fn green_stack_records_one_merged_event_per_unit_in_order() -> Result<(), CoreError> {
-        let (mut core, dir) = core("green")?;
+        let (_dir, mut core) = core("green")?;
         let adm = queue().admit(&check(), true).map_err(|_| CoreError::SeqExhausted)?;
         record_merge(&mut core, &adm)?;
         let got: Vec<_> = core
@@ -120,18 +120,16 @@ mod tests {
         let want: Vec<_> = (1..=3)
             .map(|i| ("merged".to_string(), Some(format!("U-{i}")), Some(format!("c{i}"))))
             .collect();
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(got, want);
         Ok(())
     }
 
     #[test]
     fn red_check_with_culprit_records_counter_and_recheck() -> Result<(), CoreError> {
-        let (mut core, dir) = core("red")?;
+        let (_dir, mut core) = core("red")?;
         let f = queue().fail(&check(), "c2").map_err(|_| CoreError::SeqExhausted)?;
         record_failure(&mut core, &f)?;
         let last = core.events_after(1).last().map(|r| r.event().clone());
-        let _ = std::fs::remove_dir_all(dir);
         let event = last.ok_or(CoreError::SeqExhausted)?;
         assert_eq!(
             (event.kind.as_str(), event.unit.as_deref()),
@@ -143,11 +141,10 @@ mod tests {
 
     #[test]
     fn empty_admission_records_nothing() -> Result<(), CoreError> {
-        let (mut core, dir) = core("empty")?;
+        let (_dir, mut core) = core("empty")?;
         let adm = queue().admit(&check(), false).map_err(|_| CoreError::SeqExhausted)?;
         record_merge(&mut core, &adm)?;
         let n = core.events_after(1).len();
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(n, 0);
         Ok(())
     }
@@ -181,13 +178,12 @@ mod tests {
 
     #[test]
     fn record_by_appends_events_with_started_by() -> Result<(), CoreError> {
-        let (mut core, dir) = core("by")?;
+        let (_dir, mut core) = core("by")?;
         let adm = queue().admit(&check(), true).map_err(|_| CoreError::SeqExhausted)?;
         record_merge_by(&mut core, &adm, &starters())?;
         let f = queue().fail(&check(), "c1").map_err(|_| CoreError::SeqExhausted)?;
         record_failure_by(&mut core, &f, &starters())?;
         let n = core.events_after(1).len();
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(n, 4);
         Ok(())
     }

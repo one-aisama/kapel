@@ -49,24 +49,23 @@ pub fn record_plan_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_metrics::plan::{PlanChange, items_without_parent};
     use kapel_metrics::waiting::EventView;
 
-    fn temp_core(name: &str) -> (std::path::PathBuf, Core) {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-plan-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn temp_core(name: &str) -> (TestDir, Core) {
+        let dir = TestDir::new("plan", name).unwrap();
         let core = Core::open(&dir.join("journal.jsonl")).unwrap();
         (dir, core)
     }
 
     #[test]
     fn added_changes_are_read_back_with_and_without_a_parent() {
-        let (dir, mut core) = temp_core("added");
+        let (_dir, mut core) = temp_core("added");
         let parent = vec!["R-031".to_string()];
         let with = record_plan_change(&mut core, "added", "U-1", &parent, Role::Center).unwrap();
         let without = record_plan_change(&mut core, "added", "U-2", &[], Role::Center).unwrap();
         let views: Vec<EventView> = core.events_after(0).iter().map(EventView::from).collect();
-        std::fs::remove_dir_all(&dir).unwrap();
         let read = |r: &Recorded| PlanChange::from_data(r.event().data.as_ref().unwrap());
         assert_eq!(read(&with), Some(PlanChange::Added { has_parent: true }));
         assert_eq!(read(&without), Some(PlanChange::Added { has_parent: false }));
@@ -75,11 +74,10 @@ mod tests {
 
     #[test]
     fn a_change_by_an_executor_is_refused_and_nothing_is_recorded() {
-        let (dir, mut core) = temp_core("refused");
+        let (_dir, mut core) = temp_core("refused");
         let before = core.events_after(0).len();
         let r = record_plan_change(&mut core, "added", "U-1", &[], Role::Executor);
         let after = core.events_after(0).len();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(r, Err(PlanRecordError::NotCenter(Role::Executor))));
         assert_eq!(before, after);
     }

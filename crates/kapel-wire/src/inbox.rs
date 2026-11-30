@@ -104,12 +104,13 @@ pub fn waiting_header(events: &[Recorded]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_word::{Origin, PlanChange, RouteRefusal, RuleClass, WordRecorder};
 
-    fn open(name: &str) -> Result<(Core, std::path::PathBuf), String> {
-        let path = std::env::temp_dir().join(format!("kapel-wire-inbox-{}-{name}.jsonl", std::process::id()));
-        drop(std::fs::remove_file(&path));
-        Core::open(&path).map(|c| (c, path.clone())).map_err(|e| e.to_string())
+    fn open(name: &str) -> Result<(TestDir, Core), String> {
+        let dir = TestDir::new("inbox", name).map_err(|e| e.to_string())?;
+        let core = Core::open(&dir.join("journal.jsonl")).map_err(|e| e.to_string())?;
+        Ok((dir, core))
     }
 
     fn data_of(core: &Core, kind: &str) -> Vec<(Option<String>, Value)> {
@@ -125,7 +126,7 @@ mod tests {
 
     #[test]
     fn question_and_plan_item_are_recorded_with_their_fields() -> Result<(), String> {
-        let (mut core, path) = open("added")?;
+        let (_dir, mut core) = open("added")?;
         let options = vec!["a".to_string(), "b".to_string()];
         let q = InboxItem::question("q", "p1", "Which?", "U-9", options, 1, Some("U-9".into()));
         let q = q.map_err(|e| format!("{e:?}"))?;
@@ -150,13 +151,12 @@ mod tests {
                 .count(),
             3
         );
-        drop(std::fs::remove_file(path));
         Ok(())
     }
 
     #[test]
     fn answer_is_recorded_with_its_choice() -> Result<(), String> {
-        let (mut core, path) = open("answered")?;
+        let (_dir, mut core) = open("answered")?;
         let mut inbox = Inbox::default();
         let options = vec!["a".to_string(), "b".to_string()];
         let q = InboxItem::question("q", "p1", "Which?", "U-9", options, 0, Some("U-9".into()));
@@ -184,7 +184,6 @@ mod tests {
         );
         assert_eq!(got[0].1["unit_to_release"].as_str(), Some("U-9"));
         assert_eq!(got[0].1["word"]["text"].as_str(), Some(text.as_str()));
-        drop(std::fs::remove_file(path));
         Ok(())
     }
 
@@ -219,7 +218,7 @@ mod tests {
 
     #[test]
     fn three_added_and_one_answered_leave_two_and_the_header_matches() -> Result<(), String> {
-        let (mut core, path) = open("waiting")?;
+        let (_dir, mut core) = open("waiting")?;
         let inbox = three_added_one_answered(&mut core)?;
         let waiting = waiting_from_events(core.events_after(0));
         let ids: Vec<&str> = waiting.iter().map(|w| w.id.as_str()).collect();
@@ -227,19 +226,18 @@ mod tests {
         assert_eq!(waiting[0].kind, "view_question");
         assert_eq!(waiting[0].waits_unit.as_deref(), Some("U-9"));
         assert_eq!(waiting_header(core.events_after(0)), inbox.header());
-        drop(std::fs::remove_file(path));
         Ok(())
     }
 
     #[test]
     fn restarted_journal_gives_the_same_list() -> Result<(), String> {
-        let (mut core, path) = open("restart")?;
+        let (_dir, mut core) = open("restart")?;
         three_added_one_answered(&mut core)?;
         let before = waiting_from_events(core.events_after(0));
+        let path = core.path().to_path_buf();
         drop(core);
         let reopened = Core::open(&path).map_err(|e| e.to_string())?;
         assert_eq!(waiting_from_events(reopened.events_after(0)), before);
-        drop(std::fs::remove_file(path));
         Ok(())
     }
 
@@ -258,7 +256,7 @@ mod tests {
 
     #[test]
     fn security_ask_is_recorded_and_waiting() -> Result<(), String> {
-        let (mut core, path) = open("raise-security")?;
+        let (_dir, mut core) = open("raise-security")?;
         let mut inbox = Inbox::default();
         let q = ask(Role::Executor, Some(RuleClass::Security));
         let routed = raise_question(&mut core, &mut inbox, &q, "i1").map_err(|e| format!("{e:?}"))?;
@@ -266,13 +264,12 @@ mod tests {
         assert_eq!(data_of(&core, "inbox_item_added").len(), 1);
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!((waiting.len(), waiting[0].kind.as_str()), (1, "security_permission"));
-        drop(std::fs::remove_file(path));
         Ok(())
     }
 
     #[test]
     fn executor_question_and_refused_route_record_nothing() -> Result<(), String> {
-        let (mut core, path) = open("raise-none")?;
+        let (_dir, mut core) = open("raise-none")?;
         let mut inbox = Inbox::default();
         let executor = ask(Role::Executor, None);
         let routed = raise_question(&mut core, &mut inbox, &executor, "i1").map_err(|e| format!("{e:?}"))?;
@@ -281,7 +278,6 @@ mod tests {
         let routed = raise_question(&mut core, &mut inbox, &center, "i2").map_err(|e| format!("{e:?}"))?;
         assert_eq!(routed, Route::Refused(RouteRefusal::OutsideFourOccasions));
         assert!(data_of(&core, "inbox_item_added").is_empty());
-        drop(std::fs::remove_file(path));
         Ok(())
     }
 }
