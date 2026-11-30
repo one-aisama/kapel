@@ -8,6 +8,7 @@ pub mod fork;
 pub mod mark;
 pub mod path;
 pub mod readfacts;
+pub mod required;
 pub mod results;
 pub mod review;
 pub mod reviewban;
