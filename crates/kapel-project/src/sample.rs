@@ -58,7 +58,7 @@ impl Sample {
         let diagram = |text: &str| {
             Some(Diagram {
                 text: text.into(),
-                baseline: None,
+                baseline: Some(1),
             })
         };
         let green = Some(PartRun {
@@ -122,7 +122,10 @@ impl Sample {
                 record: &self.stack,
                 words: &self.words,
             },
-            Evidence::Structure(&self.structure),
+            Evidence::Structure {
+                structure: &self.structure,
+                baseline: 1,
+            },
             Evidence::Skeleton(&self.skeleton),
             Evidence::Plan { items: 1 },
         ]
