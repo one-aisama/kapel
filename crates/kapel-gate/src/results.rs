@@ -134,7 +134,7 @@ mod tests {
                 second: red
             }
         );
-        assert_eq!(store.flaky(), [fp.clone()]);
+        assert_eq!(store.flaky(), std::slice::from_ref(&fp));
         assert_eq!(store.decide(&fp), RunDecision::Reuse(green));
     }
 
