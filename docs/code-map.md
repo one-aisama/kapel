@@ -63,6 +63,7 @@
 | `crates/kapel-plan/src/tasks.rs` | Task list: which plan units are ready, blocked, waiting for a place or active (R-038). |
 | `crates/kapel-plan/src/types.rs` | Plan file types (settings, items, units) and `parse_plan` from TOML text. |
 | `crates/kapel-plan/src/validate.rs` | Plan validation: ids, parents, items and dependencies of units. |
+| `crates/kapel-plan/src/wave.rs` | Wave start and end events and stalled-item detection (R-049). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
