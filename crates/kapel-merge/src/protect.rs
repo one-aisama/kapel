@@ -40,7 +40,10 @@ impl fmt::Display for DirectWriteRefused {
 impl std::error::Error for DirectWriteRefused {}
 
 fn short_name(reference: &str) -> &str {
-    reference.strip_prefix("refs/heads/").unwrap_or(reference)
+    reference
+        .strip_prefix("refs/heads/")
+        .or_else(|| reference.strip_prefix("heads/"))
+        .unwrap_or(reference)
 }
 
 /// Only the queue may write the main branch, and only by advancing it; other branches are free.
@@ -99,9 +102,15 @@ mod tests {
 
     #[test]
     fn short_and_full_names_match() {
-        for main in ["main", "refs/heads/main"] {
-            for reference in ["main", "refs/heads/main"] {
-                assert_eq!(check(main, Writer::Agent, reference, UpdateKind::Advance), refused());
+        for main in ["main", "heads/main", "refs/heads/main"] {
+            for reference in ["main", "heads/main", "refs/heads/main"] {
+                for kind in KINDS {
+                    assert_eq!(
+                        check(main, Writer::Agent, reference, kind),
+                        refused(),
+                        "{main} {reference}"
+                    );
+                }
             }
         }
     }
@@ -115,6 +124,8 @@ mod tests {
             "refs/heads/feature/main",
             "old-main",
             "refs/tags/main",
+            "feature/heads/main",
+            "heads/main-2",
         ];
         for reference in others {
             for writer in [Writer::Queue, Writer::Agent] {
