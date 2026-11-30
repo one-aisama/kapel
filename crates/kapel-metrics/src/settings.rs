@@ -21,7 +21,7 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("owner_appeal_per_day", 20),
 ];
 
-/// Why a settings change was refused.
+/// Why a settings operation was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
     #[error("unknown setting: {0}")]
@@ -32,6 +32,8 @@ pub enum SettingsError {
     EmptyWhy,
     #[error("value of {0} is already that")]
     SameValue(String),
+    #[error("history of {name} does not match: was {was}, current {current}")]
+    WasMismatch { name: String, was: u64, current: u64 },
 }
 
 /// One recorded change of a setting.
@@ -55,15 +57,20 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let values = DEFAULTS.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        Settings::with_defaults(DEFAULTS)
+    }
+}
+
+impl Settings {
+    /// Settings holding the given defaults and no history.
+    pub fn with_defaults(defaults: &[(&str, u64)]) -> Settings {
+        let values = defaults.iter().map(|(n, v)| (n.to_string(), *v)).collect();
         Settings {
             values,
             history: Vec::new(),
         }
     }
-}
 
-impl Settings {
     /// Current value; `None` for an unknown name.
     pub fn get(&self, name: &str) -> Option<u64> {
         self.values.get(name).copied()
@@ -104,6 +111,30 @@ impl Settings {
     pub fn history(&self) -> &[Change] {
         &self.history
     }
+
+    /// Changes of one setting in order.
+    pub fn history_of<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Change> {
+        self.history.iter().filter(move |c| c.name == name)
+    }
+
+    /// Rebuild the state from a history; a change whose `was` differs from the replayed value is refused.
+    pub fn replay(defaults: &[(&str, u64)], changes: &[Change]) -> Result<Settings, SettingsError> {
+        let mut s = Settings::with_defaults(defaults);
+        for c in changes {
+            let current = s
+                .get(&c.name)
+                .ok_or_else(|| SettingsError::UnknownName(c.name.clone()))?;
+            if current != c.was {
+                return Err(SettingsError::WasMismatch {
+                    name: c.name.clone(),
+                    was: c.was,
+                    current,
+                });
+            }
+            s.change(&c.name, c.became, &c.who, &c.why, c.at_ms)?;
+        }
+        Ok(s)
+    }
 }
 
 #[cfg(test)]
@@ -114,7 +145,18 @@ mod tests {
     fn defaults_readable() {
         let s = Settings::default();
         assert_eq!(s.get("unit_size_limit"), Some(100));
-        assert_eq!(s.get("owner_appeal_per_day"), Some(20));
+        let want = [
+            ("unit_size_limit", 100),
+            ("small_edit_lines", 30),
+            ("short_run_seconds", 120),
+            ("merge_window", 4),
+            ("stuck_red_attempts", 3),
+            ("plan_volatility_percent", 50),
+            ("owner_appeal_per_day", 20),
+        ];
+        for (name, value) in want {
+            assert_eq!(s.get(name), Some(value), "{name}");
+        }
         assert_eq!(s.get("nope"), None);
         assert_eq!(Settings::default_of("merge_window"), Some(4));
     }
@@ -150,5 +192,56 @@ mod tests {
         );
         assert!(s.history().is_empty());
         assert_eq!(s.get("merge_window"), Some(4));
+    }
+
+    fn changed() -> Settings {
+        let mut s = Settings::default();
+        assert_eq!(s.change("merge_window", 6, "center", "more room", 7), Ok(()));
+        assert_eq!(s.change("small_edit_lines", 40, "center", "wider", 8), Ok(()));
+        assert_eq!(s.change("merge_window", 8, "center", "even more", 9), Ok(()));
+        s
+    }
+
+    #[test]
+    fn history_of_filters_by_name() {
+        let s = changed();
+        let became: Vec<u64> = s.history_of("merge_window").map(|c| c.became).collect();
+        assert_eq!(became, vec![6, 8]);
+        assert_eq!(s.history_of("small_edit_lines").count(), 1);
+        assert_eq!(s.history_of("nope").count(), 0);
+    }
+
+    #[test]
+    fn replay_rebuilds_settings_and_history() {
+        let s = changed();
+        assert_eq!(Settings::replay(DEFAULTS, s.history()), Ok(s));
+    }
+
+    #[test]
+    fn replay_rejects_wrong_was_and_unknown_name() {
+        let s = changed();
+        let mut bad = s.history().to_vec();
+        bad[2].was = 9;
+        assert_eq!(
+            Settings::replay(DEFAULTS, &bad),
+            Err(SettingsError::WasMismatch {
+                name: "merge_window".into(),
+                was: 9,
+                current: 6
+            })
+        );
+        bad[0].name = "nope".into();
+        assert_eq!(
+            Settings::replay(DEFAULTS, &bad),
+            Err(SettingsError::UnknownName("nope".into()))
+        );
+    }
+
+    #[test]
+    fn change_json_round_trip() {
+        let s = changed();
+        let json = serde_json::to_string(&s.history()[0]).unwrap_or_default();
+        assert_eq!(serde_json::from_str::<Change>(&json).ok().as_ref(), s.history().first());
+        assert!(serde_json::from_str::<Change>(&json.replace('}', ",\"x\":1}")).is_err());
     }
 }
