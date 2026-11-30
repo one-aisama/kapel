@@ -53,6 +53,7 @@
 | `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 19 metrics and the value type (R-105). |
 | `crates/kapel-metrics/src/plan.rs` | Plan change reading, plan volatility, plan growth, items without a parent, owner appeals and guard triggers (R-105). |
 | `crates/kapel-metrics/src/settings.rs` | Settings with built-in defaults and a history of changes (R-106). |
+| `crates/kapel-metrics/src/threshold.rs` | Thresholds read from settings and the signals they raise (R-105, R-106). |
 | `crates/kapel-metrics/src/waiting.rs` | Event view, waiting time, attempts and rework share per unit (R-105). |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
