@@ -85,12 +85,18 @@ mod tests {
     fn hello_then_state_returns_units() -> R {
         let mut core = core_with_units("ok")?;
         let mut s = Session::default();
-        let hello = respond_line(&mut core, &mut s, HELLO);
-        assert!(hello[0].contains("\"type\":\"hello\"") && s.greeted);
+        let expected = vec![encode_line(&Response::Hello {
+            version: PROTOCOL_VERSION,
+            core: env!("CARGO_PKG_VERSION").to_string(),
+        })?];
+        assert_eq!(respond_line(&mut core, &mut s, HELLO), expected);
+        assert!(s.greeted);
         let out = handle(&mut core, &mut s, Request::State {});
         assert_eq!(out, vec![core.handle_state()]);
         assert!(matches!(&out[0], Response::State { units } if units.len() == 2));
-        assert!(!respond_line(&mut core, &mut s, HELLO).is_empty());
+        assert_eq!(respond_line(&mut core, &mut s, HELLO), expected);
+        assert!(s.greeted);
+        assert!(respond_line(&mut core, &mut s, STATE)[0].contains("\"type\":\"state\""));
         Ok(())
     }
 
