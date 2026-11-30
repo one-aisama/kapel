@@ -39,7 +39,10 @@ mod tests {
         OwnerWord {
             kind,
             text: text.to_string(),
-            subject: Subject { project: "kapel".into(), target: "v1".into() },
+            subject: Subject {
+                project: "kapel".into(),
+                target: "v1".into(),
+            },
             at_ms: 7,
             verdict: None,
             reason: None,
@@ -47,7 +50,7 @@ mod tests {
         }
     }
 
-    fn open(name: &str) -> Result<(std::path::PathBuf, Core), CoreError> {
+    fn open(name: &str) -> Result<(std::path::PathBuf, Core), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-wire-word-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
