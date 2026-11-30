@@ -2,6 +2,7 @@
 
 use crate::chain;
 use crate::event::{Event, Recorded};
+use crate::read::parse_line;
 use crate::secrets::Secrets;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -34,6 +35,27 @@ fn now_ms() -> u64 {
     u64::try_from(ms).unwrap_or(u64::MAX)
 }
 
+/// Makes the file end with a newline and returns the fingerprint of its last complete line.
+/// A last record without its newline gets one; an unparsable fragment is cut off.
+fn repair_tail(file: &mut File, data: &[u8]) -> Result<String, JournalError> {
+    let cut = data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let (head, tail) = data.split_at(cut);
+    if !tail.is_empty() {
+        if parse_line(tail).is_ok() {
+            file.write_all(b"\n")?;
+            file.sync_data()?;
+            return Ok(chain::fingerprint(tail));
+        }
+        file.set_len(u64::try_from(cut).unwrap_or(u64::MAX))?;
+        file.sync_data()?;
+    }
+    let body = head.strip_suffix(b"\n").unwrap_or(head);
+    Ok(match body.rsplit(|b| *b == b'\n').next() {
+        Some(line) if !line.is_empty() => chain::fingerprint(line),
+        _ => chain::GENESIS.to_owned(),
+    })
+}
+
 impl Journal {
     /// Opens (creating if missing) the file for appending only.
     pub fn open(path: &Path) -> Result<Self, JournalError> {
@@ -42,16 +64,9 @@ impl Journal {
 
     /// Like `open`; secret values are replaced by `secret:<name>` in every event field (R-102).
     pub fn open_with_secrets(path: &Path, secrets: Secrets) -> Result<Self, JournalError> {
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         let data = std::fs::read(path)?;
-        let complete = data
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map_or(&data[..0], |i| &data[..i]);
-        let prev = match complete.rsplit(|b| *b == b'\n').next() {
-            Some(line) if !line.is_empty() => chain::fingerprint(line),
-            _ => chain::GENESIS.to_owned(),
-        };
+        let prev = repair_tail(&mut file, &data)?;
         Ok(Self {
             file,
             last_ms: 0,
@@ -144,6 +159,49 @@ mod tests {
         assert_eq!(text.matches("s3cr3t-value").count(), 0);
         assert!(text.contains("secret:api_key"));
         assert!(text.contains("failed with secret:api_key"));
+    }
+
+    #[test]
+    fn torn_fragment_is_cut_before_append_and_chain_verifies() {
+        let path = tmp("torn").join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(ev(1)).unwrap();
+        j.append(ev(2)).unwrap();
+        drop(j);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("{\"at_ms\":5,\"seq\":3,\"ki");
+        std::fs::write(&path, text).unwrap();
+        Journal::open(&path).unwrap().append(ev(3)).unwrap();
+        let out = crate::read::read_all(&path).unwrap();
+        assert!(!out.torn_tail);
+        let seqs: Vec<u64> = out.events.iter().map(|r| r.event().seq).collect();
+        assert_eq!(seqs, [1, 2, 3]);
+    }
+
+    #[test]
+    fn complete_last_record_without_newline_gets_one() {
+        let path = tmp("nonl").join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(ev(1)).unwrap();
+        j.append(ev(2)).unwrap();
+        drop(j);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.trim_end_matches('\n')).unwrap();
+        Journal::open(&path).unwrap().append(ev(3)).unwrap();
+        let out = crate::read::read_all(&path).unwrap();
+        assert!(!out.torn_tail);
+        assert_eq!(out.events.len(), 3);
+    }
+
+    #[test]
+    fn file_ending_with_newline_is_not_touched_by_open() {
+        let path = tmp("clean").join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(ev(1)).unwrap();
+        drop(j);
+        let before = std::fs::read(&path).unwrap();
+        drop(Journal::open(&path).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]

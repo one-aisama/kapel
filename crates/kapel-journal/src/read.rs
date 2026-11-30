@@ -23,7 +23,7 @@ pub struct ReadOutcome {
     pub torn_tail: bool,
 }
 
-fn parse_line(bytes: &[u8]) -> Result<(String, Recorded), String> {
+pub(crate) fn parse_line(bytes: &[u8]) -> Result<(String, Recorded), String> {
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
     let (prev, rest) = chain::detach(text)?;
     Ok((prev, parse_stored(&rest).map_err(|e| e.to_string())?))
