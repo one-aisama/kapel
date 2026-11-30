@@ -7,7 +7,8 @@ use kapel_model::RunOutcome;
 pub struct CounterSettings {
     pub threshold: u32,
     pub cuts_before_stuck: u32,
-    /// Failed attempts after a cut with an unchanged failed step set.
+    /// Red attempts in a row with an unchanged failed step set that count as no
+    /// movement; counted only after at least one cut.
     pub no_movement_threshold: u32,
 }
 
@@ -47,6 +48,8 @@ pub struct UnitCounter {
     pub cuts: u32,
     /// Sorted failed step sets of the red attempts since the last cut.
     pub since_cut: Vec<Vec<String>>,
+    /// Sticky: once set, `record` returns it until the center calls `resolve`.
+    pub stuck: Option<StuckReason>,
 }
 
 impl UnitCounter {
@@ -58,6 +61,13 @@ impl UnitCounter {
         outcome: RunOutcome,
         failed_steps: &[String],
     ) -> CounterAction {
+        let stuck = |reason| CounterAction::Stuck {
+            reason,
+            analysis_required: true,
+        };
+        if let Some(reason) = self.stuck {
+            return stuck(reason);
+        }
         if outcome != RunOutcome::Red {
             return CounterAction::Continue;
         }
@@ -67,24 +77,29 @@ impl UnitCounter {
         self.since_cut.push(steps);
         let n = settings.no_movement_threshold as usize;
         let tail = self.since_cut.len().checked_sub(n).map(|i| &self.since_cut[i..]);
-        let still = n > 0 && tail.is_some_and(|t| !t[0].is_empty() && t.iter().all(|x| *x == t[0]));
-        let stuck = |reason| CounterAction::Stuck {
-            reason,
-            analysis_required: true,
-        };
+        let still = n > 0 && self.cuts >= 1 && tail.is_some_and(|t| !t[0].is_empty() && t.iter().all(|x| *x == t[0]));
         if still {
+            self.stuck = Some(StuckReason::NoMovement);
             return stuck(StuckReason::NoMovement);
         }
         if self.failures < settings.threshold {
             return CounterAction::Continue;
         }
         if self.cuts >= settings.cuts_before_stuck {
+            self.stuck = Some(StuckReason::TwoCutsFailed);
             return stuck(StuckReason::TwoCutsFailed);
         }
         self.cuts += 1;
         self.failures = 0;
         self.since_cut.clear();
         CounterAction::CutFiner
+    }
+
+    /// The center finished its analysis: clear the stuck state and start counting afresh.
+    pub fn resolve(&mut self) {
+        self.stuck = None;
+        self.failures = 0;
+        self.since_cut.clear();
     }
 
     /// Attempts left by this counter, not by any environment limit (R-059).
@@ -173,18 +188,49 @@ mod tests {
     #[test]
     fn same_failed_steps_mean_no_movement() {
         let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        c.cuts = 1;
         red(&mut c, &s, &["x", "y"]);
         red(&mut c, &s, &["y", "x"]);
         assert_eq!(red(&mut c, &s, &["x", "y"]), STUCK_NO_MOVE);
     }
 
     #[test]
-    fn changing_or_empty_failed_steps_are_movement() {
+    fn same_steps_before_any_cut_give_cut_finer() {
         let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        red(&mut c, &s, &["x"]);
+        red(&mut c, &s, &["x"]);
+        assert_eq!(red(&mut c, &s, &["x"]), CounterAction::CutFiner);
+        red(&mut c, &s, &["x"]);
+        red(&mut c, &s, &["x"]);
+        assert_eq!(red(&mut c, &s, &["x"]), STUCK_NO_MOVE);
+    }
+
+    #[test]
+    fn stuck_is_sticky_until_resolved() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        c.cuts = 1;
+        for _ in 0..3 {
+            red(&mut c, &s, &["x"]);
+        }
+        assert_eq!(red(&mut c, &s, &["other"]), STUCK_NO_MOVE);
+        assert_eq!(c.record(&s, "g", Green, &[]), STUCK_NO_MOVE);
+        c.resolve();
+        assert_eq!(c.stuck, None);
+        assert_eq!(red(&mut c, &s, &["other"]), CounterAction::Continue);
+    }
+
+    #[test]
+    fn changing_or_empty_failed_steps_are_movement() {
+        let s = CounterSettings::default();
+        let after_cut = || UnitCounter {
+            cuts: 1,
+            ..UnitCounter::default()
+        };
+        let mut c = after_cut();
         assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
         assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
         assert_eq!(red(&mut c, &s, &["y"]), CounterAction::CutFiner);
-        let mut c = UnitCounter::default();
+        let mut c = after_cut();
         let a = [red(&mut c, &s, &[]), red(&mut c, &s, &[]), red(&mut c, &s, &[])];
         assert_eq!(a[2], CounterAction::CutFiner);
     }
@@ -196,7 +242,10 @@ mod tests {
             no_movement_threshold: 2,
             ..CounterSettings::default()
         };
-        let mut c = UnitCounter::default();
+        let mut c = UnitCounter {
+            cuts: 1,
+            ..UnitCounter::default()
+        };
         red(&mut c, &s, &["x"]);
         assert_eq!(red(&mut c, &s, &["x"]), STUCK_NO_MOVE);
     }
