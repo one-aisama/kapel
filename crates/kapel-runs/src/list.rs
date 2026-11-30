@@ -68,6 +68,16 @@ impl RunList {
         self.excluded.retain(|_, names| !names.is_empty());
     }
 
+    /// Drops a run wherever it is (waiting, started, excluded); true when it was found.
+    pub fn cancel(&mut self, id: RunId) -> bool {
+        let before = self.runs.len();
+        self.runs.retain(|r| r.id != id);
+        let waiting = self.runs.len() != before;
+        let started = self.running.remove(&id).is_some();
+        let excluded = self.excluded.remove(&id).is_some();
+        waiting || started || excluded
+    }
+
     /// Device names to pass as `exclude` to `place` for this run.
     pub fn excluded_devices(&self, id: RunId) -> &[String] {
         self.excluded.get(&id).map_or(&[], Vec::as_slice)
@@ -126,5 +136,34 @@ mod tests {
         );
         assert!(Run::from_json(&format!("{head}[]}}")).is_err());
         assert!(Run::from_json(&format!("{head}{{\"os\":\"linux\",\"os\":\"windows\"}}}}")).is_err());
+    }
+
+    #[test]
+    fn cancel_removes_a_waiting_run_and_its_excluded_entry() {
+        let mut list = RunList::default();
+        list.enqueue(run(1, "alpha", RunKind::Short, &[]));
+        list.enqueue(run(2, "beta", RunKind::Short, &[]));
+        list.excluded.insert(RunId(1), vec!["d1".to_owned()]);
+        assert!(list.cancel(RunId(1)));
+        assert_eq!(list.runs().iter().map(|r| r.id).collect::<Vec<_>>(), vec![RunId(2)]);
+        assert!(list.excluded_devices(RunId(1)).is_empty());
+        assert!(list.excluded.is_empty());
+    }
+
+    #[test]
+    fn cancel_removes_a_started_run() {
+        let mut list = RunList::default();
+        list.running
+            .insert(RunId(3), (run(3, "alpha", RunKind::Long, &[]), "d1".to_owned()));
+        assert!(list.cancel(RunId(3)));
+        assert!(list.running.is_empty());
+    }
+
+    #[test]
+    fn cancel_of_an_unknown_id_changes_nothing() {
+        let mut list = RunList::default();
+        list.enqueue(run(1, "alpha", RunKind::Short, &[]));
+        assert!(!list.cancel(RunId(9)));
+        assert_eq!(list.runs().len(), 1);
     }
 }
