@@ -1495,7 +1495,7 @@ mismatch is reported first; if both fail, the version reason wins and the missin
 function rejected_event(rec, reason) -> NewEvent (from unit 4) of kind session_start_rejected with the reason in data (R-008: the
 rejection is recorded). A registry fn required_for(devices: &[DeviceCaps], device: &str) -> Option<&DeviceCaps>. Tests: pinned version and
 all capabilities -> Ok; replaced version -> Rejected VersionMismatch; a capability missing -> MissingCapabilities lists exactly those in
-required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008."""
+required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008. Also first, from the U-119 review (stream.rs), center decision: assistant_text and tool_call events made from a subagent message carry parent_tool_use_id in data, so one event tells main-session work from subagent work. Tests: the CanUseTool leak test serializes the whole event built by into_event; a tool-only assistant message gives no assistant_text; two tool_uses give two tool_call events; chars counts characters, not bytes (a non-ASCII text)."""
 
 [[unit]]
 id = "U-079"
