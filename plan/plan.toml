@@ -1270,7 +1270,7 @@ risk is a ban loosening, PermissionSecurityAsk -> SecurityPermission, PlanItemWi
 CenterQuestion, DeviceNeeded -> DeviceNeeded, RollbackNotice -> RollbackMessage, UnitStuck -> None). A counter helper
 `CallCounter` counts calls per CallReason (R-006: the number of center's questions is counted by a metric) with `record`,
 `count(reason)`, `total()`. Serves R-018. Tests: UnitStuck gives None for both functions; security risk gives a call; stack
-choice gives a call; each of the 4 reasons reachable; CenterAsks without a reason is None; counter counts per reason."""
+choice gives a call; each of the 4 reasons reachable; CenterAsks without a reason is None; counter counts per reason. Also first, from the U-104 review, center decisions (authority.rs, word.rs, R-021): a protected action needs an explicit Yes - a word with verdict None gives AuthError::NoVerdict, a No gives Refused; a PlanItem word names its change: OwnerWord gets plan_change: Option<PlanChange { Withdraw, Override, Defer }>, OwnerWord::new requires it for PlanItem and refuses it for other kinds, and authorize refuses a PlanItem word whose change differs from the action (a defer word does not allow a withdraw); lib.rs re-exports ProtectedAction, AuthError and authorize; the first line of authority.rs names protected actions too. Tests for each."""
 
 [[unit]]
 id = "U-066"
