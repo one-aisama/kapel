@@ -9,6 +9,7 @@ pub mod gateresult;
 pub mod giveout;
 pub mod inbox;
 pub mod merge;
+pub mod mergeapply;
 pub mod plan;
 pub mod reconcile;
 pub mod rolemodel;
