@@ -453,7 +453,7 @@ Tests: a valid plan gives no issues; each issue kind is produced by a minimal pl
 id = "U-029"
 item = "P-004"
 title = "kapel-plan: task list - ready units and waiting for a place"
-deps = ["U-028"]
+deps = ["U-098"]
 files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/tasks.rs"]
 size = 130
 check = "cargo test -p kapel-plan"
@@ -1809,3 +1809,25 @@ files = ["crates/kapel-device/src/probe.rs"]
 size = 85
 check = "cargo test -p kapel-device"
 what = """parse_probe(output) -> Result<Probed, ProbeError>: stable line format key=value, one per line, blank lines and lines starting with # ignored, a trailing carriage return (Windows) parses the same; Probed { os, os_version, memory_mib, cores, cpu_model, programs map, claude_version: Option<String> }. Errors: missing required key, non-numeric memory, repeated key, malformed line. Tests: a full Linux output and a full Windows output (CRLF) parse; a missing memory key is an error; garbage is an error; a repeated key is an error. Serves R-062."""
+
+# ---------- cut of U-028 by the center: 226 added lines over the limit 150. U-028 dropped; its draft is on unit/U-028.
+
+[[unit]]
+id = "U-097"
+item = "P-004"
+title = "kapel-plan: plan validation - ids, parents, items, dependencies"
+deps = ["U-027"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/validate.rs"]
+size = 100
+check = "cargo test -p kapel-plan"
+what = """validate_plan(plan, known_requirements) -> Vec<PlanIssue> returns all findings. PlanIssue variants carry the id involved: DuplicateId, ItemWithoutParent (R-032), UnknownParent (R-NNN parents looked up in known_requirements, other parents must be item ids), UnitWithoutItem, UnknownDependency; a short English Display per issue (used later as the journal reason). Tests: a valid plan gives no issues; each issue kind is produced by a minimal plan; the test helpers (item, unit, plan, check) live here for the next unit too. Serves R-031, R-032."""
+
+[[unit]]
+id = "U-098"
+item = "P-004"
+title = "kapel-plan: dependency cycles and stable build order"
+deps = ["U-097"]
+files = ["crates/kapel-plan/src/validate.rs"]
+size = 110
+check = "cargo test -p kapel-plan"
+what = """validate_plan also reports DependencyCycle (one id on each cycle, any length, self-dependency included) found by an iterative search (no recursion, a long chain does not overflow). topological_order(plan) -> Option<Vec<String>>: every unit after its dependencies, None on a cycle, ties keep the file order (stable). Tests: two separate cycles give one DependencyCycle each; a self-dependency; the diamond order is stable; a 1000-unit chain does not overflow. Serves R-034."""
