@@ -1,7 +1,9 @@
 //! Device load: the share of a time window each device spent running agents (R-105).
 
 use crate::MetricValue;
-use std::collections::BTreeMap;
+use crate::kind::{RUN_FINISHED, RUN_STARTED};
+use kapel_journal::Recorded;
+use std::collections::{BTreeMap, HashMap};
 
 /// One run on a device: when it started and, if it has ended, when it finished (ms).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +11,39 @@ pub struct RunSpan {
     pub device: String,
     pub started_ms: u64,
     pub finished_ms: Option<u64>,
+}
+
+/// Run spans from the journal, in order of start, keyed by (project, run). Only envelope fields are read.
+/// A start of a still open key drops the earlier span, whose end is not known, even if the new start has no device.
+/// Starts without a run or device, and finishes without an open span, are skipped.
+pub fn run_spans(events: &[Recorded]) -> Vec<RunSpan> {
+    let mut spans: Vec<Option<RunSpan>> = Vec::new();
+    let mut open: HashMap<(&str, &str), usize> = HashMap::new();
+    for recorded in events {
+        let event = recorded.event();
+        let Some(run) = event.run.as_deref().filter(|run| !run.is_empty()) else {
+            continue;
+        };
+        let key = (event.project.as_str(), run);
+        if event.kind == RUN_STARTED {
+            if let Some(earlier) = open.remove(&key).and_then(|i| spans.get_mut(i)) {
+                *earlier = None;
+            }
+            if let Some(device) = event.device.as_deref().filter(|device| !device.is_empty()) {
+                open.insert(key, spans.len());
+                spans.push(Some(RunSpan {
+                    device: device.to_string(),
+                    started_ms: recorded.at_ms(),
+                    finished_ms: None,
+                }));
+            }
+        } else if event.kind == RUN_FINISHED
+            && let Some(Some(span)) = open.remove(&key).and_then(|i| spans.get_mut(i))
+        {
+            span.finished_ms = Some(recorded.at_ms());
+        }
+    }
+    spans.into_iter().flatten().collect()
 }
 
 /// Busy time of each device in the half-open window `[from_ms, to_ms)`; an open span ends at `to_ms`, overlaps count once, an empty window gives an empty map.
@@ -52,6 +87,64 @@ pub fn device_load(spans: &[RunSpan], from_ms: u64, to_ms: u64) -> BTreeMap<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testjournal::recorded;
+
+    #[test]
+    fn start_and_finish_give_a_closed_span() {
+        let events = recorded(
+            "load-closed",
+            &[
+                (RUN_STARTED, "p", Some("r"), Some("a")),
+                (RUN_FINISHED, "p", Some("r"), None),
+            ],
+        );
+        let expected = span("a", events[0].at_ms(), Some(events[1].at_ms()));
+        assert_eq!(run_spans(&events), [expected]);
+    }
+
+    #[test]
+    fn unfinished_run_gives_an_open_span() {
+        let events = recorded(
+            "load-open",
+            &[
+                (RUN_STARTED, "p", Some("r"), Some("a")),
+                (RUN_FINISHED, "other", Some("r"), None),
+            ],
+        );
+        assert_eq!(run_spans(&events), [span("a", events[0].at_ms(), None)]);
+    }
+
+    #[test]
+    fn incomplete_start_and_lone_finish_give_nothing() {
+        let events = recorded(
+            "load-nothing",
+            &[
+                (RUN_STARTED, "p", Some("r"), None),
+                (RUN_STARTED, "p", Some("s"), Some("")),
+                (RUN_STARTED, "p", None, Some("a")),
+                (RUN_STARTED, "p", Some(""), Some("a")),
+                (RUN_FINISHED, "p", Some("t"), Some("a")),
+            ],
+        );
+        let spans = run_spans(&events);
+        assert!(spans.is_empty());
+        assert!(device_load(&spans, 0, u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn restart_keeps_only_the_later_span() {
+        let events = recorded(
+            "load-restart",
+            &[
+                (RUN_STARTED, "p", Some("r"), Some("a")),
+                (RUN_STARTED, "p", Some("r"), Some("b")),
+                (RUN_STARTED, "p", Some("s"), Some("a")),
+                (RUN_STARTED, "p", Some("s"), None),
+                (RUN_FINISHED, "p", Some("s"), None),
+            ],
+        );
+        assert_eq!(run_spans(&events), [span("b", events[1].at_ms(), None)]);
+    }
 
     fn span(device: &str, started_ms: u64, finished_ms: Option<u64>) -> RunSpan {
         RunSpan {

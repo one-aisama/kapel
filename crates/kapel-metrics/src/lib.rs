@@ -43,7 +43,7 @@ pub use context::{ContextSize, context_size, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{Freshness, code_map_staleness, freshness};
 pub use helpshare::{CheckMark, did_not_help_share, overall_did_not_help};
-pub use load::{RunSpan, device_load};
+pub use load::{RunSpan, device_load, run_spans};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
