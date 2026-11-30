@@ -74,7 +74,7 @@ impl PackageHistory {
 mod tests {
     use super::*;
     use crate::class::{Class, Element, ElementKind, Topic};
-    use crate::package::Version;
+    use crate::package::{PackageError, Version};
 
     fn pkg(v: u32) -> Package {
         let e = Element {
@@ -129,7 +129,11 @@ mod tests {
     fn after_restore_higher_install_works_and_lower_is_refused() {
         let mut h = history(&[1, 2, 3]);
         assert!(h.restore_previous().is_ok());
+        assert_eq!(h.install(pkg(2)), Err(InstallError::Downgrade));
         assert_eq!(h.install(pkg(1)), Err(InstallError::Downgrade));
+        let bad = Package { version: Version(4), elements: vec![], docs: vec![] };
+        assert_eq!(h.install(bad), Err(InstallError::Invalid(PackageError::NoElements)));
+        assert_eq!(cur(&h), Some(2));
         assert_eq!(h.install(pkg(4)), Ok(()));
         assert_eq!((cur(&h), prev(&h)), (Some(4), Some(2)));
     }
