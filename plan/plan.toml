@@ -3252,3 +3252,25 @@ files = ["crates/kapel-sessions/src/startset.rs", "crates/kapel-sessions/src/lib
 size = 65
 check = "cargo test -p kapel-sessions"
 what = """First read params.rs (SystemRef) and lib.rs. New module startset.rs (`//!` purpose line; declare in lib.rs). R-005: at start a session receives the project's system and nothing else; the owner's personal instruction files and the harness memory are not given to executor and reviewer sessions. `pub enum StartItem { Rules, Plan, Permissions, Hooks, RoleTools, OwnerPersonalFile, HarnessMemory }` and `pub fn is_system(item: StartItem) -> bool` (true for the first five). `pub fn check_start_set(role: Role, items: &[StartItem]) -> Result<(), Vec<StartItem>>`: for the roles Executor and Reviewer any non-system item is Err naming those items; for Center the same rule (the center also gets only the project's system). Role is kapel_model::Role. Tests: an executor set of only system items passes; adding OwnerPersonalFile is refused naming it; HarnessMemory for a reviewer is refused; an empty set passes; the center with a personal file is refused."""
+
+# ---------- units added by a sub-center for item P-009: wave-2 non-blocking review notes (SC-4)
+
+[[unit]]
+id = "U-222"
+item = "P-009"
+title = "kapel-env: a check with no triggers is always fine"
+deps = []
+files = ["crates/kapel-env/src/helpcount.rs"]
+size = 20
+check = "cargo test -p kapel-env"
+what = """In helpcount.rs `evaluate`: return Verdict::Fine at once when stats.triggers == 0 (CheckStats fields are public, so not_helped > 0 with 0 triggers can exist and today gives SwitchOff). Add a test: evaluate with triggers 0 and not_helped 3 is Fine for quality and for security elements."""
+
+[[unit]]
+id = "U-223"
+item = "P-009"
+title = "kapel-env: tests pin the restore failure reason text and the guard event version"
+deps = []
+files = ["crates/kapel-env/src/rollback.rs"]
+size = 25
+check = "cargo test -p kapel-env"
+what = """In rollback.rs tests only, no code change: in broken_guard_on_first_version_blocks_and_reports_failure assert the package_restore_failed event keeps `why` (== "failed") next to `reason`; add a test that every event of on_guard_result carries package_version equal to the version the guard reported (Version(2) reported while history is [1,2,3] gives "2" on guard_broke), not the current one."""
