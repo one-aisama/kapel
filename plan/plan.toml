@@ -1321,7 +1321,7 @@ request (R-006). `pub fn to_inbox_item(&Question, id) -> Option<InboxItem>` buil
 the text, project kept). Tests (the R-006 check): executor question -> ToCenter and no inbox item built; center question with a
 reason -> inbox item of kind CenterQuestion built and added to an Inbox; center question without a reason refused; security
 ask request -> SecurityPermission item; security forbid rule -> refused, no item; a session cannot answer its own request, a
-different session can; counter from unit 4 can be fed by the caller (not coupled here)."""
+different session can; counter from unit 4 can be fed by the caller (not coupled here). Also first, center decisions after the U-144 review (inbox.rs, R-019, R-022): an item carries the subject of the decision (the version number for a release, the plan item id for a plan change, the unit for a view question; set by its constructor) and answer() records the word on that subject, not on the inbox item id, so a later authorization matches; a question with options needs a choice (None is refused there; free text is for items without options); a Session attempt that fails an earlier check is still counted in the recorder's rejections. Tests for each."""
 
 [[item]]
 id = "P-011"
