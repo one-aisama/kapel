@@ -79,6 +79,8 @@ pub struct InstallPlan {
     pub remove: Vec<String>,
     pub from: Option<Version>,
     pub to: Version,
+    /// Set only by a restore; a normal install never goes down.
+    pub allow_downgrade: bool,
     needs_word: bool,
 }
 
@@ -98,11 +100,22 @@ impl InstallPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallError {
     Downgrade,
+    Invalid(PackageError),
 }
 
-/// Plans an install of `target` over `installed`; a lower version is refused.
+/// Plans an install of `target` over `installed`; an invalid package or a lower version is refused.
 pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<InstallPlan, InstallError> {
-    if installed.is_some_and(|i| i.version > target.version) {
+    plan(target, installed, false)
+}
+
+/// Validates the target first, so a duplicate id cannot hide a changed element.
+pub(crate) fn plan(
+    target: &Package,
+    installed: Option<&Package>,
+    allow_downgrade: bool,
+) -> Result<InstallPlan, InstallError> {
+    target.validate().map_err(InstallError::Invalid)?;
+    if !allow_downgrade && installed.is_some_and(|i| i.version > target.version) {
         return Err(InstallError::Downgrade);
     }
     let old: BTreeMap<&String, &Element> = installed
@@ -135,6 +148,7 @@ pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<Ins
         remove,
         from: installed.map(|i| i.version),
         to: target.version,
+        allow_downgrade,
     })
 }
 
@@ -251,7 +265,10 @@ mod tests {
 
     #[test]
     fn downgrade_refused() {
-        let (old, new) = (pkg(2, vec![]), pkg(1, vec![]));
+        let (old, new) = (
+            pkg(2, vec![el("a", Class::Quality, "x")]),
+            pkg(1, vec![el("a", Class::Quality, "x")]),
+        );
         assert_eq!(plan_install(&new, Some(&old)), Err(InstallError::Downgrade));
     }
 
@@ -267,6 +284,7 @@ mod tests {
         off.enabled = false;
         let mut lowered = sec.clone();
         lowered.class = Class::Quality;
+        lowered.topic = Topic::Other;
         assert!(needs_word(sec.clone(), off.clone()));
         assert!(needs_word(sec.clone(), el("s", Class::Security, "y")));
         assert!(needs_word(sec.clone(), lowered));
@@ -279,6 +297,17 @@ mod tests {
         topic.topic = Topic::Other;
         assert!(needs_word(sec.clone(), topic));
         assert!(!needs_word(el("q", Class::Quality, "x"), el("q", Class::Quality, "y")));
+    }
+
+    #[test]
+    fn duplicate_in_target_is_refused_and_switch_on_with_text_change_needs_word() {
+        let old = pkg(1, vec![el("s", Class::Security, "x")]);
+        let dup = pkg(2, vec![el("s", Class::Security, "x"), el("s", Class::Security, "y")]);
+        let err = InstallError::Invalid(PackageError::DuplicateElement("s".into()));
+        assert_eq!(plan_install(&dup, Some(&old)), Err(err));
+        let mut off = el("s", Class::Security, "x");
+        off.enabled = false;
+        assert!(needs_word(off, el("s", Class::Security, "y")));
     }
 
     #[test]
