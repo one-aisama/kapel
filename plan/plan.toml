@@ -1951,7 +1951,7 @@ title = "kapel-journal: opening the journal repairs its tail before any append"
 deps = ["U-089"]
 files = ["crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/read.rs"]
 size = 60
-check = "cargo test -p kapel-core"
+check = "cargo test -p kapel-journal"
 what = """Serves R-099, R-116 (found by the U-081 review: an append after a tolerated torn tail glued the new line onto the fragment, and every later start was refused as Corrupt). Journal::open / open_with_secrets: when the file is non-empty and does not end with a newline, look at the text after the last newline. If it is a complete record that read_all would count (same parse rule as read_all; share one function), write the missing newline and take prev from that record. Otherwise it is a torn fragment: cut the file back to the end of the last complete line (File::set_len) and take prev from that line. A file that ends with a newline or is empty is not touched. Tests, in a temp directory: torn fragment, open, append, then read_all is Ok without torn_tail, has the old events plus the new one, and the chain verifies; a complete last record without its newline, open, append, read_all has both records and the chain verifies; a file ending with a newline is byte-for-byte unchanged by open."""
 
 [[unit]]
