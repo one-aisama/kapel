@@ -3637,3 +3637,15 @@ files = ["crates/kapel-gate/src/weaken.rs"]
 size = 60
 check = "cargo test -p kapel-gate"
 what = """In module weaken.rs (R-054, added by the previous unit; read it first). `weaken_gate(found: &[Weakening], review_marked: bool) -> WeakenGate` with enum `WeakenGate { Open, Red(Vec<String>), Closed(Vec<String>) }` where the strings are the names of the weakened tests in order: no findings gives Open; findings without the review mark give Closed (the gate is closed); findings with the review mark give Open. Also `WeakenGate::step_exit(&self) -> Option<i32>`: Open gives Some(0), Closed gives Some(1) (red check), so it feeds steps.rs StepResult. Drop the `Red` variant if it is not needed: keep only Open and Closed. Tests: delete plus lower threshold without the mark is Closed and names both; with the mark is Open; no findings is Open regardless of the mark; step_exit values. Pure function."""
+
+# ---------- units added by a sub-center for item P-004: SC-8: R-047 withdraw a unit
+
+[[unit]]
+id = "U-258"
+item = "P-004"
+title = "kapel-plan: withdraw a unit plan"
+deps = []
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/withdraw.rs"]
+size = 95
+check = "cargo test -p kapel-plan"
+what = """Module withdraw.rs (R-047, R-044). Struct `WithdrawFacts { unit: String, status: Option<UnitStatus>, run_ids: Vec<String>, in_merge_queue: bool, branch_open: bool }`; struct `WithdrawPlan { unit: String, cancel_runs: Vec<String>, leave_queue: bool, close_branch: bool, new_status: UnitStatus, record: String }`. `plan_withdraw(facts: &WithdrawFacts, who: Role, reason: &str) -> Result<WithdrawPlan, WithdrawError>`: a blank reason is WithdrawError::ReasonRequired; the move to Dropped goes through `check_move` of moves.rs (its MoveError is wrapped as WithdrawError::Move); the plan cancels every run in run_ids, leaves the queue only when in_merge_queue, closes the branch only when branch_open, new_status Dropped, record is a one-line text naming the unit and the reason. Tests: a running unit with 2 runs standing in the queue (use status InMergeQueue with 2 run ids): both runs cancelled, leaves the queue, branch closed, record names the unit; an InList unit without runs: nothing to cancel, no queue leave; a blank reason refused; an already Dropped unit refused; a unit at AtGate is refused by the move check (document in a test). Add the module to src/lib.rs (`mod` and `pub use`; module starts with a `//!` purpose line). Pure function, no git and no journal."""
