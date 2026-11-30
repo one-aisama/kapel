@@ -48,7 +48,7 @@
 | `crates/kapel-env/src/package.rs` | Package manifest of environment elements and docs, with validation. |
 | `crates/kapel-env/src/rollback.rs` | Package history with restore, and the response to a broken guard: block and restore the previous version. |
 | `crates/kapel-env/src/rulefollowup.rs` | What follows a violated text rule: a plan item to make it a guard or check, or a clarification (R-087). |
-| `crates/kapel-env/src/rulescore.rs` | The rules core must not be longer than the limit set for it, or the check is red (R-085). |
+| `crates/kapel-env/src/rulescore.rs` | Where a rule is put, and the rules core must not be longer than its limit, or the check is red (R-085). |
 | `crates/kapel-env/src/violation.rs` | Record of a violated text rule: which rule, where, who (R-087). |
 | `crates/kapel-gate/src/batch.rs` | One review for a batch of small units of one module, one verdict each (R-057). |
 | `crates/kapel-gate/src/counter.rs` | Unit failure counter across all gates: the cut finer decision (R-048, R-059). |
