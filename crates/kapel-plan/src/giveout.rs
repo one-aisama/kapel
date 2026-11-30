@@ -180,6 +180,8 @@ mod tests {
         assert_eq!(chk(plan(("", "")), f), one(Condition::RequirementLink));
         let horizontal = plan(("what = \"w\"", "what = \"w\", cut = \"horizontal\""));
         assert_eq!(chk(horizontal, facts()), one(Condition::ContractOrStub));
+        let blank = plan(("what = \"w\"", "what = \"w\", cut = \"horizontal\", contract = \"  \""));
+        assert_eq!(chk(blank, facts()), one(Condition::ContractOrStub));
         let unclear = plan(("wave = 1 }", "wave = 1, unclear = true }"));
         assert_eq!(chk(unclear, facts()), one(Condition::Unclear));
         let f = GiveOutFacts {
@@ -190,16 +192,14 @@ mod tests {
     }
 
     #[test]
-    fn violations_come_in_enum_order_with_reasons() {
-        let p = plan(("files = [\"a.rs\"], size = 50", "files = [], size = 500"));
-        let off = GiveOutFacts {
-            env_version_checked: false,
-            ..facts()
-        };
-        let err = give_out_check(&p, "U-1", &off).err().unwrap_or_default();
-        let want = [Condition::Size, Condition::FileList, Condition::EnvVersion].map(RefusalKind::Condition);
-        assert_eq!(err.iter().map(|r| r.kind).collect::<Vec<_>>(), want.to_vec());
-        assert!(err[0].reason.contains("U-1") && err[0].reason.contains("500"));
+    fn own_base_names_first_unfinished_dependency() {
+        let p = plan(("deps = [\"U-0\"]", "deps = [\"U-0\", \"U-2\", \"U-3\"]"));
+        let mut f = facts();
+        f.statuses.insert("U-2".into(), UnitStatus::Merged);
+        let err = give_out_check(&p, "U-1", &f).err().unwrap_or_default();
+        assert_eq!(err.len(), 1);
+        assert_eq!(err[0].kind, RefusalKind::Condition(Condition::OwnBase));
+        assert!(err[0].reason.contains("U-2") && !err[0].reason.contains("U-3"));
     }
 
     #[test]
@@ -265,6 +265,7 @@ mod tests {
             want.map(RefusalKind::Condition)
         );
         assert!(err.iter().all(|r| r.reason.contains("U-1")));
+        assert!(err[0].reason.contains("500"));
         let unknown = give_out_check(&p, "U-9", &facts()).err().unwrap_or_default();
         assert!(unknown[0].reason.contains("U-9"));
     }
