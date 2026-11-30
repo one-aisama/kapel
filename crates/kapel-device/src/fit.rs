@@ -70,6 +70,10 @@ pub fn fit(pool: &Pool, _loads: &BTreeMap<String, Load>, need: &Need) -> Result<
     if cards.is_empty() {
         return Err(NoFit::NoDeviceWithOs);
     }
+    cards.retain(|c| need.programs.iter().all(|p| c.programs.contains_key(p)));
+    if cards.is_empty() {
+        return Err(NoFit::NoDeviceWithProgram);
+    }
     Ok(cards.into_iter().map(|c| c.id.clone()).collect())
 }
 
@@ -140,5 +144,26 @@ mod tests {
         let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
         assert_eq!(result, Err(NoFit::NoneInPool));
         assert_eq!(NoFit::NoneInPool.label(), "none_in_pool");
+    }
+
+    #[test]
+    fn missing_program_gives_no_device_with_program() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", "git = \"2.50\"\n"));
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &["git", "node"]));
+        assert_eq!(result, Err(NoFit::NoDeviceWithProgram));
+        assert_eq!(NoFit::NoDeviceWithProgram.label(), "no_device_with_program");
+    }
+
+    #[test]
+    fn device_with_all_programs_is_returned() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", "git = \"2.50\"\n"));
+        pooled(
+            &mut pool,
+            card("dev-b", "linux", "\"proj-a\"", "git = \"2.50\"\nnode = \"24\"\n"),
+        );
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &["git", "node"]));
+        assert_eq!(result, Ok(vec![DeviceId::new("dev-b").unwrap()]));
     }
 }
