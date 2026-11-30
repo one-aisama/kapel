@@ -4566,7 +4566,7 @@ what = """R-033. Module remark.rs. The parent of such an item is the owner's rem
 id = "U-345"
 item = "P-020"
 title = "kapel-reqs: near wave in detail, far in outline"
-deps = ["U-344"]
+deps = ["U-448"]
 files = ["crates/kapel-reqs/src/outline.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel-reqs"
@@ -5672,3 +5672,35 @@ files = ["crates/kapel-system/src/replayguard.rs"]
 size = 45
 check = "cargo test -p kapel-system"
 what = """First read crates/kapel-system/src/replayguard.rs, guard.rs (add_guard) and kapel-env class.rs. Do not change kapel-env. add_guard on a live store re-checks a new element with kapel_env::class::create_element and refuses a switched-off one; replay does not. In recheck, every element of `became` whose id is not in `was` must pass the same two checks whatever the actor: add `Rule::Create(CreateError)` (use create_element with the element's own fields, do not repeat its rules) and `Rule::AddedDisabled`. The check is of new ids only; existing elements keep the rules already there. Tests: an added security element that is switched off is refused; an added element with empty text is refused; an element appended by a live add_guard replays."""
+
+# ---------- cut of U-344 by the center: 197 lines, over the size limit. U-344 dropped; its draft is on unit/U-344.
+
+[[unit]]
+id = "U-446"
+item = "P-020"
+title = "kapel-reqs: parents of a remark item - owner's remark or version"
+deps = ["U-428"]
+files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-reqs"
+what = """R-033. Module remark.rs. The parent of an item made from the owner's remark is the remark (an id of a recorded remark with non-empty id and text) or a version (kapel_merge::version::Version that exists in kapel_merge Channels.versions), written for kapel_plan::Item.parent as 'remark:<id>' or 'version:<x.y.z>'; one public function gives the written parent and refuses a parent that does not exist (its own refusal value for each kind). is_remark_item(item) is true when its parents hold such a parent. Do not build the placing of the item or the status checks (next units). Tests: both written forms; each missing parent is refused; which parents make a remark item."""
+
+[[unit]]
+id = "U-447"
+item = "P-020"
+title = "kapel-reqs: the center places the item of a remark"
+deps = ["U-446"]
+files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-reqs"
+what = """R-033, R-031. In remark.rs: placing the item is allowed only to kapel_model::Role::Center; the center gives the item id and title (both non-empty, each with its own refusal value), wave and whether it carries the owner's view, plus the parent (the function of the module that gives the written parent; a parent that does not exist is refused). The result is a kapel_plan::Item. Do not build the status checks (next unit). Tests: placed with each kind of parent; every other role is refused; empty id and title; a missing parent."""
+
+[[unit]]
+id = "U-448"
+item = "P-020"
+title = "kapel-reqs: a remark item is not discarded"
+deps = ["U-447"]
+files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 50
+check = "cargo test -p kapel-reqs"
+what = """R-033. In remark.rs: a check of a requested status (kapel_model::ItemStatus) refuses Dropped for a remark item, and a check of a rejection 'without a parent' refuses to reject a remark item; other statuses and other items pass. Tests for each rule."""
