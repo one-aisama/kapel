@@ -2,3 +2,4 @@
 
 pub mod card;
 pub mod registry;
+pub mod template;

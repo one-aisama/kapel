@@ -107,6 +107,7 @@
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
 | `crates/kapel-project/src/lib.rs` | Kapel projects: the project card and registration. |
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
+| `crates/kapel-project/src/template.rs` | The new-project template as ordered steps (R-109). |
 | `crates/kapel-reqs/src/doc.rs` | Parse the text of a requirements document into its requirement blocks (R-025). |
 | `crates/kapel-reqs/src/form.rs` | Check the form of a requirements document: the four fields of each requirement (R-025). |
 | `crates/kapel-reqs/src/lib.rs` | Kapel requirements: reading and form check of a project's requirements document (R-025). |
