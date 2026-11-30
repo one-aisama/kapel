@@ -2706,3 +2706,25 @@ files = ["crates/kapel-sessions/src/registry.rs"]
 size = 100
 check = "cargo test -p kapel-sessions"
 what = """Serves R-004, R-006. Tests over the registry from the journal: state follows init -> permission request -> answer -> result; a closed session stays listed with its history so resume() can find it by number; unknown event kinds are ignored; an invalid transition goes to anomalies and leaves the state unchanged; a rejected start and a dropped session are recorded with their states."""
+
+# ---------- cut of U-166 by the center: 172 code lines over the limit 150. U-166 dropped; its draft is on unit/U-166.
+
+[[unit]]
+id = "U-173"
+item = "P-010"
+title = "kapel-word: inbox items refuse an empty subject; a version word authorizes its release"
+deps = ["U-165"]
+files = ["crates/kapel-word/src/inbox.rs"]
+size = 55
+check = "cargo test -p kapel-word"
+what = """From the U-165 review (inbox.rs): the constructors refuse an empty subject with InboxError::EmptySubject (an item that could never be answered; plan_item returns Result too); tests: every constructor refuses an empty subject; an answer's word on a version authorizes the release of that version through authorize()."""
+
+[[unit]]
+id = "U-174"
+item = "P-010"
+title = "kapel-word: routing questions to the center or to the owner"
+deps = ["U-173"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/route.rs"]
+size = 115
+check = "cargo test -p kapel-word"
+what = """Serves R-006. route.rs: Question { asker: Role, session, project, text, class: Option<RuleClass>, ask_rule: bool, call: Option<CallReason> }, RuleClass { Security, Quality }, Route { ToCenter, OwnerInbox(InboxKind), Refused(RouteRefusal) }, RouteRefusal { NotAllowedToAsk, OutsideFourOccasions }. route(&Question): the security class first - Security with an ask rule gives OwnerInbox(SecurityPermission) whoever asks, Security with a forbid rule gives Refused(NotAllowedToAsk) (the program answers no by itself); then the asker - Executor gives ToCenter (never an inbox item), Center with a call reason gives OwnerInbox(CenterQuestion), Center without a reason gives Refused(OutsideFourOccasions), any other asker Refused(NotAllowedToAsk). may_answer(request_session, answering_session) is false when equal (a session cannot answer its own request). to_inbox_item(&Question, id) builds the item for OwnerInbox routes (subject: the session; title: the first line of the text, cut to 80 characters; project kept). Tests (the R-006 check): executor question to the center and no item; center question with a reason gives a CenterQuestion item added to an Inbox; without a reason refused; security ask gives a SecurityPermission item; security forbid refused with no item; may_answer."""
