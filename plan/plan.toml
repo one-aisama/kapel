@@ -2975,3 +2975,15 @@ files = ["crates/kapel-journal/src/lib.rs", "crates/kapel-journal/src/testdir.rs
 size = 70
 check = "cargo test -p kapel-journal"
 what = """Tests in read.rs (helper file()), write.rs (helper tmp()) and state.rs (helper file()) create folders in the system temp folder and never remove them. Add a cfg(test) module testdir.rs with the guard and use it in all three helpers (helpers return the guard or a pair with the file path so the guard lives to the end of each test). Test-only guard: a small struct under cfg(test) that holds the temp folder path, derefs to Path, and deletes the folder in Drop (ignoring errors), as TmpDir does in crates/kapel-core/src/core.rs. The folder is emptied first on creation. Tests must keep the guard alive for the whole test and keep checking the same behaviour; change only how the folder is made and removed. No new dependency."""
+
+# ---------- units added by a sub-center for item P-012: test temp folders are removed by a drop guard
+
+[[unit]]
+id = "U-196"
+item = "P-012"
+title = "kapel-sessions tests: remove the temp folder journal_events creates"
+deps = []
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """The test helper journal_events in registry.rs creates a folder in the system temp folder and never removes it. Add a small cfg(test) guard in registry.rs tests and make the helper delete the folder when done (the returned events are plain values, so the guard can drop at the end of the helper). Test-only guard: a small struct under cfg(test) that holds the temp folder path, derefs to Path, and deletes the folder in Drop (ignoring errors), as TmpDir does in crates/kapel-core/src/core.rs. The folder is emptied first on creation. Tests must keep the guard alive for the whole test and keep checking the same behaviour; change only how the folder is made and removed. No new dependency."""
