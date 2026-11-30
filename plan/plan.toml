@@ -3120,3 +3120,135 @@ files = ["crates/kapel-wire/src/device.rs"]
 size = 95
 check = "cargo test -p kapel-wire"
 what = """Serves R-060, R-062, R-063, R-099. device.rs: device_event(kind, id: &DeviceId, data) with kinds device_added, device_confirmed, device_rejected (data reasons as strings), device_vanished (data silent_for_secs and reason from kapel-device Vanished), device_retired, who Program, device = id; record_device_* helpers are not needed, callers use Core::record. pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool: for each event in order, device_added adds the card with that id from cards (time = at_ms / 1000), device_confirmed applies Verdict::Confirmed, device_retired retires, device_vanished uses Pool::restore with Vanished; unknown ids and failing steps are skipped. Tests with a real Core: add, confirm, then vanish one of two devices gives in_pool_ids with only the other; a retired device is final after the rebuild; the same journal rebuilt twice gives the same states."""
+
+# ---------- units added by a sub-center for item P-014: wave-2 build review amendments, SC-1
+
+[[unit]]
+id = "U-209"
+item = "P-014"
+title = "kapel-plan: settings for the fix tolerance, the cut target and the small review size; a unit's own size limit field"
+deps = []
+files = ["crates/kapel-plan/src/types.rs"]
+size = 45
+check = "cargo test -p kapel-plan"
+what = """In types.rs: add to Settings (R-035, R-057, R-106) the fields review_fix_tolerance: u32 (default 20), cut_target_lines: u32 (default 100), small_review_lines: u32 (default 40). Keep the existing #[rustfmt::skip] Default impl style but do not add any new formatting-off attribute: write the new Default as normal formatted code. Add to Unit the field `size_limit: Option<u32>` with #[serde(default)] (a per-unit limit that R-035 forbids; the give-out check refuses it in another unit). Tests: defaults of the three settings; parsing overrides them; a unit with size_limit = 120 parses to Some(120) and one without gives None. Existing tests must keep passing."""
+
+[[unit]]
+id = "U-210"
+item = "P-014"
+title = "kapel-plan: give-out check refuses a unit with its own size limit"
+deps = ["U-209"]
+files = ["crates/kapel-plan/src/giveout.rs"]
+size = 40
+check = "cargo test -p kapel-plan"
+what = """In giveout.rs add Condition::OwnSizeLimit (name "own_size_limit" in as_str) raised when the unit has size_limit = Some(_) (R-035: a unit never gets its own raised limit). Reason text: "Unit {id} has its own size limit; a unit never gets one." Put it right after Size in the reported order; update the doc comment count of conditions. Tests: a unit with size_limit refused with exactly this condition; a unit without it still passes; its reason names the unit."""
+
+[[unit]]
+id = "U-211"
+item = "P-014"
+title = "kapel-plan: cut check refuses a part above the cut target"
+deps = ["U-209"]
+files = ["crates/kapel-plan/src/cutcheck.rs", "crates/kapel-plan/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-plan"
+what = """New module cutcheck.rs (`//!` purpose line; declare it in lib.rs and re-export check_cut and CutRefusal): `pub fn check_cut(part_sizes: &[u32], settings: &Settings) -> Result<(), CutRefusal>` where CutRefusal { part_index: usize, size: u32, target: u32 } names the first part whose estimated size is above settings.cut_target_lines (R-035: a cut with a part above the target is refused). An empty list of parts is refused too (CutRefusal with part_index 0, size 0). Implement Display with an English sentence. Tests: parts at the target pass; a part above it names its index; empty list refused; a custom target from Settings is used."""
+
+[[unit]]
+id = "U-212"
+item = "P-014"
+title = "kapel-gate: size verdict with the review-fix tolerance"
+deps = []
+files = ["crates/kapel-gate/src/fixsize.rs", "crates/kapel-gate/src/lib.rs"]
+size = 65
+check = "cargo test -p kapel-gate"
+what = """New module fixsize.rs (`//!` purpose line; `pub mod fixsize;` in lib.rs). R-035: only the fix round after a failed review of this unit may exceed the limit by a tolerance. `pub struct SizeFacts { lines: u32, limit: u32, tolerance: u32, fix_round_after_failed_review: bool }`; `pub enum SizeVerdict { Within, WithinTolerance { excess: u32 }, Red { excess: u32 } }`; `pub fn size_verdict(f: &SizeFacts) -> SizeVerdict`: lines <= limit is Within; above the limit in a fix round and excess <= tolerance is WithinTolerance (the caller journals the excess with the reason); anything else is Red. Add `pub fn journal_data(excess: u32, reason: &str) -> serde_json::Value`-free plain struct `ToleranceRecord { excess: u32, reason: String }` built only for WithinTolerance via `SizeVerdict::record(&self, reason: &str) -> Option<ToleranceRecord>` (reason must be non-blank, else None). Tests: within; fix round exactly at the tolerance passes; one line beyond is Red; the same excess outside a fix round is Red; the record needs a reason."""
+
+[[unit]]
+id = "U-213"
+item = "P-014"
+title = "kapel-gate: an edit that turns formatting off is red"
+deps = ["U-212"]
+files = ["crates/kapel-gate/src/fmtoff.rs", "crates/kapel-gate/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-gate"
+what = """New module fmtoff.rs (`//!` purpose line; `pub mod fmtoff;` in lib.rs). R-035: an edit that turns formatting off is refused. `pub fn formatting_off_lines(diff: &str) -> Vec<String>`: from the text of a unified diff return the added lines (starting with '+', not '+++') that turn formatting off: contain `rustfmt::skip`, `#![rustfmt`, `rustfmt::`, or a comment `rustfmt-` / `fmt: off`/`fmt: skip` marker. Build the marker strings in the code from parts or a const list so this file itself does not trip a repository text search. `pub fn check_formatting(diff: &str) -> Result<(), Vec<String>>` returns Err with those lines. Tests: a diff adding a skip attribute is Err with that line; a removed line (starting with '-') and context lines are ignored; a clean diff passes; the '+++' header is ignored."""
+
+[[unit]]
+id = "U-214"
+item = "P-014"
+title = "kapel-gate: the reviewer's tool set bans writing"
+deps = ["U-213"]
+files = ["crates/kapel-gate/src/reviewban.rs", "crates/kapel-gate/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-gate"
+what = """New module reviewban.rs (`//!` purpose line; `pub mod reviewban;` in lib.rs). R-057: the write ban of the reviewer is set by the tool set of its session, not by the text of its assignment. `pub const WRITE_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];` `pub fn banned_in(tools: &[String]) -> Vec<String>` returns the write tools found in a tool list; `pub fn check_reviewer_tools(tools: &[String]) -> Result<(), Vec<String>>` is Err naming them when the list holds any. `pub fn allowed_tools(all: &[String]) -> Vec<String>` removes the write tools. Tests: a list with Write is refused naming it; a read-only list passes; allowed_tools of a full list holds none of WRITE_TOOLS and keeps the others in order; the prompt text alone (review_prompt in review.rs) does not count: add a test that check_reviewer_tools of an empty list passes (the ban lives in the tool list)."""
+
+[[unit]]
+id = "U-215"
+item = "P-014"
+title = "kapel-gate: one review for a batch of small units of one module"
+deps = ["U-214"]
+files = ["crates/kapel-gate/src/batch.rs", "crates/kapel-gate/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-gate"
+what = """New module batch.rs (`//!` purpose line; `pub mod batch;` in lib.rs). R-057: small units of one module may be reviewed together by one fresh agent; each unit still gets its own verdict. `pub struct BatchUnit { id: String, module: String, lines: u32, tests_only: bool, from_finding: bool }`; `pub enum BatchRefusal { Empty, OtherModule { unit: String }, TooLarge { unit: String, lines: u32 }, NotSmallKind { unit: String } }`; `pub fn check_batch(units: &[BatchUnit], small_lines: u32) -> Result<(), BatchRefusal>`: non-empty; all in the module of the first; each at most small_lines (the setting small_review_lines, default 40, passed in); each is tests_only or from_finding. `pub fn verdict_slots(units: &[BatchUnit]) -> Vec<String>` returns the unit ids, one verdict each, in order. Tests: three small units of one module pass and give three slots; a unit above the setting is refused naming it with its lines; a unit of another module is refused; a unit that is neither tests-only nor from a finding is refused; an empty batch is refused."""
+
+[[unit]]
+id = "U-216"
+item = "P-014"
+title = "kapel-gate: a non-blocking review finding is its own edit at the fork"
+deps = []
+files = ["crates/kapel-gate/src/fork.rs"]
+size = 45
+check = "cargo test -p kapel-gate"
+what = """In fork.rs (R-051) add `pub fn finding_fork(lines: u32, files_edited: u32, has_check: bool, marked_small_obvious: bool, limits: &SmallEditLimits) -> ForkDecision`: builds EditFacts with from_spec = false (a finding never comes from the Spec) and calls small_fork; so the result is never ForkDecision::NotApplicable. Doc comment: a non-blocking finding of a review is its own edit and is never appended to the task of another unit. Tests: a marked 30-line one-file finding with a check gets RunningAtOnce; 31 lines, two files, no check or no mark each go ToProject with a reason; the result is never NotApplicable for any combination of the inputs tried."""
+
+[[unit]]
+id = "U-217"
+item = "P-014"
+title = "kapel-word: a question for the owner reaches the inbox at once"
+deps = []
+files = ["crates/kapel-word/src/route.rs", "crates/kapel-word/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-word"
+what = """In route.rs (R-018: a question that needs the owner's word goes to "Waiting for you" at once, never held until the end of a wave) add `pub fn raise_now(inbox: &mut Inbox, q: &Question, id: &str) -> Result<Route, InboxError>`: routes the question; for an owner route it builds the item with to_inbox_item and adds it to the inbox in the same call; other routes leave the inbox unchanged. Re-export raise_now in lib.rs. Tests: a center question with a call reason appears in inbox.open_count() right after the call (no wave end involved) as kind CenterQuestion; a security ask question appears; an executor question leaves the inbox empty and returns ToCenter; a refused question leaves the inbox empty."""
+
+[[unit]]
+id = "U-218"
+item = "P-014"
+title = "kapel-merge: the owner's no on a stable version, as a setting: correction or rollback"
+deps = []
+files = ["crates/kapel-merge/src/ownerno.rs", "crates/kapel-merge/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-merge"
+what = """First read version.rs (Version, Channels, Correction) and lib.rs. New module ownerno.rs (`//!` purpose line; declare in lib.rs). R-082: what the owner's no on a version already in the stable channel does is a setting of the project's system, chosen by the project's owner: `pub enum NoOnStable { CorrectionOnly, Rollback }` with `pub fn parse(s: &str) -> Option<NoOnStable>` ("correction_only", "rollback"; anything else None, there is no default: unclear in the requirement) and `as_str`. `pub enum NoAction { Correction(Correction), Rollback { restore: Version, release_as: Version } }` and `pub fn on_owner_no(setting: NoOnStable, stable: Version, bad: Version, newest: Version, reason: &str) -> NoAction`: CorrectionOnly returns Correction { parent: bad, reason } and leaves the stable channel alone; Rollback returns restore = stable (the code of the previous stable version) and release_as = the next patch after `newest` (e.g. stable 0.4.1, bad 0.4.2, newest 0.4.2 gives release_as 0.4.3). Use existing Correction. Tests: both settings on the example of the requirement; parse of valid and invalid strings; release_as is above newest."""
+
+[[unit]]
+id = "U-219"
+item = "P-014"
+title = "kapel-metrics: catalogue entry for the cost of a merged unit by role"
+deps = []
+files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 30
+check = "cargo test -p kapel-metrics"
+what = """R-105 now lists the cost of a merged unit in tokens by role (center, executor, reviewer, other) with the share of runs that ended without a merge. In catalogue.rs add a metric `UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];` after PermanentContextSize; change ALL to [MetricId; 20], the test count to 20 and the doc lines in catalogue.rs and lib.rs from 19 to 20. Tests: the existing distinct/definition/sources tests hold for 20; unit_cost round-trips in serde with the name "unit_cost"."""
+
+[[unit]]
+id = "U-220"
+item = "P-014"
+title = "kapel-metrics: cost of a merged unit in tokens by role"
+deps = ["U-219"]
+files = ["crates/kapel-metrics/src/cost.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """New module cost.rs (`//!` purpose line; `pub mod cost;` and re-exports in lib.rs; add a constant `TOKENS_USED: &str = "tokens_used"` to the kind module, data fields `tokens` (u64) and the event's who.role). Plain input, not EventView: `pub struct TokenRecord { unit: String, role: Role, tokens: u64 }`. `pub struct UnitCost { center: u64, executor: u64, reviewer: u64, other: u64, merged_units: u64 }` with `pub fn per_merged_unit(&self, role: CostRole) -> Option<f64>` (tokens of that role divided by merged_units, None when no unit merged). `pub fn unit_cost(records: &[TokenRecord], merged: &BTreeSet<String>) -> UnitCost`: only the tokens of units in `merged` count; program and owner records go to `other`. `pub fn unmerged_run_share(finished_units: &[String], merged: &BTreeSet<String>) -> MetricValue` as Share { part: runs of units not merged, whole: all runs } (NoData when there are no runs). Tests: two merged units with center/executor/reviewer tokens give the per-unit values; tokens of an unmerged unit are not counted; no merged unit gives None; the share of 1 unmerged run in 4 is 1/4."""
+
+[[unit]]
+id = "U-221"
+item = "P-014"
+title = "kapel-sessions: the session start set holds only the project's system"
+deps = []
+files = ["crates/kapel-sessions/src/startset.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 65
+check = "cargo test -p kapel-sessions"
+what = """First read params.rs (SystemRef) and lib.rs. New module startset.rs (`//!` purpose line; declare in lib.rs). R-005: at start a session receives the project's system and nothing else; the owner's personal instruction files and the harness memory are not given to executor and reviewer sessions. `pub enum StartItem { Rules, Plan, Permissions, Hooks, RoleTools, OwnerPersonalFile, HarnessMemory }` and `pub fn is_system(item: StartItem) -> bool` (true for the first five). `pub fn check_start_set(role: Role, items: &[StartItem]) -> Result<(), Vec<StartItem>>`: for the roles Executor and Reviewer any non-system item is Err naming those items; for Center the same rule (the center also gets only the project's system). Role is kapel_model::Role. Tests: an executor set of only system items passes; adding OwnerPersonalFile is refused naming it; HarnessMemory for a reviewer is refused; an empty set passes; the center with a personal file is refused."""
