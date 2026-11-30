@@ -44,14 +44,22 @@ pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
     }
 }
 
-/// Words and single punctuation characters, without whitespace.
+/// Words (a raw identifier such as `r#match` is one) and single punctuation characters,
+/// without whitespace.
 fn tokenize(text: &str) -> Vec<&str> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut tokens = Vec::new();
     let mut rest = text.trim_start();
     while let Some(first) = rest.chars().next() {
+        let raw = rest.strip_prefix("r#");
+        let prefix = if raw.is_some_and(|name| name.starts_with(is_word)) {
+            2
+        } else {
+            0
+        };
         let len = if is_word(first) {
-            rest.find(|c| !is_word(c)).unwrap_or(rest.len())
+            let end = rest[prefix..].find(|c| !is_word(c));
+            end.map_or(rest.len(), |end| prefix + end)
         } else {
             first.len_utf8()
         };
@@ -186,6 +194,18 @@ mod tests {
             }
         "#;
         let expected = [("a.rs::one".into(), 3), ("a.rs::two".into(), 1)];
+        assert_eq!(checks(source), expected);
+    }
+
+    #[test]
+    fn raw_test_names_are_recorded_whole() {
+        let source = r#"
+            #[test]
+            fn r#match() { assert!(a); }
+            #[test]
+            fn r#type() { assert!(b); assert!(c); }
+        "#;
+        let expected = [("a.rs::r#match".into(), 1), ("a.rs::r#type".into(), 2)];
         assert_eq!(checks(source), expected);
     }
 
