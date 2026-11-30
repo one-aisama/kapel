@@ -74,16 +74,34 @@ mod tests {
     use crate::class::{ElementKind, Topic};
 
     fn el(id: &str, class: Class, text: &str) -> Element {
-        let topic = if class == Class::Security { Topic::Secrets } else { Topic::Other };
-        Element { id: id.into(), kind: ElementKind::Guard, class, topic, enabled: true, text: text.into() }
+        let topic = if class == Class::Security {
+            Topic::Secrets
+        } else {
+            Topic::Other
+        };
+        Element {
+            id: id.into(),
+            kind: ElementKind::Guard,
+            class,
+            topic,
+            enabled: true,
+            text: text.into(),
+        }
     }
 
     fn doc(id: &str, path: &str) -> DocEntry {
-        DocEntry { id: id.into(), path: path.into() }
+        DocEntry {
+            id: id.into(),
+            path: path.into(),
+        }
     }
 
     fn pkg(v: u32, elements: Vec<Element>) -> Package {
-        Package { version: Version(v), elements, docs: vec![] }
+        Package {
+            version: Version(v),
+            elements,
+            docs: vec![],
+        }
     }
 
     #[test]
@@ -110,7 +128,10 @@ mod tests {
     fn class_rule_and_empty_fail() {
         let mut forced = el("f", Class::Quality, "x");
         forced.topic = Topic::Secrets;
-        assert_eq!(pkg(1, vec![forced]).validate(), Err(PackageError::SecurityTopicNotQuality("f".into())));
+        assert_eq!(
+            pkg(1, vec![forced]).validate(),
+            Err(PackageError::SecurityTopicNotQuality("f".into()))
+        );
         assert_eq!(pkg(1, vec![]).validate(), Err(PackageError::NoElements));
     }
 
