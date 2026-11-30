@@ -1383,7 +1383,7 @@ what = """Module plan.rs (R-105: plan volatility, plan growth, items without a p
 id = "U-073"
 item = "P-011"
 title = "kapel-metrics: thresholds with recorded actions"
-deps = ["U-072"]
+deps = ["U-152"]
 files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/threshold.rs"]
 size = 140
 check = "cargo test -p kapel-metrics"
@@ -2401,3 +2401,25 @@ files = ["crates/kapel-word/src/inbox.rs", "crates/kapel-word/src/reason.rs"]
 size = 45
 check = "cargo test -p kapel-word"
 what = """Serves R-022. word_kind_for(InboxKind) -> WordKind: ViewQuestion -> View, VersionRelease -> Version, SecurityLoosening -> SecurityBan, SecurityPermission -> PermissionAnswer, PlanItemChange -> PlanItem, StackChoice -> Stack, CenterQuestion -> CenterAnswer, DeviceNeeded -> DeviceAdmission, RollbackMessage -> Version (a planner assumption, flagged in a doc comment); a test asserts all nine. From the U-142 review (reason.rs tests): classify(SecurityRisk { loosens_ban: false }) is pinned to DataOrSecurityRisk with a literal, and the center-question test uses literal reasons; inbox_entry_for is asserted for DeviceNeeded (kind, no reason) and for CenterAsks without a reason (None)."""
+
+# ---------- cut of U-072 by the center: 190 code lines over the limit 150. U-072 dropped; its draft is on unit/U-072.
+
+[[unit]]
+id = "U-151"
+item = "P-011"
+title = "kapel-metrics: plan and appeal event kinds in the event view; recovery test"
+deps = ["U-132"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/waiting.rs", "crates/kapel-metrics/src/branch.rs", "crates/kapel-metrics/src/plan.rs"]
+size = 55
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. lib.rs kind gets PLAN_CHANGE = "plan_change" (data.change added, removed or changed; for added an optional data.parent), OWNER_APPEAL = "owner_appeal" (an event asking the owner; its who.role is not owner) and GUARD_TRIGGER = "guard_trigger", documented, and the test that pins the literal kind names covers them. EventView gets role and plan fields with the From conversion (plan.rs: PlanChange with from_data, and its test). From the U-132 review: a test with two finished red intervals and a repeated red event (Red 0, Green 10, Red 20, Red 25, Green 50 gives recovery_times [10, 30] and mean_recovery 20.0); a doc line on kind::RELEASE naming the data field result (ok or failed; another value is skipped)."""
+
+[[unit]]
+id = "U-152"
+item = "P-011"
+title = "kapel-metrics: plan and owner-appeal counters"
+deps = ["U-151"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs"]
+size = 105
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. plan.rs over &[EventView]: Window { from_ms, to_ms } (half open; from >= to is empty) applied to the event time. plan_volatility(events, window) -> MetricValue: Share of plan_change events of kind removed or changed over all plan_change events in the window; none gives NoData. plan_growth(events, window) -> i64: added minus removed in the window. items_without_parent(events) -> u64: added events with no non-empty data.parent. count_kind(events, kind, window) -> u64 with owner_appeals and guard_triggers wrappers. Tests: 2 changed of 4 events gives 0.5; the window excludes events at to_ms and includes from_ms; an empty window gives NoData and zero counts; growth can be negative; an added event with an empty parent string counts as without parent; appeals and guard triggers count only their own kind."""
