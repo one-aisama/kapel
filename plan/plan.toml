@@ -4486,7 +4486,7 @@ what = """R-025. Module form.rs over the parsed document: findings (a closed enu
 id = "U-337"
 item = "P-020"
 title = "kapel-reqs: wording check - vague and deferred words, no 'how' in What"
-deps = ["U-336"]
+deps = ["U-383"]
 files = ["crates/kapel-reqs/src/wording.rs", "crates/kapel-reqs/src/form.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-reqs"
@@ -4964,3 +4964,25 @@ files = ["crates/kapel-merge/src/protect.rs"]
 size = 25
 check = "cargo test -p kapel-merge"
 what = """R-077, R-051 (review note of U-371). In protect.rs only the full refs/heads/ prefix is stripped, but git also accepts the form heads/<branch> for a branch, so check_update does not refuse an agent that names the main branch that way. Make heads/<main branch> match the main branch too, on both sides (reference and configured main branch name). Branches that only contain it (feature/heads/main, heads/main-2) and refs/tags/main still do not match. Tests: an Agent update of heads/main is refused for every kind; the non-matching forms stay unrestricted."""
+
+# ---------- cut of U-336 by the center: over size (173 lines). U-336 dropped; its draft is on unit/U-336.
+
+[[unit]]
+id = "U-382"
+item = "P-020"
+title = "kapel-reqs: form check of the four fields with report and exit code"
+deps = ["U-335"]
+files = ["crates/kapel-reqs/src/form.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-reqs"
+what = """R-025. Module form.rs over the parsed document (doc.rs): Field (What, Check, Source, Origin); a finding for each of the four fields that is missing or empty (the missing 'Check' line is the missing way to check), naming the requirement by number R-NNN (a block with a malformed heading is named by its heading text); a Report with the number of well-formed requirements and the findings in document order, one text line per finding, and exit_code(): 0 only when there is at least one requirement and no finding, otherwise 1; check(document). Only the missing-field finding in this part (headings, numbers and origins are the next unit). Tests: a requirement without a way to check gives exit code 1 and the line names its number; a clean document gives 0; an empty one gives 1."""
+
+[[unit]]
+id = "U-383"
+item = "P-020"
+title = "kapel-reqs: form findings for headings, growing numbers and origin"
+deps = ["U-382"]
+files = ["crates/kapel-reqs/src/form.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-025. Add to form.rs three findings: malformed heading; a number that does not grow after the previous well-formed one (a repeat counts); an Origin that does not start with one of 'owner's view', 'owner's decision', 'derived'. Document order is kept, one text line per finding starting with the number or heading. One test with every kind of finding comparing the report text and exit code."""
