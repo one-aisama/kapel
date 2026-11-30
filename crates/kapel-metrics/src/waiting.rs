@@ -378,4 +378,27 @@ mod tests {
         let got: Vec<_> = views.iter().map(|v| v.release_failed).collect();
         assert_eq!(got, [Some(false), Some(true), None, None]);
     }
+
+    #[test]
+    fn view_reads_plan_and_role_from_a_journal() {
+        let dir = std::env::temp_dir().join(format!("kapel-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("j.jsonl");
+        let mut journal = Journal::open(&path).unwrap();
+        for (seq, kind, role) in [(1, "plan_change", "executor"), (2, "note", "owner")] {
+            let event: Event = serde_json::from_value(serde_json::json!({
+                "seq": seq, "kind": kind, "project": "kapel",
+                "who": {"role": role}, "data": { "change": "added", "parent": "P-1" },
+            }))
+            .unwrap();
+            journal.append(event).unwrap();
+        }
+        let recorded = read_all(&path).unwrap().events;
+        let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
+        assert_eq!(views[0].plan, Some(PlanChange::Added { has_parent: true }));
+        assert_eq!(views[0].role, Some(Role::Executor));
+        assert_eq!(views[1].plan, None);
+        assert_eq!(views[1].role, Some(Role::Owner));
+    }
 }

@@ -15,10 +15,12 @@ impl PlanChange {
     pub fn from_data(data: &Value) -> Option<Self> {
         match data.get("change")?.as_str()? {
             "added" => {
-                let parent = data.get("parent").and_then(Value::as_str);
-                Some(Self::Added {
-                    has_parent: parent.is_some_and(|p| !p.is_empty()),
-                })
+                let has_parent = match data.get("parent") {
+                    Some(Value::String(p)) => !p.is_empty(),
+                    Some(Value::Array(list)) => list.iter().any(|p| p.as_str().is_some_and(|p| !p.is_empty())),
+                    _ => false,
+                };
+                Some(Self::Added { has_parent })
             }
             "removed" => Some(Self::Removed),
             "changed" => Some(Self::Changed),
@@ -50,5 +52,17 @@ mod tests {
         );
         assert_eq!(read(serde_json::json!({"change": "moved"})), None);
         assert_eq!(read(serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn parent_may_be_a_list_of_strings() {
+        let parent = |p: Value| PlanChange::from_data(&serde_json::json!({"change": "added", "parent": p}));
+        let added = |has_parent| Some(PlanChange::Added { has_parent });
+        assert_eq!(parent(serde_json::json!(["P-1"])), added(true));
+        assert_eq!(parent(serde_json::json!(["", "P-2"])), added(true));
+        assert_eq!(parent(serde_json::json!([])), added(false));
+        assert_eq!(parent(serde_json::json!([""])), added(false));
+        assert_eq!(parent(serde_json::json!(7)), added(false));
+        assert_eq!(parent(serde_json::json!([7, null])), added(false));
     }
 }

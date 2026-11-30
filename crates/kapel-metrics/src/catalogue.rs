@@ -1,6 +1,6 @@
 //! Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
-use crate::kind::{CHECK_MARKED, MAIN_STATE, RELEASE, RUN_FINISHED, STATUS};
+use crate::kind::{CHECK_MARKED, GUARD_TRIGGER, MAIN_STATE, OWNER_APPEAL, PLAN_CHANGE, RELEASE, RUN_FINISHED, STATUS};
 use serde::{Deserialize, Serialize};
 
 macro_rules! metrics {
@@ -43,12 +43,12 @@ metrics! {
     ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", [STATUS];
     DeviceLoad, "device_load", "Share of time each device is busy with runs.", ["run_started", RUN_FINISHED];
     ProjectShare, "project_share", "Share of all work that belongs to each project.", [RUN_FINISHED];
-    PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", ["plan_change"];
-    ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", ["plan_change"];
-    PlanGrowth, "plan_growth", "Growth of the number of plan items over time.", ["plan_change"];
+    PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", [PLAN_CHANGE];
+    ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", [PLAN_CHANGE];
+    PlanGrowth, "plan_growth", "Growth of the number of plan items over time.", [PLAN_CHANGE];
     CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", ["codemap_built", "merge_finished"];
-    OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", ["owner_appeal"];
-    GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", ["guard_trigger"];
+    OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", [OWNER_APPEAL];
+    GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", [GUARD_TRIGGER];
     DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED];
     RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
