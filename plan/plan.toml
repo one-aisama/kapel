@@ -4417,7 +4417,7 @@ what = """Module stack (R-029). Add dependency kapel-word by path if not there. 
 id = "U-331"
 item = "P-019"
 title = "kapel-project: the two structure diagrams"
-deps = ["U-330"]
+deps = ["U-402"]
 files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/structure.rs", "docs/code-map.md"]
 size = 60
 check = "cargo test -p kapel-project"
@@ -5172,3 +5172,25 @@ files = ["crates/kapel-wire/src/device.rs", "crates/kapel-wire/src/run.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-063, R-064, R-099, center's decision 'journal first': when a journal write fails in sweep_and_record (crates/kapel-wire/src/device.rs) or in sweep_and_return (run.rs), nothing in memory changes: the pool is as before and the run list is as before. kapel_device::Pool cannot be cloned and crates/kapel-device must not be changed; use its public methods: before kapel_device::vanish::sweep take pool.in_pool_ids(); when a write fails, put every device that the sweep returned back with pool.restore(id, previous state, pool.last_seen(id)), the previous state being InPool when the id was in that list and Checking otherwise (sweep changes only devices in these two states and does not change last_seen). sweep_and_return must not commit a partial result: it records all device_vanished events, then all run_returned events (use the record-only step of return_lost_runs), and only when every write succeeded keeps the swept pool and changes the list; on any failure the pool is restored and the list untouched. Put the sweep-with-rollback in device.rs so both functions share it (pub(crate)). Public signatures and event order stay. Doc comments say: the journal is append-only, so events written before the failing one stay. Tests force a failure on the n-th write with a draft event whose seq is u64::MAX - n given to core.append: sweep_and_record with two silent devices failing on the second write leaves both devices in their previous state (one InPool, one still Checking) and a following successful sweep reports both; sweep_and_return failing on a run_returned write leaves device a InPool and all runs started. Existing tests keep passing."""
+
+# ---------- cut of U-330 by the center: over size: 194 added lines against 150. U-330 dropped; its draft is on unit/U-330.
+
+[[unit]]
+id = "U-401"
+item = "P-019"
+title = "kapel-project: the stack choice record and its problems"
+deps = ["U-329"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/stack.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Module stack (R-029). Add dependency kapel-word by path if not there. Serializable: StackOption {name: String, comparison: String}; Decision enum {Owner {option: usize}, PickItYourself {option: usize}} (the owner chose, or the owner said 'pick it yourself' and the agent picked option); StackRecord {context: String, options: Vec<StackOption>, recommended: usize, consequences: String, decision: Option<Decision>}. fn problems(&self) -> Vec<StackProblem>, all findings: MissingContext; OptionCount unless 2 or 3 options; BlankOption(index) for a blank name or comparison; RecommendationOutside; MissingDecision; DecisionOutside; MissingConsequences. Do not add target() or chosen() (next unit). Tests, compact: a complete record has no problems, three options too; a table with each problem; JSON round trip for both decision forms. Hard limit 150 added lines of .rs after rustfmt."""
+
+[[unit]]
+id = "U-402"
+item = "P-019"
+title = "kapel-project: the stack is chosen only with the owner's word"
+deps = ["U-401"]
+files = ["crates/kapel-project/src/stack.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """In module stack (R-029): fn StackRecord::target() -> &'static str = "stack"; fn chosen(&self, project: &str, words: &[kapel_word::OwnerWord]) -> Option<&StackOption>: Some only when problems() is empty and the latest WordKind::Stack word for (project, "stack") exists (words are in journal order) and its verdict is not No. Without a record of the owner's word the stack is not considered chosen. Tests: complete record with a word - chosen; without a word - not chosen; a later No takes it back; both decision forms; a word of another kind, project or target does not count; a record with a problem is not chosen."""
