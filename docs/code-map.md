@@ -85,6 +85,14 @@
 | `crates/kapel-sessions/src/registry.rs` | Session registry folded from journal events: creation and listing, state survives a restart (R-003, R-004). |
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
+| `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
+| `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
+| `crates/kapel-wire/src/inbox.rs` | Inbox items recorded in the journal. |
+| `crates/kapel-wire/src/lib.rs` | Wiring: connects the module libraries to the journal and to each other (R-099, R-100). |
+| `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
+| `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
+| `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
+| `crates/kapel-wire/src/word.rs` | Owner words recorded in the journal. |
 | `crates/kapel-word/src/authority.rs` | Who may record the owner's word and which protected actions it authorizes (R-021). |
 | `crates/kapel-word/src/inbox.rs` | The inbox list: items waiting for the owner across projects and option questions (R-017, R-019). |
 | `crates/kapel-word/src/inbox_kind.rs` | Closed list of the nine kinds of inbox items that need the owner (R-017). |
