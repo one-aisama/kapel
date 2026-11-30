@@ -1,7 +1,7 @@
 //! Map the session stream into journal events (R-007); no text and no tool input values are copied.
 
 use crate::record::SessionRecord;
-use kapel_claude::Incoming;
+use kapel_claude::{Incoming, Turn};
 use kapel_journal::{Event, Who};
 use kapel_model::EnvValue;
 use serde_json::{Value, json};
@@ -64,6 +64,15 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
         }
         Incoming::Result { subtype, is_error, .. } => {
             vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))]
+        }
+        Incoming::CanUseTool { tool_name, input, .. } => {
+            let keys: Vec<&String> = input.as_object().map(|o| o.keys().collect()).unwrap_or_default();
+            vec![ev("permission_request", json!({"tool": tool_name, "keys": keys}))]
+        }
+        Incoming::HookCallback { callback_id, .. } => vec![ev("hook_callback", json!({"callback_id": callback_id}))],
+        Incoming::Turn(Turn::CompactBoundary) => vec![ev("compaction", json!({}))],
+        Incoming::Turn(Turn::RateLimit { kind, status }) => {
+            vec![ev("rate_limit", json!({"kind": kind, "status": status}))]
         }
         _ => vec![],
     }
@@ -129,6 +138,40 @@ mod tests {
         assert_eq!(evs[1].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
+    }
+
+    fn req(sub: &str, input: Value) -> Value {
+        json!({"type": "control_request", "request_id": "r", "request": {"subtype": sub, "tool_name": "Bash", "callback_id": "c1", "input": input}})
+    }
+
+    #[test]
+    fn new_kinds_carry_session_and_device() {
+        let evs = kinds(&[
+            req("can_use_tool", json!({"command": "x"})),
+            req("hook_callback", json!({})),
+            json!({"type": "system", "subtype": "compact_boundary"}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "k", "status": "ok"}}),
+        ]);
+        let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(k, ["permission_request", "hook_callback", "compaction", "rate_limit"]);
+        for e in &evs {
+            assert_eq!(e.data["session"], "S-1");
+            assert_eq!(e.data["device"], "dev-a");
+            assert_eq!(e.who.session.as_deref(), Some("S-1"));
+            assert_eq!(e.device, "dev-a");
+        }
+        assert_eq!(evs[0].data["tool"], "Bash");
+        assert_eq!(evs[1].data["callback_id"], "c1");
+        assert_eq!(evs[3].data["kind"], "k");
+        assert_eq!(evs[3].data["status"], "ok");
+    }
+
+    #[test]
+    fn tool_input_values_never_reach_events() -> Result<(), serde_json::Error> {
+        let all = kinds(&[req("can_use_tool", json!({"command": "SECRET-VALUE"}))]);
+        assert!(!serde_json::to_string(&all.iter().map(|e| &e.data).collect::<Vec<_>>())?.contains("SECRET-VALUE"));
+        assert_eq!(all[0].data["keys"], json!(["command"]));
+        Ok(())
     }
 
     #[test]
