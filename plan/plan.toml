@@ -2798,3 +2798,25 @@ files = ["crates/kapel-sessions/src/registry.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
 what = """Serves R-003, R-004. by_project_role(project, role), count_by_role(role), next_number() (the highest numeric session number plus one, as a decimal string). Tests: by_project_role and count_by_role on three sessions in two roles; next_number skips used numbers."""
+
+# ---------- cut of U-044 by the center: estimate 150 before work (task writer). U-044 dropped; cut before work.
+
+[[unit]]
+id = "U-180"
+item = "P-006"
+title = "kapel-device: fit of a run - admission, OS and programs"
+deps = ["U-043"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/fit.rs"]
+size = 90
+check = "cargo test -p kapel-device"
+what = """Serves R-060, R-061, R-067. Module fit.rs (mod line in lib.rs). Load {used_memory_mib, busy_cores, sessions} (passed in by the caller, measured elsewhere) and Need {project, os: Option<Os>, programs: Vec<String>, memory_mib, cores}. admits(card, project) -> bool (R-061: an empty admission list admits nothing). fit(pool, loads, need) -> Result<Vec<DeviceId>, NoFit> returns the devices that are in_pool, admit the project, have the required OS and all required programs, sorted by id in this part. NoFit carries a closed reason list with a label (no_device_with_os, no_device_with_program, not_admitted, not_enough_free_memory, not_enough_free_cores, none_in_pool): the reason of the last filter that emptied the set. Devices that are checking, vanished or retired are never returned. Tests: a run requiring Windows with only Linux devices gives no_device_with_os, with a Windows device it returns it (R-067); a missing program gives no_device_with_program; a project not admitted gets nothing (R-061); an empty pool gives none_in_pool."""
+
+[[unit]]
+id = "U-181"
+item = "P-006"
+title = "kapel-device: fit of a run - free memory, free cores and order"
+deps = ["U-180"]
+files = ["crates/kapel-device/src/fit.rs"]
+size = 60
+check = "cargo test -p kapel-device"
+what = """Serves R-060, R-067. fit also keeps only devices whose free memory (card memory minus used, from loads) and free cores are at least the need (reasons not_enough_free_memory, not_enough_free_cores), and sorts the result by free memory descending then id, so the order is stable. Tests: full memory excludes the device; too few free cores exclude it; ordering is stable; a vanished device is never offered."""
