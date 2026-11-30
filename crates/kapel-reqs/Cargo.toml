@@ -13,4 +13,6 @@ workspace = true
 
 [dependencies]
 kapel-gate = { path = "../kapel-gate" }
+kapel-journal = { path = "../kapel-journal" }
 kapel-word = { path = "../kapel-word" }
+serde_json = "1"

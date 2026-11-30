@@ -3,5 +3,6 @@
 pub mod assignment;
 pub mod doc;
 pub mod form;
+pub mod freshness;
 pub mod view;
 pub mod wording;
