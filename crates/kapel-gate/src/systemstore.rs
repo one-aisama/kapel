@@ -8,11 +8,11 @@ use kapel_device::card::Os;
 
 /// One result store per system, so the same commit is run once on each.
 #[derive(Debug, Default)]
-pub struct SystemStore {
+pub struct OsResultStore {
     stores: Vec<(Os, ResultStore)>,
 }
 
-impl SystemStore {
+impl OsResultStore {
     /// What to do for this input on this system.
     pub fn decide(&self, system: Os, fp: &Fingerprint) -> RunDecision {
         match self.stores.iter().find(|(os, _)| *os == system) {
@@ -84,13 +84,13 @@ mod tests {
         GateMark::from_gate(&Gate { steps }, fp())
     }
 
-    fn verdict(store: &SystemStore) -> SystemsVerdict {
+    fn verdict(store: &OsResultStore) -> SystemsVerdict {
         let required = RequiredSystems::new(vec![Linux, Windows]).unwrap();
         store.verdict(&fp(), &required)
     }
 
     fn gate_mark(runs: &[(Os, Option<i32>)]) -> GateMark {
-        let mut store = SystemStore::default();
+        let mut store = OsResultStore::default();
         for &(system, exit) in runs {
             store.record(system, mark(exit));
         }
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn linux_green_is_reused_for_linux_only() {
-        let mut store = SystemStore::default();
+        let mut store = OsResultStore::default();
         assert_eq!(store.record(Linux, mark(Some(0))), Recorded::Stored);
         assert_eq!(store.decide(Windows, &fp()), RunDecision::Start);
         assert_eq!(store.decide(Linux, &fp()), RunDecision::Reuse(mark(Some(0))));
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn linux_green_then_windows_red_is_stored_twice_and_red() {
-        let mut store = SystemStore::default();
+        let mut store = OsResultStore::default();
         assert_eq!(store.record(Linux, mark(Some(0))), Recorded::Stored);
         assert_eq!(store.record(Windows, mark(Some(1))), Recorded::Stored);
         assert_eq!(verdict(&store).outcome(), RunOutcome::Red);
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn both_green_is_green() {
-        let mut store = SystemStore::default();
+        let mut store = OsResultStore::default();
         store.record(Linux, mark(Some(0)));
         store.record(Windows, mark(Some(0)));
         assert_eq!(verdict(&store).outcome(), RunOutcome::Green);
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn windows_no_result_is_not_stored_and_verdict_is_no_result() {
-        let mut store = SystemStore::default();
+        let mut store = OsResultStore::default();
         store.record(Linux, mark(Some(0)));
         assert_eq!(store.record(Windows, mark(None)), Recorded::Ignored);
         assert_eq!(store.decide(Windows, &fp()), RunDecision::Start);
