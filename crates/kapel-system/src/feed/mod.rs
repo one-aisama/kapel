@@ -2,6 +2,8 @@
 //!
 //! The rest of the crate stays harness-neutral and does not depend on this module.
 
+pub mod claude_code;
+
 use crate::system::{System, SystemError};
 
 /// A harness that Kapel knows how to name.
