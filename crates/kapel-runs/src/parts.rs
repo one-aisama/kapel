@@ -40,7 +40,7 @@ pub fn split(tests: &[TestCost], max_part_secs: u64) -> Result<Vec<Part>, ZeroLi
         }
         let fit = parts
             .iter_mut()
-            .find(|p| !p.oversized && p.est_secs + t.est_secs <= max_part_secs);
+            .find(|p| !p.oversized && t.est_secs <= max_part_secs - p.est_secs);
         match fit {
             Some(p) => {
                 p.tests.push(t.name.clone());
@@ -74,8 +74,9 @@ mod tests {
     fn a_long_suite_gives_parts_within_the_limit_with_every_test_once() {
         let tests = costs(&[("a", 40), ("b", 30), ("c", 30), ("d", 20), ("e", 10), ("f", 70)]);
         let parts = split(&tests, 100).unwrap();
-        assert!(parts.len() >= 2);
         assert!(parts.iter().all(|p| p.est_secs <= 100 && !p.oversized));
+        let got: Vec<_> = parts.iter().map(|p| p.tests.clone()).collect();
+        assert_eq!(got, [vec!["f", "b"], vec!["a", "c", "d", "e"]]);
         let mut names: Vec<_> = parts.iter().flat_map(|p| p.tests.clone()).collect();
         names.sort();
         assert_eq!(names, ["a", "b", "c", "d", "e", "f"]);
@@ -89,10 +90,19 @@ mod tests {
         assert_eq!(parts[0].tests, ["big"]);
         assert!(parts[0].oversized);
         assert!(!parts[1].oversized);
+        assert_eq!(parts[1].tests, ["s"]);
+    }
+
+    #[test]
+    fn the_fit_check_does_not_overflow_at_the_u64_limit() {
+        let parts = split(&costs(&[("a", u64::MAX), ("b", 1)]), u64::MAX).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[1].tests, ["b"]);
     }
 
     #[test]
     fn empty_input_and_zero_limit() {
+        let _: fn(&[TestCost], u64) -> Result<Vec<Part>, ZeroLimit> = split;
         assert_eq!(split(&[], 10), Ok(vec![]));
         assert_eq!(split(&costs(&[("a", 1)]), 0), Err(ZeroLimit));
     }
