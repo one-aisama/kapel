@@ -65,8 +65,13 @@ pub fn classify(trigger: &Trigger) -> Option<CallReason> {
 /// The inbox kind a trigger produces, if any.
 pub fn inbox_kind_for(trigger: &Trigger) -> Option<InboxKind> {
     match trigger {
-        Trigger::UnitStuck { .. } | Trigger::MoneySpend | Trigger::DataRisk => None,
-        Trigger::SecurityRisk { loosens_ban } => loosens_ban.then_some(InboxKind::SecurityLoosening),
+        Trigger::UnitStuck { .. } => None,
+        Trigger::MoneySpend | Trigger::DataRisk => Some(InboxKind::CenterQuestion),
+        Trigger::SecurityRisk { loosens_ban } => Some(if *loosens_ban {
+            InboxKind::SecurityLoosening
+        } else {
+            InboxKind::CenterQuestion
+        }),
         Trigger::UnclearView { .. } => Some(InboxKind::ViewQuestion),
         Trigger::StackChoice => Some(InboxKind::StackChoice),
         Trigger::VersionForUsers { .. } => Some(InboxKind::VersionRelease),
@@ -74,8 +79,13 @@ pub fn inbox_kind_for(trigger: &Trigger) -> Option<InboxKind> {
         Trigger::DeviceNeeded => Some(InboxKind::DeviceNeeded),
         Trigger::RollbackNotice => Some(InboxKind::RollbackMessage),
         Trigger::PermissionSecurityAsk => Some(InboxKind::SecurityPermission),
-        Trigger::CenterAsks { .. } => Some(InboxKind::CenterQuestion),
+        Trigger::CenterAsks { reason } => reason.map(|_| InboxKind::CenterQuestion),
     }
+}
+
+/// The inbox kind and the carried call reason; a call without its own kind is a center question.
+pub fn inbox_entry_for(trigger: &Trigger) -> Option<(InboxKind, Option<CallReason>)> {
+    inbox_kind_for(trigger).map(|kind| (kind, classify(trigger)))
 }
 
 /// Counts calls per reason (R-006: the center's questions are counted by a metric).
@@ -118,7 +128,7 @@ mod tests {
         assert_eq!(classify(&risk), Some(CallReason::DataOrSecurityRisk));
         assert_eq!(inbox_kind_for(&risk), Some(InboxKind::SecurityLoosening));
         let plain = Trigger::SecurityRisk { loosens_ban: false };
-        assert_eq!(inbox_kind_for(&plain), None);
+        assert_eq!(inbox_kind_for(&plain), Some(InboxKind::CenterQuestion));
         assert_eq!(classify(&Trigger::StackChoice), Some(CallReason::ProductView));
         assert_eq!(inbox_kind_for(&Trigger::StackChoice), Some(InboxKind::StackChoice));
     }
@@ -151,6 +161,27 @@ mod tests {
         };
         assert_eq!(classify(&some), Some(CallReason::Money));
         assert_eq!(inbox_kind_for(&some), Some(InboxKind::CenterQuestion));
+        assert_eq!(inbox_kind_for(&none), None);
+    }
+
+    #[test]
+    fn calls_without_own_kind_become_center_questions() {
+        let plain = Trigger::SecurityRisk { loosens_ban: false };
+        for t in [Trigger::MoneySpend, Trigger::DataRisk, plain] {
+            let reason = classify(&t);
+            assert_eq!(inbox_entry_for(&t), Some((InboxKind::CenterQuestion, reason)));
+        }
+        assert_eq!(inbox_entry_for(&Trigger::UnitStuck { unit: unit() }), None);
+    }
+
+    #[test]
+    fn plan_item_and_permission_triggers() {
+        let plan = Trigger::PlanItemWithOwnerView { item: "I-1".into() };
+        assert_eq!(classify(&plan), Some(CallReason::ProductView));
+        assert_eq!(inbox_kind_for(&plan), Some(InboxKind::PlanItemChange));
+        let ask = Trigger::PermissionSecurityAsk;
+        assert_eq!(classify(&ask), Some(CallReason::DataOrSecurityRisk));
+        assert_eq!(inbox_kind_for(&ask), Some(InboxKind::SecurityPermission));
     }
 
     #[test]
