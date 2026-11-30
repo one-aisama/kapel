@@ -2056,7 +2056,7 @@ what = """Serves R-007. First, from the U-106 review: the order test of decide()
 id = "U-119"
 item = "P-012"
 title = "kapel-sessions: message events to journal events without their text"
-deps = ["U-118"]
+deps = ["U-126"]
 files = ["crates/kapel-sessions/src/stream.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
@@ -2115,3 +2115,25 @@ files = ["crates/kapel-runs/src/outcome.rs"]
 size = 45
 check = "cargo test -p kapel-runs"
 what = """Serves R-063, R-064. RunList::device_lost(device) -> Vec<RunId>: every run running on that device finishes with NoResult (requeued with its wait time kept and the device excluded); returns the affected run ids; the reason string DEVICE_LOST = "device_lost" is a constant for the caller's journal record. Tests: losing a device with two runs requeues both and keeps their enqueued_at; a run on another device is untouched; an unknown device gives an empty list."""
+
+# ---------- cut of U-118 by the center: 166 code lines over the limit 150. U-118 dropped; its draft is on unit/U-118.
+
+[[unit]]
+id = "U-125"
+item = "P-012"
+title = "kapel-sessions: journal event of a session - init and result"
+deps = ["U-106"]
+files = ["crates/kapel-sessions/Cargo.toml", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/decision.rs", "crates/kapel-sessions/src/stream.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-007. First, from the U-106 review: the order test of decide() uses a deny rule of class security together with the security ask; lib.rs re-exports Route, to_answer and route_question. Then stream.rs (kapel-journal as a dependency): NewEvent { kind, who (role, session number, env package version, model from the record), data }; NewEvent::into_event(seq) builds a kapel_journal Event (the journal sets time; this crate never does); one helper adds the session number and the device to every event. map_incoming(rec, project, incoming) -> Vec<NewEvent> with session_init (Init: model, capabilities) and session_result (Result: subtype, is_error); every other incoming gives nothing yet. Tests: into_event keeps seq, project and who; Other gives nothing; init and result carry the session number and the device."""
+
+[[unit]]
+id = "U-126"
+item = "P-012"
+title = "kapel-sessions: journal events of permission requests, hooks, compaction and limits"
+deps = ["U-125"]
+files = ["crates/kapel-sessions/src/stream.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """Serves R-007. map_incoming adds permission_request (CanUseTool: the tool name and a keys list of the top-level input keys only - no input value reaches the journal), hook_callback (callback id), compaction (CompactBoundary), rate_limit (kind and status). Tests: CanUseTool input values never appear in the serialized event; each of the four kinds carries the session number and the device."""
