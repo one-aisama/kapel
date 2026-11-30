@@ -61,11 +61,12 @@ pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<String, u
     total
 }
 
-/// Attempts per unit: events with an outcome that counts as an attempt (no result does not, R-064).
+/// Attempts per unit: `run_finished` events whose outcome counts as an attempt (no result does not, R-064).
 pub fn attempts_per_unit(events: &[EventView]) -> BTreeMap<String, u32> {
     let mut total = BTreeMap::new();
     for e in events {
-        if let (Some(unit), Some(outcome)) = (&e.unit, e.outcome)
+        if e.kind == "run_finished"
+            && let (Some(unit), Some(outcome)) = (&e.unit, e.outcome)
             && outcome.counts_as_attempt()
         {
             *total.entry(unit.clone()).or_default() += 1;
@@ -74,22 +75,26 @@ pub fn attempts_per_unit(events: &[EventView]) -> BTreeMap<String, u32> {
     total
 }
 
-/// Share of units that went back to running after at_gate or in_merge_queue, over units that ever ran.
+/// Share of units running again at any later point after at_gate or in_merge_queue, over units that ever ran.
 pub fn rework_share(events: &[EventView]) -> MetricValue {
-    let mut last: BTreeMap<&str, UnitStatus> = BTreeMap::new();
+    let mut gated = BTreeSet::new();
     let (mut ran, mut reworked) = (BTreeSet::new(), BTreeSet::new());
     for e in events {
         let (Some(unit), Some(status)) = (e.unit.as_deref(), e.status) else {
             continue;
         };
-        let after_gate = matches!(last.get(unit), Some(UnitStatus::AtGate | UnitStatus::InMergeQueue));
-        if status == UnitStatus::Running {
-            ran.insert(unit);
-            if after_gate {
-                reworked.insert(unit);
+        match status {
+            UnitStatus::Running => {
+                ran.insert(unit);
+                if gated.contains(unit) {
+                    reworked.insert(unit);
+                }
             }
+            UnitStatus::AtGate | UnitStatus::InMergeQueue => {
+                gated.insert(unit);
+            }
+            _ => {}
         }
-        last.insert(unit, status);
     }
     match ran.len() {
         0 => MetricValue::NoData,
@@ -186,6 +191,41 @@ mod tests {
             st("U-2", Done, 6),
         ];
         assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 2 });
+    }
+
+    #[test]
+    fn merge_queue_then_running_is_rework() {
+        use UnitStatus::{InMergeQueue, Running};
+        let ev = [st("U-1", Running, 0), st("U-1", InMergeQueue, 1), st("U-1", Running, 2)];
+        assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 1 });
+    }
+
+    #[test]
+    fn return_through_a_wait_is_rework() {
+        use UnitStatus::{AtGate, Running, WaitsSlot};
+        let ev = [
+            st("U-1", Running, 0),
+            st("U-1", AtGate, 1),
+            st("U-1", WaitsSlot, 2),
+            st("U-1", Running, 3),
+        ];
+        assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 1 });
+    }
+
+    #[test]
+    fn a_unit_that_only_waited_is_not_in_the_whole() {
+        use UnitStatus::{Running, WaitsSlot};
+        let ev = [st("U-1", WaitsSlot, 0), st("U-2", Running, 1)];
+        assert_eq!(rework_share(&ev), MetricValue::Share { part: 0, whole: 1 });
+        assert_eq!(rework_share(&ev[..1]), MetricValue::NoData);
+    }
+
+    #[test]
+    fn an_outcome_on_another_kind_is_not_an_attempt() {
+        let mut other = run("U-1", RunOutcome::Green);
+        other.kind = "note".to_string();
+        let ev = [run("U-1", RunOutcome::Red), other];
+        assert_eq!(attempts_per_unit(&ev).get("U-1"), Some(&1));
     }
 
     #[test]
