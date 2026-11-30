@@ -2,6 +2,7 @@
 
 pub mod codemap;
 pub mod diff;
+pub mod judgments;
 pub mod mapfs;
 pub mod mask;
 pub mod mutants;
