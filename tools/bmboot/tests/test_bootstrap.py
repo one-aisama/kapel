@@ -80,6 +80,13 @@ class Repo(unittest.TestCase):
         self.assertEqual(outcome, "red")
         self.assertIn("one commit one outcome", [r["name"] for r in res])
 
+    def test_size_counts_code_not_comments_or_blank_lines(self):
+        base = git("rev-parse", "HEAD")
+        open("a.rs", "w").write("//! purpose\n\n/// doc\nfn a() {}\n// note\nfn b() {}\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "rs")
+        self.assertEqual(gate.code_lines_added(base), 2)
+
     def test_merge_refused_without_gate_or_verdict(self):
         head = self.unit_branch()
         self.assertEqual(merge.run("U-001")[0], "refused")

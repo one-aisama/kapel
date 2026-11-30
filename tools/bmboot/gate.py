@@ -71,6 +71,19 @@ def clean_check():
     return (1, "\n".join(hits[:10])) if hits else (0, "")
 
 
+def code_lines_added(base):
+    """Added .rs lines that are code or tests: blank lines and comment lines (//, ///, //!) are not counted, so the size
+    limit does not punish documentation (center decision 2026-11-30, after three first units of wave 2 went over)."""
+    diff = subprocess.run(["git", "diff", "-U0", base, "HEAD", "--", "*.rs"], capture_output=True, text=True).stdout
+    n = 0
+    for line in diff.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            t = line[1:].strip()
+            if t and not t.startswith("//"):
+                n += 1
+    return n
+
+
 def steps(unit_check):
     s = []
     if os.path.exists("Cargo.toml"):
@@ -97,8 +110,7 @@ def run(unit, who="program", allow_test_removal=False, tries=15):
     base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
     changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True,
                              text=True).stdout.split()
-    added = sum(int(x.split("\t")[0]) for x in subprocess.run(["git", "diff", "--numstat", base, "HEAD", "--", "*.rs"],
-                capture_output=True, text=True).stdout.splitlines() if x.split("\t")[0].isdigit()) if base else 0
+    added = code_lines_added(base) if base else 0
     # A unit may carry its own limit set by the center with a reason in the plan (like #[allow(reason)]).
     limit = u.get("size_limit") or plan.settings().get("unit_size_limit", 100)
     if added > limit:
