@@ -3309,3 +3309,125 @@ id = "P-016"
 title = "Amendments from the build-flow review: role models, usage threshold, program-read facts, worker isolation, program-run steps"
 parent = ["R-005", "R-013", "R-016", "R-039", "R-057", "R-058", "R-072", "R-091", "R-105"]
 wave = 3
+
+# ---------- units added by a sub-center for item P-016: SC-5: pure logic for the build-flow lessons of P-016
+
+[[unit]]
+id = "U-226"
+item = "P-016"
+title = "Role models as a setting with history"
+deps = []
+files = ["crates/kapel-sessions/src/rolemodel.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-sessions rolemodel"
+what = """New module rolemodel.rs in kapel-sessions (R-013). A closed list ModelRole {Center, SubCenter, Executor, Reviewer, Runner}. RoleModels holds the model name per role; set(role, model, who, why, at_ms) records a Change {role, was, became, who, why, at_ms}; get(role); history(); replay(changes) rebuilds the state. An empty model name is refused. Tests: a change of the executor model is recorded with was and became; replay gives the same state; empty name refused. Own types only, no new dependency."""
+
+[[unit]]
+id = "U-227"
+item = "P-016"
+title = "Way of work chosen by the model"
+deps = []
+files = ["crates/kapel-sessions/src/workway.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-sessions workway"
+what = """New module workway.rs in kapel-sessions (R-013). WayOfWork {prepare_tasks: PerUnit | PerModuleBatch, max_unit_lines: u32}. WayTable maps a model name to a WayOfWork, with a default way for unknown models; set(model, way) and way_for(model). Tests: a model set to PerModuleBatch with 40 lines returns it; an unknown model gets the default; setting a way with max_unit_lines 0 is refused. Own types only."""
+
+[[unit]]
+id = "U-228"
+item = "P-016"
+title = "Worker start input without the owner's conversation"
+deps = []
+files = ["crates/kapel-sessions/src/workerinput.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions workerinput"
+what = """New module workerinput.rs in kapel-sessions (R-005). WorkerInput {Task, OwnerLatestMessage, OwnerConversation, SpawnerLatestMessage}. check_worker_input(role, inputs) for the worker roles Executor and Reviewer (use kapel_model::Role; Center passes everything): Ok when the inputs are exactly the Task (Task is required); Err lists the foreign inputs; a missing Task is its own error. Tests: a task only passes; a task plus the owner's latest message is refused naming it; no task refused; the center is not restricted."""
+
+[[unit]]
+id = "U-229"
+item = "P-016"
+title = "Wake before the cache expires, or end and start fresh"
+deps = []
+files = ["crates/kapel-sessions/src/wake.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-sessions wake"
+what = """New module wake.rs in kapel-sessions (R-091). A pure decision for a waiting session: input idle_secs, cache_ttl_secs, wake_margin_secs (wake when idle_secs + margin >= ttl), expected_wait_secs (None if unknown), wake_cost, fresh_start_cost. Output WaitDecision {KeepWaiting, WakeNow, EndAndStartFresh}. Rule: if the wait will outlast the cache (unknown counts as outlasting) and fresh_start_cost < wake_cost over the wait then EndAndStartFresh; else if due then WakeNow; else KeepWaiting. Tests for the three outcomes and the boundary at ttl minus margin. Own types only."""
+
+[[unit]]
+id = "U-230"
+item = "P-016"
+title = "Sub-center scopes do not overlap"
+deps = []
+files = ["crates/kapel-sessions/src/scope.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-sessions scope"
+what = """New module scope.rs in kapel-sessions (R-016). Scope {owner: String, items: Vec<String>, areas: Vec<String>} where areas are path prefixes. check_new_scope(existing: &[Scope], new: &Scope) -> Result<(), Overlap>; Overlap names the other sub-center and the shared item or the overlapping area (one prefix of the other, compared on whole path segments). Tests: different items pass; the same item refused; area crates/a vs crates/a/src refused; crates/a vs crates/ab passes; an empty scope refused."""
+
+[[unit]]
+id = "U-231"
+item = "P-016"
+title = "Cap of line runs of a sub-center"
+deps = []
+files = ["crates/kapel-sessions/src/runcap.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-sessions runcap"
+what = """New module runcap.rs in kapel-sessions (R-016). RunCap {cap: u32, started: u32}; start_line() -> Result<u32, CapReached> counts a line run and refuses past the cap; should_stop() true when the cap is reached; a cap of 0 is refused at creation. Tests: cap 3 allows three starts and refuses the fourth; should_stop true after the third; cap 0 refused."""
+
+[[unit]]
+id = "U-232"
+item = "P-016"
+title = "A sub-center writes only inside its worktrees"
+deps = []
+files = ["crates/kapel-sessions/src/writeguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-sessions writeguard"
+what = """New module writeguard.rs in kapel-sessions (R-016). check_write(path, worktree_roots) -> Result<(), WriteRefused>: the path is normalized lexically (drop '.', resolve '..' without touching the disk, refuse a relative path), and is allowed only when it lies under one of the worktree roots on whole path segments. Tests: a file in a worktree passes; the repository root file is refused; a worktree-prefix sibling (wt/U-1 vs wt/U-10) is refused; a '..' escape is refused; a relative path is refused. Placeholder paths only."""
+
+[[unit]]
+id = "U-233"
+item = "P-016"
+title = "Usage threshold decision and stop plan"
+deps = []
+files = ["crates/kapel-plan/src/usage.rs", "crates/kapel-plan/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-plan usage"
+what = """New module usage.rs in kapel-plan (R-039). UsageReading {percent: u32}. decide(reading, stop_percent) -> UsageDecision {Proceed, Stop}; Stop when percent >= stop_percent. stop_plan(decision, running_subcenters: &[String]) -> StopPlan {refuse_give_out: bool, stop: Vec<String> (all running sub-centers), notice: Option<String> (an owner's notice text, English)}; Proceed gives an empty plan. Tests: below the threshold proceeds; at the threshold stops, lists every sub-center, has a notice and refuses give-out; zero running sub-centers still refuses give-out and has a notice. Own types only; do not touch give_out_check."""
+
+[[unit]]
+id = "U-234"
+item = "P-016"
+title = "Defaults for the usage threshold and the wake margin"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 30
+check = "cargo test -p kapel-metrics settings"
+what = """In crates/kapel-metrics/src/settings.rs add two entries to DEFAULTS with comments in the file's style: ("usage_stop_percent", 99) and ("wake_margin_secs", 300). Add a test that Settings::default_of returns both and that a change of usage_stop_percent is recorded in the history. Do not touch other code."""
+
+[[unit]]
+id = "U-235"
+item = "P-016"
+title = "Facts the program reads against an agent's report"
+deps = []
+files = ["crates/kapel-gate/src/readfacts.rs", "crates/kapel-gate/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-gate readfacts"
+what = """New module readfacts.rs in kapel-gate (R-058). ReadFacts {commit: String, size_lines: u32, outcome: RunOutcome} read by the program; AgentReport {commit: Option<String>, size_lines: Option<u32>, outcome: Option<RunOutcome>}. reconcile(read, report) -> Reconciled {facts: ReadFacts (always the program's), mismatches: Vec<Mismatch>} where Mismatch {field, read, reported} is recorded for every reported field that differs; an unreported field is no mismatch. Use kapel_model::RunOutcome. Tests: an invented commit hash gives a mismatch and the used commit is the program's; 'all green' reported with a red outcome gives an outcome mismatch and the facts stay red; a matching report has no mismatches."""
+
+[[unit]]
+id = "U-236"
+item = "P-016"
+title = "Reviewer task with the plan item and parent requirement texts"
+deps = []
+files = ["crates/kapel-gate/src/reviewtask.rs", "crates/kapel-gate/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-gate reviewtask"
+what = """New module reviewtask.rs in kapel-gate (R-057). ParentText {id, text}; build_review_task(unit_title, item_title, parents: &[ParentText]) -> Result<String, NoParents>; the text holds REVIEW_QUESTION from review.rs, the unit title, the item title and each parent as its id and full text; no parents is refused. Tests: the task contains the question, the item title and every parent text; an empty parent list is refused; the order of parents is kept."""
+
+[[unit]]
+id = "U-237"
+item = "P-016"
+title = "A wait for a run slot is a list entry with a threshold"
+deps = []
+files = ["crates/kapel-runs/src/slotwait.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs slotwait"
+what = """New module slotwait.rs in kapel-runs (R-072). SlotWait {run: RunId, since: u64, threshold_secs: u64, action: String}; SlotWaits holds entries: request(run, free_slots, now, threshold_secs, action) -> Granted | Waiting (an entry is added; asking again for the same run adds no second entry and returns Waiting again); poll(now) -> Vec<DueAction> for entries whose wait exceeded the threshold, each once; release(run) removes an entry. Tests: with no free slot the request becomes an entry; a repeated request keeps one entry; poll before the threshold is empty and after it returns the recorded action once; with a free slot nothing is stored. Check the RunId type in kapel-runs; no agent or session types."""
