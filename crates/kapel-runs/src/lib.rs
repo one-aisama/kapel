@@ -7,3 +7,4 @@ pub mod order;
 pub mod outcome;
 pub mod parts;
 pub mod run;
+pub mod slotwait;
