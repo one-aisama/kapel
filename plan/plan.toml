@@ -3773,3 +3773,135 @@ files = ["crates/kapel-wire/src/reconcile.rs", "crates/kapel-wire/src/lib.rs"]
 size = 70
 check = "cargo test -p kapel-wire reconcile"
 what = """R-058: new module reconcile.rs in kapel-wire. gate_facts(core, unit: &str, read: ReadFacts, report: &AgentReport) -> Result<ReadFacts, CoreError>: calls kapel_gate::reconcile, records one event `report_mismatch` per mismatch (unit set; data {field, read, reported}) and returns the program's facts. Tests: a matching report records nothing; an invented commit records one mismatch event and the returned commit is the program's; a green report on a red outcome records an outcome mismatch and the returned outcome stays red."""
+
+# ---------- units added by a sub-center for item P-015: first pass of the program-run loop (R-091, R-016): the core calls the existing logic on real events
+
+[[unit]]
+id = "U-271"
+item = "P-015"
+title = "kapel-plan: withdraw is allowed from AtGate (move AtGate -> Dropped)"
+deps = []
+files = ["crates/kapel-plan/src/moves.rs", "crates/kapel-plan/src/withdraw.rs"]
+size = 40
+check = "cargo test -p kapel-plan"
+what = """R-047 has no limits; the center decided that withdraw is allowed from every non-final status. moves.rs: add the move AtGate -> Dropped to the table, the comment table and the listing of allowed moves used by tests; Dropped stays center or owner only. withdraw.rs: the test unit_at_gate_is_refused_by_the_move_check becomes a test that the AtGate unit with runs and an open branch gets a plan to Dropped. Keep other tests green; fix any test that expected the refusal."""
+
+[[unit]]
+id = "U-272"
+item = "P-015"
+title = "kapel-wire: give-out of the next unit passes the usage threshold and the give-out check, then the unit runs"
+deps = ["U-271"]
+files = ["crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-091, R-039, R-016. New module giveout.rs (declare it in lib.rs). give_out_next(core: &mut Core, plan: &PlanFile, unit_id: &str, inputs: &GiveOutInputs, reading: UsageReading, settings: &Settings, running_subcenters: &[String]) -> Result<(), GiveOutError>. GiveOutInputs {base_tip: Option<String>, env_version_checked: bool, known_requirements: Vec<String>}. Statuses come from the journal (core.units()). Order: usageguard::check_usage (records usage_stop on Stop), then usageguard::give_out with the stop plan, then on Ok record_move (status.rs) of the unit to Running by Role::Program. GiveOutError {Refused(Vec<Refusal>), Move(MoveRecordError), Core(CoreError)}. Look at real names first. Tests on a real journal in a temp folder (removed after): a unit with no deps is given out and the journal shows it running; usage at 99 records usage_stop and refuses, status unchanged; a unit whose dependency is not done is refused with nothing recorded beyond the usage check."""
+
+[[unit]]
+id = "U-273"
+item = "P-015"
+title = "kapel-wire: gate result and review verdict are recorded in the journal"
+deps = ["U-272"]
+files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-050, R-055, R-057, R-099. New module gateresult.rs (declare in lib.rs). record_gate_result(core, unit, mark: &GateMark, current: &Fingerprint) -> Result<(), CoreError>: event kind gate_result, unit set, data {outcome, failed_steps, fingerprint, current: mark.lets_pass(current)}. record_review(core, unit, verdict: &Verdict, tip: &Fingerprint) -> Result<(), CoreError>: event review_verdict, data {accepted, fingerprint, current: verdict.is_current(tip), text}. Read the real field and constructor names in kapel-gate mark.rs and review.rs (Verdict::record needs ReviewerFacts). Tests on a real journal in a temp folder: green mark current gives current true; stale fingerprint gives current false; a red mark lists failed steps; an accepted and a rejected verdict are both recorded."""
+
+[[unit]]
+id = "U-274"
+item = "P-015"
+title = "kapel-wire: the gate result and the review decide the move from AtGate"
+deps = ["U-273"]
+files = ["crates/kapel-wire/src/gateresult.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-050, R-041, R-099. gateresult.rs: settle_at_gate(core, unit, mark: &GateMark, verdict: &Verdict, tip: &Fingerprint) -> Result<UnitStatus, MoveRecordError>: records both with the functions of this module, then when mark.lets_pass(tip) and the verdict is accepted and current moves AtGate -> InMergeQueue, otherwise AtGate -> Running (rework), by Role::Program through status::record_move; returns the new status. Tests on a real journal: unit moved InList, Running, AtGate first; green current mark plus accepted verdict gives InMergeQueue; a red mark gives Running; an accepted verdict for an old tip gives Running; the journal holds gate_result, review_verdict and the status event in that order."""
+
+[[unit]]
+id = "U-275"
+item = "P-015"
+title = "kapel-wire: a merge outcome moves the merged units to Merged and the failed one to RolledBack"
+deps = ["U-274"]
+files = ["crates/kapel-wire/src/mergeapply.rs", "crates/kapel-wire/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-075, R-041, R-099. New module mergeapply.rs (declare in lib.rs). apply_merge(core, adm: &Admitted, starters: &HashMap<String,String>) -> Result<(), MoveRecordError>: record_merge_by then record_move to Merged for every merged unit (they are InMergeQueue). apply_merge_failure(core, f: &Failed, starters) -> Result<(), MoveRecordError>: record_failure_by then record_move of f.removed.unit to RolledBack when legal from its status (the check of the existing counter.rs on_merge_failed may already do this: reuse it, do not duplicate). Tests on a real journal: two units queued, admitted, both show Merged in core.units() and the merged events keep merge order; a failure moves the removed unit to RolledBack and records merge_failed."""
+
+[[unit]]
+id = "U-276"
+item = "P-015"
+title = "kapel-wire: a finished unit is Done and its ready dependents are given out"
+deps = ["U-275"]
+files = ["crates/kapel-wire/src/mergeapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-091, R-044, R-075. mergeapply.rs: finish_and_give_out(core, plan, unit_id, full_run_green: bool, inputs: &GiveOutInputs, reading, settings, running_subcenters) -> Result<Vec<(String, Result<(), GiveOutError>)>, MoveRecordError>: record_move Merged -> Done with MoveProof {merged: true, full_run_green}; then kapel_plan::ready_units over the journal statuses; for each ready unit call giveout::give_out_next and collect its result. A refused Done (no green full run) gives the error and gives out nothing. Tests on a real journal and a small PlanFile built in the test: B depends on A; A merged and Done gives B out and B shows Running; with full_run_green false A stays Merged and B is not given out; with usage at 99 B is refused and a usage_stop is recorded."""
+
+[[unit]]
+id = "U-277"
+item = "P-015"
+title = "kapel-wire: the vanished-device sweep is chained to the return of its runs"
+deps = ["U-276"]
+files = ["crates/kapel-wire/src/run.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-063, R-064, R-099. run.rs: sweep_and_return(core, pool: &mut Pool, list: &mut RunList, now: u64, threshold_secs: u64) -> Result<(Vec<Vanished>, Vec<RunId>), CoreError>: device::sweep_and_record, then return_lost_runs with its result. Tests on a real journal in a temp folder: two runs on a silent device and one on a fresh one: the journal holds one device_vanished then two run_returned for the silent device, the other run stays running; a second call records nothing; nothing silent records nothing."""
+
+[[unit]]
+id = "U-278"
+item = "P-015"
+title = "kapel-runs: a run can be cancelled"
+deps = ["U-277"]
+files = ["crates/kapel-runs/src/list.rs"]
+size = 45
+check = "cargo test -p kapel-runs"
+what = """R-047. kapel-runs list.rs: RunList::cancel(&mut self, id: RunId) -> bool removes the run from waiting runs, from started runs and from the excluded map; true when it was found anywhere. Tests: a waiting run, a started run and an unknown id; the excluded entry of a cancelled run is gone."""
+
+[[unit]]
+id = "U-279"
+item = "P-015"
+title = "kapel-wire: withdraw cancels the runs and takes the unit out of the merge queue"
+deps = ["U-278"]
+files = ["crates/kapel-wire/src/withdraw.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-047, R-099. New module withdraw.rs (declare in lib.rs). apply_withdraw_effects(core, list: &mut RunList, queue: &mut Queue, plan: &WithdrawPlan) -> Result<(), WithdrawApplyError>: for every id of plan.cancel_runs (text of a u64 run id; a bad id is an error before anything is changed) RunList::cancel and one event run_cancelled (unit set, data {run}); when plan.leave_queue remove the entry of the unit from Queue.entries and record queue_left (unit set). WithdrawApplyError {BadRunId(String), Core(CoreError)}. Tests on a real journal: two runs cancelled with two events and gone from the list; the queue entry removed, the others kept in order; leave_queue false touches the queue not; a bad run id changes nothing."""
+
+[[unit]]
+id = "U-280"
+item = "P-015"
+title = "kapel-wire: withdraw closes the branch in the record and moves the unit to Dropped"
+deps = ["U-279"]
+files = ["crates/kapel-wire/src/withdraw.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-047, R-044, R-099. withdraw.rs: apply_withdraw(core, list, queue, facts: &WithdrawFacts, who: Role, reason: &str) -> Result<WithdrawPlan, WithdrawApplyError>: plan_withdraw first (refusal changes nothing), then apply_withdraw_effects, then event branch_closed when plan.close_branch (unit set; closing the real git branch is the caller's job and later), event unit_withdrawn with data {record: plan.record}, then status::record_move to Dropped by who. Add the error variants Plan and Move. Tests on a real journal: a unit AtGate (the new move) with a run, queue entry and open branch ends Dropped with run_cancelled, queue_left, branch_closed, unit_withdrawn and the status in the journal; a Dropped unit and a blank reason are refused and nothing is recorded; who Program is refused."""
+
+[[unit]]
+id = "U-281"
+item = "P-015"
+title = "kapel-wire: the gate counts the changed lines of a real diff and checks its size"
+deps = ["U-280"]
+files = ["crates/kapel-wire/src/diffcheck.rs", "crates/kapel-wire/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-035, R-099. New module diffcheck.rs (declare in lib.rs). diff_lines(diff: &str) -> u32 counts added and removed lines of a unified diff, ignoring the +++ and --- headers. check_size(core, unit, diff: &str, limit: u32, tolerance: u32, fix_round: bool, reason: &str) -> Result<SizeVerdict, CoreError>: kapel_gate::fixsize::size_verdict; Red records size_excess (data {lines, limit, excess}); WithinTolerance with a reason records size_tolerance (data from the ToleranceRecord); Within records nothing. Tests on a real journal with real diff text: small diff Within and no event; 160 lines at limit 150 is Red with one event; fix round with tolerance 20 is WithinTolerance with one event; headers are not counted."""
+
+[[unit]]
+id = "U-282"
+item = "P-015"
+title = "kapel-wire: the gate checks that a real diff does not turn formatting off"
+deps = ["U-281"]
+files = ["crates/kapel-wire/src/diffcheck.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-035, R-099. diffcheck.rs: check_format(core, unit, diff: &str) -> Result<bool, CoreError>: kapel_gate::fmtoff::check_formatting; on Err records format_off (unit set, data {lines}) and returns false; true otherwise. Tests on a real journal with real diff text: a clean diff returns true and records nothing; a diff adding a rustfmt skip / formatting-off attribute (read fmtoff.rs for what it detects) returns false with one event."""
+
+[[unit]]
+id = "U-283"
+item = "P-015"
+title = "kapel-wire: the gate runs the size check, the format check and the fact reconcile on one real diff"
+deps = ["U-282"]
+files = ["crates/kapel-wire/src/diffcheck.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-035, R-058, R-099. diffcheck.rs: gate_diff(core, unit, diff: &str, size: &SizeInputs, read: ReadFacts, report: &AgentReport) -> Result<DiffGate, CoreError>. SizeInputs {limit, tolerance, fix_round, reason}. The program counts the lines itself (diff_lines) and puts them into read.size_lines before reconcile::gate_facts, so an agent's reported size that differs is recorded as report_mismatch; then check_size and check_format. DiffGate {facts: ReadFacts, size: SizeVerdict, format_ok: bool, red: bool} with red true when the size is Red or the format is off. Tests on a real journal: a clean diff with an honest report is not red and records nothing; an agent reporting 10 lines for a 160-line diff records one report_mismatch and size_excess and is red; a formatting-off diff is red."""
