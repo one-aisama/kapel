@@ -34,9 +34,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived
 
 ### R-005 What a session receives at start
-- What: at start Kapel gives the session the project's system: the texts of the rules, the plan and the area of responsibility, the mandatory permissions and hooks, the roles of subagents and its own tools (plan, task, result), and nothing else: the owner's personal instruction files and memory of the harness are not given to executor and reviewer sessions.
-- Check: test: start a session; ask it about the plan, task and result tools and call each; a project hook set by the system fires on a forbidden action.
-- Source: frame 2 (blocks 4–6); review of the Kapel build, wave 2: agents received the owner's personal rules and answered outside the repository language
+- What: at start Kapel gives the session the project's system: the texts of the rules, the plan and the area of responsibility, the mandatory permissions and hooks, the roles of subagents and its own tools (plan, task, result), and nothing else: the owner's personal instruction files and memory of the harness are not given to executor and reviewer sessions. A worker session (executor, reviewer, runner) gets only its task: nothing from the owner's conversation and not the latest message of the session that started it.
+- Check: test: start a session; ask it about the plan, task and result tools and call each; a project hook set by the system fires on a forbidden action; test: a worker started while the owner's latest message is a question still runs its task.
+- Source: frame 2 (blocks 4–6); review of the Kapel build, wave 2: agents received the owner's personal rules and answered outside the repository language; review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): a merge runner refused its task because it saw the owner's latest question
 - Origin: derived
 
 ### R-006 The decision on permissions belongs to Kapel
@@ -82,9 +82,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's view
 
 ### R-013 One system per project and its role variant
-- What: a project has one system; the owner chooses it for the project; the project's sessions receive its role variant (center — "orchestrator", executor — "executor"; frame 2, blocks 5–6); a system is an environment package and a plan template (definition of the center, derived from frame 1: "plan", "conditions", "utilities, scripts, hooks"); a session receives the rules and tools of the variant of its role (R-005).
-- Check: test: a project with system A; a center session and an executor session; on the "Session" page each shows system A and the role variant; a rule set only in the "orchestrator" variant works in the center session and does not work in the executor session.
-- Source: design notes, section 0 ("each connected Claude Code to a separately allotted system and at the same time to the common one"); design notes, frames 1 and 2 (blocks 1–2, 5–6)
+- What: a project has one system; the owner chooses it for the project; the project's sessions receive its role variant (center — "orchestrator", executor — "executor"; frame 2, blocks 5–6); a system is an environment package and a plan template (definition of the center, derived from frame 1: "plan", "conditions", "utilities, scripts, hooks"); a session receives the rules and tools of the variant of its role (R-005). The system sets the model of each role (center, sub-center, executor, reviewer, runner of mechanical steps) as a setting with history (R-106); the way of work of a role may depend on its model (a weaker executor model needs concrete tasks prepared once per module batch and smaller units), and such a way of work is part of the system, chosen by whoever builds.
+- Check: test: a project with system A; a center session and an executor session; on the "Session" page each shows system A and the role variant; a rule set only in the "orchestrator" variant works in the center session and does not work in the executor session; inspection: the role models are settings with history; a change of the executor model is a recorded change of the system.
+- Source: design notes, section 0 ("each connected Claude Code to a separately allotted system and at the same time to the common one"); design notes, frames 1 and 2 (blocks 1–2, 5–6); review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): executors on Sonnet and reviewers on Fable, then reviewers on Opus; the trial of a Haiku executor showed that a weaker model needs its own way of work
 - Origin: owner's view
 
 ## The center session and "Waiting for you"
@@ -242,9 +242,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's decision
 
 ### R-039 Limit of started work by capacity
-- What: the number of started units is limited by the free memory and processor of the pool's devices; agent sessions are counted in the device's load.
-- Check: experiment: fill a device's memory with sessions up to the threshold; a new unit does not start and gets the status "waits for place"; after memory is freed it starts.
-- Source: frame 8 (u8d21); cross-check 4
+- What: the number of started units is limited by the free memory and processor of the pool's devices; agent sessions are counted in the device's load. The owner's usage threshold of the agents' subscription (a setting) also limits started work: at the threshold no new work starts, running sub-centers are stopped at a safe point and the owner is told.
+- Check: experiment: fill a device's memory with sessions up to the threshold; a new unit does not start and gets the status "waits for place"; after memory is freed it starts; test: with the usage reading at the threshold no unit is given out, the sub-centers get a stop and "Waiting for you" has a notice.
+- Source: frame 8 (u8d21); cross-check 4; review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): the owner's word: work until 99% of the limits
 - Origin: derived
 
 ### R-040 Statuses of a unit and an item
@@ -352,15 +352,15 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-057 Review of a unit by a fresh agent
-- What: the review of a unit is done by a fresh agent without write permissions (the ban is set by the tool set of the reviewer's session, not by the text of its assignment); its assignment poses the question "is it more complex than needed now", style is not assessed; "fresh" — by the journal, the reviewer's session number differs from the executor's session number, the reviewer is started after the commit and without the history of this work; the verdict is returned as an answer, the verdict file with the tip's fingerprint is written by the program. Small units of one module (each at most a setting, 40 lines by default, R-106: tests only or an edit from a review finding) may be reviewed together by one fresh agent; each unit still gets its own verdict.
+- What: the review of a unit is done by a fresh agent without write permissions (the ban is set by the tool set of the reviewer's session, not by the text of its assignment); its assignment poses the question "is it more complex than needed now", style is not assessed; "fresh" — by the journal, the reviewer's session number differs from the executor's session number, the reviewer is started after the commit and without the history of this work; the verdict is returned as an answer, the verdict file with the tip's fingerprint is written by the program. Small units of one module (each at most a setting, 40 lines by default, R-106: tests only or an edit from a review finding) may be reviewed together by one fresh agent; each unit still gets its own verdict. The reviewer's task carries the unit's plan item and the texts of its parent requirements.
 - Check: test: the text of the reviewer's assignment contains this question; by the journal the reviewer's session number is not equal to the executor's session number, the reviewer's start is later than the commit, the reviewer has no history of the work; the reviewer tries to write a file — refusal; the verdict appears as a file, the file has the tip's fingerprint; when the tip changes the verdict is stale; three small units of one module reviewed by one fresh agent get three verdicts, each with its own tip's fingerprint; a unit above the small-unit setting is refused in such a batch.
-- Source: frame 5 (u5rx25); frame 6 (u6rx91, u6rx93); decisions 5.3, 7.3; review of the Kapel build, wave 2: the write ban was only in the task text; owner's word 2026-11-30: one review for several small units of one module (fewer agent starts)
+- Source: frame 5 (u5rx25); frame 6 (u6rx91, u6rx93); decisions 5.3, 7.3; review of the Kapel build, wave 2: the write ban was only in the task text; owner's word 2026-11-30: one review for several small units of one module (fewer agent starts); review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): reviewers looked them up three times per review on average
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-058 The gate is decided by the program
-- What: the decision "let it pass" is made by the program from the exit code and from files that it writes itself, not from the text of an agent's answer.
-- Check: test: an agent writes in its answer "all green" with a red exit code — the gate is closed; the gate mark contains the tip's fingerprint.
-- Source: frame 5 (u5dx27); decision 6.2
+- What: the decision "let it pass" is made by the program from the exit code and from files that it writes itself, not from the text of an agent's answer. A fact the program can read itself (the commit, the size, a gate outcome, the number of tests) is never taken from an agent's report.
+- Check: test: an agent writes in its answer "all green" with a red exit code — the gate is closed; the gate mark contains the tip's fingerprint; test: an agent reports a commit hash that does not exist; the program uses the hash it reads from the branch and records the mismatch.
+- Source: frame 5 (u5dx27); decision 6.2; review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): an executor once reported an invented commit hash
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-059 A failed hook blocks
@@ -444,9 +444,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-072 A wait is a list entry
-- What: a run's wait is an entry in the common list; a new queue rule applies to waiting entries immediately; a wait has a threshold and a recorded action at the threshold.
-- Check: test: change the ordering rule with 5 waiting; their order changes without a restart; when the threshold is exceeded, the recorded action is carried out.
-- Source: end-to-end check 3; frame 12 (u12r68)
+- What: a run's wait is an entry in the common list; a new queue rule applies to waiting entries immediately; a wait has a threshold and a recorded action at the threshold. Waiting for a free run slot happens in the program; an agent never waits by asking again turn after turn.
+- Check: test: change the ordering rule with 5 waiting; their order changes without a restart; when the threshold is exceeded, the recorded action is carried out; test: with no free slot an agent's build request waits in the program and the agent's session makes no extra turns.
+- Source: end-to-end check 3; frame 12 (u12r68); review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): agents waited for slots turn after turn, each turn re-reading their context
 - Origin: derived
 
 ### R-073 Cloud device connected manually
@@ -562,9 +562,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-091 A repeated answer of the center becomes a script
-- What: the build loop (give out the next unit, gate, review, merge, start the dependent unit) is the program's from the start and never goes through the center; the center is called only on decision events (a cut, a failed review, a stuck unit, a question to the owner), each in a fresh session with a short context: the event, the unit, its code, the requirements, earlier decisions. When the center answers one kind of signal with the same recorded action a number of times equal to the setting (3 by default), the answer is made into a script; the source says "time after time", the default number 3 was chosen by the agent (derived).
+- What: the build loop (give out the next unit, gate, review, merge, start the dependent unit) is the program's from the start and never goes through the center; the center is called only on decision events (a cut, a failed review, a stuck unit, a question to the owner), each in a fresh session with a short context: the event, the unit, its code, the requirements, earlier decisions. When the center answers one kind of signal with the same recorded action a number of times equal to the setting (3 by default), the answer is made into a script; the source says "time after time", the default number 3 was chosen by the agent (derived). Steps that need no judgment (give-out, merge, the bookkeeping of a cut, waiting) are run by the program, never by a model; a waiting session is woken before the harness's prompt cache expires (a setting) or ended and started fresh, whichever the cost metric shows cheaper.
 - Check: inspection: for a signal kind for which the event journal has accumulated a number of identical recorded center actions equal to the setting, there is a plan item "make into a script" whose parent is an environment rule (the counter rule, R-090); test: a wave of 10 units runs from give-out to merge with the center called only on decision events, each center session starts fresh.
-- Source: frame 12 (u12r78); review of the Kapel build, wave 2: the center ran the loop as one long conversation, the main use of limits
+- Source: frame 12 (u12r78); review of the Kapel build, wave 2: the center ran the loop as one long conversation, the main use of limits; review of the Kapel build flow, 2026-11-30 (owner's word: record what we faced, decided and improved): model runners of the merge refused their task twice; the center's cache was rewritten after pauses over an hour
 - Origin: derived
 
 ### R-092 Code map from module headers

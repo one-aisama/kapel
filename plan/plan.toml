@@ -3298,3 +3298,14 @@ files = ["crates/kapel-gate/src/counter.rs"]
 size = 10
 check = "cargo test -p kapel-gate"
 what = """In counter.rs the test two_cuts_stuck_is_sticky_and_resolve_clears_since_cut ends with `c.resolve(); assert_eq!(red(&mut c,&s,&["x"]), Continue)` which resolve_clears_history_so_same_steps_are_not_stuck already covers. Remove that tail only if the first half still asserts the sticky stuck state and that resolve clears the since-cut count; if the tail is the only check of since_cut, replace it by an assertion on that field."""
+
+# Item added by the center on 2026-11-30 from the review of the build flow (owner's word: record what we faced, decided,
+# improved and optimized). It carries: role models as system settings and the way of work per model (R-013); the
+# owner's usage threshold stops new work (R-039); facts read by the program, never from an agent's report (R-058);
+# waiting for a slot in the program (R-072); worker sessions get only their task (R-005); the reviewer's task carries
+# the requirement texts (R-057); mechanical steps by the program and the cache-aware wake of waiting sessions (R-091).
+[[item]]
+id = "P-016"
+title = "Amendments from the build-flow review: role models, usage threshold, program-read facts, worker isolation, program-run steps"
+parent = ["R-005", "R-013", "R-039", "R-057", "R-058", "R-072", "R-091"]
+wave = 3
