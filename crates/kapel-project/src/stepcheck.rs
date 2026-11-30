@@ -5,7 +5,7 @@ use crate::retelling::{self, Retelling};
 use crate::skeleton::Skeleton;
 use crate::stack::StackRecord;
 use crate::structure::Structure;
-use crate::template::Step;
+use crate::template::{OrderError, Progress, Step};
 use kapel_model::outcome::RunOutcome;
 use kapel_word::OwnerWord;
 
@@ -75,6 +75,25 @@ impl Evidence<'_> {
     }
 }
 
+/// Why the template does not advance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepError {
+    Order(OrderError),
+    CheckFailed(Step),
+}
+
+/// Completes the step of the evidence: first the order, then the check; on failure nothing changes.
+pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, StepError> {
+    let step = evidence.step();
+    let mut advanced = progress.clone();
+    advanced.complete(step).map_err(StepError::Order)?;
+    if !evidence.passes() {
+        return Err(StepError::CheckFailed(step));
+    }
+    *progress = advanced;
+    Ok(step)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +131,37 @@ mod tests {
     fn plan_needs_an_item() {
         check(Evidence::Plan { items: 1 }, Step::Plan, true);
         check(Evidence::Plan { items: 0 }, Step::Plan, false);
+    }
+
+    const GOOD_PLAN: Evidence = Evidence::Plan { items: 1 };
+
+    #[test]
+    fn good_evidence_for_the_next_step_advances() {
+        let mut progress = Progress::default();
+        for step in Step::all().into_iter().take(Step::Plan as usize) {
+            assert_eq!(progress.complete(step), Ok(()));
+        }
+        assert_eq!(advance(&mut progress, &GOOD_PLAN), Ok(Step::Plan));
+        assert_eq!(progress.next(), None);
+    }
+
+    #[test]
+    fn a_failed_check_keeps_progress() {
+        let mut progress = Progress::default();
+        assert_eq!(progress.complete(Step::Description), Ok(()));
+        let before = progress.clone();
+        let result = advance(&mut progress, &Evidence::Principles(&[]));
+        assert_eq!(result, Err(StepError::CheckFailed(Step::Principles)));
+        assert_eq!(progress, before);
+    }
+
+    #[test]
+    fn a_later_step_with_good_evidence_is_rejected_as_skipping() {
+        let mut progress = Progress::default();
+        let skipped = OrderError::Skipped {
+            expected: Step::Description,
+        };
+        assert_eq!(advance(&mut progress, &GOOD_PLAN), Err(StepError::Order(skipped)));
+        assert_eq!(progress, Progress::default());
     }
 }
