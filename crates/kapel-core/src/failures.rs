@@ -100,7 +100,7 @@ mod tests {
     fn stuck_analysis_keeps_cause_seq_through_the_journal() -> R {
         let dir = crate::core::TmpDir::new("failures", "cause")?;
         let path = dir.join("j.jsonl");
-        let mut core = crate::core::Core::open(&path)?;
+        let mut core = crate::core::Core::open_quiet(&path)?;
         let mut a = core_started(false);
         a.seq = core.next_seq()?;
         core.append(a)?;

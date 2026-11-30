@@ -93,7 +93,7 @@ mod tests {
     fn core_with_units(name: &str) -> Result<(Core, TmpDir), Box<dyn std::error::Error>> {
         let dir = TmpDir::new("handler", name)?;
         let path = dir.join("j.jsonl");
-        let mut core = Core::open(&path)?;
+        let mut core = Core::open_quiet(&path)?;
         for (seq, unit) in [(1, "U-1"), (2, "U-2")] {
             let v = json!({"seq": seq, "kind": "status", "project": "kapel", "who": {"role": "program"},
                 "unit": unit, "data": {"status": "running"}});
