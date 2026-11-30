@@ -53,7 +53,7 @@ metrics! {
     RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
-    UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
+    UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, sub-center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
 }
 
 /// A computed metric value; the third state of R-105 is `NotChecked`.
