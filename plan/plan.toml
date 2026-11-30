@@ -1624,7 +1624,7 @@ continuous across commands. Serves R-118, R-099 (nothing changed, only appended)
 id = "U-084"
 item = "P-013"
 title = "kapel-core: journal event subscription and core self-failure events"
-deps = ["U-083"]
+deps = ["U-148"]
 files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/src/failures.rs"]
 size = 135
 check = "cargo test -p kapel-core"
@@ -2357,3 +2357,25 @@ files = ["crates/kapel-plan/src/giveout.rs"]
 size = 110
 check = "cargo test -p kapel-plan"
 what = """Serves R-024, R-036, R-037. give_out_check also checks OwnBase (base_tip is None, or some dependency is not Done; the reason names the first unfinished dependency), RequirementLink (the unit's item has no parent in known_requirements), ContractOrStub (cut is Horizontal and contract is None or blank, R-036), Unclear (the unit's item has unclear = true, R-024); all violated conditions in the order of R-037. Tests (the R-037 check): each of these four broken alone is refused with exactly that condition (OwnBase twice: a dependency not done, and a missing base_tip); a unit breaking two conditions returns both in order; removing the unclear mark makes the unit pass; Chained and Vertical pass without a contract."""
+
+# ---------- cut of U-083 by the center: 217 code lines over the limit 150. U-083 dropped; its draft is on unit/U-083.
+
+[[unit]]
+id = "U-147"
+item = "P-013"
+title = "kapel-core: command recorded as an owner action; journal failure closes the gate signal"
+deps = ["U-082"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/src/protocol.rs"]
+size = 110
+check = "cargo test -p kapel-core"
+what = """Serves R-118, R-099, R-100. Core::record_owner_command(command, args) appends one event of kind owner_command, project kapel, who.role Owner (no session, env or model), unit from args.unit when it is a string, data {command, args}; the time is set by the journal; the handler answers ack {seq} and the new event joins the in-memory list. The command name is non-empty lowercase ASCII letters, digits and underscores, at most 64 chars, else error unknown_command and nothing is written. Journal failure (R-118): a failed append answers journal_unwritable and sets the sticky journal_fault: Option<String>; while set, gate_open() is false and every command is refused without writing; state still answers and carries journal_fault (a new Response::State field, skipped when None; update the protocol round-trip test). retry_journal() appends one journal_recovered event and clears the flag on success. Core writes through a private trait EventSink implemented for kapel_journal::Journal; tests use a fake sink that fails on demand. subscribe and command have separate match arms. Tests: a command is recorded with role owner and the right data and the ack seq matches; a bad name writes nothing; a failing sink sets the fault, closes the gate, state shows it, a further command is refused; after recovery retry_journal clears it and gate_open is true; seq is continuous across commands."""
+
+[[unit]]
+id = "U-148"
+item = "P-013"
+title = "kapel-core: test temp folders removed; handler message and session tests"
+deps = ["U-147"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
+size = 70
+check = "cargo test -p kapel-core"
+what = """From the U-082 review. A test-only guard type TmpDir (in core.rs under cfg(test), shared by the core and handler tests) deletes its folder on drop; every core and handler test uses it, so test runs leave no kapel-* folders in the system temp folder. Tests pin the not_ready message text, exactly one response for a garbage line, and that a wrong-version hello on a greeted session makes it not greeted (state is not_ready afterwards)."""
