@@ -824,7 +824,7 @@ stays empty (R-069); an unknown kind or os value is an error; JSON round-trip of
 id = "U-046"
 item = "P-007"
 title = "kapel-runs: matching a run to a device that has everything"
-deps = ["U-045"]
+deps = ["U-091"]
 files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/device.rs"]
 size = 120
 check = "cargo test -p kapel-runs"
@@ -1730,3 +1730,25 @@ files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/codec.rs"]
 size = 80
 check = "cargo test -p kapel-core"
 what = """codec.rs: encode_line(&impl Serialize) -> Result<String, ProtocolError> returns the JSON plus exactly one trailing newline; decode_request(line) -> Result<Request, ProtocolError> trims the line end; an empty line, invalid JSON, an unknown type and an unknown field are each a ProtocolError (thiserror), never a panic. Tests: encode then decode for each request; an unknown type, an unknown field, an empty line and a truncated JSON are errors; an encoded line has exactly one newline, at the end."""
+
+# ---------- cut of U-045 by the center: 175 added .rs lines over the limit 150. U-045 dropped; its draft is on unit/U-045.
+
+[[unit]]
+id = "U-090"
+item = "P-007"
+title = "kapel-runs: crate, run kinds and strict requirements"
+deps = []
+files = ["crates/kapel-runs/Cargo.toml", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/run.rs"]
+size = 110
+check = "cargo test -p kapel-runs"
+what = """New crate kapel-runs (workspace keys, [lints] workspace = true; dependencies serde with derive, serde_json (from_json parses JSON in product code), kapel-model by path). run.rs: RunId(u64), ProjectId(String), RunKind (holds_other_work, short, long; snake_case, unknown value is an error), Os (linux, windows, macos), Requirements { os: Option<Os>, programs: Vec<String>, min_memory_mb: u64, device: Option<String> } where device is a specific device named by the center only (R-065). Requirements::from_json(&str) is strict: an unknown field returns RequirementError::Unknown { field } with the field name (R-069); a known but unsatisfiable requirement is not an error here. Programs are normalized to a sorted deduplicated list. Tests: an unknown requirement field is refused with its name; an unknown kind or os value is an error; programs are normalized; JSON round trip of Requirements. Serves R-065, R-069."""
+
+[[unit]]
+id = "U-091"
+item = "P-007"
+title = "kapel-runs: run record and the run list"
+deps = ["U-090"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/list.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """list.rs: Run { id, project, kind, requirements, enqueued_at: u64 } (time is plain seconds passed in by the caller; the crate never reads a clock). RunList holds runs in arrival order: enqueue(run) and runs(); a run whose requirements failed strict parsing never reaches the list (R-069). Tests: three runs of different projects queued give 3 records with project, requirements and kind in arrival order (R-065); JSON round trip of Run. Serves R-065, R-069."""
