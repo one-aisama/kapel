@@ -7,6 +7,7 @@ mod types;
 mod usage;
 mod validate;
 mod wave;
+mod withdraw;
 pub use cutcheck::{CutRefusal, check_cut};
 pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check};
 pub use moves::{DoneMissing, MoveError, MoveProof, check_move};
@@ -18,3 +19,4 @@ pub use wave::{
     ItemOutcome, OutcomeError, WaveEvent, WaveEventKind, check_outcome, outcome_status, stalled_items, wave_ended,
     wave_started,
 };
+pub use withdraw::{WithdrawError, WithdrawFacts, WithdrawPlan, plan_withdraw};
