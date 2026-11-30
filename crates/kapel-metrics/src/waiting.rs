@@ -48,10 +48,10 @@ pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<String, u
         }
     };
     for e in events {
-        if let (Some(unit), Some(status)) = (e.unit.as_deref(), e.status) {
-            if let Some(prev) = open.insert(unit, (status, e.at_ms)) {
-                close(unit, prev, e.at_ms);
-            }
+        if let (Some(unit), Some(status)) = (e.unit.as_deref(), e.status)
+            && let Some(prev) = open.insert(unit, (status, e.at_ms))
+        {
+            close(unit, prev, e.at_ms);
         }
     }
     for (unit, prev) in open {
@@ -130,6 +130,10 @@ mod tests {
         assert_eq!(views.len(), 2);
         assert_eq!(views[0].status, Some(UnitStatus::WaitsSlot));
         assert_eq!(views[1].status, Some(UnitStatus::Running));
-        assert!(views.iter().all(|v| v.unit.as_deref() == Some("U-1") && v.kind == STATUS_KIND));
+        assert!(
+            views
+                .iter()
+                .all(|v| v.unit.as_deref() == Some("U-1") && v.kind == STATUS_KIND)
+        );
     }
 }
