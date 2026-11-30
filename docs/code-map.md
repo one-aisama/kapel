@@ -30,6 +30,7 @@
 | `crates/kapel-device/src/vanish.rs` | The vanished device rule: heartbeat and sweep over the pool (R-063). |
 | `crates/kapel-env/src/change.rs` | Who may change a guard or check: the center, or the owner's word for security-class elements. |
 | `crates/kapel-env/src/class.rs` | Class of a guard or check and the mechanical security rule applied when one is created. |
+| `crates/kapel-env/src/counter.rs` | A counter that cannot exist without the action recorded for its threshold (R-090). |
 | `crates/kapel-env/src/devicecheck.rs` | Version check of a device before work is given out (R-083). |
 | `crates/kapel-env/src/helpcount.rs` | The "did not help" count of a check and the verdict on whether it must be fixed. |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
