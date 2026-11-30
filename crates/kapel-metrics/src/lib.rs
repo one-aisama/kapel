@@ -53,7 +53,8 @@ pub mod kind {
     pub const RULES_LOADED: &str = "rules_loaded";
     /// Data field `context_chars` is the size of the agent's permanent context in characters (unsigned integer); the
     /// role is the event's `who.role`. Data `no_data` listing "context_chars" means the harness could not give it (the
-    /// wrapper is named by `who.env`).
+    /// wrapper is named by `who.env`). The event also makes its session known to loaded rules, so a session without a
+    /// usable rules_loaded event shows 'no data'.
     pub const SESSION_STARTED: &str = "session_started";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};

@@ -1,4 +1,4 @@
-//! Rule violations per rule and the rules loaded per session, from rule_violated and rules_loaded events (R-105).
+//! Rule violations per rule, loaded rules per session: from rule_violated, rules_loaded and session_started (R-105).
 
 use crate::datafield::{no_data, text_field};
 use crate::kind::{RULE_VIOLATED, RULES_LOADED, SESSION_STARTED};
