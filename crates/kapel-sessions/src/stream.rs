@@ -122,6 +122,10 @@ mod tests {
             assert_eq!(e.device, "dev-a");
         }
         assert_eq!(evs[0].data["model"], "m");
+        assert_eq!(evs[0].data["capabilities"], json!(["a"]));
+        assert_eq!(evs[1].data["subtype"], "success");
+        let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
+        assert_eq!(err[0].data["is_error"], true);
     }
 
     #[test]
@@ -136,5 +140,8 @@ mod tests {
         );
         assert_eq!(e.who.env, Some(EnvValue::Value("1.2".into())));
         assert_eq!(e.device.as_deref(), Some("dev-a"));
+        assert_eq!(e.who.role, Role::Executor);
+        assert_eq!(e.who.session.as_deref(), Some("S-1"));
+        assert_eq!(e.who.model, Some(EnvValue::Value("m1".into())));
     }
 }

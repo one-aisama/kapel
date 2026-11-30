@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(run(&[], "Read"), no_rule("Read"));
         assert_eq!(run(&[rule("Read", Effect::Allow, None)], "Read"), Decision::Allow);
         assert!(matches!(
-            run(&[rule("Bash", Effect::Deny, Some(Class::Security))], "Bash"),
+            run(&[rule("Bash", Effect::Deny, None)], "Bash"),
             Decision::Deny { .. }
         ));
         let ask = rule("Bash", Effect::Ask, Some(Class::Security));
