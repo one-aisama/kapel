@@ -5606,3 +5606,25 @@ files = ["crates/kapel-project/Cargo.toml", "crates/kapel-project/src/steplog.rs
 size = 6
 check = "cargo test -p kapel-project"
 what = """In crates/kapel-project/Cargo.toml the package description still says only card and registration: describe the crate as it is now (registration, new-project template, description, stack, structure, skeleton). In module steplog the doc comment of step_event says the journal writer sets seq: read Journal::append in kapel-journal (read only) and make the comment say what really happens to seq. No code change."""
+
+# ---------- units added by a sub-center for item P-024: center decisions after SC-20: store name clash and red-wins on one tip
+
+[[unit]]
+id = "U-440"
+item = "P-024"
+title = "Rename the per-system gate result store to OsResultStore"
+deps = []
+files = ["crates/kapel-gate/src/systemstore.rs"]
+size = 25
+check = "cargo test -p kapel-gate"
+what = """R-133. Pure logic; no device is contacted and no run is started. English only. Rename only the type kapel_gate::systemstore::SystemStore to OsResultStore, so it no longer shares its name with kapel_system::store::SystemStore (do not touch crates/kapel-system). Keep the module name and file, all signatures and behaviour; update the uses in the module, its tests and doc comments. No other change."""
+
+[[unit]]
+id = "U-441"
+item = "P-024"
+title = "Green and red on one tip give red, recorded as unstable per system"
+deps = ["U-440"]
+files = ["crates/kapel-gate/src/results.rs", "crates/kapel-gate/src/systemstore.rs"]
+size = 80
+check = "cargo test -p kapel-gate"
+what = """R-055, R-064, R-133; decision in docs/requirements-decisions.md ('R-055 with R-133'). Pure logic; no device is contacted and no run is started. English only. In results::ResultStore::record: a green and a red result on the same fingerprint give red (one tip, one outcome). When the stored mark is green and the new one is red, the stored mark is replaced by the red one; when the stored one is red, a later green does not replace it. In both orders return Recorded::Flaky { first, second } as now (first = the previously stored mark, second = the new one) and list the fingerprint once in flaky(). Fix the doc comments that say the first result is kept. In OsResultStore (systemstore.rs) add the accessor `flaky(system: Os) -> &[Fingerprint]`: the unstable fingerprints of that system, empty for a system with no results. The combined gate mark (OsResultStore::gate_mark) must follow: green then red on one system and fingerprint gives a red mark naming that system and its failed step, which does not let pass; use existing logic, do not add a second aggregation. Tests: green then red gives decide = Reuse(red) and unstable; red then green stays red and unstable; a third repeat does not list the fingerprint twice or turn it green; through OsResultStore: linux green, windows green, then windows red gives a red gate mark with failed_steps ["windows: test"] that does not let pass, flaky(Windows) holds the fingerprint and flaky(Linux) is empty; linux green and windows red is not unstable on either. Update the existing test that expects the green to be kept."""
