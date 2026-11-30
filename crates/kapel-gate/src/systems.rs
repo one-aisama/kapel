@@ -73,7 +73,7 @@ pub fn judge(commit: &Fingerprint, required: &RequiredSystems, results: &[System
 mod tests {
     use super::*;
     use crate::steps::{Gate, StepResult};
-    use Os::{Linux, Windows};
+    use Os::{Linux, Macos, Windows};
     use RunOutcome::{Green, NoResult, Red};
 
     fn result(system: Os, exit: Option<i32>, commit: &str) -> SystemResult {
@@ -144,5 +144,25 @@ mod tests {
     #[test]
     fn no_results_at_all_is_no_result() {
         check(&[Linux, Windows], &[], NoResult, &[], &[Linux, Windows]);
+    }
+
+    #[test]
+    fn red_systems_outside_the_list_are_named_in_order_of_first_appearance() {
+        let results = [
+            result(Linux, Some(0), "abc"),
+            result(Macos, Some(1), "abc"),
+            result(Windows, Some(1), "abc"),
+        ];
+        check(&[Linux], &results, Red, &[Macos, Windows], &[]);
+    }
+
+    #[test]
+    fn red_of_another_commit_is_ignored() {
+        let results = [
+            result(Linux, Some(0), "abc"),
+            result(Windows, Some(0), "abc"),
+            result(Windows, Some(1), "abd"),
+        ];
+        check(&[Linux, Windows], &results, Green, &[], &[]);
     }
 }
