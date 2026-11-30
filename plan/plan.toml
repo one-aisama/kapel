@@ -4871,3 +4871,52 @@ files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/protection.rs"
 size = 100
 check = "cargo test -p kapel-merge"
 what = """R-077. New module protection.rs: what the server or the sandbox must be set to, described as data; nothing is applied and no server is called. `BranchProtection { branch, push_allowed: Vec<Writer>, force_push_allowed: bool, delete_allowed: bool }` (server side) and `SandboxRule { branch, agent_may_update_branch: bool, agent_may_push_branch: bool }` (the agent's sandbox: local update of the main ref and push of it). `required_protection(main_branch)` and `required_sandbox(main_branch)` give the settings that satisfy the rule (only the queue pushes, no force, no delete; the agent may neither update nor push main). `Layers { server: Option<BranchProtection>, sandbox: Option<SandboxRule> }` and `gaps(main_branch, layers) -> Vec<Gap>`: the rule is met when at least one layer is complete (the requirement says branch protection or the sandbox); the result is empty then; otherwise it lists each weakness of each present layer (wrong branch, agent may push, agent may update, force allowed, delete allowed) and a gap for no layer at all. Use protect::Writer. Tests: the required settings have no gaps alone and together; each weakness is listed on its own; one complete layer covers a weak other one; no layers is a gap; a layer for another branch does not count."""
+
+# Item added by a sub-center for the center: SC-19 rules into checks
+[[item]]
+id = "P-023"
+title = "Rules into checks: a violated text rule becomes a plan item, no counter without an action"
+parent = ["R-087", "R-090"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-023: SC-19 rules into checks
+
+[[unit]]
+id = "U-374"
+item = "P-023"
+title = "Rule violation record: which rule, where, who"
+deps = []
+files = ["crates/kapel-env/src/violation.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """Serves R-087 (first half). New module crates/kapel-env/src/violation.rs. `FoundBy`: Review, CenterAnalysis, Owner (the three ways of R-087; closed enum, snake_case names review, center_analysis, owner). `Violation { rule, place, who, found_by }` built only through `Violation::new(rule, place, who, found_by) -> Result<Violation, ViolationError>`; rule, place and who that are empty or blank after trim are refused with a separate error variant each (fields are private with read accessors). `Violation::event(&self) -> EnvEvent` (reuse devicecheck::EnvEvent): kind "rule_violated" (pub const; the kind that kapel-metrics counts), device empty, package_version None, data with exactly the keys rule, place, who, found_by. Tests: each blank field refused; the event carries the three fields rule, place, who and found_by for all three finders; no other data keys. Keep existing public API unchanged. Add the module to lib.rs and rebuild the code map."""
+
+[[unit]]
+id = "U-375"
+item = "P-023"
+title = "A violation becomes a plan item whose parent is the rule"
+deps = ["U-374"]
+files = ["crates/kapel-env/src/rulefollowup.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md", "crates/kapel-env/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-env"
+what = """Serves R-087 (second half). New module crates/kapel-env/src/rulefollowup.rs; add dependency kapel-plan (path) to kapel-env (use its public type kapel_plan::Item; do not change kapel-plan). `Checkability`: Mechanical, or NotMechanical { clarified_text, reason } (the center decides which). `follow_up(violation: &Violation, how: &Checkability, plan_items: &[(Item, bool)], new_id: &str, wave: u32) -> Result<FollowUp, FollowUpError>`, where the bool of plan_items says the item is still open (statuses live outside the plan file). `FollowUp`: AddItem(Item) with id new_id, title "convert the rule to a guard or check: <rule>" (the title prefix is a pub const), parent exactly [rule], unclear false, view false; AlreadyPlanned { item } when an open item has that title and the rule among its parents (no duplicate; a closed one does not count, and an open item with the same parent but another title does not count); ClarifyRule(EnvEvent) for NotMechanical: kind "rule_clarified", data keys rule, clarified_text, reason. Errors: empty or blank new_id for AddItem, new_id already used by an item, blank clarified_text, blank reason. Pure: the violation record is written by the caller from Violation::event in every case. Tests: record a violation then follow_up gives an item whose parent is the rule; second violation with the open item gives AlreadyPlanned; closed item gives a new one; not mechanical gives the record and no item; each error."""
+
+[[unit]]
+id = "U-376"
+item = "P-023"
+title = "A counter cannot be created without an action at its threshold"
+deps = ["U-375"]
+files = ["crates/kapel-env/src/counter.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """Serves R-090 (first third). New module crates/kapel-env/src/counter.rs. `Counter` with private fields id, threshold (u32), action (String: the action recorded in advance), count (u32) and read accessors. `Counter::new(id, threshold, action: Option<&str>) -> Result<Counter, CounterError>`: refuses a blank id, a threshold of 0, a missing action and a blank action (separate variants; MissingAction covers None and blank). Deserialization must not bypass these checks (serde try_from a raw struct whose action field may be absent; count defaults to 0); serialization round-trips including count. `record(&mut self) -> Option<Reached>`: adds one (saturating) and returns Some(Reached { counter, threshold, count, action }) only on the call where count becomes equal to the threshold; later calls return None until `reset()` sets count to 0. Tests: creating without an action is refused (None and blank); the other refusals; JSON without action or with threshold 0 fails to load; Reached fires exactly once at the threshold with the recorded action, and again after reset."""
+
+[[unit]]
+id = "U-377"
+item = "P-023"
+title = "Reaching a threshold runs the recorded action; the owner only per R-018"
+deps = ["U-376"]
+files = ["crates/kapel-env/src/countersignal.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md", "crates/kapel-env/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-env"
+what = """Serves R-090 (second part). New module crates/kapel-env/src/countersignal.rs; add dependency kapel-word (path) to kapel-env and use its public kapel_word::reason (Trigger, CallReason, inbox_entry_for) and inbox_kind::InboxKind; do not change kapel-word. Trait `ActionRunner { type Error; fn run(&mut self, reached: &Reached) -> Result<(), Self::Error>; }` (the stand-in for whoever performs actions). `on_reached(reached: &Reached, cause: Option<&Trigger>, runner: &mut R) -> Outcome<R::Error>`: always runs the recorded action exactly once through the runner; Outcome { center: EnvEvent, action_result: Result<(), E>, inbox: Option<(InboxKind, CallReason)> }. center is the signal to the center: kind "counter_reached", device empty, package_version None, data keys counter, threshold, count, action, to = "center" (the signal is produced even when the action fails). inbox is Some only when cause is a trigger for which inbox_entry_for gives a kind AND a call reason (one of the four of R-018); with no cause, or a cause without a reason (stuck unit, device needed, rollback notice, center asks without reason), it is None. Tests: threshold reached through Counter::record carries out the recorded action; failing runner still signals the center; no inbox item without a cause and for the no-reason triggers; an inbox entry for a money spend cause."""
