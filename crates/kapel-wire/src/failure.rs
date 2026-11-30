@@ -31,7 +31,7 @@ pub fn record_counter_action(
 
 /// Records that a guard process crashed, with its exit code when it had one (R-117).
 pub fn record_guard_crash(core: &mut Core, guard: &str, exit: Option<i32>) -> Result<Recorded, CoreError> {
-    core.record(guard_crashed(guard, exit)).map(Clone::clone)
+    core.record(guard_crashed(guard, exit)).cloned()
 }
 
 #[cfg(test)]
