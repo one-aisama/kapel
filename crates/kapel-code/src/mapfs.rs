@@ -54,15 +54,23 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<SourceFile>) -> io::Result<()> 
     Ok(())
 }
 
-/// Compares the map on disk with the text built from the sources; a missing map is stale.
+/// Compares the map on disk, each CRLF read as LF, with the text built from the sources;
+/// a missing map is stale.
 pub fn check_map(root: &Path, map_path: &Path) -> io::Result<MapState> {
     let built = match build_map(&collect_sources(root)?) {
         Ok(text) => text,
         Err(missing) => return Ok(MapState::MissingHeader(missing)),
     };
     match fs::read(map_path) {
-        Ok(current) if current == built.as_bytes() => Ok(MapState::Fresh),
-        Ok(_) => Ok(MapState::Stale),
+        Ok(current) => {
+            let kept = |&(at, &byte): &(usize, &u8)| byte != b'\r' || current.get(at + 1) != Some(&b'\n');
+            let read = current.iter().enumerate().filter(kept).map(|(_, byte)| byte);
+            if read.eq(built.as_bytes()) {
+                Ok(MapState::Fresh)
+            } else {
+                Ok(MapState::Stale)
+            }
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(MapState::Stale),
         Err(error) => Err(error),
     }
@@ -119,6 +127,18 @@ mod tests {
         assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
         assert_eq!(fs::read_to_string(root.map())?, built);
         assert_eq!(check_map(&root.0, &root.map())?, MapState::Fresh);
+        Ok(())
+    }
+
+    #[test]
+    fn crlf_map_is_fresh_and_edited_crlf_map_is_stale() -> io::Result<()> {
+        let root = TestRoot::new("crlf", "//! Demo.\n")?;
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        let crlf = fs::read_to_string(root.map())?.replace('\n', "\r\n");
+        fs::write(root.map(), &crlf)?;
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Fresh);
+        fs::write(root.map(), format!("{crlf}manual edit\r\n"))?;
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Stale);
         Ok(())
     }
 
