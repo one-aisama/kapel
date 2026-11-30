@@ -474,7 +474,7 @@ WaitsForPlace; limit 1 with two independent units gives one Ready and one WaitsF
 id = "U-030"
 item = "P-004"
 title = "kapel-plan: the give-out check, eight conditions"
-deps = ["U-029"]
+deps = ["U-117"]
 files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/giveout.rs"]
 size = 140
 check = "cargo test -p kapel-plan"
@@ -2017,3 +2017,25 @@ files = ["crates/kapel-merge/src/version.rs"]
 size = 80
 check = "cargo test -p kapel-merge"
 what = """Serves R-081. Word { version, approved, reason: Option<String> } is the owner's recorded answer; Correction { parent: Version, reason }; ReleaseEvent { Released { version }, Declined { version, reason } }. Channels::release(&mut self, word: Option<&Word>, version) -> Result<ReleaseEvent, VersionError>: None -> NoWord; another number -> WordMismatch; not in fast -> UnknownVersion; approved -> added to stable (stays in fast), Released; already stable -> AlreadyStable; not approved -> stays only in fast, a Correction with that parent is recorded (the caller turns it into a plan item), Declined; a no without a reason -> ReasonRequired. Tests: NoWord leaves stable empty; WordMismatch; UnknownVersion; approved moves to stable; AlreadyStable; no with a reason records the correction; no without a reason is an error."""
+
+# ---------- cut of U-029 by the center: 218 code lines over the limit 150. U-029 dropped; its draft is on unit/U-029.
+
+[[unit]]
+id = "U-116"
+item = "P-004"
+title = "kapel-plan: task list - ready units, blocked by dependencies, waiting for a place"
+deps = ["U-098"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/tasks.rs"]
+size = 130
+check = "cargo test -p kapel-plan"
+what = """Serves R-038. task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<TaskEntry> in plan file order (a unit missing from the map is InList; an unknown id in the map is ignored). TaskEntry { unit, state: TaskState }. TaskState: Ready (InList, every dep Done, no file conflict); BlockedByDeps(Vec<String>) (the unfinished deps); WaitsForPlace { file, held_by } (a file of the unit is also in the file list of a unit that is Running, AtGate or InMergeQueue; the first conflicting file in list order is named); Active (past InList and not final; Stuck, RolledBack and Merged count as Active, document the choice); Final (Done or Dropped). Two ready units sharing a file are not both Ready in one pass: the earlier in plan order is Ready, the later is WaitsForPlace held by the earlier (a Ready unit claims its files for later units). ready_units(...) -> Vec<&str> is a thin helper. Tests: two independent units are both Ready; a dependent unit is BlockedByDeps, then Ready after the dep is Done; a unit sharing a file with a Running unit is WaitsForPlace naming file and holder; two ready units sharing a file give one Ready and one WaitsForPlace; an unknown id in the status map is ignored."""
+
+[[unit]]
+id = "U-117"
+item = "P-004"
+title = "kapel-plan: cap on ready units; exact cycle and issue text tests"
+deps = ["U-116"]
+files = ["crates/kapel-plan/src/tasks.rs", "crates/kapel-plan/src/validate.rs"]
+size = 75
+check = "cargo test -p kapel-plan"
+what = """Serves R-039 (only the cap input; the capacity limit itself comes from another part). task_list takes limit: Option<usize>, a cap on Ready entries; extra Ready units become TaskState::WaitsForCapacity and still claim their files for later units in the pass. Tests: limit 1 with two independent units gives one Ready and one WaitsForCapacity; a Stuck unit is Active. Also, from the U-098 review (validate.rs): the cycle test asserts the exact vector [DependencyCycle(U-1), DependencyCycle(U-3)]; a case U-0 -> U-1 -> U-2 -> U-3 -> U-1 gives exactly [DependencyCycle(U-1)]; a test asserts the Display string of every PlanIssue variant."""
