@@ -14,7 +14,7 @@ pub mod kind {
     pub const RELEASE: &str = "release";
     pub const CHECK_MARKED: &str = "check_marked";
 }
-pub use branch::{MainState, green_share, green_share_known};
+pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
 pub use settings::{Change, Settings, SettingsError};
 pub use waiting::{EventView, attempts_per_unit, rework_share, waiting_per_unit};
