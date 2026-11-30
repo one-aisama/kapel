@@ -1972,7 +1972,7 @@ deps = ["U-110"]
 files = ["crates/kapel-core/src/core.rs"]
 size = 70
 check = "cargo test -p kapel-core"
-what = """Serves R-099, R-101 (last-move time per unit), R-116. Because kapel_journal::State cannot list its units, Core::units() -> Vec<UnitView> sorted by id collects the ids from the events' unit field and takes the values from State::status and State::last_move_ms (last status event data.status wins; the last event of the unit sets last_move_ms). handle_state() returns Response::State. Tests: empty journal gives no units; units and statuses survive a reopen with the same next_seq; units() agrees with State for every unit; a unit with only non-status events has status None."""
+what = """Serves R-099, R-101 (last-move time per unit), R-116. Because kapel_journal::State cannot list its units, Core::units() -> Vec<UnitView> sorted by id collects the ids from the events' unit field and takes the values from State::status and State::last_move_ms (last status event data.status wins; the last event of the unit sets last_move_ms). handle_state() returns Response::State. Tests: empty journal gives no units; units and statuses survive a reopen with the same next_seq; units() agrees with State for every unit; a unit with only non-status events has status None. Also, from the U-110 review: next_seq uses checked_add and a journal whose last seq is u64::MAX is refused with an error, not a panic; the tamper test pins ReadError::Chain; a test checks next_seq right after an append without a reopen and that the events held by Core match the file."""
 
 # ---------- cut of U-070 by the center: 165 code lines over the limit 150; tests depended on the real clock. U-070 dropped; its draft is on unit/U-070.
 
