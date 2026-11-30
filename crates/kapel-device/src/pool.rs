@@ -105,6 +105,26 @@ impl Pool {
         Ok(())
     }
 
+    /// R-062: any device moves to retired, which is final; the entry stays so its id cannot be re-added.
+    pub fn retire(&mut self, id: &DeviceId) -> Result<(), PoolError> {
+        let entry = self.entry_mut(id)?;
+        if entry.state == PoolState::Retired {
+            return Err(Pool::illegal(id, entry.state));
+        }
+        entry.state = PoolState::Retired;
+        Ok(())
+    }
+
+    /// R-062: records the last sign of life of a device that is not retired.
+    pub fn touch(&mut self, id: &DeviceId, now: u64) -> Result<(), PoolError> {
+        let entry = self.entry_mut(id)?;
+        if entry.state == PoolState::Retired {
+            return Err(Pool::illegal(id, entry.state));
+        }
+        entry.last_seen = now;
+        Ok(())
+    }
+
     /// R-062: the reasons of the last rejected check; empty when the last check was confirmed.
     pub fn last_rejection(&self, id: &DeviceId) -> Option<&[Mismatch]> {
         self.entries.get(id.as_str()).map(|e| e.rejection.as_slice())
@@ -181,6 +201,7 @@ mod tests {
         let projects = |n: &str| pool.card(&id(n)).map(|c| c.projects.clone());
         assert_eq!(projects("dev-a"), Some(vec!["proj-b".to_string()]));
         assert_eq!(projects("dev-c"), Some(vec!["proj-a".to_string()]));
+        assert_eq!(projects("dev-b"), Some(vec!["proj-a".to_string()]));
         assert!(pool.in_pool_ids().is_empty());
     }
 
@@ -270,5 +291,61 @@ mod tests {
         assert_eq!(pool.apply_check(&id("dev-z"), Verdict::Confirmed), Err(unknown()));
         assert_eq!(pool.recheck(&id("dev-z")), Err(unknown()));
         assert_eq!(pool.last_rejection(&id("dev-z")), None);
+    }
+
+    #[test]
+    fn retired_is_final_and_cannot_be_re_added() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, "dev-a");
+        assert_eq!(pool.retire(&id("dev-a")), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Retired));
+        assert!(pool.in_pool_ids().is_empty());
+        let retired = || PoolError::IllegalTransition {
+            id: "dev-a".into(),
+            from: PoolState::Retired,
+        };
+        assert_eq!(pool.retire(&id("dev-a")), Err(retired()));
+        assert_eq!(pool.recheck(&id("dev-a")), Err(retired()));
+        assert_eq!(pool.apply_check(&id("dev-a"), Verdict::Confirmed), Err(retired()));
+        assert_eq!(
+            pool.add(card("dev-a", "q"), 9),
+            Err(PoolError::AlreadyKnown("dev-a".into()))
+        );
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Retired));
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(1));
+        assert_eq!(pool.retire(&id("dev-z")), Err(PoolError::UnknownDevice("dev-z".into())));
+    }
+
+    #[test]
+    fn touch_updates_last_seen() {
+        let mut pool = Pool::new();
+        pool.add(card("dev-a", "p"), 1).unwrap();
+        assert_eq!(pool.touch(&id("dev-a"), 50), Ok(()));
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(50));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Checking));
+        pool.retire(&id("dev-a")).unwrap();
+        assert_eq!(
+            pool.touch(&id("dev-a"), 99),
+            Err(PoolError::IllegalTransition {
+                id: "dev-a".into(),
+                from: PoolState::Retired
+            })
+        );
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(50));
+        assert_eq!(
+            pool.touch(&id("dev-z"), 5),
+            Err(PoolError::UnknownDevice("dev-z".into()))
+        );
+    }
+
+    #[test]
+    fn in_pool_ids_are_sorted_by_id() {
+        let mut pool = Pool::new();
+        for name in ["dev-c", "dev-a", "dev-b"] {
+            pooled(&mut pool, name);
+        }
+        assert_eq!(pool.in_pool_ids(), vec!["dev-a", "dev-b", "dev-c"]);
+        assert_eq!(pool.retire(&id("dev-b")), Ok(()));
+        assert_eq!(pool.in_pool_ids(), vec!["dev-a", "dev-c"]);
     }
 }
