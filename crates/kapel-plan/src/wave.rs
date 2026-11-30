@@ -1,6 +1,7 @@
 //! Wave start and end events and stalled-item detection (R-049).
 
-use kapel_model::UnitStatus;
+use crate::types::Item;
+use kapel_model::{ItemStatus, Role, UnitStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -55,6 +56,59 @@ pub fn stalled_items(history: &HashMap<String, u32>, threshold: u32) -> Vec<Stri
     ids
 }
 
+/// What the center records for an item at the end of a wave (R-043); the journal name is snake_case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemOutcome {
+    Continue,
+    CutFiner,
+    Override,
+    Withdraw,
+    Defer,
+}
+
+/// Why an outcome is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeError {
+    OwnerWordRequired,
+    ReasonRequired,
+    RoleNotAllowed,
+}
+
+/// Checks who may record an outcome and what it needs: the owner's word for badge items, a reason for technical ones.
+pub fn check_outcome(
+    item: &Item,
+    outcome: ItemOutcome,
+    who: Role,
+    owner_word: bool,
+    reason: &str,
+) -> Result<(), OutcomeError> {
+    if matches!(who, Role::Executor | Role::Reviewer) {
+        return Err(OutcomeError::RoleNotAllowed);
+    }
+    if matches!(outcome, ItemOutcome::Continue | ItemOutcome::CutFiner) {
+        return Ok(());
+    }
+    if item.view {
+        return owner_word.then_some(()).ok_or(OutcomeError::OwnerWordRequired);
+    }
+    if reason.trim().is_empty() {
+        return Err(OutcomeError::ReasonRequired);
+    }
+    Ok(())
+}
+
+/// Item status that an outcome leads to; `None` for Override, which keeps the old wording in history.
+pub fn outcome_status(outcome: ItemOutcome) -> Option<ItemStatus> {
+    match outcome {
+        ItemOutcome::Continue => Some(ItemStatus::InProgress),
+        ItemOutcome::CutFiner => Some(ItemStatus::Detailed),
+        ItemOutcome::Override => None,
+        ItemOutcome::Withdraw => Some(ItemStatus::Dropped),
+        ItemOutcome::Defer => Some(ItemStatus::Postponed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +140,25 @@ mod tests {
     }
 
     #[test]
+    fn ended_when_all_final_includes_dropped_and_rolled_back() {
+        let units = [unit("U-1", UnitStatus::Dropped), unit("U-2", UnitStatus::RolledBack)];
+        assert!(wave_ended(&units, false));
+    }
+
+    #[test]
+    fn wave_event_kind_serializes_to_started_and_ended() -> Result<(), toml::ser::Error> {
+        assert_eq!(
+            toml::Value::try_from(WaveEventKind::Started)?,
+            toml::Value::String("started".to_string())
+        );
+        assert_eq!(
+            toml::Value::try_from(WaveEventKind::Ended)?,
+            toml::Value::String("ended".to_string())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn ended_by_center_record_and_empty_list() {
         let mixed = [unit("U-1", UnitStatus::Running)];
         assert!(wave_ended(&mixed, true));
@@ -101,5 +174,79 @@ mod tests {
             .collect();
         assert_eq!(stalled_items(&history, 2), vec!["a", "b"]);
         assert_eq!(stalled_items(&history, 0), vec!["a", "b", "c"]);
+    }
+
+    fn item(view: bool) -> Item {
+        Item {
+            id: "P-1".to_string(),
+            title: "t".to_string(),
+            parent: vec![],
+            wave: 1,
+            unclear: false,
+            view,
+        }
+    }
+
+    use ItemOutcome::*;
+    const ALL: [ItemOutcome; 5] = [Continue, CutFiner, Override, Withdraw, Defer];
+
+    #[test]
+    fn technical_item_accepts_all_five_with_reason() {
+        let it = item(false);
+        for o in ALL {
+            assert_eq!(check_outcome(&it, o, Role::Center, false, "because"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn badge_item_strong_outcomes_need_the_word() {
+        let it = item(true);
+        for o in [Override, Withdraw, Defer] {
+            let refused = check_outcome(&it, o, Role::Center, false, "");
+            assert_eq!(refused, Err(OutcomeError::OwnerWordRequired));
+            assert_eq!(check_outcome(&it, o, Role::Center, true, ""), Ok(()));
+        }
+    }
+
+    #[test]
+    fn badge_item_cut_finer_and_continue_pass_without_word() {
+        let it = item(true);
+        for o in [CutFiner, Continue] {
+            assert_eq!(check_outcome(&it, o, Role::Center, false, ""), Ok(()));
+        }
+    }
+
+    #[test]
+    fn blank_reason_is_refused_on_technical_item() {
+        let it = item(false);
+        for o in [Override, Withdraw, Defer] {
+            for reason in ["", "   "] {
+                let refused = check_outcome(&it, o, Role::Center, false, reason);
+                assert_eq!(refused, Err(OutcomeError::ReasonRequired));
+            }
+        }
+        assert_eq!(check_outcome(&it, Continue, Role::Center, false, ""), Ok(()));
+        assert_eq!(check_outcome(&it, CutFiner, Role::Center, false, ""), Ok(()));
+    }
+
+    #[test]
+    fn executor_and_reviewer_are_refused() {
+        for who in [Role::Executor, Role::Reviewer] {
+            for it in [item(true), item(false)] {
+                for o in ALL {
+                    let refused = check_outcome(&it, o, who, true, "because");
+                    assert_eq!(refused, Err(OutcomeError::RoleNotAllowed));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn outcome_status_of_all_five() {
+        assert_eq!(outcome_status(Continue), Some(ItemStatus::InProgress));
+        assert_eq!(outcome_status(CutFiner), Some(ItemStatus::Detailed));
+        assert_eq!(outcome_status(Override), None);
+        assert_eq!(outcome_status(Withdraw), Some(ItemStatus::Dropped));
+        assert_eq!(outcome_status(Defer), Some(ItemStatus::Postponed));
     }
 }
