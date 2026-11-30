@@ -5248,3 +5248,52 @@ files = ["crates/kapel-system/src/view.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-system"
 what = """First read crates/kapel-system and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module view.rs (R-084). Fill the three remaining sections of items(): GuardsAndHooks = package elements of kind Guard then hooks; Checks = package elements of kind Check; Documentation = package docs. A package element has no description or location field: description = its text, location = "<system name>/package/<element id>"; a doc has description = its id and location = its path; hooks use their part's description and location. A switched-off guard, check or hook is still listed, with " (off)" appended to the description. Tests: each of the three sections gives the expected items in order; all items have non-blank description and location; empty package gives empty lists."""
+
+# Item added by a sub-center for the center: R-133: the gate checks every supported system
+[[item]]
+id = "P-024"
+title = "The gate checks every supported system"
+parent = ["R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-024: R-133: the gate checks every supported system
+
+[[unit]]
+id = "U-408"
+item = "P-024"
+title = "Required systems of the gate: the project's list"
+deps = []
+files = ["crates/kapel-gate/src/required.rs", "crates/kapel-gate/src/lib.rs", "crates/kapel-gate/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """R-133 (the gate checks the same commit on both systems). Pure logic in crates/kapel-gate; no device is contacted and no run is started. New module required.rs. Reuse the existing enum kapel_device::card::Os (add the path dependency kapel-device to kapel-gate; do not define another OS enum and do not edit kapel-device). `RequiredSystems`: the list of systems a project requires its gate to be green on; it is a project setting (R-106), so the value comes from the caller: no built-in default and no Default impl. Private field; `RequiredSystems::new(Vec<Os>) -> Result<Self, RequiredError>` refuses an empty list (a gate that requires nothing would be green with no result) and a repeated system; order is kept. Accessors `systems() -> &[Os]` and `contains(Os)`. serde Deserialize through the same checks (`#[serde(try_from = "Vec<Os>")]`; RequiredError implements Display). Also `pub fn system_name(os: Os) -> &'static str` returning linux, windows, macos (the same words the config uses). Tests: linux+windows accepted in order; empty and duplicate refused, also when deserialized (serde_json is a dev-dependency); an unknown name does not deserialize; system_name matches what deserializes."""
+
+[[unit]]
+id = "U-409"
+item = "P-024"
+title = "One gate outcome of a commit from per-system results"
+deps = ["U-408"]
+files = ["crates/kapel-gate/src/systems.rs", "crates/kapel-gate/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-gate"
+what = """R-133 (the gate checks the same commit on both systems). Pure logic in crates/kapel-gate; no device is contacted and no run is started. New module systems.rs. `SystemResult { pub system: Os, pub mark: GateMark }` (the existing crate::mark::GateMark of one run on one system). `SystemsVerdict { outcome: RunOutcome, red: Vec<Os>, not_checked: Vec<Os> }` with read accessors, and `pub fn judge(commit: &Fingerprint, required: &RequiredSystems, results: &[SystemResult]) -> SystemsVerdict`. Rules: only results whose mark fingerprint equals `commit` count (a result of another commit or environment version is as if absent). Per system: red if any counted result is red, else green if any is green, else it has no result (a NoResult run repeated green is green, R-064). Outcome: Red if any system with a counted result is red, a system outside the required list included (the rule is: red when any gave red), and `red` names every such system; else NoResult if some required system has no result; else Green. `not_checked` names every required system without a green or red result, also when the outcome is Red. `red` lists required systems first in list order, then others in order of first appearance, each once. Do not duplicate the step aggregation of steps.rs. Tests: linux green + windows red gives red naming windows; both green gives green; windows missing gives no result naming windows as not checked, never green; windows only NoResult gives no result; a windows green of another fingerprint gives no result; linux red with windows missing is red with windows not checked; NoResult then green on windows is green; with only linux required a linux green alone is green; no results at all is no result."""
+
+[[unit]]
+id = "U-410"
+item = "P-024"
+title = "Results per system: a result of one system is never reused for another"
+deps = ["U-409"]
+files = ["crates/kapel-gate/src/systemstore.rs", "crates/kapel-gate/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """R-133 (the gate checks the same commit on both systems). Pure logic in crates/kapel-gate; no device is contacted and no run is started. New module systemstore.rs. The existing results::ResultStore (R-055) keeps one result per fingerprint, so the same commit run on two systems would reuse the Linux result for Windows or call the pair flaky. `SystemStore` keeps one existing ResultStore per system (a Vec of (Os, ResultStore) is enough; reuse ResultStore, do not copy its logic, do not change its behaviour): `decide(system, &Fingerprint) -> RunDecision`, `record(system, GateMark) -> Recorded`, `results(&Fingerprint) -> Vec<SystemResult>` (the stored result of each system for that fingerprint, taken through decide) and `verdict(&Fingerprint, &RequiredSystems) -> SystemsVerdict` through systems::judge. Tests: after a linux green the same fingerprint still says Start for windows and Reuse for linux; linux green then windows red is Stored twice, not Flaky, and the verdict is red naming windows; both green is green; windows NoResult is not stored and the verdict is no result."""
+
+[[unit]]
+id = "U-411"
+item = "P-024"
+title = "The gate mark of a commit judged on all required systems"
+deps = ["U-410"]
+files = ["crates/kapel-gate/src/mark.rs", "crates/kapel-gate/src/systemstore.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-gate"
+what = """R-133 (the gate checks the same commit on both systems). Pure logic in crates/kapel-gate; no device is contacted and no run is started. The rest of the gate (kapel-wire records and settles a GateMark; only `lets_pass` opens the gate) takes one GateMark, so the combined result must be one too. Add `SystemStore::gate_mark(&Fingerprint, &RequiredSystems) -> GateMark`: fingerprint = the judged one, outcome = that of `verdict`, failed_steps = for each system in the verdict's `red` list, in that order, each failed step of its stored mark written as `<system_name>: <step>` so a red gate names the system. Add the smallest crate-private constructor in mark.rs for this (GateMark fields stay private; no public way to build a mark with an arbitrary outcome). The public JSON shape of GateMark does not change. Tests (end to end through SystemStore): linux green + windows red on step test gives a red mark with failed_steps ["windows: test"] that does not let pass; both green gives a green mark that lets pass for that fingerprint and not for another; windows missing gives a NoResult mark with no failed steps that does not let pass; both red lists both with their system names."""
