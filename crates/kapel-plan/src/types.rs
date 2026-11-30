@@ -24,12 +24,22 @@ pub struct Settings {
     pub unit_size_limit: u32,
     pub no_movement_waves: u32,
     pub small_obvious_lines: u32,
+    pub review_fix_tolerance: u32,
+    pub cut_target_lines: u32,
+    pub small_review_lines: u32,
 }
 
 impl Default for Settings {
     #[rustfmt::skip]
     fn default() -> Self {
-        Self { unit_size_limit: 100, no_movement_waves: 2, small_obvious_lines: 30 }
+        Self {
+            unit_size_limit: 100,
+            no_movement_waves: 2,
+            small_obvious_lines: 30,
+            review_fix_tolerance: 20,
+            cut_target_lines: 100,
+            small_review_lines: 40,
+        }
     }
 }
 
@@ -61,6 +71,8 @@ pub struct Unit {
     #[serde(default)]
     pub cut: CutKind,
     pub contract: Option<String>,
+    #[serde(default)]
+    pub size_limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -142,5 +154,32 @@ unit = [
     fn missing_unit_id_is_error() {
         let bad = PLAN.replace("{ id = \"U-001\", ", "{ ");
         assert!(matches!(parse_plan(&bad), Err(PlanError::Parse(_))));
+    }
+
+    #[test]
+    fn new_settings_defaults() {
+        let s = parse_plan("wave = 1").unwrap_or_else(|e| panic!("{e:?}")).settings;
+        assert_eq!(
+            (s.review_fix_tolerance, s.cut_target_lines, s.small_review_lines),
+            (20, 100, 40)
+        );
+    }
+
+    #[test]
+    fn new_settings_override() {
+        let text = "wave = 1\nsettings = { review_fix_tolerance = 5, cut_target_lines = 80, small_review_lines = 25 }";
+        let s = parse_plan(text).unwrap_or_else(|e| panic!("{e:?}")).settings;
+        assert_eq!(
+            (s.review_fix_tolerance, s.cut_target_lines, s.small_review_lines),
+            (5, 80, 25)
+        );
+    }
+
+    #[test]
+    fn unit_size_limit_field() {
+        let p = parse_plan(PLAN.replace("size = 50,", "size = 50, size_limit = 120,").as_str())
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.units[0].size_limit, Some(120));
+        assert_eq!(p.units[1].size_limit, None);
     }
 }
