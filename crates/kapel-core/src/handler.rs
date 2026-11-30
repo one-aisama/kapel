@@ -59,23 +59,41 @@ pub fn respond_line(core: &mut Core, session: &mut Session, line: &str) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::TmpDir;
     use kapel_journal::Event;
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    fn core_with_units(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-handler-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn core_with_units(name: &str) -> Result<(Core, TmpDir), Box<dyn std::error::Error>> {
+        let dir = TmpDir::new("handler", name)?;
         let path = dir.join("j.jsonl");
-        drop(std::fs::remove_file(&path));
         let mut core = Core::open(&path)?;
         for (seq, unit) in [(1, "U-1"), (2, "U-2")] {
             let v = json!({"seq": seq, "kind": "status", "project": "kapel", "who": {"role": "program"},
                 "unit": unit, "data": {"status": "running"}});
             core.append(serde_json::from_value::<Event>(v)?)?;
         }
-        Ok(core)
+        Ok((core, dir))
+    }
+
+    #[derive(Debug)]
+    struct FailingSink;
+
+    impl crate::core::EventSink for FailingSink {
+        fn append(&mut self, _event: Event) -> Result<kapel_journal::Recorded, kapel_journal::JournalError> {
+            Err(std::io::Error::other("disk full").into())
+        }
+
+        fn reopen(&mut self, _path: &std::path::Path) -> Result<(), kapel_journal::JournalError> {
+            Ok(())
+        }
+    }
+
+    fn failing_core(name: &str) -> Result<(Core, TmpDir), Box<dyn std::error::Error>> {
+        let dir = TmpDir::new("handler", name)?;
+        let core = Core::open_with_sink(&dir.join("j.jsonl"), |_| Ok(Box::new(FailingSink)))?;
+        Ok((core, dir))
     }
 
     fn code(lines: &[String]) -> Result<String, serde_json::Error> {
@@ -85,10 +103,11 @@ mod tests {
 
     const HELLO: &str = "{\"type\":\"hello\",\"version\":1}";
     const STATE: &str = "{\"type\":\"state\"}";
+    const PAUSE: &str = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
 
     #[test]
     fn hello_then_state_returns_units() -> R {
-        let mut core = core_with_units("ok")?;
+        let (mut core, _dir) = core_with_units("ok")?;
         let mut s = Session::default();
         let expected = vec![encode_line(&Response::Hello {
             version: PROTOCOL_VERSION,
@@ -107,7 +126,7 @@ mod tests {
 
     #[test]
     fn state_before_hello_is_not_ready() -> R {
-        let mut core = core_with_units("early")?;
+        let (mut core, _dir) = core_with_units("early")?;
         let mut s = Session::default();
         assert_eq!(code(&respond_line(&mut core, &mut s, STATE))?, "not_ready");
         Ok(())
@@ -115,7 +134,7 @@ mod tests {
 
     #[test]
     fn wrong_version_keeps_session_not_greeted() -> R {
-        let mut core = core_with_units("version")?;
+        let (mut core, _dir) = core_with_units("version")?;
         let mut s = Session::default();
         let bad = respond_line(&mut core, &mut s, "{\"type\":\"hello\",\"version\":99}");
         assert_eq!(code(&bad)?, "unsupported_version");
@@ -125,7 +144,7 @@ mod tests {
 
     #[test]
     fn garbage_line_does_not_end_the_session() -> R {
-        let mut core = core_with_units("garbage")?;
+        let (mut core, _dir) = core_with_units("garbage")?;
         let mut s = Session::default();
         respond_line(&mut core, &mut s, HELLO);
         assert_eq!(code(&respond_line(&mut core, &mut s, "not json"))?, "bad_request");
@@ -136,7 +155,7 @@ mod tests {
 
     #[test]
     fn command_gets_ack_with_its_seq_and_bad_name_is_refused() -> R {
-        let mut core = core_with_units("command")?;
+        let (mut core, _dir) = core_with_units("command")?;
         let mut s = Session::default();
         respond_line(&mut core, &mut s, HELLO);
         let cmd = |name: &str| format!("{{\"type\":\"command\",\"command\":\"{name}\",\"args\":{{}}}}");
@@ -144,6 +163,63 @@ mod tests {
         assert_eq!(ok, vec![encode_line(&Response::Ack { seq: 3 })?]);
         assert_eq!(code(&respond_line(&mut core, &mut s, &cmd("No")))?, "unknown_command");
         assert_eq!(core.next_seq()?, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn not_ready_message_text_is_pinned() -> R {
+        let (mut core, _dir) = core_with_units("msg")?;
+        let out = respond_line(&mut core, &mut Session::default(), STATE);
+        let v: serde_json::Value = serde_json::from_str(&out[0])?;
+        assert_eq!((v["code"].as_str(), v["message"].as_str()), (Some("not_ready"), Some("send hello first")));
+        Ok(())
+    }
+
+    #[test]
+    fn garbage_line_gets_exactly_one_response() -> R {
+        let (mut core, _dir) = core_with_units("onereply")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let out = respond_line(&mut core, &mut s, "not json");
+        assert_eq!(out.len(), 1);
+        assert_eq!(code(&out)?, "bad_request");
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_version_hello_on_greeted_session_ungreets_it() -> R {
+        let (mut core, _dir) = core_with_units("ungreet")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        assert!(s.greeted);
+        let bad = respond_line(&mut core, &mut s, "{\"type\":\"hello\",\"version\":99}");
+        assert_eq!(code(&bad)?, "unsupported_version");
+        assert!(!s.greeted);
+        assert_eq!(code(&respond_line(&mut core, &mut s, STATE))?, "not_ready");
+        Ok(())
+    }
+
+    #[test]
+    fn command_whose_append_fails_answers_journal_unwritable() -> R {
+        let (mut core, _dir) = failing_core("fail")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let out = respond_line(&mut core, &mut s, PAUSE);
+        assert_eq!(out.len(), 1);
+        assert_eq!(code(&out)?, "journal_unwritable");
+        assert!(!core.gate_open());
+        Ok(())
+    }
+
+    #[test]
+    fn command_during_journal_fault_answers_journal_unwritable() -> R {
+        let (mut core, _dir) = failing_core("faulted")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        respond_line(&mut core, &mut s, PAUSE);
+        let out = respond_line(&mut core, &mut s, PAUSE);
+        assert_eq!(code(&out)?, "journal_unwritable");
+        assert!(core.journal_fault().is_some());
         Ok(())
     }
 }
