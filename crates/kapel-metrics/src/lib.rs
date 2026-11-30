@@ -4,6 +4,7 @@ pub mod branch;
 pub mod catalogue;
 pub mod cost;
 pub mod freshness;
+pub mod helpshare;
 pub mod load;
 pub mod plan;
 pub mod projshare;
@@ -34,6 +35,7 @@ pub use branch::{MainState, failed_release_share, green_share, green_share_known
 pub use catalogue::{MetricId, MetricValue};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{Freshness, code_map_staleness, freshness};
+pub use helpshare::{CheckMark, did_not_help_share, overall_did_not_help};
 pub use load::{RunSpan, device_load};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
