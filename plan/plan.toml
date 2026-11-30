@@ -919,7 +919,7 @@ the same input again. The repeat count comes from settings (argument). Tests: gr
 counts; three greens with min_runs 3 is Stable(Green); NoResult entries never change the verdict or the count; different
 fingerprints do not mix; needs_repeat flips to false at min_runs. Flakiness is a derived verdict only; marking a unit or
 raising it to the owner is the caller's job. Serves R-064 (no result is not red); flakiness itself has no R id in the range
-given to this line."""
+given to this line. Also first, from the U-049 review (parts.rs): the fit condition cannot overflow (t.est_secs <= max_part_secs - p.est_secs, or checked_add), with a test at the u64 limit; the long-suite test asserts the exact parts ([f, b] and [a, c, d, e]) so the decreasing order is pinned; the oversized test asserts the content of the second part; a line pins the signature of split (no running-state argument)."""
 
 [[item]]
 id = "P-008"
