@@ -3011,3 +3011,112 @@ files = ["crates/kapel/src/main.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """Tests in main.rs use helper temp(name) and remove the folder only at the end of the test, so a failed assert leaks it, and some tests may skip removal. Replace it with a drop guard that removes the folder always and drop the manual remove_dir_all calls. Test-only guard: a small struct under cfg(test) that holds the temp folder path, derefs to Path, and deletes the folder in Drop (ignoring errors), as TmpDir does in crates/kapel-core/src/core.rs. The folder is emptied first on creation. Tests must keep the guard alive for the whole test and keep checking the same behaviour; change only how the folder is made and removed. No new dependency."""
+
+# Item added by a sub-center for the center: wave 3 wiring: modules connected to the journal and to each other
+[[item]]
+id = "P-015"
+title = "Wiring: modules connected to the journal and to each other"
+parent = ["R-099", "R-100", "R-041", "R-049", "R-075", "R-020", "R-021", "R-017", "R-019", "R-060", "R-062", "R-063"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-015: wave 3 wiring: modules connected to the journal and to each other
+
+[[unit]]
+id = "U-199"
+item = "P-015"
+title = "kapel-wire: crate with the shared event builder and one stub module per connection"
+deps = []
+files = ["Cargo.toml", "crates/kapel-wire/Cargo.toml", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/base.rs", "crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/wave.rs", "crates/kapel-wire/src/merge.rs", "crates/kapel-wire/src/word.rs", "crates/kapel-wire/src/inbox.rs", "crates/kapel-wire/src/device.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """Serves R-099, R-100. New library crate crates/kapel-wire (Cargo.toml like kapel-core: workspace lints and package keys; path dependencies on kapel-core, kapel-journal, kapel-model, kapel-plan, kapel-merge, kapel-word, kapel-device, serde_json). lib.rs declares the modules status, wave, merge, word, inbox, device and a crate-private module base. base.rs: pub(crate) fn draft(kind: &str, role: Role, unit: Option<&str>, data: Value) -> Event, the event literal with seq 0, project "kapel", who with only the role, as core failures.rs does; the caller sets the seq through Core::record. Each of the six modules is only a header line `//! <purpose>` for now (later units fill them, so lib.rs is not touched again). One test in base.rs: draft sets kind, unit and data and leaves seq 0."""
+
+[[unit]]
+id = "U-200"
+item = "P-015"
+title = "kapel-wire: a unit status move becomes a journal event"
+deps = ["U-199"]
+files = ["crates/kapel-wire/src/status.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Serves R-041, R-099. status.rs: pub fn status_event(unit: &str, current: Option<UnitStatus>, to: UnitStatus, who: Role, proof: &MoveProof) -> Result<Event, MoveError>: check_move from kapel-plan decides; on success a draft of kind kapel_journal::state::STATUS_KIND with unit and data {"status": <snake_case of to>} (serde). Tests: a legal move gives an event whose State::from_events fold (kapel-journal) shows the new status; an illegal move and a Done without proof return the MoveError and no event."""
+
+[[unit]]
+id = "U-201"
+item = "P-015"
+title = "kapel-wire: record_move reads the current status from the core's journal and appends the move"
+deps = ["U-200"]
+files = ["crates/kapel-wire/src/status.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """Serves R-041, R-099. status.rs: pub fn record_move(core: &mut Core, unit: &str, to: UnitStatus, who: Role, proof: &MoveProof) -> Result<Recorded, MoveRecordError> (small error enum: Move(MoveError), Core(CoreError)). It folds State::from_events(core.events_after(0)) for the unit's current status, builds status_event, and calls core.record. Tests with a real Core on a temp journal (unique directory, cleaned up): InList then Running then AtGate are recorded and Core::units shows AtGate after; an illegal move leaves the journal unchanged."""
+
+[[unit]]
+id = "U-202"
+item = "P-015"
+title = "kapel-wire: wave start and end are recorded in the journal and read back"
+deps = ["U-199"]
+files = ["crates/kapel-wire/src/wave.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """Serves R-049, R-099. wave.rs: wave_event(ev: WaveEvent) -> Event (kind wave_started or wave_ended from the WaveEventKind, who Center, data {"wave": n}); record_wave(core, ev) appends it through Core::record; last_wave(events: &[Recorded]) -> Option<WaveEvent> reads the last wave event back. Tests with a real Core on a temp journal: start 3, end 3, start 4 gives last_wave = started 4; an empty journal gives None."""
+
+[[unit]]
+id = "U-203"
+item = "P-015"
+title = "kapel-wire: the merge outcome (merged or failed) is recorded in the journal"
+deps = ["U-199"]
+files = ["crates/kapel-wire/src/merge.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """Serves R-075, R-099. merge.rs: merged_events(adm: &Admitted) -> Vec<Event> (kind merged per entry: unit = entry.unit, commit = entry.change, who Program); failed_event(f: &Failed) -> Event (kind merge_failed, unit = f.removed.unit, commit = its change, data {"counter_delta": n, "recheck": [units]}); record_merge(core, &Admitted) and record_failure(core, &Failed) append through Core::record. Tests: a real Queue admits a green stack and the journal holds one merged event per unit in order; a red check with a culprit records merge_failed with counter_delta 1 and the rechecked units; an empty Admitted records nothing."""
+
+[[unit]]
+id = "U-204"
+item = "P-015"
+title = "kapel-wire: the owner's word is recorded verbatim and read back"
+deps = ["U-199"]
+files = ["crates/kapel-wire/src/word.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """Serves R-020, R-021, R-099. word.rs: word_event(w: &OwnerWord) -> Event (kind owner_word, who Owner, unit None, data = serde_json::to_value of the whole word, so the text is verbatim); record_word(core, &OwnerWord) appends it; words_from_events(events: &[Recorded]) -> Vec<OwnerWord> reads every owner_word event back and skips lines that do not parse. Tests with a real Core: a Version word with a verdict and reason and a PlanItem word round-trip equal; the text with quotes and a line break is unchanged; other event kinds are ignored."""
+
+[[unit]]
+id = "U-205"
+item = "P-015"
+title = "kapel-wire: inbox items and their answers are recorded in the journal"
+deps = ["U-199"]
+files = ["crates/kapel-wire/src/inbox.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Serves R-017, R-019, R-099. inbox.rs: item_added_event(item: &InboxItem) -> Event (kind inbox_item_added, who Program, unit = item.waits_unit, data: id, project, kind as machine_name, title, subject, options, recommended); answered_event(a: &Answer) -> Event (kind inbox_item_answered, who Owner, data: item_id, choice, the word as in word_event, and unit_to_release); record_item and record_answer append through Core::record. Tests with a real Core: a question with two options and a plan item change are recorded with the fields above; an Answer made through Inbox::answer is recorded with its choice."""
+
+[[unit]]
+id = "U-206"
+item = "P-015"
+title = "kapel-wire: the list of items waiting for the owner is rebuilt from the journal"
+deps = ["U-205"]
+files = ["crates/kapel-wire/src/inbox.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """Serves R-017, R-019. inbox.rs: pub struct WaitingItem {id, project, kind: String, title, waits_unit: Option<String>}; waiting_from_events(events: &[Recorded]) -> Vec<WaitingItem>: items added and not yet answered, in journal order; waiting_header(events) -> String gives the same text as Inbox::header for the same open count. Tests: three items added and one answered leave two; the header equals Inbox::header of an Inbox holding the same two; a journal restarted (Core reopened on the same file) gives the same list."""
+
+[[unit]]
+id = "U-207"
+item = "P-015"
+title = "kapel-device: Pool::restore sets a device state and last-seen time from recorded facts"
+deps = []
+files = ["crates/kapel-device/src/pool.rs"]
+size = 55
+check = "cargo test -p kapel-device"
+what = """Serves R-062, R-063. pool.rs: pub fn restore(&mut self, id: &DeviceId, state: PoolState, last_seen: u64) -> Result<(), PoolError>: the device must be known (UnknownDevice otherwise); a Retired device stays final (IllegalTransition when asked to leave it); otherwise the state and last_seen are set and a rejection list is cleared only when the state is InPool. Doc comment: for rebuilding from the journal, not for live moves. Tests: restore to Vanished and to InPool; unknown id; a retired device refuses restore."""
+
+[[unit]]
+id = "U-208"
+item = "P-015"
+title = "kapel-wire: device pool changes are recorded and the pool is rebuilt from the journal"
+deps = ["U-199", "U-207"]
+files = ["crates/kapel-wire/src/device.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Serves R-060, R-062, R-063, R-099. device.rs: device_event(kind, id: &DeviceId, data) with kinds device_added, device_confirmed, device_rejected (data reasons as strings), device_vanished (data silent_for_secs and reason from kapel-device Vanished), device_retired, who Program, device = id; record_device_* helpers are not needed, callers use Core::record. pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool: for each event in order, device_added adds the card with that id from cards (time = at_ms / 1000), device_confirmed applies Verdict::Confirmed, device_retired retires, device_vanished uses Pool::restore with Vanished; unknown ids and failing steps are skipped. Tests with a real Core: add, confirm, then vanish one of two devices gives in_pool_ids with only the other; a retired device is final after the rebuild; the same journal rebuilt twice gives the same states."""
