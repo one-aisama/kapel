@@ -43,14 +43,12 @@ pub fn detect_weakening(old: &TestSigns, new: &TestSigns) -> Vec<Weakening> {
         }
     }
     for (test, &from) in &old.thresholds {
-        if let Some(&to) = new.thresholds.get(test) {
-            if to < from {
-                out.push(Weakening::LowerThreshold {
-                    test: test.clone(),
-                    from,
-                    to,
-                });
-            }
+        if let Some(&to) = new.thresholds.get(test).filter(|&&to| to < from) {
+            out.push(Weakening::LowerThreshold {
+                test: test.clone(),
+                from,
+                to,
+            });
         }
     }
     for test in new.skipped.difference(&old.skipped) {
