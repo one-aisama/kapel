@@ -28,7 +28,11 @@ pub enum Evidence<'a> {
         record: &'a StackRecord,
         words: &'a [OwnerWord],
     },
-    Structure(&'a Structure),
+    /// The diagrams and the requirements baseline version they must be tied to (R-030).
+    Structure {
+        structure: &'a Structure,
+        baseline: u32,
+    },
     Skeleton(&'a Skeleton),
     BaseVersion {
         number: u32,
@@ -48,7 +52,7 @@ impl Evidence<'_> {
             Self::Requirements { .. } => Step::Requirements,
             Self::ViewConfirmation { .. } => Step::ViewConfirmation,
             Self::Stack { .. } => Step::Stack,
-            Self::Structure(_) => Step::Structure,
+            Self::Structure { .. } => Step::Structure,
             Self::Skeleton(_) => Step::Skeleton,
             Self::BaseVersion { .. } => Step::BaseVersion,
             Self::Plan { .. } => Step::Plan,
@@ -67,7 +71,9 @@ impl Evidence<'_> {
                 words,
             } => retelling::confirmed(project, retelling, words),
             Self::Stack { project, record, words } => record.chosen(project, words).is_some(),
-            Self::Structure(structure) => structure.missing().is_empty(),
+            Self::Structure { structure, baseline } => {
+                baseline > 0 && structure.missing().is_empty() && structure.tied_to(baseline)
+            }
             Self::Skeleton(skeleton) => skeleton.ready(),
             Self::BaseVersion { number, review_passed } => number > 0 && review_passed,
             Self::Plan { items } => items > 0,
@@ -97,6 +103,7 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::structure::Diagram;
 
     fn check(evidence: Evidence, step: Step, passes: bool) {
         assert_eq!(evidence.step(), step);
@@ -124,6 +131,37 @@ mod tests {
         for (number, review_passed, passes) in [(1, true, true), (0, true, false), (1, false, false)] {
             let evidence = Evidence::BaseVersion { number, review_passed };
             check(evidence, Step::BaseVersion, passes);
+        }
+    }
+
+    #[test]
+    fn structure_needs_both_diagrams_tied_to_the_baseline() {
+        let diagram = Some(Diagram {
+            text: "core, store".into(),
+            baseline: None,
+        });
+        let untied = Structure {
+            system_in_environment: diagram.clone(),
+            major_parts: diagram,
+        };
+        let tied = |number| {
+            let mut told = untied.clone();
+            told.tie(number);
+            told
+        };
+        let one_missing = Structure {
+            major_parts: None,
+            ..tied(2)
+        };
+        for (structure, baseline, passes) in [
+            (&tied(2), 2, true),
+            (&untied, 2, false),
+            (&tied(1), 2, false),
+            (&tied(0), 0, false),
+            (&one_missing, 2, false),
+        ] {
+            let evidence = Evidence::Structure { structure, baseline };
+            check(evidence, Step::Structure, passes);
         }
     }
 

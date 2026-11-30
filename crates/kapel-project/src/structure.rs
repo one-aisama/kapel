@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagram {
     pub text: String,
-    /// The requirements baseline version the diagram is tied to; set when that step is reached.
+    /// The requirements baseline version the diagram is tied to; set when the diagrams are made,
+    /// after the base version step.
     pub baseline: Option<u32>,
 }
 
