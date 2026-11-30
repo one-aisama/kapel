@@ -78,7 +78,8 @@ pub fn check_move(from: Option<S>, to: S, who: Role, proof: &MoveProof) -> Resul
         S::Merged | S::RolledBack => matches!(who, Role::Program | Role::Center),
         S::Stuck => matches!(who, Role::Program | Role::Center),
         S::Dropped => matches!(who, Role::Center | Role::Owner),
-        _ => true,
+        // Agents never write statuses (R-041): the program writes them.
+        _ => !matches!(who, Role::Executor | Role::Reviewer),
     };
     if allowed {
         Ok(())
@@ -159,5 +160,21 @@ mod tests {
         refused(S::Done, S::RolledBack, Role::Executor);
         refused(S::Done, S::RolledBack, Role::Reviewer);
         assert_eq!(check_move(Some(S::Running), S::Dropped, Role::Owner, &ALL), Ok(()));
+    }
+
+    #[test]
+    fn agents_never_record_any_move() {
+        for (from, legal) in LEGAL {
+            for &to in legal {
+                for role in [Role::Executor, Role::Reviewer] {
+                    let expected = if to == S::Done {
+                        MoveError::DoneNotAllowed(DoneMissing::Role)
+                    } else {
+                        MoveError::RoleNotAllowed { role, to }
+                    };
+                    assert_eq!(check_move(from, to, role, &ALL), Err(expected), "{from:?} {to:?}");
+                }
+            }
+        }
     }
 }
