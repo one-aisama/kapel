@@ -1297,7 +1297,7 @@ becomes Answered, leaves the open list and the header number drops by one; answe
 with `waits_unit` (R-019: the unit leaves "waits for answer"; other units are untouched, nothing here changes them). Tests: one
 item of each of the 9 kinds in two projects: 18 open, all listed with project name, header "Waiting for you: 18"; a question with
 1 or 4 options is rejected; answer option 2 records a View word and closes the item and returns the unit to release; answer from
-a Session origin fails and the item stays open; bad choice index fails; double answer fails; header drops after an answer."""
+a Session origin fails and the item stays open; bad choice index fails; double answer fails; header drops after an answer. Also first, from the U-121 review, center decisions (reason.rs, R-018, R-006): an inbox item is made only for a trigger that classify() lets through - inbox_kind_for(CenterAsks { reason: None }) gives None; a call with a reason but no own inbox kind (MoneySpend, DataRisk, SecurityRisk without loosens_ban) becomes a CenterQuestion carrying that reason, so every call reaches Waiting for you; tests for PlanItemWithOwnerView and PermissionSecurityAsk in both functions and for these new mappings."""
 
 [[unit]]
 id = "U-067"
