@@ -11,6 +11,9 @@ pub mod secrets;
 pub mod state;
 pub mod write;
 
+#[cfg(test)]
+mod testdir;
+
 pub use event::{Event, Recorded, Who};
 pub use read::{ReadError, ReadOutcome, read_all};
 pub use secrets::Secrets;

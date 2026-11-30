@@ -114,16 +114,14 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
-    fn tmp(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-journal-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp(name: &str) -> crate::testdir::TestDir {
+        crate::testdir::TestDir::new("journal", name)
     }
 
     #[test]
     fn two_events_two_lines_in_order_with_nondecreasing_time() {
-        let path = tmp("order").join("j.jsonl");
+        let dir = tmp("order");
+        let path = dir.join("j.jsonl");
         let mut j = Journal::open(&path).unwrap();
         let a = j.append(ev(1)).unwrap();
         let b = j.append(ev(2)).unwrap();
@@ -141,7 +139,8 @@ mod tests {
 
     #[test]
     fn reopen_appends_and_clock_going_back_does_not_decrease_time() {
-        let path = tmp("reopen").join("j.jsonl");
+        let dir = tmp("reopen");
+        let path = dir.join("j.jsonl");
         Journal::open(&path).unwrap().append(ev(1)).unwrap();
         let mut j = Journal::open(&path).unwrap();
         j.last_ms = u64::MAX - 1;
@@ -151,7 +150,8 @@ mod tests {
 
     #[test]
     fn secret_value_replaced_in_data_and_reason_and_absent_from_file() {
-        let path = tmp("secret").join("j.jsonl");
+        let dir = tmp("secret");
+        let path = dir.join("j.jsonl");
         let secrets = Secrets::new([("api_key", "s3cr3t-value")]);
         let mut j = Journal::open_with_secrets(&path, secrets).unwrap();
         let mut e = ev(1);
@@ -168,7 +168,8 @@ mod tests {
 
     #[test]
     fn torn_fragment_is_cut_before_append_and_chain_verifies() {
-        let path = tmp("torn").join("j.jsonl");
+        let dir = tmp("torn");
+        let path = dir.join("j.jsonl");
         let mut j = Journal::open(&path).unwrap();
         j.append(ev(1)).unwrap();
         j.append(ev(2)).unwrap();
@@ -185,7 +186,8 @@ mod tests {
 
     #[test]
     fn complete_last_record_without_newline_gets_one() {
-        let path = tmp("nonl").join("j.jsonl");
+        let dir = tmp("nonl");
+        let path = dir.join("j.jsonl");
         let mut j = Journal::open(&path).unwrap();
         j.append(ev(1)).unwrap();
         j.append(ev(2)).unwrap();
@@ -200,7 +202,8 @@ mod tests {
 
     #[test]
     fn file_ending_with_newline_is_not_touched_by_open() {
-        let path = tmp("clean").join("j.jsonl");
+        let dir = tmp("clean");
+        let path = dir.join("j.jsonl");
         let mut j = Journal::open(&path).unwrap();
         j.append(ev(1)).unwrap();
         drop(j);
@@ -211,7 +214,8 @@ mod tests {
 
     #[test]
     fn unavailable_location_is_an_error() {
-        let path = tmp("bad").join("no-such-dir").join("j.jsonl");
+        let dir = tmp("bad");
+        let path = dir.join("no-such-dir").join("j.jsonl");
         assert!(matches!(Journal::open(&path), Err(JournalError::Io(_))));
     }
 }

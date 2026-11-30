@@ -71,11 +71,10 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
-    fn file(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("bm-read-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("j.jsonl")
+    fn file(name: &str) -> (crate::testdir::TestDir, std::path::PathBuf) {
+        let dir = crate::testdir::TestDir::new("read", name);
+        let path = dir.join("j.jsonl");
+        (dir, path)
     }
 
     fn written(path: &Path, n: u64) -> String {
@@ -88,7 +87,7 @@ mod tests {
 
     #[test]
     fn whole_file_reads_in_order() {
-        let p = file("whole");
+        let (_dir, p) = file("whole");
         written(&p, 3);
         let out = read_all(&p).unwrap();
         let seqs: Vec<u64> = out.events.iter().map(|r| r.event().seq).collect();
@@ -98,7 +97,7 @@ mod tests {
 
     #[test]
     fn empty_file_is_no_events() {
-        let p = file("empty");
+        let (_dir, p) = file("empty");
         std::fs::write(&p, "").unwrap();
         let out = read_all(&p).unwrap();
         assert!(out.events.is_empty() && !out.torn_tail);
@@ -106,7 +105,7 @@ mod tests {
 
     #[test]
     fn torn_last_line_is_skipped_and_reported() {
-        let p = file("torn");
+        let (_dir, p) = file("torn");
         let text = written(&p, 2);
         std::fs::write(&p, format!("{text}{{\"at_ms\":5,\"seq\":3,\"ki")).unwrap();
         let out = read_all(&p).unwrap();
@@ -116,7 +115,7 @@ mod tests {
 
     #[test]
     fn corrupt_middle_line_is_error_with_number() {
-        let p = file("mid");
+        let (_dir, p) = file("mid");
         let text = written(&p, 3);
         let mut lines: Vec<&str> = text.lines().collect();
         lines[1] = "{broken";
@@ -126,7 +125,7 @@ mod tests {
 
     #[test]
     fn corrupt_last_line_with_newline_is_error() {
-        let p = file("lastnl");
+        let (_dir, p) = file("lastnl");
         let text = written(&p, 1);
         std::fs::write(&p, format!("{text}garbage\n")).unwrap();
         assert!(matches!(read_all(&p), Err(ReadError::Corrupt { line: 2, .. })));
@@ -141,7 +140,7 @@ mod tests {
 
     #[test]
     fn one_letter_changed_in_the_middle_is_found() {
-        let p = file("edit");
+        let (_dir, p) = file("edit");
         written(&p, 4);
         rewrite(&p, |l| l[1] = l[1].replace("\"kind\":\"k\"", "\"kind\":\"x\""));
         assert!(matches!(read_all(&p), Err(ReadError::Chain { line: 3 })));
@@ -149,7 +148,7 @@ mod tests {
 
     #[test]
     fn removed_line_is_found() {
-        let p = file("del");
+        let (_dir, p) = file("del");
         written(&p, 4);
         rewrite(&p, |l| drop(l.remove(1)));
         assert!(matches!(read_all(&p), Err(ReadError::Chain { line: 2 })));
@@ -157,7 +156,7 @@ mod tests {
 
     #[test]
     fn inserted_line_is_found() {
-        let p = file("ins");
+        let (_dir, p) = file("ins");
         written(&p, 3);
         rewrite(&p, |l| l.insert(1, l[0].clone()));
         assert!(matches!(read_all(&p), Err(ReadError::Chain { line: 2 })));
@@ -165,7 +164,7 @@ mod tests {
 
     #[test]
     fn reopened_journal_continues_the_chain() {
-        let p = file("reopen");
+        let (_dir, p) = file("reopen");
         written(&p, 2);
         Journal::open(&p).unwrap().append(ev(3)).unwrap();
         assert_eq!(read_all(&p).unwrap().events.len(), 3);
@@ -173,6 +172,6 @@ mod tests {
 
     #[test]
     fn missing_file_is_io_error() {
-        assert!(matches!(read_all(&file("none")), Err(ReadError::Io(_))));
+        assert!(matches!(read_all(&file("none").1), Err(ReadError::Io(_))));
     }
 }
