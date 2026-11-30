@@ -155,6 +155,7 @@ mod tests {
         for (k, val) in [("reason", "version_mismatch"), ("pinned", "2.1"), ("seen", "3.0")] {
             assert_eq!(e.data[k], val);
         }
+        assert_eq!(e.data["session"], "S-1");
         assert_eq!(e.data["missing"], json!(["a", "c"]));
     }
 }
