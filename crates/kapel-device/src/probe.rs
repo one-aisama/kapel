@@ -219,7 +219,10 @@ mod tests {
         assert_eq!(p.claude_version.as_deref(), Some("2.1"));
         let win = "os=windows\r\nos_version=10.0\r\nmemory_mib=8192\r\ncores=4\r\ncpu_model=cpu-y\r\n";
         let w = parse_probe(win).unwrap();
-        assert_eq!((w.os, w.os_version.as_str(), w.cpu_model.as_str()), (Os::Windows, "10.0", "cpu-y"));
+        assert_eq!(
+            (w.os, w.os_version.as_str(), w.cpu_model.as_str()),
+            (Os::Windows, "10.0", "cpu-y")
+        );
         assert_eq!(w.claude_version, None);
     }
 
