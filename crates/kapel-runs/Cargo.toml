@@ -1,0 +1,17 @@
+[package]
+name = "kapel-runs"
+version = "0.1.0"
+description = "Kapel runs: run kinds and strict requirements"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+kapel-model = { path = "../kapel-model" }
