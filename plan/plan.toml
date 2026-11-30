@@ -4683,3 +4683,132 @@ files = ["crates/kapel-wire/tests/loop.rs"]
 size = 95
 check = "cargo test -p kapel-wire"
 what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. Add one end-to-end test module for the loop: crates/kapel-wire/tests/loop.rs, using only the public API of kapel-wire (start the file with a //! purpose line; its own small temp folder guard that removes the folder on drop; the dev-dependencies it needs are already normal dependencies of the crate). Plan: U-1, and U-2 depending on U-1. Drive both units only through step: Next, Worked (green, accepted), Merged with codemap_built true, FullRun green (this starts U-2), then the same three for U-2. Assert: no NeedsCenter outcome appears; both units done; kapel_metrics::run_times gives two runs, each started and finished; run_spans gives two closed spans on the stand-in device; codemap_times gives two builds and two merges and code_map_staleness is 0; finished_runs names the project twice; the journal reopens (Core::open on the same file) with the same statuses. If product code must change for this to pass, make the smallest fix and name it in the summary. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code. No real agent session."""
+
+# Item added by a sub-center for the center: SC-16: systems of work (crate kapel-system)
+[[item]]
+id = "P-021"
+title = "Systems: several systems set up separately, parts visible, not tied to one harness"
+parent = ["R-011", "R-012", "R-084", "R-132"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-021: SC-16: systems of work (crate kapel-system)
+
+[[unit]]
+id = "U-357"
+item = "P-021"
+title = "kapel-system: harness-neutral parts of a system"
+deps = []
+files = ["crates/kapel-system/Cargo.toml", "crates/kapel-system/src/content.rs", "Cargo.lock", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. New crate crates/kapel-system (Cargo.toml like crates/kapel-env/Cargo.toml: workspace package fields, workspace lints; deps serde with derive, serde_json). Module content.rs: the harness-neutral content of a system (R-084, R-132, R-012): nothing in it names a harness or a harness format. `pub struct Part { id: String, description: String, location: String, body: String }` (location = where the element is stored). `pub enum ActionKind { Any, RunCommand, ChangeFile }` and `pub enum Moment { SessionStart, BeforeAction, AfterAction, TurnEnd }` (neutral names, snake_case serde, unknown values rejected). `pub struct Hook { part: Part, moment: Moment, action: ActionKind, enabled: bool }` (part.body is the command or program the hook runs). Steps of the sequence are `Vec<Part>`, their order is the sequence. All types derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize with deny_unknown_fields on structs. `Part::check(&self) -> Result<(), PartError>`: id, description and location must not be blank (body may be empty only if the caller allows it: do not check body). Tests: serde round trip of a hook; unknown moment rejected; each blank field refused naming it."""
+
+[[unit]]
+id = "U-358"
+item = "P-021"
+title = "kapel-system: a system and its validation"
+deps = ["U-357"]
+files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module system.rs (R-011, R-012, R-084). Add dependency kapel-env (path); do not duplicate its types. `pub struct System { name: String, logic: String, steps: Vec<Part>, rules: Vec<Part>, utilities: Vec<Part>, hooks: Vec<Hook>, watchers: Vec<Part>, counters: Vec<Part>, plan_template: String, package: kapel_env::package::Package }` (pub fields, serde): a system is an environment package (its guards, checks, docs and version) plus a plan template and the other parts; the version of the system is package.version. `System::validate(&self) -> Result<(), SystemError>`: name not blank; every Part (also inside hooks) passes Part::check; ids are unique across steps, rules, utilities, hooks, watchers, counters and package elements together (name the duplicate); package.validate() passes (its error is carried). `System::version()` returns package.version. Tests: a valid system with rules and steps; blank name; duplicate id across two sections and between a part and a package element; invalid package carried; JSON round trip."""
+
+[[unit]]
+id = "U-359"
+item = "P-021"
+title = "kapel-system: author and record of a system change"
+deps = ["U-358"]
+files = ["crates/kapel-system/src/record.rs", "crates/kapel-system/Cargo.toml", "Cargo.lock", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module record.rs (R-011, R-012). Add dependencies kapel-journal and kapel-model (path). A system is written by a session of a connected environment, and the journal author of the record is that session's number, not Kapel. `pub struct Author(kapel_journal::Who)` with `Author::new(who: Who) -> Result<Author, AuthorError>`: refuses a missing or blank session number, and the roles Program (Kapel itself) and Owner (the owner does not write through this record, a session does); every other role is accepted as given by the caller. `pub fn who(&self) -> &Who`. `pub struct SystemEvent { kind: String, who: Who, package_version: String, data: serde_json::Value }` (pub fields): a journal event draft without number, time or project, which the wiring adds later. `pub fn created(system: &System, author: &Author) -> Result<SystemEvent, serde_json::Error>`: kind "system_created", package_version = the version number as text, data {"system": name, "content": the whole System as JSON}. Tests: session author accepted and kept in the event; Program, Owner, None and blank session refused; the content in data deserializes back to the same System."""
+
+[[unit]]
+id = "U-360"
+item = "P-021"
+title = "kapel-system: the system store: save and list several systems"
+deps = ["U-359"]
+files = ["crates/kapel-system/src/store.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module store.rs (R-011, R-012). `pub struct SystemStore` holding a BTreeMap by name of `Entry { system: System, history: Vec<Revision> }`, `pub struct Revision { system: System, session: String }` (every saved version with the session that wrote it, oldest first). `SystemStore::create(&mut self, system: System, author: &Author) -> Result<SystemEvent, StoreError>`: validates the system, refuses a name already in the store (exact match; surrounding whitespace in a name is refused as an invalid name), saves it and returns record::created. On any error the store is unchanged. `get(name) -> Option<&Entry>`, `names() -> Vec<&str>` sorted; Entry has read-only accessors system() and history(). Tests with a stand-in environment session (an Author built from a Who with a session number and a stand-in environment name): the session creates a system with rules and a sequence of steps, it appears in the store, the event author is that session; two systems are both visible; duplicate name and invalid system refused and store unchanged."""
+
+[[unit]]
+id = "U-361"
+item = "P-021"
+title = "kapel-system: edits of one system's parts"
+deps = ["U-360"]
+files = ["crates/kapel-system/src/edit.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module edit.rs (R-012, R-084), pure. `pub enum Section { Rules, Utilities, Watchers, Counters }`; `pub enum Edit { SetLogic(String), SetPlanTemplate(String), SetSteps(Vec<Part>), PutPart { section: Section, part: Part }, RemovePart { section: Section, id: String }, PutHook(Hook), RemoveHook { id: String } }`. PutPart/PutHook replace the item with the same id in place (order kept) or append it. Guards, checks and docs of the package are not edited here. `pub fn apply(system: &System, edit: &Edit) -> Result<System, EditError>`: returns a changed copy, never touches the input and never changes name or version; a Remove of a missing id is an error; an edit that changes nothing is an error (EditError::NoChange); the result must pass System::validate. Tests: put replaces in place and appends; remove missing refused; no-change refused; a put that duplicates an id of another section is refused; the input is unchanged."""
+
+[[unit]]
+id = "U-362"
+item = "P-021"
+title = "kapel-system: changing one system without changing the others"
+deps = ["U-361"]
+files = ["crates/kapel-system/src/change.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module change.rs (R-012: each system is set up separately, a change does not change the others, each change has a journal record; R-106 style was/became/who/why; R-083: the package has a version). `impl SystemStore { pub fn change(&mut self, name: &str, edit: &Edit, why: &str, author: &Author) -> Result<SystemEvent, ChangeError> }`: unknown name and blank why refused; apply edit::apply; the new content gets package version = current + 1 (overflow refused); save it as the current system and push a Revision. The event: kind "system_changed", data {"system": name, "why": why, "was": whole System before, "became": whole System after}. who is the author, package_version the new one. A shared pub(crate) helper in change.rs does the version bump + save + event, so later changes of guards reuse it. On any error the store is unchanged. Make the store fields pub(crate) only as far as needed. Tests: the example of R-012: save two systems with the same rule id, change the rule in the first: the second is equal to what it was, both listed, one event per change with was and became; version rises by 1; history has both revisions with their sessions; refused changes leave the store equal."""
+
+[[unit]]
+id = "U-363"
+item = "P-021"
+title = "kapel-system: guard and check changes of a system"
+deps = ["U-362"]
+files = ["crates/kapel-system/src/guard.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module guard.rs (R-012, R-088). Reuse kapel_env::change::{apply_change, Actor, Change} and kapel_env::class::create_element; do not repeat their rules. `impl SystemStore { pub fn change_guard(&mut self, name: &str, element_id: &str, change: Change, actor: &Actor, why: &str, author: &Author) -> Result<SystemEvent, GuardError> }`: finds the element in that system's package, applies apply_change (its error is carried, so loosening a security element without the owner's word is refused), refuses a change that changes nothing, then saves through the helper of change.rs (new version, same event shape; when the actor is the owner's word data also holds "owner_word": reference). `pub fn add_guard(&mut self, name, element: kapel_env::class::Element, why, author)`: the element is re-checked by create_element (id, kind, topic, class, text; the enabled flag must be true) and appended; validation of the whole system refuses a duplicate id. Removal of elements is not offered here. Tests: center cannot switch off a security element and the store is unchanged; the owner's word can and the event holds the reference; a quality element changed in system A leaves system B unchanged; add of a forced-security topic as quality refused."""
+
+[[unit]]
+id = "U-364"
+item = "P-021"
+title = "kapel-system: the store rebuilt from its journal events"
+deps = ["U-363"]
+files = ["crates/kapel-system/src/replay.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module replay.rs (R-012 'a system is saved', R-099: state comes from the journal). `pub fn replay<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>) -> Result<SystemStore, ReplayError>`: only events of kind "system_created" and "system_changed" count, others are skipped. created: data.content is the System, it must validate and its name be new; changed: data.system names a stored system, data.was must equal the stored content, data.became must validate, keep the name and have version = stored + 1. The Revision session comes from who.session (missing: error). Any broken event is an error naming its seq (fail closed, no partial store). Add `SystemEvent::into_event(self, seq: u64, project: &str) -> kapel_journal::Event` in record.rs if that is where it fits (add record.rs to your edit then). Tests: build a store with create + change + guard change, turn the events into journal events, replay gives an equal store; a was mismatch, a duplicate create, a version gap and a missing session are refused."""
+
+[[unit]]
+id = "U-365"
+item = "P-021"
+title = "kapel-system: parts of a system listed for display"
+deps = ["U-364"]
+files = ["crates/kapel-system/src/view.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module view.rs (R-084: the owner sees the parts of a system; each element opens with a description and a storage location). `pub enum ViewSection { LogicAndSequence, Utilities, GuardsAndHooks, Watchers, Counters, Rules, Checks, Documentation }` with `ALL` in this order and an English `label()`. `pub struct Item { id: String, description: String, location: String }`. `pub fn items(system: &System, section: ViewSection) -> Vec<Item>`: LogicAndSequence = first an item id "logic" (description = the logic text, only if not blank), then the steps in their order; Utilities, Watchers, Counters, Rules = those parts; GuardsAndHooks = package elements of kind Guard then hooks; Checks = package elements of kind Check; Documentation = package docs. Parts use their own description and location. A package element has no description or location field: its description is its text, and its location is "<system name>/package/<element id>"; the logic item's location is "<system name>/logic"; a doc has description = its id and location = its path. A switched-off guard, check or hook is still listed, with " (off)" appended to the description. Tests: one system with one of each: every section gives the expected items in order; all items have non-blank description and location; empty system sections give empty lists."""
+
+[[unit]]
+id = "U-366"
+item = "P-021"
+title = "kapel-system: package history of a system listed for display"
+deps = ["U-365"]
+files = ["crates/kapel-system/src/history.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module history.rs (R-084 section 'package history'). `pub struct HistoryRow { version: u32, session: String, location: String, description: String }`; `pub fn package_history(entry: &Entry) -> Vec<HistoryRow>`: one row per Revision, oldest first; location = "<system name>/package/v<version>"; description = "created" for the first, otherwise "changed: " plus the names of the parts that differ from the previous revision, in this fixed order and comma separated: logic, plan template, steps, rules, utilities, hooks, watchers, counters, guards and checks, documentation. Tests: create then two changes (one rule, one guard) give three rows with versions rising, sessions and descriptions."""
+
+[[unit]]
+id = "U-367"
+item = "P-021"
+title = "kapel-system: the feeding layer is separate per harness"
+deps = ["U-366"]
+files = ["crates/kapel-system/src/feed/mod.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module feed/mod.rs (R-132: only the way of feeding the content into a harness differs between harnesses and lies in a separate layer; R-130: the first version connects only Claude Code). `pub enum Harness { ClaudeCode }` with `pub const CONNECTABLE: [Harness; 1]` and `name()` ("claude_code"). `pub trait Feed { type Output; fn harness(&self) -> Harness; fn feed(&self, system: &System) -> Result<Self::Output, FeedError>; }` and `pub enum FeedError { Invalid(SystemError) }`. A provided free function `pub fn checked(system: &System) -> Result<(), FeedError>` validates before feeding. Nothing outside the feed module may depend on it. Tests: the connectable list holds only Claude Code; a stand-in Feed implementation in the test returns the rule ids for a valid system and FeedError for an invalid one, and the System is unchanged."""
+
+[[unit]]
+id = "U-368"
+item = "P-021"
+title = "kapel-system: feeding a system into Claude Code"
+deps = ["U-367"]
+files = ["crates/kapel-system/src/feed/claude_code.rs", "crates/kapel-system/src/feed/mod.rs", "crates/kapel-system/Cargo.toml", "Cargo.lock", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module feed/claude_code.rs (R-130, R-132): the only place in kapel-system that knows Claude Code names. Add dependency kapel-claude (path, read-only use of kapel_claude::outgoing::HookSpec; do not change that crate). `pub struct ClaudeCode;` implements Feed with Output = `ClaudeFeed { text: String, hooks: Vec<HookSpec> }`. text: plain headed blocks in this order, each left out when empty: Logic; Steps (numbered, description then body); Rules (each description and body); Guards and checks (only enabled package elements, kind and text); Utilities (description, location). Watchers, counters, docs and the plan template are not put in the text. hooks: one HookSpec per enabled hook, in order: event = Moment mapped SessionStart->"SessionStart", BeforeAction->"PreToolUse", AfterAction->"PostToolUse", TurnEnd->"Stop"; matcher: RunCommand->"Bash", ChangeFile->"Edit|Write|NotebookEdit", Any->"" (for SessionStart and TurnEnd the matcher is always ""); callback_ids = [hook id] (Kapel runs the hook when the harness calls back). No process is started. Tests: the mapping of each moment and action; disabled hook and disabled guard left out; empty blocks left out; two different systems give different feeds and feeding one does not change either; the feed goes through kapel_claude::outgoing::initialize and the line holds the event name and the hook id."""
