@@ -54,6 +54,7 @@ pub fn record_move(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_journal::{Journal, State};
     use kapel_plan::DoneMissing;
 
@@ -73,12 +74,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(e.data, Some(json!({"status": "running"})));
-        let dir = std::env::temp_dir().join(format!("kapel-wire-status-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("status", "fold").unwrap();
         let mut journal = Journal::open(&dir.join("journal.jsonl")).unwrap();
         let rec = journal.append(Event { seq: 1, ..e }).unwrap();
         let state = State::from_events(&[rec]);
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(state.status("U-1"), Some(UnitStatus::Running));
     }
 
@@ -104,33 +103,30 @@ mod tests {
         assert_eq!(r.err(), Some(MoveError::DoneNotAllowed(DoneMissing::Merge)));
     }
 
-    fn temp_core(name: &str) -> (std::path::PathBuf, Core) {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn temp_core(name: &str) -> (TestDir, Core) {
+        let dir = TestDir::new("status", name).unwrap();
         let core = Core::open(&dir.join("journal.jsonl")).unwrap();
         (dir, core)
     }
 
     #[test]
     fn recorded_moves_show_in_the_core_units() {
-        let (dir, mut core) = temp_core("moves");
+        let (_dir, mut core) = temp_core("moves");
         for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
             record_move(&mut core, "U-1", to, Role::Program, &NONE).unwrap();
         }
         let units = core.units();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(units.len(), 1);
         assert_eq!(units[0].status, Some(UnitStatus::AtGate));
     }
 
     #[test]
     fn an_illegal_move_leaves_the_journal_unchanged() {
-        let (dir, mut core) = temp_core("illegal");
+        let (_dir, mut core) = temp_core("illegal");
         record_move(&mut core, "U-1", UnitStatus::InList, Role::Program, &NONE).unwrap();
         let before = std::fs::read(core.path()).unwrap();
         let r = record_move(&mut core, "U-1", UnitStatus::Merged, Role::Program, &NONE);
         let after = std::fs::read(core.path()).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(r, Err(MoveRecordError::Move(MoveError::IllegalMove { .. }))));
         assert_eq!(before, after);
     }
