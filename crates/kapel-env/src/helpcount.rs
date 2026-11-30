@@ -62,7 +62,10 @@ pub fn metrics_line(stats: &CheckStats) -> String {
 
 /// Judges a check; the limit is exceeded only when strictly above it.
 pub fn evaluate(element: &Element, stats: &CheckStats, limit_percent: u32) -> Verdict {
-    let rate = u64::from(stats.not_helped) * 100 / u64::from(stats.triggers.max(1));
+    if stats.triggers == 0 {
+        return Verdict::Fine;
+    }
+    let rate = u64::from(stats.not_helped) * 100 / u64::from(stats.triggers);
     if rate <= u64::from(limit_percent) {
         return Verdict::Fine;
     }
@@ -101,6 +104,14 @@ mod tests {
             triggers,
             not_helped,
             marks: vec![],
+        }
+    }
+
+    #[test]
+    fn no_triggers_is_fine_for_both_classes() {
+        for class in [Class::Quality, Class::Security] {
+            let v = evaluate(&check(class), &stats(3, 0), DEFAULT_LIMIT_PERCENT);
+            assert!(matches!(v, Verdict::Fine), "{v:?}");
         }
     }
 
