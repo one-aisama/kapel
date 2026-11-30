@@ -3,4 +3,5 @@
 pub mod card;
 pub mod description;
 pub mod registry;
+pub mod retelling;
 pub mod template;
