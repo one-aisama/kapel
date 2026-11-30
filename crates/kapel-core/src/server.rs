@@ -1,14 +1,12 @@
-//! Unix socket server of the core and a sync client helper; the Windows named pipe is a later unit.
+//! Local socket server of the core and a sync client helper, on Linux and Windows.
 
-use crate::channel;
+use crate::channel::{self, UnixListener, UnixStream};
 use crate::codec::encode_line;
 use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
 use crate::handler::{Session, pending_events, respond_line};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,20 +62,23 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
     Ok(())
 }
 
-/// Serves the core on a Unix socket until `stop` is set, then records `core_stopped` and removes the socket.
+/// Serves the core on a local socket until `stop` is set, then records `core_stopped` and removes the socket.
 /// A stale socket file is replaced; one a live core answers on is `AddrInUse`.
 pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
-    if socket.exists() {
-        if !std::fs::symlink_metadata(socket)?.file_type().is_socket() {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file"));
-        }
-        if UnixStream::connect(socket).is_ok() {
-            return Err(io::ErrorKind::AddrInUse.into());
-        }
-        channel::remove(socket)?;
+    // Not `Path::exists`: on Windows it can fail for a socket file.
+    match channel::is_socket(socket) {
+        Ok(false) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file")),
+        Ok(true) if UnixStream::connect(socket).is_ok() => return Err(io::ErrorKind::AddrInUse.into()),
+        Ok(true) => channel::remove(socket)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     let listener = UnixListener::bind(socket)?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    if let Err(e) = channel::owner_only(socket) {
+        // The first error is the one to report.
+        drop(channel::remove(socket));
+        return Err(e);
+    }
     listener.set_nonblocking(true)?;
     let (core, stop) = (Mutex::new(core), &*stop);
     let mut result = Ok(());
@@ -138,7 +139,7 @@ mod tests {
         let (s, t) = (socket.clone(), stop.clone());
         let handle = std::thread::spawn(move || serve(core, &s, t));
         let started = Instant::now();
-        while !socket.exists() && started.elapsed() < WAIT {
+        while !channel::is_socket(&socket).unwrap_or(false) && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(Live(dir, socket, stop, handle))
@@ -152,7 +153,8 @@ mod tests {
         }
         assert!(live.3.is_finished(), "stop did not end the server");
         live.3.join().map_err(|_| "server panicked")??;
-        assert!(!live.1.exists());
+        let left = channel::is_socket(&live.1).map_err(|e| e.kind());
+        assert_eq!(left, Err(io::ErrorKind::NotFound));
         drop(live.0);
         Ok(())
     }
@@ -162,14 +164,18 @@ mod tests {
         let live = start("state")?;
         let lines = request(&live.1, STATE, WAIT)?;
         assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
-        assert_eq!(std::fs::metadata(&live.1)?.permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&live.1)?.permissions().mode() & 0o777, 0o600);
+        }
         finish(live)
     }
 
     #[test]
     fn command_is_acked_and_reaches_a_subscriber() -> R {
         let live = start("command")?;
-        let mut sub = UnixStream::connect(&live.1)?;
+        let mut sub = channel::connect(&live.1)?;
         sub.set_read_timeout(Some(WAIT))?;
         writeln!(sub, "{{\"type\":\"hello\",\"version\":1}}\n{{\"type\":\"subscribe\"}}")?;
         let mut reader = BufReader::new(sub);
@@ -224,7 +230,7 @@ mod tests {
     #[test]
     fn two_clients_at_once_both_get_answers() -> R {
         let live = start("two")?;
-        let a = UnixStream::connect(&live.1)?;
+        let a = channel::connect(&live.1)?;
         let other = std::thread::spawn({
             let socket = live.1.clone();
             move || request(&socket, STATE, WAIT)

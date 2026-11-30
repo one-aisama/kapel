@@ -6,5 +6,4 @@ pub mod core;
 pub mod failures;
 pub mod handler;
 pub mod protocol;
-#[cfg(unix)]
 pub mod server;
