@@ -1,0 +1,144 @@
+//! Fit of a run to the devices of the pool: admission and OS (R-061, R-067).
+
+use crate::card::{DeviceCard, DeviceId, Os};
+use crate::pool::Pool;
+use std::collections::BTreeMap;
+
+/// Measured load of a device; the caller measures it and passes it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Load {
+    pub used_memory_mib: u64,
+    pub busy_cores: u32,
+    pub sessions: u32,
+}
+
+/// What a run needs from a device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub project: String,
+    pub os: Option<Os>,
+    pub programs: Vec<String>,
+    pub memory_mib: u64,
+    pub cores: u32,
+}
+
+/// Why no device fits. The reasons are a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoFit {
+    NoDeviceWithOs,
+    NoDeviceWithProgram,
+    NotAdmitted,
+    NotEnoughFreeMemory,
+    NotEnoughFreeCores,
+    NoneInPool,
+}
+
+impl NoFit {
+    pub fn label(self) -> &'static str {
+        match self {
+            NoFit::NoDeviceWithOs => "no_device_with_os",
+            NoFit::NoDeviceWithProgram => "no_device_with_program",
+            NoFit::NotAdmitted => "not_admitted",
+            NoFit::NotEnoughFreeMemory => "not_enough_free_memory",
+            NoFit::NotEnoughFreeCores => "not_enough_free_cores",
+            NoFit::NoneInPool => "none_in_pool",
+        }
+    }
+}
+
+/// R-061: a device admits a project only when the project is listed on its card.
+pub fn admits(card: &DeviceCard, project: &str) -> bool {
+    card.projects.iter().any(|name| name == project)
+}
+
+/// Returns the in-pool devices that fit the run, sorted by id.
+pub fn fit(pool: &Pool, _loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
+    let mut cards: Vec<&DeviceCard> = pool
+        .in_pool_ids()
+        .into_iter()
+        .filter_map(|id| DeviceId::new(id).ok())
+        .filter_map(|id| pool.card(&id))
+        .collect();
+    if cards.is_empty() {
+        return Err(NoFit::NoneInPool);
+    }
+    cards.retain(|c| admits(c, &need.project));
+    if cards.is_empty() {
+        return Err(NoFit::NotAdmitted);
+    }
+    cards.retain(|c| need.os.is_none_or(|os| c.os == os));
+    if cards.is_empty() {
+        return Err(NoFit::NoDeviceWithOs);
+    }
+    Ok(cards.into_iter().map(|c| c.id.clone()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::card::parse_devices;
+    use crate::confirm::Verdict;
+
+    fn card(id: &str, os: &str, projects: &str, programs: &str) -> DeviceCard {
+        let text = format!(
+            "[[device]]\nid = \"{id}\"\nos = \"{os}\"\nos_version = \"1\"\nmemory_mib = 1024\n\
+             env_version = \"0.1\"\nprojects = [{projects}]\nkind = \"own\"\n\
+             [device.processor]\ncores = 2\nmodel = \"cpu-x\"\n[device.programs]\n{programs}"
+        );
+        parse_devices(&text).unwrap().remove(0)
+    }
+
+    fn pooled(pool: &mut Pool, card: DeviceCard) {
+        let id = card.id.clone();
+        pool.add(card, 1).unwrap();
+        pool.apply_check(&id, Verdict::Confirmed).unwrap();
+    }
+
+    fn need(project: &str, os: Option<Os>, programs: &[&str]) -> Need {
+        Need {
+            project: project.to_string(),
+            os,
+            programs: programs.iter().map(|p| p.to_string()).collect(),
+            memory_mib: 0,
+            cores: 0,
+        }
+    }
+
+    #[test]
+    fn windows_run_with_only_linux_devices_gives_no_device_with_os() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", ""));
+        pooled(&mut pool, card("dev-b", "linux", "\"proj-a\"", ""));
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-a", Some(Os::Windows), &[]));
+        assert_eq!(result, Err(NoFit::NoDeviceWithOs));
+        assert_eq!(NoFit::NoDeviceWithOs.label(), "no_device_with_os");
+    }
+
+    #[test]
+    fn windows_run_gets_the_windows_device() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", ""));
+        pooled(&mut pool, card("dev-b", "linux", "\"proj-a\"", ""));
+        pooled(&mut pool, card("dev-w", "windows", "\"proj-a\"", ""));
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-a", Some(Os::Windows), &[]));
+        assert_eq!(result, Ok(vec![DeviceId::new("dev-w").unwrap()]));
+    }
+
+    #[test]
+    fn project_not_admitted_gets_nothing() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", ""));
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-b", None, &[]));
+        assert_eq!(result, Err(NoFit::NotAdmitted));
+        assert_eq!(NoFit::NotAdmitted.label(), "not_admitted");
+        assert!(!admits(&card("dev-x", "linux", "", ""), "proj-a"));
+    }
+
+    #[test]
+    fn empty_pool_gives_none_in_pool() {
+        let pool = Pool::new();
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
+        assert_eq!(result, Err(NoFit::NoneInPool));
+        assert_eq!(NoFit::NoneInPool.label(), "none_in_pool");
+    }
+}
