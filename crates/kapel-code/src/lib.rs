@@ -4,3 +4,4 @@ pub mod codemap;
 pub mod diff;
 pub mod mapfs;
 pub mod mask;
+pub mod testsigns;

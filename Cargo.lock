@@ -149,6 +149,9 @@ dependencies = [
 [[package]]
 name = "kapel-code"
 version = "0.1.0"
+dependencies = [
+ "kapel-gate",
+]
 
 [[package]]
 name = "kapel-core"

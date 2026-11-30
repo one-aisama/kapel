@@ -8,5 +8,8 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+kapel-gate = { path = "../kapel-gate" }
+
 [lints]
 workspace = true
