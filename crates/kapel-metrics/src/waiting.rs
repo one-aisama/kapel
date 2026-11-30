@@ -139,6 +139,33 @@ mod tests {
     use super::*;
     use kapel_journal::{Event, Journal, read_all};
 
+    /// Temp folder removed when dropped, so a test leaves nothing behind.
+    struct TmpDir(std::path::PathBuf);
+
+    impl TmpDir {
+        /// Makes `<temp>/kapel-<name>-<pid>`, emptied first.
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("kapel-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl std::ops::Deref for TmpDir {
+        type Target = std::path::Path;
+
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
     fn st(unit: &str, status: UnitStatus, at_ms: u64) -> EventView {
         EventView {
             unit: Some(unit.to_string()),
@@ -285,9 +312,7 @@ mod tests {
 
     #[test]
     fn view_reads_status_unit_and_kind_from_a_journal() {
-        let dir = std::env::temp_dir().join(format!("kapel-waiting-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TmpDir::new("waiting");
         let path = dir.join("j.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         for (seq, status) in [(1, "waits_slot"), (2, "running")] {
@@ -325,9 +350,7 @@ mod tests {
 
     #[test]
     fn view_reads_main_state_from_a_journal() {
-        let dir = std::env::temp_dir().join(format!("kapel-mainstate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TmpDir::new("mainstate");
         let path = dir.join("j.jsonl");
         use MainState::{Green, Red, Unknown};
         let mut journal = Journal::open(&path).unwrap();
@@ -355,9 +378,7 @@ mod tests {
 
     #[test]
     fn view_reads_release_result_from_a_journal() {
-        let dir = std::env::temp_dir().join(format!("kapel-release-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TmpDir::new("release");
         let path = dir.join("j.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         for (seq, kind, result) in [
@@ -381,9 +402,7 @@ mod tests {
 
     #[test]
     fn view_reads_plan_and_role_from_a_journal() {
-        let dir = std::env::temp_dir().join(format!("kapel-plan-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TmpDir::new("plan");
         let path = dir.join("j.jsonl");
         let mut journal = Journal::open(&path).unwrap();
         for (seq, kind, role) in [(1, "plan_change", "executor"), (2, "note", "owner")] {
