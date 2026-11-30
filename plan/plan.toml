@@ -3741,3 +3741,35 @@ files = ["crates/kapel-wire/src/waker.rs", "crates/kapel-wire/src/lib.rs"]
 size = 80
 check = "cargo test -p kapel-wire waker"
 what = """R-091: new module waker.rs in kapel-wire. decide_for_session(core, settings: &Settings, session: &str, idle_secs, cache_ttl_secs, expected_wait_secs: Option<u64>, wake_cost: f64, fresh_start_cost: f64) -> Result<WaitDecision, CoreError>: wake_margin_secs from settings (fallback 300), build WaitInput, call kapel_sessions::decide_wait; when the decision is not KeepWaiting record an event `wake_decision` (data {session, decision: wake_now | end_and_start_fresh, idle_secs}); KeepWaiting records nothing. Tests: keep waiting records nothing; wake now records one event; end-and-start-fresh records one; a changed wake_margin_secs moves the boundary."""
+
+# ---------- units added by a sub-center for item P-015: SC-9: journal events for role models, ways of work and the facts reconcile
+
+[[unit]]
+id = "U-268"
+item = "P-015"
+title = "Wire: role model changes in the journal"
+deps = ["U-267"]
+files = ["crates/kapel-wire/src/rolemodel.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire rolemodel"
+what = """R-013: new module rolemodel.rs in kapel-wire. record_role_model_change(core, change: &kapel_sessions::rolemodel::Change) appends event `role_model_changed` (data {role as snake_case text, was, became, who, why, at_ms}); role_models_from_events(events: &[Recorded]) -> RoleModels replays the events in order through RoleModels::replay (skip a malformed event). Look at the real names in kapel-sessions rolemodel.rs and lib.rs first. Tests: an executor model change is recorded and the replayed state equals the original; two changes keep their order and was/became; a malformed event is skipped."""
+
+[[unit]]
+id = "U-269"
+item = "P-015"
+title = "Wire: ways of work in the journal"
+deps = ["U-268"]
+files = ["crates/kapel-wire/src/workway.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire workway"
+what = """R-013: new module workway.rs in kapel-wire. record_way_set(core, model, way: WayOfWork, who, why) appends event `way_set` (data {model, prepare_tasks: per_unit | per_module_batch, max_unit_lines, who, why}); way_table_from_events(default: WayOfWork, events) -> Result<WayTable, WayError> replays the events in order through WayTable::set (a malformed event is skipped). Tests: a recorded way for a model is returned by the replayed table; an unknown model gets the default; a later event for the same model wins."""
+
+[[unit]]
+id = "U-270"
+item = "P-015"
+title = "Wire: gate reconciles facts with the agent's report and records a mismatch"
+deps = ["U-269"]
+files = ["crates/kapel-wire/src/reconcile.rs", "crates/kapel-wire/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-wire reconcile"
+what = """R-058: new module reconcile.rs in kapel-wire. gate_facts(core, unit: &str, read: ReadFacts, report: &AgentReport) -> Result<ReadFacts, CoreError>: calls kapel_gate::reconcile, records one event `report_mismatch` per mismatch (unit set; data {field, read, reported}) and returns the program's facts. Tests: a matching report records nothing; an invented commit records one mismatch event and the returned commit is the program's; a green report on a red outcome records an outcome mismatch and the returned outcome stays red."""
