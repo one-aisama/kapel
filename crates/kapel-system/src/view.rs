@@ -1,5 +1,7 @@
 //! The parts of a system listed for display, each with a description and a storage location (R-084).
 
+use kapel_env::class::ElementKind;
+
 use crate::content::Part;
 use crate::system::System;
 
@@ -64,6 +66,20 @@ fn from_part(part: &Part) -> Item {
     item(&part.id, &part.description, &part.location)
 }
 
+/// An item with " (off)" appended to the description of a switched-off element.
+fn switchable(id: &str, description: &str, location: &str, enabled: bool) -> Item {
+    let mark = if enabled { "" } else { " (off)" };
+    item(id, &format!("{description}{mark}"), location)
+}
+
+fn elements(system: &System, kind: ElementKind) -> impl Iterator<Item = Item> {
+    let matching = system.package.elements.iter().filter(move |e| e.kind == kind);
+    matching.map(|e| {
+        let location = format!("{}/package/{}", system.name, e.id);
+        switchable(&e.id, &e.text, &location, e.enabled)
+    })
+}
+
 /// The items of one section of a system, in display order.
 pub fn items(system: &System, section: ViewSection) -> Vec<Item> {
     let parts = |list: &[Part]| list.iter().map(from_part).collect();
@@ -77,14 +93,113 @@ pub fn items(system: &System, section: ViewSection) -> Vec<Item> {
         ViewSection::Watchers => parts(&system.watchers),
         ViewSection::Counters => parts(&system.counters),
         ViewSection::Rules => parts(&system.rules),
-        ViewSection::GuardsAndHooks | ViewSection::Checks | ViewSection::Documentation => Vec::new(),
+        ViewSection::GuardsAndHooks => {
+            let hooks = system
+                .hooks
+                .iter()
+                .map(|h| switchable(&h.part.id, &h.part.description, &h.part.location, h.enabled));
+            elements(system, ElementKind::Guard).chain(hooks).collect()
+        }
+        ViewSection::Checks => elements(system, ElementKind::Check).collect(),
+        ViewSection::Documentation => {
+            let docs = system.package.docs.iter();
+            docs.map(|d| item(&d.id, &d.id, &d.path)).collect()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::{ActionKind, Hook, Moment};
     use crate::store::tests::system;
+    use kapel_env::class::{Class, Element, Topic};
+    use kapel_env::package::DocEntry;
+
+    const PACKAGE_SECTIONS: [ViewSection; 3] = [
+        ViewSection::GuardsAndHooks,
+        ViewSection::Checks,
+        ViewSection::Documentation,
+    ];
+
+    fn element(id: &str, kind: ElementKind, enabled: bool) -> Element {
+        Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled,
+            text: format!("about {id}"),
+        }
+    }
+
+    fn hook(id: &str, enabled: bool) -> Hook {
+        Hook {
+            part: part(id),
+            moment: Moment::TurnEnd,
+            action: ActionKind::Any,
+            enabled,
+        }
+    }
+
+    fn doc(id: &str) -> DocEntry {
+        DocEntry {
+            id: id.into(),
+            path: format!("docs/{id}.md"),
+        }
+    }
+
+    fn packaged() -> System {
+        let mut web = system("web");
+        web.package.elements = vec![
+            element("style", ElementKind::Check, true),
+            element("secrets", ElementKind::Guard, true),
+            element("lint", ElementKind::Check, false),
+            element("network", ElementKind::Guard, false),
+        ];
+        web.hooks = vec![hook("format", true), hook("notify", false)];
+        web.package.docs = vec![doc("guide"), doc("api")];
+        web
+    }
+
+    #[test]
+    fn package_sections_list_their_items_in_order() {
+        let guards = vec![
+            item("secrets", "about secrets", "web/package/secrets"),
+            item("network", "about network (off)", "web/package/network"),
+            about("format"),
+            item("notify", "about notify (off)", "at/notify"),
+        ];
+        let checks = vec![
+            item("style", "about style", "web/package/style"),
+            item("lint", "about lint (off)", "web/package/lint"),
+        ];
+        let docs = vec![
+            item("guide", "guide", "docs/guide.md"),
+            item("api", "api", "docs/api.md"),
+        ];
+        for (section, expected) in PACKAGE_SECTIONS.into_iter().zip([guards, checks, docs]) {
+            assert_eq!(items(&packaged(), section), expected, "{}", section.label());
+        }
+    }
+
+    #[test]
+    fn every_item_has_a_description_and_a_location() {
+        let web = packaged();
+        for listed in ViewSection::ALL.into_iter().flat_map(|s| items(&web, s)) {
+            assert!(!listed.description.trim().is_empty(), "{}", listed.id);
+            assert!(!listed.location.trim().is_empty(), "{}", listed.id);
+        }
+    }
+
+    #[test]
+    fn empty_package_gives_empty_lists() {
+        let mut web = system("web");
+        web.package.elements.clear();
+        for section in PACKAGE_SECTIONS {
+            assert_eq!(items(&web, section), [], "{}", section.label());
+        }
+    }
 
     fn part(id: &str) -> Part {
         Part {
