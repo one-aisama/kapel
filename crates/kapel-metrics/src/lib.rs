@@ -50,10 +50,14 @@ pub mod kind {
     /// data `no_data` lists the names of those fields (here `["rules"]`). The harness wrapper is named by `who.env`,
     /// so there is no data field for it.
     pub const RULES_LOADED: &str = "rules_loaded";
+    /// Data field `context_chars` is the size of the agent's permanent context in characters (unsigned integer); the
+    /// role is the event's `who.role`. Data `no_data` listing "context_chars" means the harness could not give it (the
+    /// wrapper is named by `who.env`).
+    pub const SESSION_STARTED: &str = "session_started";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
-pub use context::{ContextSize, context_size, largest_context};
+pub use context::{ContextSize, context_size, context_sizes, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{CodemapTimes, Freshness, code_map_staleness, codemap_times, freshness};
 pub use helpshare::{CheckCounts, check_counts, did_not_help_share, overall_did_not_help};
