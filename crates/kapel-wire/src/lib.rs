@@ -17,3 +17,4 @@ pub mod usageguard;
 pub mod waker;
 pub mod wave;
 pub mod word;
+pub mod workway;
