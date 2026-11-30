@@ -31,7 +31,7 @@ pub fn order(runs: &[Run], now: u64, rule: &OrderRule) -> Vec<RunId> {
         loop {
             // The next turn goes to the project whose (taken + 1) / weight is smallest.
             let mut best: Option<(&ProjectId, u64, u64)> = None;
-            for (&p, q) in queues.iter().filter(|(_, q)| !q.is_empty()) {
+            for (&p, _) in queues.iter().filter(|(_, q)| !q.is_empty()) {
                 let w = u64::from(rule.weights.get(p).copied().unwrap_or(1).max(1));
                 let t = taken.get(p).copied().unwrap_or(0) + 1;
                 if best.is_none_or(|(_, bt, bw)| t * bw < bt * w) {
