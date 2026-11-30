@@ -1,5 +1,6 @@
 //! Wiring: connects the module libraries to the journal and to each other (R-099, R-100).
 
+pub mod active;
 mod base;
 pub mod counter;
 pub mod device;
