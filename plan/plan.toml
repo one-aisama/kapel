@@ -2627,3 +2627,38 @@ the text, project kept). Tests (the R-006 check): executor question -> ToCenter 
 reason -> inbox item of kind CenterQuestion built and added to an Inbox; center question without a reason refused; security
 ask request -> SecurityPermission item; security forbid rule -> refused, no item; a session cannot answer its own request, a
 different session can; counter from unit 4 can be fed by the caller (not coupled here)."""
+
+# ---------- cut of U-032 by the center: the review decisions go first as their own part; the whole is clearly over the limit 150. U-032 dropped; cut before work.
+
+[[unit]]
+id = "U-167"
+item = "P-004"
+title = "kapel-plan: agents never write unit statuses"
+deps = ["U-164"]
+files = ["crates/kapel-plan/src/moves.rs"]
+size = 30
+check = "cargo test -p kapel-plan"
+what = """Center decision after the U-164 review (moves.rs, R-041: an agent does not write statuses): check_move refuses every move recorded by an Executor or Reviewer role, not only Done, Merged, RolledBack and Stuck (the program writes statuses; Dropped stays with the center or owner); a test over all moves for both roles."""
+
+[[unit]]
+id = "U-168"
+item = "P-004"
+title = "kapel-plan: waves, end-of-wave outcomes, the owner's word"
+deps = ["U-167"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/wave.rs"]
+size = 140
+check = "cargo test -p kapel-plan"
+what = """Waves and the rebuild of the near plan, pure logic over data. (1) R-049: fn wave_started(wave_no: u32, near_plan_units: &[String]) -> Option<WaveEvent>
+(None when the near plan is empty) and fn wave_ended(units: &[(String, UnitStatus)], center_end_record: bool) -> bool: true when center_end_record is set,
+or when every unit is in a final status (Done, Dropped, Stuck, RolledBack); an empty unit list is not ended unless the center record exists. WaveEvent
+{ kind: Started | Ended, wave: u32 } with a snake_case name for the journal. (2) R-043: enum ItemOutcome { Continue, CutFiner, Override, Withdraw, Defer } with a
+snake_case name. fn check_outcome(item: &Item, outcome: ItemOutcome, who: Role, owner_word: bool, reason: &str) -> Result<(), OutcomeError>: R-045: an item
+with view = true (the badge) and outcome Override, Withdraw or Defer needs owner_word = true, else OutcomeError::OwnerWordRequired; Continue and CutFiner
+by Center pass without a word; a technical item (view = false) with Override, Withdraw or Defer by the Center needs a non-blank reason (R-043, R-045), else
+OutcomeError::ReasonRequired; an Executor or Reviewer may record no outcome (OutcomeError::RoleNotAllowed); R-044: nothing here deletes an item, so add
+fn outcome_status(outcome) -> Option<ItemStatus> mapping Withdraw to Dropped, Defer to Postponed, Continue to InProgress, CutFiner to Detailed and Override
+to None (the old wording stays in the history; the new item is a new record). (3) fn stalled_items(history: &HashMap<String, u32> /* item id -> consecutive
+waves without movement */, threshold: u32) -> Vec<String>: ids at or above the threshold, sorted, these get the mandatory analysis (threshold 0 is
+treated as 1). Tests: wave started with a number; ended when all units are final and not when one is Running; ended by the center record; each of the five
+outcomes is accepted for a technical item with a reason; Withdraw, Defer and Override on a badge item fail without the word and pass with it; CutFiner on a
+badge item passes without the word; blank reason refused; stalled_items at the default threshold 2 returns the item at 2 and not at 1."""
