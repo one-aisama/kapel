@@ -31,8 +31,9 @@
 | `crates/kapel-model/src/status.rs` | Unit and plan item statuses: the closed lists of R-040 with machine names and English labels. |
 | `crates/kapel-plan/src/lib.rs` | Kapel plan as a file: types for items and units, and parsing from TOML text. |
 | `crates/kapel-plan/src/types.rs` | Plan file types (settings, items, units) and `parse_plan` from TOML text. |
-| `crates/kapel-sessions/src/lib.rs` | Kapel sessions: session parameter types (R-013). |
+| `crates/kapel-sessions/src/lib.rs` | Kapel sessions: session parameter types and the session record (R-004, R-013). |
 | `crates/kapel-sessions/src/params.rs` | Session parameters: effort, permissions, role variant, system reference (R-013). |
+| `crates/kapel-sessions/src/record.rs` | Session record: parameters, creation and resume by number (R-004, R-013). |
 | `crates/kapel-word/src/inbox_kind.rs` | Closed list of the nine kinds of inbox items that need the owner (R-017). |
 | `crates/kapel-word/src/lib.rs` | Kapel words to the owner: closed lists such as the kinds of inbox items. |
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: for now it only prints the version; commands come per the plan. |

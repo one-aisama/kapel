@@ -1,0 +1,164 @@
+//! Session record: parameters, creation and resume by number (R-004, R-013).
+
+use crate::params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
+use kapel_model::Role;
+use serde::{Deserialize, Serialize};
+
+/// Errors of session creation.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum SessionError {
+    #[error("field `{0}` must not be empty")]
+    Empty(&'static str),
+    #[error(transparent)]
+    Param(#[from] ParamError),
+}
+
+/// What the owner chooses for a new session; the system is not part of it.
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    pub device: String,
+    pub folder: String,
+    pub role: Role,
+    pub model: String,
+    pub effort: Effort,
+    pub permissions: Permissions,
+}
+
+/// A session with all its parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRecord {
+    pub number: String,
+    pub device: String,
+    pub folder: String,
+    pub role: Role,
+    pub model: String,
+    pub effort: Effort,
+    pub permissions: Permissions,
+    pub system: SystemRef,
+    pub variant: RoleVariant,
+    pub resumes: Option<String>,
+}
+
+impl SessionRecord {
+    /// Validate the owner's parameters; the system comes from the project.
+    pub fn new(p: NewSession, system: SystemRef, number: String) -> Result<Self, SessionError> {
+        for (name, value) in [("device", &p.device), ("folder", &p.folder), ("model", &p.model)] {
+            if value.trim().is_empty() {
+                return Err(SessionError::Empty(name));
+            }
+        }
+        Ok(Self {
+            number,
+            device: p.device,
+            folder: p.folder,
+            role: p.role,
+            model: p.model,
+            effort: p.effort,
+            permissions: p.permissions,
+            system,
+            variant: variant_for(p.role)?,
+            resumes: None,
+        })
+    }
+
+    /// Continue a closed session: same parameters, link to the old number (R-004).
+    pub fn resume(closed: &SessionRecord, number: String) -> Self {
+        Self {
+            number,
+            resumes: Some(closed.number.clone()),
+            ..closed.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(role: Role) -> NewSession {
+        NewSession {
+            device: "dev-1".into(),
+            folder: "work/app".into(),
+            role,
+            model: "model-x".into(),
+            effort: Effort::High,
+            permissions: Permissions::AcceptEdits,
+        }
+    }
+
+    fn system() -> SystemRef {
+        SystemRef {
+            name: "sys".into(),
+            package_version: "1.2".into(),
+        }
+    }
+
+    fn make(role: Role) -> Result<SessionRecord, SessionError> {
+        SessionRecord::new(params(role), system(), "S-1".into())
+    }
+
+    #[test]
+    fn keeps_each_parameter() -> Result<(), SessionError> {
+        let r = make(Role::Executor)?;
+        assert_eq!(
+            (r.device.as_str(), r.folder.as_str(), r.model.as_str()),
+            ("dev-1", "work/app", "model-x")
+        );
+        assert_eq!(
+            (r.role, r.effort, r.permissions, r.variant),
+            (
+                Role::Executor,
+                Effort::High,
+                Permissions::AcceptEdits,
+                RoleVariant::Executor
+            )
+        );
+        assert_eq!((r.system, r.number, r.resumes), (system(), "S-1".into(), None));
+        Ok(())
+    }
+
+    #[test]
+    fn empty_fields_are_errors() {
+        for field in ["device", "folder", "model"] {
+            let mut p = params(Role::Center);
+            match field {
+                "device" => p.device = "  ".into(),
+                "folder" => p.folder = String::new(),
+                _ => p.model = " \t".into(),
+            }
+            let got = SessionRecord::new(p, system(), "S-1".into());
+            assert_eq!(got, Err(SessionError::Empty(field)));
+        }
+    }
+
+    #[test]
+    fn program_role_has_no_variant() {
+        let err = ParamError::NoVariant(Role::Program);
+        assert_eq!(make(Role::Program), Err(SessionError::Param(err)));
+    }
+
+    #[test]
+    fn resume_keeps_parameters_and_links() -> Result<(), SessionError> {
+        let old = make(Role::Reviewer)?;
+        let new = SessionRecord::resume(&old, "S-2".into());
+        assert_eq!((new.number.as_str(), new.resumes.as_deref()), ("S-2", Some("S-1")));
+        let same = SessionRecord {
+            number: "S-1".into(),
+            resumes: None,
+            ..new
+        };
+        assert_eq!(same, old);
+        Ok(())
+    }
+
+    #[test]
+    fn json_round_trip_and_unknown_fields() -> Result<(), Box<dyn std::error::Error>> {
+        let r = make(Role::Center)?;
+        let text = serde_json::to_string(&r)?;
+        assert_eq!(serde_json::from_str::<SessionRecord>(&text)?, r);
+        let extra = text.replacen('{', "{\"extra\":1,", 1);
+        assert!(serde_json::from_str::<SessionRecord>(&extra).is_err());
+        Ok(())
+    }
+}
