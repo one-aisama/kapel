@@ -1,6 +1,7 @@
-//! Device probe plan: the commands that read a device, as data; nothing is executed here (R-062).
+//! Device probe plan (commands per OS as data) and parsing of what a device printed (R-062).
 
 use crate::card::Os;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeStep {
@@ -9,9 +10,24 @@ pub struct ProbeStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probed {
+    pub os: Os,
+    pub os_version: String,
+    pub memory_mib: u64,
+    pub cores: u32,
+    pub cpu_model: String,
+    pub programs: BTreeMap<String, String>,
+    pub claude_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeError {
     BadProgramName(String),
     UnsupportedOs,
+    MissingKey(&'static str),
+    BadValue(&'static str),
+    DuplicateKey(String),
+    Malformed(String),
 }
 
 const PS: &str = "powershell -NoProfile -Command";
@@ -26,7 +42,7 @@ fn step(key: &str, command: String) -> ProbeStep {
 /// Program names go into a command line, so only a safe alphabet is accepted.
 fn check_name(name: &str) -> Result<(), ProbeError> {
     let ok = |c: char| c.is_ascii_alphanumeric() || "._+-".contains(c);
-    if name.is_empty() || !name.chars().all(ok) {
+    if name.is_empty() || name.starts_with('-') || name == "." || name == ".." || !name.chars().all(ok) {
         return Err(ProbeError::BadProgramName(name.into()));
     }
     Ok(())
@@ -72,9 +88,56 @@ fn version_command(os: Os, key: &str, name: &str) -> String {
     }
 }
 
+fn text(map: &BTreeMap<String, String>, key: &'static str) -> Result<String, ProbeError> {
+    map.get(key).cloned().ok_or(ProbeError::MissingKey(key))
+}
+
+fn number<T: std::str::FromStr>(map: &BTreeMap<String, String>, key: &'static str) -> Result<T, ProbeError> {
+    text(map, key)?.parse().map_err(|_| ProbeError::BadValue(key))
+}
+
+/// Lines are `key=value`; blank lines and `#` comments are skipped; `\r\n` is accepted.
+pub fn parse_probe(output: &str) -> Result<Probed, ProbeError> {
+    let mut map = BTreeMap::new();
+    for line in output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (key, value) = line
+            .split_once('=')
+            .filter(|(k, _)| !k.trim().is_empty())
+            .ok_or_else(|| ProbeError::Malformed(line.into()))?;
+        if map.insert(key.trim().to_string(), value.trim().to_string()).is_some() {
+            return Err(ProbeError::DuplicateKey(key.trim().into()));
+        }
+    }
+    let os = match text(&map, "os")?.as_str() {
+        "linux" => Os::Linux,
+        "windows" => Os::Windows,
+        "macos" => Os::Macos,
+        _ => return Err(ProbeError::BadValue("os")),
+    };
+    let programs = map
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("program:")?.to_string(), v.clone())))
+        .collect();
+    Ok(Probed {
+        os,
+        os_version: text(&map, "os_version")?,
+        memory_mib: number(&map, "memory_mib")?,
+        cores: number(&map, "cores")?,
+        cpu_model: text(&map, "cpu_model")?,
+        programs,
+        claude_version: map.get("claude_version").cloned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LINUX: &str = "# probe\nos=linux\nos_version=6.1\n\nmemory_mib=16384\ncores=8\ncpu_model=cpu-x\nprogram:git=git version 2.50\nclaude_version=2.1\n";
 
     fn keys(os: Os, programs: &[&str]) -> Vec<String> {
         let programs: Vec<String> = programs.iter().map(|p| (*p).to_string()).collect();
@@ -134,5 +197,43 @@ mod tests {
     #[test]
     fn macos_is_unsupported() {
         assert_eq!(probe_plan(Os::Macos, &[]), Err(ProbeError::UnsupportedOs));
+    }
+
+    #[test]
+    fn odd_program_names() {
+        for bad in ["-rf", "-", ".", ".."] {
+            assert_eq!(
+                probe_plan(Os::Linux, &[bad.into()]),
+                Err(ProbeError::BadProgramName(bad.into()))
+            );
+        }
+        let ok = ["g++".to_string(), "python3.12".to_string()];
+        assert!(probe_plan(Os::Linux, &ok).is_ok());
+    }
+
+    #[test]
+    fn linux_and_windows_output_parse() {
+        let p = parse_probe(LINUX).unwrap();
+        assert_eq!((p.os, p.memory_mib, p.cores), (Os::Linux, 16384, 8));
+        assert_eq!(p.programs.get("git").map(String::as_str), Some("git version 2.50"));
+        assert_eq!(p.claude_version.as_deref(), Some("2.1"));
+        let win = "os=windows\r\nos_version=10.0\r\nmemory_mib=8192\r\ncores=4\r\ncpu_model=cpu-y\r\n";
+        let w = parse_probe(win).unwrap();
+        assert_eq!(
+            (w.os, w.os_version.as_str(), w.cpu_model.as_str()),
+            (Os::Windows, "10.0", "cpu-y")
+        );
+        assert_eq!(w.claude_version, None);
+    }
+
+    #[test]
+    fn broken_output_is_an_error() {
+        let no_mem = LINUX.replace("memory_mib=16384\n", "");
+        assert_eq!(parse_probe(&no_mem), Err(ProbeError::MissingKey("memory_mib")));
+        let bad_mem = LINUX.replace("16384", "lots");
+        assert_eq!(parse_probe(&bad_mem), Err(ProbeError::BadValue("memory_mib")));
+        let twice = format!("{LINUX}cores=2\n");
+        assert_eq!(parse_probe(&twice), Err(ProbeError::DuplicateKey("cores".into())));
+        assert_eq!(parse_probe("garbage"), Err(ProbeError::Malformed("garbage".into())));
     }
 }
