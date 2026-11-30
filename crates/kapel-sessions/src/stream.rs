@@ -13,6 +13,7 @@ pub struct NewEvent {
     pub project: String,
     pub who: Who,
     pub device: String,
+    pub package_version: Option<String>,
     pub data: Value,
 }
 
@@ -29,7 +30,7 @@ impl NewEvent {
             run: None,
             device: Some(self.device),
             commit: None,
-            package_version: None,
+            package_version: self.package_version,
             outcome: None,
             cause: None,
             data: Some(self.data),
@@ -45,10 +46,11 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
         who: Who {
             role: rec.role,
             session: Some(rec.number.clone()),
-            env: Some(EnvValue::Value(rec.system.package_version.clone())),
+            env: None,
             model: Some(EnvValue::Value(rec.model.clone())),
         },
         device: rec.device.clone(),
+        package_version: Some(rec.system.package_version.clone()),
         data: with_origin(data, rec),
     };
     match incoming {
@@ -124,6 +126,7 @@ mod tests {
         assert_eq!(evs[0].data["model"], "m");
         assert_eq!(evs[0].data["capabilities"], json!(["a"]));
         assert_eq!(evs[1].data["subtype"], "success");
+        assert_eq!(evs[1].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
     }
@@ -138,7 +141,10 @@ mod tests {
             (e.seq, e.project.as_str(), e.kind.as_str()),
             (9, "proj", "session_result")
         );
-        assert_eq!(e.who.env, Some(EnvValue::Value("1.2".into())));
+        assert_eq!(e.package_version.as_deref(), Some("1.2"));
+        assert_eq!(e.who.env, None);
+        assert_eq!(e.data.as_ref().map(|d| d["subtype"].clone()), Some(json!("success")));
+        assert_eq!(e.data.as_ref().map(|d| d["session"].clone()), Some(json!("S-1")));
         assert_eq!(e.device.as_deref(), Some("dev-a"));
         assert_eq!(e.who.role, Role::Executor);
         assert_eq!(e.who.session.as_deref(), Some("S-1"));
