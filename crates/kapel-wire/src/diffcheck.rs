@@ -1,0 +1,176 @@
+//! The gate counts the changed lines of a unified diff and checks the size of the unit (R-035, R-099).
+
+use crate::base::draft;
+use kapel_core::core::{Core, CoreError};
+use kapel_gate::fixsize::{SizeFacts, SizeVerdict, size_verdict};
+use kapel_model::Role;
+use serde_json::json;
+
+/// Added and removed lines of a unified diff. The hunk header says how long a hunk is, so inside it
+/// every `+` or `-` line counts; the `--- ` / `+++ ` file headers are outside hunks.
+pub fn diff_lines(diff: &str) -> u32 {
+    let (mut old, mut new, mut changed) = (0u32, 0u32, 0u32);
+    for line in diff.lines() {
+        if old == 0 && new == 0 {
+            (old, new) = hunk_lengths(line).unwrap_or_default();
+            continue;
+        }
+        match line.bytes().next() {
+            Some(b'+') => {
+                new = new.saturating_sub(1);
+                changed = changed.saturating_add(1);
+            }
+            Some(b'-') => {
+                old = old.saturating_sub(1);
+                changed = changed.saturating_add(1);
+            }
+            // "\ No newline at end of file" belongs to neither side.
+            Some(b'\\') => {}
+            _ => {
+                old = old.saturating_sub(1);
+                new = new.saturating_sub(1);
+            }
+        }
+    }
+    changed
+}
+
+/// Old and new line counts of an `@@ -a,b +c,d @@` header; an omitted count is 1.
+fn hunk_lengths(line: &str) -> Option<(u32, u32)> {
+    let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let length = |range: &str| range.split_once(',').map_or(Some(1), |(_, n)| n.parse().ok());
+    Some((length(old)?, length(new)?))
+}
+
+/// Judges the size of the unit's diff: `Red` records `size_excess`, a tolerated excess with a
+/// reason records `size_tolerance`, anything else records nothing.
+pub fn check_size(
+    core: &mut Core,
+    unit: &str,
+    diff: &str,
+    limit: u32,
+    tolerance: u32,
+    fix_round: bool,
+    reason: &str,
+) -> Result<SizeVerdict, CoreError> {
+    let lines = diff_lines(diff);
+    let verdict = size_verdict(&SizeFacts {
+        lines,
+        limit,
+        tolerance,
+        fix_round_after_failed_review: fix_round,
+    });
+    let entry = match verdict {
+        SizeVerdict::Red { excess } => Some(("size_excess", json!({"lines": lines, "limit": limit, "excess": excess}))),
+        _ => verdict
+            .record(reason)
+            .map(|r| ("size_tolerance", json!({"excess": r.excess, "reason": r.reason}))),
+    };
+    if let Some((kind, data)) = entry {
+        core.record(draft(kind, Role::Program, Some(unit), data))?;
+    }
+    Ok(verdict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    type R = Result<(), CoreError>;
+
+    const SMALL: &str = "\
+diff --git a/q.sql b/q.sql
+--- a/q.sql
++++ b/q.sql
+@@ -1,3 +1,3 @@
+ select 1;
+--- old comment
++++ counter;
+ select 2;
+@@ -9 +9,2 @@
+-last
+\\ No newline at end of file
++last
++more
+diff --git a/new.txt b/new.txt
+new file mode 100644
+--- /dev/null
++++ b/new.txt
+@@ -0,0 +1 @@
++hello
+";
+
+    /// A new file of `n` lines, as git prints it.
+    fn added(n: u32) -> String {
+        let body: String = (1..=n).map(|i| format!("+line {i}\n")).collect();
+        format!("--- /dev/null\n+++ b/big.rs\n@@ -0,0 +1,{n} @@\n{body}")
+    }
+
+    /// Removes the temp folder when the test ends, also when it fails.
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn open(name: &str) -> Result<(TempDir, Core), CoreError> {
+        let dir = std::env::temp_dir().join(format!("kapel-wire-diffcheck-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let dir = TempDir(dir);
+        let core = Core::open(&dir.0.join("journal.jsonl"))?;
+        Ok((dir, core))
+    }
+
+    /// Kind, unit and data of every event after `core_started`.
+    fn recorded(core: &Core) -> Vec<(String, Option<String>, Option<Value>)> {
+        core.events_after(1)
+            .iter()
+            .map(|r| r.event())
+            .map(|e| (e.kind.clone(), e.unit.clone(), e.data.clone()))
+            .collect()
+    }
+
+    fn one(kind: &str, data: Value) -> Vec<(String, Option<String>, Option<Value>)> {
+        vec![(kind.into(), Some("U-1".into()), Some(data))]
+    }
+
+    #[test]
+    fn headers_are_not_counted_but_look_alikes_inside_hunks_are() {
+        assert_eq!(diff_lines(SMALL), 6);
+        assert_eq!(diff_lines("--- a/x\n+++ b/x\n"), 0);
+    }
+
+    #[test]
+    fn a_small_diff_is_within_and_records_nothing() -> R {
+        let (_dir, mut core) = open("small")?;
+        let verdict = check_size(&mut core, "U-1", SMALL, 150, 20, true, "fix")?;
+        assert_eq!(verdict, SizeVerdict::Within);
+        assert!(recorded(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn over_the_limit_is_red_with_one_event() -> R {
+        let (_dir, mut core) = open("red")?;
+        let verdict = check_size(&mut core, "U-1", &added(160), 150, 20, false, "fix")?;
+        assert_eq!(verdict, SizeVerdict::Red { excess: 10 });
+        let data = json!({"lines": 160, "limit": 150, "excess": 10});
+        assert_eq!(recorded(&core), one("size_excess", data));
+        Ok(())
+    }
+
+    #[test]
+    fn a_fix_round_within_tolerance_records_one_event_with_the_reason() -> R {
+        let (_dir, mut core) = open("tolerance")?;
+        let verdict = check_size(&mut core, "U-1", &added(160), 150, 20, true, "review fix")?;
+        assert_eq!(verdict, SizeVerdict::WithinTolerance { excess: 10 });
+        let data = json!({"excess": 10, "reason": "review fix"});
+        assert_eq!(recorded(&core), one("size_tolerance", data));
+        Ok(())
+    }
+}
