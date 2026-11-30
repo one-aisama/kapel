@@ -1,6 +1,7 @@
 //! Kapel system: the harness-neutral parts a system consists of.
 
 pub mod content;
+pub mod edit;
 pub mod record;
 pub mod store;
 pub mod system;
