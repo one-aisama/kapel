@@ -72,7 +72,7 @@ pub use rules::{
     LoadedRules, RulesLoaded, loaded_rules, never_loaded, rule_violations, rules_loaded, total_violations,
     violated_rules,
 };
-pub use settings::{Change, Settings, SettingsError};
+pub use settings::{Change, LIST_SETTINGS, ListChange, Settings, SettingsError};
 pub use shortrun::{RunTimes, is_short, run_times, short_run_waiting, wait_ms};
 pub use threshold::{
     Direction, JOURNAL_WRITE_FAILURE, Rule, Signal, ThresholdError, evaluate, journal_failure_signal, signal_event_data,
