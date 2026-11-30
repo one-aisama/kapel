@@ -16,6 +16,7 @@ pub mod plan;
 pub mod reconcile;
 pub mod rolemodel;
 pub mod run;
+pub mod runevents;
 pub mod session;
 pub mod status;
 pub mod subcenter;
