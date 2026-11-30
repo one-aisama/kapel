@@ -5018,3 +5018,25 @@ files = ["crates/kapel-core/src/channel_acl.rs"]
 size = 20
 check = "cargo test -p kapel-core"
 what = """R-133. Review note of U-378: the test helpers decode whoami and icacls output with from_utf8_lossy, so with a non-ASCII user name the comparison of the access entry could be wrong. Make the tests independent of the console code page (for example compare by what does not depend on the name, or by two outputs decoded the same way with the SID), keeping what they check: exactly one entry, of the current user. Tests only. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+# ---------- units added by a sub-center for item P-020: SC-15: review notes of U-335 and U-383
+
+[[unit]]
+id = "U-387"
+item = "P-020"
+title = "kapel-reqs: strict requirement heading in the parser"
+deps = ["U-346"]
+files = ["crates/kapel-reqs/src/doc.rs"]
+size = 25
+check = "cargo test -p kapel-reqs"
+what = """R-025, review note of U-335. In doc.rs a line with a repeated prefix ('### ### R-001 x') counts as a requirement, and two spaces between the number and the name are accepted; tools/req_check.py accepts neither. Strip the '### ' prefix exactly once and require exactly one space followed by a non-space after the number. A test with both headings kept as malformed."""
+
+[[unit]]
+id = "U-388"
+item = "P-020"
+title = "kapel-reqs: R-000 and an empty heading in the form report"
+deps = ["U-387"]
+files = ["crates/kapel-reqs/src/form.rs"]
+size = 30
+check = "cargo test -p kapel-reqs"
+what = """R-025, review note of U-383. A first heading R-000 is not flagged, while tools/req_check.py flags it (numbers must grow from 0): flag it. A block whose heading is just '### ' gives a report line that starts with ':': give such a line a readable name for the empty heading. Tests for both."""
