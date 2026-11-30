@@ -268,4 +268,31 @@ mod tests {
         s.threshold = 1;
         assert_eq!(c.returns_left(&s), 0);
     }
+
+    #[test]
+    fn two_cuts_stuck_is_sticky_and_resolve_clears_since_cut() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        for i in 0..6 {
+            red(&mut c, &s, &[&i.to_string()]);
+        }
+        let stuck = red(&mut c, &s, &["a"]);
+        red(&mut c, &s, &["b"]);
+        let a = red(&mut c, &s, &["c"]);
+        assert_eq!(
+            a,
+            CounterAction::Stuck {
+                reason: StuckReason::TwoCutsFailed,
+                analysis_required: true
+            }
+        );
+        assert_eq!(c.record(&s, "g", Green, &[]), a);
+        assert_eq!(red(&mut c, &s, &["d"]), a);
+        assert_eq!(stuck, CounterAction::Continue);
+        c.resolve();
+        assert!(c.since_cut.is_empty());
+        c.cuts = 1;
+        red(&mut c, &s, &["x"]);
+        c.resolve();
+        assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
+    }
 }
