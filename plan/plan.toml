@@ -900,7 +900,7 @@ max_part_secs = 0 is an error. `RunList::split_run(run_id, parts_count)` is out 
 Run of kind long or short by estimated length. Rule that a running part is never interrupted is kept by design: this module
 only splits, it has no cancel call; a test asserts that `split` takes no running-state argument and that splitting twice
 gives identical output. Tests: a suite longer than the limit gives parts each within the limit; every test exactly once; an
-oversized single test is alone and flagged; determinism. Serves R-071."""
+oversized single test is alone and flagged; determinism. Serves R-071. Also first, from the U-124 review (outcome.rs, list.rs): the device_lost test asserts the run on the other device is still running (finishing it green works); the device_back test goes through place(): run 1 with pool [a, b] is placed on b before device_back(a) and on a after; the doc comment on the excluded map in list.rs says the exclusion is a preference."""
 
 [[unit]]
 id = "U-050"
