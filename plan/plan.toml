@@ -2662,3 +2662,25 @@ waves without movement */, threshold: u32) -> Vec<String>: ids at or above the t
 treated as 1). Tests: wave started with a number; ended when all units are final and not when one is Running; ended by the center record; each of the five
 outcomes is accepted for a technical item with a reason; Withdraw, Defer and Override on a badge item fail without the word and pass with it; CutFiner on a
 badge item passes without the word; blank reason refused; stalled_items at the default threshold 2 returns the item at 2 and not at 1."""
+
+# ---------- cut of U-168 by the center: three separate functions; the whole is clearly over the limit 150. U-168 dropped; cut before work.
+
+[[unit]]
+id = "U-169"
+item = "P-004"
+title = "kapel-plan: wave start and end; stalled items"
+deps = ["U-167"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/wave.rs"]
+size = 80
+check = "cargo test -p kapel-plan"
+what = """Serves R-049. wave.rs, pure logic over data: fn wave_started(wave_no: u32, near_plan_units: &[String]) -> Option<WaveEvent> (None when the near plan is empty); fn wave_ended(units: &[(String, UnitStatus)], center_end_record: bool) -> bool: true when center_end_record is set, or when every unit is in a final status (Done, Dropped, Stuck, RolledBack); an empty unit list is not ended unless the center record exists. WaveEvent { kind: Started | Ended, wave: u32 } with a snake_case name for the journal. fn stalled_items(history: &HashMap<String, u32> /* item id -> consecutive waves without movement */, threshold: u32) -> Vec<String>: ids at or above the threshold, sorted; these get the mandatory analysis (threshold 0 is treated as 1). Tests: wave started with a number and None for an empty near plan; ended when all units are final and not when one is Running; ended by the center record; an empty list is not ended; stalled_items at the default threshold 2 returns the item at 2 and not at 1, sorted."""
+
+[[unit]]
+id = "U-170"
+item = "P-004"
+title = "kapel-plan: end-of-wave outcomes of an item and the owner's word"
+deps = ["U-169"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/wave.rs"]
+size = 90
+check = "cargo test -p kapel-plan"
+what = """Serves R-043, R-044, R-045. enum ItemOutcome { Continue, CutFiner, Override, Withdraw, Defer } with a snake_case name. fn check_outcome(item: &Item, outcome: ItemOutcome, who: Role, owner_word: bool, reason: &str) -> Result<(), OutcomeError>: an item with view = true (the badge) and outcome Override, Withdraw or Defer needs owner_word = true, else OwnerWordRequired; Continue and CutFiner by the Center pass without a word; a technical item (view = false) with Override, Withdraw or Defer by the Center needs a non-blank reason, else ReasonRequired; an Executor or Reviewer may record no outcome (RoleNotAllowed). R-044: nothing here deletes an item: fn outcome_status(outcome) -> Option<ItemStatus> maps Withdraw to Dropped, Defer to Postponed, Continue to InProgress, CutFiner to Detailed and Override to None (the old wording stays in the history; the new item is a new record). Tests: each of the five outcomes is accepted for a technical item with a reason; Withdraw, Defer and Override on a badge item fail without the word and pass with it; CutFiner on a badge item passes without the word; a blank reason is refused; an Executor is refused; outcome_status of all five."""
