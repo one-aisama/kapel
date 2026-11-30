@@ -127,7 +127,7 @@ mod tests {
         let rolled = events
             .iter()
             .any(|r| r.event().data.as_ref().is_some_and(|d| d["status"] == "rolled_back"));
-        let status = core.units().iter().map(|u| u.status).last();
+        let status = core.units().iter().map(|u| u.status).next_back();
         let _ = std::fs::remove_dir_all(dir);
         result?;
         assert_eq!(failed, 1);
