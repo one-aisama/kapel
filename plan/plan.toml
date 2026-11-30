@@ -496,7 +496,7 @@ breaking two conditions returns both in order; removing the unclear mark makes t
 id = "U-031"
 item = "P-004"
 title = "kapel-plan: unit status moves, the program-only done, the failure counter"
-deps = ["U-030"]
+deps = ["U-146"]
 files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/moves.rs"]
 size = 140
 check = "cargo test -p kapel-plan"
@@ -2335,3 +2335,25 @@ files = ["crates/kapel-word/src/inbox.rs"]
 size = 125
 check = "cargo test -p kapel-word"
 what = """Serves R-019, R-021, R-022. Inbox::answer(item_id, origin, choice, text, at_ms, verdict, reason, recorder: &mut WordRecorder) -> Result<Answer, AnswerError>: goes through WordRecorder (only an OwnerPanel origin works); the word kind comes from word_kind_for and a PlanItemChange item passes its plan_change; a choice must be inside the options when there are options; the recorded text is the owner's verbatim text; the item becomes Answered, leaves the open list and the header drops by one; answering twice or an unknown id is Err. Answer { word, item_id, choice, unit_to_release } with the unit from waits_unit (R-019: only that unit leaves waits for answer). Tests: answering option 2 records a View word, closes the item and returns the unit to release; a Session origin fails and the item stays open; a bad choice index fails; a double answer fails; an unknown id fails; the header drops after an answer; a PlanItemChange answer records a PlanItem word with its change."""
+
+# ---------- cut of U-030 by the center: 216 code lines over the limit 150. U-030 dropped; its draft is on unit/U-030.
+
+[[unit]]
+id = "U-145"
+item = "P-004"
+title = "kapel-plan: give-out check - types and the size, file list, check and environment conditions"
+deps = ["U-117"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/giveout.rs"]
+size = 110
+check = "cargo test -p kapel-plan"
+what = """Serves R-035, R-037. giveout.rs: GiveOutFacts { statuses: HashMap<String, UnitStatus>, base_tip: Option<String>, env_version_checked: bool, known_requirements: Vec<String> } (what the plan cannot know). Condition with exactly the eight variants of R-037 in order: Size, FileList, OwnBase, Check, RequirementLink, ContractOrStub, Unclear, EnvVersion, each with a stable snake_case as_str() for the journal. RefusalKind { Condition(Condition), UnknownUnit }; Refusal { kind, reason } where the reason is one English sentence naming the unit and the fact. give_out_check(plan, unit_id, facts) -> Result<(), Vec<Refusal>>, pure, writes nothing; an unknown unit id gives one UnknownUnit refusal; in this part it checks Size (size > settings.unit_size_limit, R-035), FileList (files empty), Check (empty or whitespace only) and EnvVersion (env_version_checked false), all violated ones returned in the order of the enum. Tests: a valid unit passes; each of these four conditions broken alone is refused with exactly that condition; an unknown unit gives UnknownUnit; as_str names are pinned."""
+
+[[unit]]
+id = "U-146"
+item = "P-004"
+title = "kapel-plan: give-out check - own base, requirement link, contract and unclear"
+deps = ["U-145"]
+files = ["crates/kapel-plan/src/giveout.rs"]
+size = 110
+check = "cargo test -p kapel-plan"
+what = """Serves R-024, R-036, R-037. give_out_check also checks OwnBase (base_tip is None, or some dependency is not Done; the reason names the first unfinished dependency), RequirementLink (the unit's item has no parent in known_requirements), ContractOrStub (cut is Horizontal and contract is None or blank, R-036), Unclear (the unit's item has unclear = true, R-024); all violated conditions in the order of R-037. Tests (the R-037 check): each of these four broken alone is refused with exactly that condition (OwnBase twice: a dependency not done, and a missing base_tip); a unit breaking two conditions returns both in order; removing the unclear mark makes the unit pass; Chained and Vertical pass without a contract."""
