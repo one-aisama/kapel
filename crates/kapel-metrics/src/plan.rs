@@ -51,7 +51,7 @@ fn plan_changes(events: &[EventView], window: Window) -> impl Iterator<Item = Pl
         .filter_map(|e| e.plan)
 }
 
-/// Share of removed or changed events among all plan_change events in the window; none is `NoData`.
+/// Share of removed or changed events among the recognised plan_change events in the window (an unreadable change, `plan` of `None`, is left out); none counted is `NoData`.
 pub fn plan_volatility(events: &[EventView], window: Window) -> MetricValue {
     let (mut part, mut whole) = (0, 0);
     for change in plan_changes(events, window) {
@@ -154,6 +154,16 @@ mod tests {
         let added = Added { has_parent: true };
         let evs = [plan(1, added), plan(2, Changed), plan(3, Removed), plan(4, added)];
         assert_eq!(plan_volatility(&evs, ALL).ratio(), Some(0.5));
+    }
+
+    #[test]
+    fn unreadable_change_is_left_out_of_the_share() {
+        let added = Added { has_parent: true };
+        let known = [plan(1, added), plan(2, Changed)];
+        let with_unreadable = [plan(1, added), ev(PLAN_CHANGE, 2, None), plan(3, Changed)];
+        assert_eq!(plan_volatility(&with_unreadable, ALL), plan_volatility(&known, ALL));
+        assert_eq!(plan_volatility(&known, ALL), MetricValue::Share { part: 1, whole: 2 });
+        assert_eq!(plan_volatility(&[ev(PLAN_CHANGE, 1, None)], ALL), MetricValue::NoData);
     }
 
     #[test]
