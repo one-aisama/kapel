@@ -5554,3 +5554,55 @@ files = ["crates/kapel-env/src/rulescore.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-env"
 what = """Serves R-085. In rulescore.rs add (and widen the module purpose line to cover where a rule is put; run codemap): `pub enum RuleForm { Guard, Check, Core, Skill, PathRule }` with `pub fn is_text(self) -> bool` true exactly for Core, Skill and PathRule (the three places R-085 gives to a rule that needs judgment); `pub struct PlacedRule { pub id: String, pub form: RuleForm, pub no_exceptions: bool }` (the mark is given by the caller, never guessed from the text); `pub const CONVERT_TO_GUARD: &str = "convert to a guard"`; `pub struct PlacementWarning { pub rule: String, pub warning: &'static str }`; `pub fn placement_warnings(rules: &[PlacedRule]) -> Vec<PlacementWarning>`: one warning, in the given order, for each rule that is marked no_exceptions and is in a text form. No other warning is invented: a rule without the mark, or one that is a guard or a check, gets none. Tests: each of the three text forms with the mark warns with that text; Guard and Check with the mark give none; every form without the mark gives none; order is kept and an empty list gives no warnings."""
+
+# ---------- units added by a sub-center for item P-019: R-109 order changed by the center; follow-ups from review notes
+
+[[unit]]
+id = "U-435"
+item = "P-019"
+title = "kapel-project: the baseline version comes before stack in the template"
+deps = []
+files = ["crates/kapel-project/src/template.rs", "crates/kapel-project/src/sample.rs", "crates/kapel-project/src/steplog.rs"]
+size = 40
+check = "cargo test -p kapel-project"
+what = """R-109 now reads: description, project principles, requirements, confirmation of the owner's view, baseline version of the requirements (R-028), stack, structure, skeleton, plan; the stack comes after the baseline (R-029). In module template move Step::BaseVersion to directly after ViewConfirmation: in the enum declaration (the discriminant is the position), in all(), and in the label and check_text matches for readability. In sample.rs move the BaseVersion evidence to the same position. Tests: in template.rs replace the stack-after-requirements test with one that checks the full order: Requirements, ViewConfirmation, BaseVersion, Stack, Structure, Skeleton, Plan positions are strictly rising; in the steplog.rs journal test assert Stack comes after BaseVersion."""
+
+[[unit]]
+id = "U-436"
+item = "P-019"
+title = "kapel-project: the structure step needs diagrams tied to the baseline"
+deps = ["U-435"]
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/sample.rs", "crates/kapel-project/src/structure.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """R-109 and R-030: the structure is tied to the requirements baseline version. In module stepcheck change the variant Evidence::Structure to a struct variant Structure {structure: &Structure, baseline: u32}; passes(): baseline above 0, missing() empty and tied_to(baseline). In sample.rs tie the sample structure to baseline 1 (the number of the sample BaseVersion evidence) and build the new variant. Update the doc comment on Diagram::baseline in structure.rs: it is set when the diagrams are made, after the base version step. Tests in stepcheck.rs: tied diagrams pass and name Step::Structure; untied, tied to another number, baseline 0 and a missing diagram fail."""
+
+[[unit]]
+id = "U-437"
+item = "P-019"
+title = "kapel-project: the journal keeps the baseline number and the structure must match it"
+deps = ["U-436"]
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """R-028, R-030, R-109. In module steplog: when record() accepts Evidence::BaseVersion, the returned event data also holds "baseline": number (next to "step"; step_event keeps its signature). fn baseline(project: &str, events: &[Recorded]) -> Option<u32>: the number of the base version step event that progress() counts (None when that step is not counted or has no number). record() for Evidence::Structure, after the order and the step check passed, refuses with a new RecordStepError::OtherBaseline when the evidence baseline differs from baseline(project, events). Test: in a journal with the steps up to Stack recorded, a structure tied to another number is refused and one tied to the recorded number is accepted. Hard limit 150 added lines of .rs after rustfmt."""
+
+[[unit]]
+id = "U-438"
+item = "P-019"
+title = "kapel-project: tests for step recording refusals and ignored events"
+deps = ["U-437"]
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Tests only, for behaviour of module steplog that has none (R-109): record() gives NotRegistered for an unknown project and ExistingProject for a project registered as existing; progress() ignores step events before the project's registration, step events of other projects, step events with unparsable or absent data, repeated and out-of-order steps. Build journals through Journal in a temp folder like the existing test, with compact helpers. If a test shows a defect, fix it in steplog.rs. Hard limit 150 added lines of .rs after rustfmt."""
+
+[[unit]]
+id = "U-439"
+item = "P-019"
+title = "kapel-project: correct two stale descriptions"
+deps = ["U-438"]
+files = ["crates/kapel-project/Cargo.toml", "crates/kapel-project/src/steplog.rs"]
+size = 6
+check = "cargo test -p kapel-project"
+what = """In crates/kapel-project/Cargo.toml the package description still says only card and registration: describe the crate as it is now (registration, new-project template, description, stack, structure, skeleton). In module steplog the doc comment of step_event says the journal writer sets seq: read Journal::append in kapel-journal (read only) and make the comment say what really happens to seq. No code change."""
