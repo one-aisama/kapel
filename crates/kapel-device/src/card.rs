@@ -3,8 +3,32 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 
+/// A device id that is never empty or only spaces; the field is private so it cannot be bypassed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct DeviceId(pub String);
+#[serde(try_from = "String")]
+pub struct DeviceId(String);
+
+impl DeviceId {
+    pub fn new(id: impl Into<String>) -> Result<DeviceId, CardError> {
+        let id = id.into();
+        if id.trim().is_empty() {
+            return Err(CardError::EmptyId);
+        }
+        Ok(DeviceId(id))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for DeviceId {
+    type Error = CardError;
+
+    fn try_from(id: String) -> Result<Self, CardError> {
+        DeviceId::new(id)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +75,12 @@ pub enum CardError {
     UnknownKind(String),
 }
 
+impl std::fmt::Display for CardError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
 #[derive(Deserialize)]
 struct Probe {
     id: String,
@@ -71,10 +101,8 @@ fn syntax(e: toml::de::Error) -> CardError {
 pub fn parse_devices(toml_text: &str) -> Result<Vec<DeviceCard>, CardError> {
     let mut seen = HashSet::new();
     for p in toml::from_str::<File<Probe>>(toml_text).map_err(syntax)?.device {
-        let id = p.id;
-        if id.is_empty() {
-            return Err(CardError::EmptyId);
-        } else if !seen.insert(id.clone()) {
+        let id = DeviceId::new(p.id)?.0;
+        if !seen.insert(id.clone()) {
             return Err(CardError::DuplicateId(id));
         } else if p.memory_mib == 0 {
             return Err(CardError::ZeroMemory(id));
@@ -130,17 +158,30 @@ mod tests {
         let dup = card("dev-a", "linux", 1, "own") + &card("dev-a", "linux", 1, "own");
         assert_eq!(parse_devices(&dup), Err(CardError::DuplicateId("dev-a".into())));
         assert_eq!(parse_devices(&card("", "linux", 1, "own")), Err(CardError::EmptyId));
-        assert!(matches!(
+        assert_eq!(
             parse_devices(&card("dev-a", "beos", 1, "own")),
-            Err(CardError::UnknownOs { .. })
-        ));
-        assert!(matches!(
+            Err(CardError::UnknownOs("dev-a".into()))
+        );
+        assert_eq!(
             parse_devices(&card("dev-a", "linux", 1, "x")),
-            Err(CardError::UnknownKind { .. })
-        ));
+            Err(CardError::UnknownKind("dev-a".into()))
+        );
         assert_eq!(
             parse_devices(&card("dev-a", "linux", 0, "own")),
             Err(CardError::ZeroMemory("dev-a".into()))
         );
+    }
+
+    #[test]
+    fn macos_card_parses() {
+        let cards = parse_devices(&card("dev-m", "macos", 4096, "own")).unwrap();
+        assert_eq!((cards[0].os, cards[0].id.as_str()), (Os::Macos, "dev-m"));
+    }
+
+    #[test]
+    fn id_of_spaces_is_refused() {
+        assert_eq!(DeviceId::new("   "), Err(CardError::EmptyId));
+        assert_eq!(DeviceId::new("dev-a").unwrap().as_str(), "dev-a");
+        assert_eq!(parse_devices(&card("  ", "linux", 1, "own")), Err(CardError::EmptyId));
     }
 }
