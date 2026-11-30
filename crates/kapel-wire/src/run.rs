@@ -85,8 +85,8 @@ mod tests {
     #[test]
     fn an_empty_lost_list_records_nothing() -> R {
         let (mut core, mut list, dir) = setup("empty")?;
-        assert!(return_lost_runs(&mut core, &mut list, &[])?.is_empty());
         let before = core.events_after(0).len() as u64;
+        assert!(return_lost_runs(&mut core, &mut list, &[])?.is_empty());
         assert!(core.events_after(before).is_empty());
         assert!(list.runs().is_empty());
         std::fs::remove_dir_all(&dir)?;
