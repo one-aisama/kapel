@@ -41,7 +41,7 @@ pub enum StoreError {
 }
 
 /// All saved systems, each set up separately.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SystemStore {
     pub(crate) entries: BTreeMap<String, Entry>,
 }

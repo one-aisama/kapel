@@ -44,6 +44,27 @@ pub struct SystemEvent {
     pub data: Value,
 }
 
+impl SystemEvent {
+    /// The journal event with its number and project; the journal adds the time on write.
+    pub fn into_event(self, seq: u64, project: &str) -> kapel_journal::Event {
+        kapel_journal::Event {
+            seq,
+            kind: self.kind,
+            project: project.into(),
+            who: self.who,
+            unit: None,
+            attempt: None,
+            run: None,
+            device: None,
+            commit: None,
+            package_version: Some(self.package_version),
+            outcome: None,
+            cause: None,
+            data: Some(self.data),
+        }
+    }
+}
+
 /// The record of a newly created system, carrying its whole content.
 pub fn created(system: &System, author: &Author) -> Result<SystemEvent, serde_json::Error> {
     Ok(SystemEvent {
