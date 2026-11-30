@@ -1,6 +1,6 @@
 //! Give-out check: the conditions a unit must meet before it is given out (R-037).
 
-use crate::PlanFile;
+use crate::{CutKind, PlanFile};
 use kapel_model::UnitStatus;
 use std::collections::HashMap;
 
@@ -64,7 +64,19 @@ pub fn give_out_check(plan: &PlanFile, unit_id: &str, facts: &GiveOutFacts) -> R
             reason,
         }]);
     };
+    let item = plan.items.iter().find(|i| i.id == u.item);
     let limit = plan.settings.unit_size_limit;
+    let unfinished = u
+        .deps
+        .iter()
+        .find(|d| facts.statuses.get(*d) != Some(&UnitStatus::Done));
+    let linked = item.is_some_and(|i| i.parent.iter().any(|p| facts.known_requirements.contains(p)));
+    let bare = u.contract.as_deref().is_none_or(|c| c.trim().is_empty());
+    let own_base = match (&facts.base_tip, unfinished) {
+        (_, Some(d)) => Some(format!("Unit {unit_id} depends on {d}, which is not done.")),
+        (None, None) => Some(format!("Unit {unit_id} has no base tip to start from.")),
+        _ => None,
+    };
     let checks = [
         (
             Condition::Size,
@@ -76,10 +88,26 @@ pub fn give_out_check(plan: &PlanFile, unit_id: &str, facts: &GiveOutFacts) -> R
             u.files.is_empty(),
             format!("Unit {unit_id} has no list of files."),
         ),
+        (Condition::OwnBase, own_base.is_some(), own_base.unwrap_or_default()),
         (
             Condition::Check,
             u.check.trim().is_empty(),
             format!("Unit {unit_id} has no way of checking."),
+        ),
+        (
+            Condition::RequirementLink,
+            !linked,
+            format!("Unit {unit_id} has no link to a known requirement."),
+        ),
+        (
+            Condition::ContractOrStub,
+            u.cut == CutKind::Horizontal && bare,
+            format!("Horizontal unit {unit_id} names no contract or stub."),
+        ),
+        (
+            Condition::Unclear,
+            item.is_some_and(|i| i.unclear),
+            format!("Item {} of unit {unit_id} is marked unclear.", u.item),
         ),
         (
             Condition::EnvVersion,
@@ -105,14 +133,16 @@ mod tests {
 
     fn plan(edit: (&str, &str)) -> PlanFile {
         let text = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
-             unit = [{ id = \"U-1\", item = \"P-1\", title = \"t\", files = [\"a.rs\"], size = 50, check = \"cargo test\", what = \"w\" }]";
+             unit = [{ id = \"U-1\", item = \"P-1\", title = \"t\", files = [\"a.rs\"], size = 50, check = \"cargo test\", what = \"w\", deps = [\"U-0\"] }]";
         parse_plan(&text.replace(edit.0, edit.1)).unwrap_or_else(|e| panic!("{e:?}"))
     }
 
     fn facts() -> GiveOutFacts {
         GiveOutFacts {
+            statuses: HashMap::from([("U-0".to_string(), UnitStatus::Done)]),
+            base_tip: Some("abc".into()),
             env_version_checked: true,
-            ..GiveOutFacts::default()
+            known_requirements: vec!["R-1".into()],
         }
     }
 
@@ -135,15 +165,38 @@ mod tests {
         assert_eq!(chk(plan(("size = 50", "size = 500")), facts()), one(Condition::Size));
         assert_eq!(chk(plan(("[\"a.rs\"]", "[]")), facts()), one(Condition::FileList));
         assert_eq!(chk(plan(("\"cargo test\"", "\"  \"")), facts()), one(Condition::Check));
-        assert_eq!(chk(plan(("", "")), GiveOutFacts::default()), one(Condition::EnvVersion));
+        let mut f = facts();
+        f.statuses.clear();
+        assert_eq!(chk(plan(("", "")), f), one(Condition::OwnBase));
+        let f = GiveOutFacts {
+            base_tip: None,
+            ..facts()
+        };
+        assert_eq!(chk(plan(("", "")), f), one(Condition::OwnBase));
+        let f = GiveOutFacts {
+            known_requirements: vec![],
+            ..facts()
+        };
+        assert_eq!(chk(plan(("", "")), f), one(Condition::RequirementLink));
+        let horizontal = plan(("what = \"w\"", "what = \"w\", cut = \"horizontal\""));
+        assert_eq!(chk(horizontal, facts()), one(Condition::ContractOrStub));
+        let unclear = plan(("wave = 1 }", "wave = 1, unclear = true }"));
+        assert_eq!(chk(unclear, facts()), one(Condition::Unclear));
+        let f = GiveOutFacts {
+            env_version_checked: false,
+            ..facts()
+        };
+        assert_eq!(chk(plan(("", "")), f), one(Condition::EnvVersion));
     }
 
     #[test]
     fn violations_come_in_enum_order_with_reasons() {
         let p = plan(("files = [\"a.rs\"], size = 50", "files = [], size = 500"));
-        let err = give_out_check(&p, "U-1", &GiveOutFacts::default())
-            .err()
-            .unwrap_or_default();
+        let off = GiveOutFacts {
+            env_version_checked: false,
+            ..facts()
+        };
+        let err = give_out_check(&p, "U-1", &off).err().unwrap_or_default();
         let want = [Condition::Size, Condition::FileList, Condition::EnvVersion].map(RefusalKind::Condition);
         assert_eq!(err.iter().map(|r| r.kind).collect::<Vec<_>>(), want.to_vec());
         assert!(err[0].reason.contains("U-1") && err[0].reason.contains("500"));
@@ -156,11 +209,88 @@ mod tests {
     }
 
     #[test]
-    #[rustfmt::skip]
+    fn two_violations_come_in_order_and_cuts_pass() {
+        let p = plan(("files = [\"a.rs\"]", "files = []"));
+        let p = PlanFile {
+            items: plan(("wave = 1 }", "wave = 1, unclear = true }")).items,
+            ..p
+        };
+        let got = kinds(give_out_check(&p, "U-1", &facts()));
+        assert_eq!(
+            got,
+            [Condition::FileList, Condition::Unclear].map(RefusalKind::Condition)
+        );
+        for cut in ["chained", "vertical"] {
+            let p = plan(("what = \"w\"", &format!("what = \"w\", cut = \"{cut}\"")));
+            assert_eq!(give_out_check(&p, "U-1", &facts()), Ok(()));
+        }
+    }
+
+    #[test]
+    fn horizontal_with_contract_and_cleared_unclear_pass() {
+        let p = plan(("what = \"w\"", "what = \"w\", cut = \"horizontal\", contract = \"c\""));
+        assert_eq!(give_out_check(&p, "U-1", &facts()), Ok(()));
+        let unclear = plan(("wave = 1 }", "wave = 1, unclear = true }"));
+        assert!(give_out_check(&unclear, "U-1", &facts()).is_err());
+        assert_eq!(give_out_check(&plan(("", "")), "U-1", &facts()), Ok(()));
+    }
+
+    #[test]
+    fn size_boundary_follows_the_settings_limit() {
+        let at = plan(("wave = 1\nitem", "wave = 1\nsettings = { unit_size_limit = 50 }\nitem"));
+        assert_eq!(give_out_check(&at, "U-1", &facts()), Ok(()));
+        let over = plan(("wave = 1\nitem", "wave = 1\nsettings = { unit_size_limit = 49 }\nitem"));
+        assert_eq!(kinds(give_out_check(&over, "U-1", &facts())), one(Condition::Size));
+    }
+
+    #[test]
+    fn order_with_check_blank_and_reasons_name_the_unit() {
+        let p = plan((
+            "files = [\"a.rs\"], size = 50, check = \"cargo test\"",
+            "files = [], size = 500, check = \"\"",
+        ));
+        let off = GiveOutFacts {
+            env_version_checked: false,
+            ..facts()
+        };
+        let err = give_out_check(&p, "U-1", &off).err().unwrap_or_default();
+        let want = [
+            Condition::Size,
+            Condition::FileList,
+            Condition::Check,
+            Condition::EnvVersion,
+        ];
+        assert_eq!(
+            err.iter().map(|r| r.kind).collect::<Vec<_>>(),
+            want.map(RefusalKind::Condition)
+        );
+        assert!(err.iter().all(|r| r.reason.contains("U-1")));
+        let unknown = give_out_check(&p, "U-9", &facts()).err().unwrap_or_default();
+        assert!(unknown[0].reason.contains("U-9"));
+    }
+
+    #[test]
     fn names_are_pinned() {
-        let all = [Condition::Size, Condition::FileList, Condition::OwnBase, Condition::Check,
-            Condition::RequirementLink, Condition::ContractOrStub, Condition::Unclear, Condition::EnvVersion];
-        let want = ["size", "file_list", "own_base", "check", "requirement_link", "contract_or_stub", "unclear", "env_version"];
+        let all = [
+            Condition::Size,
+            Condition::FileList,
+            Condition::OwnBase,
+            Condition::Check,
+            Condition::RequirementLink,
+            Condition::ContractOrStub,
+            Condition::Unclear,
+            Condition::EnvVersion,
+        ];
+        let want = [
+            "size",
+            "file_list",
+            "own_base",
+            "check",
+            "requirement_link",
+            "contract_or_stub",
+            "unclear",
+            "env_version",
+        ];
         assert_eq!(all.map(Condition::as_str), want);
     }
 }
