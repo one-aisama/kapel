@@ -127,7 +127,11 @@ mod tests {
         assert_eq!(stored.data.as_ref().map(|d| &d["card"]["number"]), Some(&1.into()));
         let shown = registry(&events);
         assert_eq!(shown, [first, second]);
-        assert!(shown.iter().all(|r| r.card.package == Version(3) && r.package == default));
+        assert!(
+            shown
+                .iter()
+                .all(|r| r.card.package == Version(3) && r.package == default)
+        );
         Ok(())
     }
 }

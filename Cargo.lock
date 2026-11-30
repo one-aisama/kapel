@@ -147,6 +147,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-code"
+version = "0.1.0"
+
+[[package]]
 name = "kapel-core"
 version = "0.1.0"
 dependencies = [
@@ -236,7 +240,10 @@ name = "kapel-project"
 version = "0.1.0"
 dependencies = [
  "kapel-env",
+ "kapel-journal",
+ "kapel-model",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
