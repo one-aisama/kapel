@@ -4812,3 +4812,62 @@ files = ["crates/kapel-system/src/feed/claude_code.rs", "crates/kapel-system/src
 size = 100
 check = "cargo test -p kapel-system"
 what = """First read crates/kapel-system (if it exists) and the module named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Module feed/claude_code.rs (R-130, R-132): the only place in kapel-system that knows Claude Code names. Add dependency kapel-claude (path, read-only use of kapel_claude::outgoing::HookSpec; do not change that crate). `pub struct ClaudeCode;` implements Feed with Output = `ClaudeFeed { text: String, hooks: Vec<HookSpec> }`. text: plain headed blocks in this order, each left out when empty: Logic; Steps (numbered, description then body); Rules (each description and body); Guards and checks (only enabled package elements, kind and text); Utilities (description, location). Watchers, counters, docs and the plan template are not put in the text. hooks: one HookSpec per enabled hook, in order: event = Moment mapped SessionStart->"SessionStart", BeforeAction->"PreToolUse", AfterAction->"PostToolUse", TurnEnd->"Stop"; matcher: RunCommand->"Bash", ChangeFile->"Edit|Write|NotebookEdit", Any->"" (for SessionStart and TurnEnd the matcher is always ""); callback_ids = [hook id] (Kapel runs the hook when the harness calls back). No process is started. Tests: the mapping of each moment and action; disabled hook and disabled guard left out; empty blocks left out; two different systems give different feeds and feeding one does not change either; the feed goes through kapel_claude::outgoing::initialize and the line holds the event name and the hook id."""
+
+# Item added by a sub-center for the center: SC-18: merge queue, fresh code map and a protected main branch
+[[item]]
+id = "P-022"
+title = "Merge queue: fresh code map and a protected main branch"
+parent = ["R-076", "R-077"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-022: SC-18: merge queue, fresh code map and a protected main branch
+
+[[unit]]
+id = "U-369"
+item = "P-022"
+title = "kapel-merge: stale code map verdict that names the modules"
+deps = []
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/mapcheck.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-merge"
+what = """R-076. New module mapcheck.rs, pure text logic. It does not build the map (building belongs to the code tools crate, R-092; do not add a dependency on it and do not copy its builder): the caller passes the committed map text and the result of the rebuild as `Result<&str, &[String]>` (Err lists the modules without a header). `MapVerdict { Fresh, Stale { modules: Vec<String> }, MissingHeader(Vec<String>) }` and `verdict(committed, rebuilt) -> MapVerdict`. Fresh only when the texts are byte equal. Stale names, sorted and without repeats, every module whose row differs: changed purpose, row missing in the committed map, row left over in it. Rows have the form of docs/code-map.md: | `path` | purpose |. A text difference with no row difference (a manual edit outside the rows) is still Stale, with an empty module list. Tests: a changed module header without a rebuild is red and names that module (the R-076 check); added and removed modules are named; a manual edit outside rows is Stale; missing header; equal texts are Fresh."""
+
+[[unit]]
+id = "U-370"
+item = "P-022"
+title = "kapel-merge: the queue rebuilds the map on fresh main and refuses a stale one"
+deps = ["U-369"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/mapqueue.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-merge"
+what = """R-076. New module mapqueue.rs using mapcheck and queue. A trait `FreshTree` stands for the tree of the checked stack applied on the fresh main branch: its committed map text and a rebuild of the map from its sources (`Result<String, Vec<String>>`). `MapStep { Keep, Write(String) }` and `prepare_map(tree) -> Result<MapStep, Vec<String>>`: the queue always rebuilds; if the committed text differs, the rebuilt text must be written into that tree before the joint check; a missing header is Err with the modules. `admit_fresh_map(queue, check, green, tree) -> Result<Admitted, MapAdmitError>`: it rebuilds on the tree given and refuses (queue unchanged) with the MapVerdict when the map of the checked tree is not Fresh; otherwise it calls Queue::admit and passes its error through. Do not change Queue::admit. Tests with a fake tree: a stale map does not merge and the queue is unchanged, the error names the module; after the prepared text is written the same stack merges; a missing header refuses; a stale base still gives the queue's own StaleBase error."""
+
+[[unit]]
+id = "U-371"
+item = "P-022"
+title = "kapel-merge: only the queue may write the main branch"
+deps = ["U-370"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/protect.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-merge"
+what = """R-077. New module protect.rs: the decision that refuses a direct write to the main branch. `Writer { Queue, Agent }` (no other writers: the requirement names no others, do not add any). `RefUpdate { reference: String, kind: UpdateKind }` with `UpdateKind { Advance, Force, Delete, Create }`. `check_update(main_branch, writer, update) -> Result<(), DirectWriteRefused>`: an Agent is refused for every kind of update of the main branch; the Queue may only Advance it (Force, Delete and Create of main are refused for the queue too, because merging only adds commits and a rollback goes through the queue as a new commit, R-079); other branches are not restricted by this rule. The short name and the full refs/heads/ name of the main branch match each other; a branch that only has it as a prefix or suffix (such as main-2 or feature/main) does not match; a tag with the same name does not match. The error names the branch and tells that merging goes through the Kapel queue. Tests for each of these."""
+
+[[unit]]
+id = "U-372"
+item = "P-022"
+title = "kapel-merge: detect a direct write that reached the main branch"
+deps = ["U-371"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/directwrite.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-merge"
+what = """R-077. New module directwrite.rs: detection, for the case where protection did not stop a write. Input: the queue's own recorded moves of the main branch `QueueMove { from: String, to: String }` in order, the head the record starts at, and the observed moves of main `ObservedMove { from, to }` in order (a stand-in for the branch history; no git calls). `detect(start, queue_moves, observed, current_head) -> Vec<DirectWrite>` reports every observed move that is not a queue move (each queue record explains at most one observed move, so a replayed move is reported), and also a current head that differs from where the observed chain ends or a gap in the chain (an observed from that is not the previous to): that is a move nobody reported. An empty result means main moved only through the queue. Tests: only queue moves gives empty; one foreign commit on top is reported; a rewrite back to an older head is reported; a replayed queue move is reported; an unexplained current head and a gap are reported; no moves with head equal to start is empty."""
+
+[[unit]]
+id = "U-373"
+item = "P-022"
+title = "kapel-merge: branch protection and sandbox settings as data"
+deps = ["U-372"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/protection.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-merge"
+what = """R-077. New module protection.rs: what the server or the sandbox must be set to, described as data; nothing is applied and no server is called. `BranchProtection { branch, push_allowed: Vec<Writer>, force_push_allowed: bool, delete_allowed: bool }` (server side) and `SandboxRule { branch, agent_may_update_branch: bool, agent_may_push_branch: bool }` (the agent's sandbox: local update of the main ref and push of it). `required_protection(main_branch)` and `required_sandbox(main_branch)` give the settings that satisfy the rule (only the queue pushes, no force, no delete; the agent may neither update nor push main). `Layers { server: Option<BranchProtection>, sandbox: Option<SandboxRule> }` and `gaps(main_branch, layers) -> Vec<Gap>`: the rule is met when at least one layer is complete (the requirement says branch protection or the sandbox); the result is empty then; otherwise it lists each weakness of each present layer (wrong branch, agent may push, agent may update, force allowed, delete allowed) and a gap for no layer at all. Use protect::Writer. Tests: the required settings have no gaps alone and together; each weakness is listed on its own; one complete layer covers a weak other one; no layers is a gap; a layer for another branch does not count."""
