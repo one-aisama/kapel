@@ -125,6 +125,22 @@ impl Pool {
         Ok(())
     }
 
+    /// R-062, R-063: sets state and last-seen time from recorded facts; for rebuilding from the
+    /// journal, not for live moves. A retired device stays final; a rejection list is cleared
+    /// only when the state is in the pool.
+    pub fn restore(&mut self, id: &DeviceId, state: PoolState, last_seen: u64) -> Result<(), PoolError> {
+        let entry = self.entry_mut(id)?;
+        if entry.state == PoolState::Retired {
+            return Err(Pool::illegal(id, entry.state));
+        }
+        entry.state = state;
+        entry.last_seen = last_seen;
+        if state == PoolState::InPool {
+            entry.rejection.clear();
+        }
+        Ok(())
+    }
+
     /// R-062: the reasons of the last rejected check; empty when the last check was confirmed.
     pub fn last_rejection(&self, id: &DeviceId) -> Option<&[Mismatch]> {
         self.entries.get(id.as_str()).map(|e| e.rejection.as_slice())
@@ -291,6 +307,41 @@ mod tests {
         assert_eq!(pool.apply_check(&id("dev-z"), Verdict::Confirmed), Err(unknown()));
         assert_eq!(pool.recheck(&id("dev-z")), Err(unknown()));
         assert_eq!(pool.last_rejection(&id("dev-z")), None);
+    }
+
+    #[test]
+    fn restore_sets_state_and_last_seen() {
+        let mut pool = Pool::new();
+        pool.add(card("dev-a", "p"), 1).unwrap();
+        let rejected = Verdict::Rejected(vec![Mismatch::ClaudeMissing]);
+        pool.apply_check(&id("dev-a"), rejected).unwrap();
+        assert_eq!(pool.restore(&id("dev-a"), PoolState::Vanished, 50), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Vanished));
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(50));
+        assert_eq!(pool.last_rejection(&id("dev-a")), Some(&[Mismatch::ClaudeMissing][..]));
+        assert_eq!(pool.restore(&id("dev-a"), PoolState::InPool, 60), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::InPool));
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(60));
+        assert!(pool.last_rejection(&id("dev-a")).is_some_and(|r| r.is_empty()));
+    }
+
+    #[test]
+    fn restore_unknown_and_retired_are_errors() {
+        let mut pool = Pool::new();
+        assert_eq!(
+            pool.restore(&id("dev-z"), PoolState::InPool, 1),
+            Err(PoolError::UnknownDevice("dev-z".into()))
+        );
+        pooled(&mut pool, "dev-a");
+        pool.retire(&id("dev-a")).unwrap();
+        assert_eq!(
+            pool.restore(&id("dev-a"), PoolState::InPool, 9),
+            Err(PoolError::IllegalTransition {
+                id: "dev-a".into(),
+                from: PoolState::Retired
+            })
+        );
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Retired));
     }
 
     #[test]
