@@ -1383,7 +1383,7 @@ what = """Module plan.rs (R-105: plan volatility, plan growth, items without a p
 id = "U-073"
 item = "P-011"
 title = "kapel-metrics: thresholds with recorded actions"
-deps = ["U-152"]
+deps = ["U-163"]
 files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/threshold.rs"]
 size = 140
 check = "cargo test -p kapel-metrics"
@@ -2545,3 +2545,25 @@ files = ["crates/kapel-device/src/pool.rs"]
 size = 110
 check = "cargo test -p kapel-device"
 what = """Serves R-062. apply_check(id, Verdict) moves checking to in_pool on Confirmed; on Rejected the device stays checking with the stored reasons, readable via last_rejection(id); recheck(id) moves in_pool to checking (in the pool the card is checked again); retire(id) moves any state to retired, final (a retired id cannot be re-added; a later add of the same id is an error); touch(id, now) and last_seen(id) keep the last sign of life; illegal transitions (for example apply_check on an in_pool device) return a typed error and change nothing. Tests: confirmed enters, rejected does not and keeps reasons; recheck moves back; retired is final; an illegal transition changes nothing; touch updates last_seen."""
+
+# ---------- cut of U-152 by the center: 170 code lines over the limit 150. U-152 dropped; its draft is on unit/U-152.
+
+[[unit]]
+id = "U-162"
+item = "P-011"
+title = "kapel-metrics: plan event view test, catalogue constants, parent as a list"
+deps = ["U-151"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs", "crates/kapel-metrics/src/waiting.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 50
+check = "cargo test -p kapel-metrics"
+what = """From the U-151 review: a journal test for the new EventView fields (a plan_change added event with parent P-1 written by a non-program role gives plan Some(Added with a parent) and that role; another kind carrying data.change gives plan None; an owner event gives role Owner); the catalogue sources use the kind constants instead of string literals; a doc line on kind::GUARD_TRIGGER (a guard refused an action). Center decision: data.parent may be a string or a list of strings, as plan items carry parents as a list; it counts as a parent when any entry is non-empty (non-string entries do not count); tests for the list form and a non-string change."""
+
+[[unit]]
+id = "U-163"
+item = "P-011"
+title = "kapel-metrics: plan and owner-appeal counters"
+deps = ["U-162"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs"]
+size = 120
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. plan.rs over &[EventView]: Window { from_ms, to_ms } (half open; from >= to is empty) applied to the event time. plan_volatility(events, window) -> MetricValue: Share of plan_change events of kind removed or changed over all plan_change events in the window; none gives NoData. plan_growth(events, window) -> i64: added minus removed in the window. items_without_parent(events) -> u64: added events with no parent. count_kind(events, kind, window) -> u64 with owner_appeals and guard_triggers wrappers (owner_appeals counts every owner_appeal event, as count_kind does). Tests: 2 changed of 4 events gives 0.5; the window excludes events at to_ms and includes from_ms; an empty window gives NoData and zero counts; growth can be negative; an added event with an empty parent counts as without parent; appeals and guard triggers count only their own kind."""
