@@ -5,7 +5,7 @@ use crate::event::{Event, Recorded};
 use crate::read::parse_line;
 use crate::secrets::Secrets;
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -42,6 +42,7 @@ fn repair_tail(file: &mut File, data: &[u8]) -> Result<String, JournalError> {
     let (head, tail) = data.split_at(cut);
     if !tail.is_empty() {
         if parse_line(tail).is_ok() {
+            file.seek(SeekFrom::End(0))?;
             file.write_all(b"\n")?;
             file.sync_data()?;
             return Ok(chain::fingerprint(tail));
@@ -64,9 +65,13 @@ impl Journal {
 
     /// Like `open`; secret values are replaced by `secret:<name>` in every event field (R-102).
     pub fn open_with_secrets(path: &Path, secrets: Secrets) -> Result<Self, JournalError> {
-        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        // Cutting the tail needs a handle that is not append-only (Windows cannot move the end
+        // of the file through an append handle); it is closed before the append handle opens.
+        let mut fixer = OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         let data = std::fs::read(path)?;
-        let prev = repair_tail(&mut file, &data)?;
+        let prev = repair_tail(&mut fixer, &data)?;
+        drop(fixer);
+        let file = OpenOptions::new().append(true).open(path)?;
         Ok(Self {
             file,
             last_ms: 0,
