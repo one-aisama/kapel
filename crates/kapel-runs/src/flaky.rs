@@ -49,6 +49,7 @@ impl FlakyTracker {
     }
 
     pub fn verdict(&self, fp: &Fingerprint, min_runs: u32) -> Verdict {
+        let min_runs = min_runs.max(1);
         match self.counts(fp) {
             (greens, reds) if greens > 0 && reds > 0 => Verdict::Flaky { greens, reds },
             (greens, 0) if greens >= min_runs && greens > 0 => Verdict::Stable(RunOutcome::Green),
@@ -60,7 +61,7 @@ impl FlakyTracker {
     /// True while fewer than `min_runs` outcomes are counted: enqueue the same input again.
     pub fn needs_repeat(&self, fp: &Fingerprint, min_runs: u32) -> bool {
         let (greens, reds) = self.counts(fp);
-        greens.saturating_add(reds) < min_runs
+        greens.saturating_add(reds) < min_runs.max(1)
     }
 }
 
@@ -90,6 +91,15 @@ mod tests {
         assert_eq!(t.verdict(&fp("x"), 3), Verdict::NotEnough);
         t.record(&fp("x"), RunOutcome::Green);
         assert_eq!(t.verdict(&fp("x"), 3), Verdict::Stable(RunOutcome::Green));
+    }
+
+    #[test]
+    fn zero_min_runs_counts_as_one() {
+        let mut t = FlakyTracker::new();
+        assert!(t.needs_repeat(&fp("z"), 0));
+        t.record(&fp("z"), RunOutcome::Green);
+        assert!(!t.needs_repeat(&fp("z"), 0));
+        assert_eq!(t.verdict(&fp("z"), 0), Verdict::Stable(RunOutcome::Green));
     }
 
     #[test]
