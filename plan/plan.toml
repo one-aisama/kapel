@@ -4097,7 +4097,7 @@ what = """R-133. In kapel-core `channel` add the Windows `owner_only(path) -> io
 id = "U-301"
 item = "P-017"
 title = "The core server runs on Windows through the channel layer"
-deps = ["U-300"]
+deps = ["U-380"]
 files = ["crates/kapel-core/src/server.rs", "crates/kapel-core/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel-core"
@@ -4920,3 +4920,35 @@ files = ["crates/kapel-env/src/countersignal.rs", "crates/kapel-env/src/lib.rs",
 size = 100
 check = "cargo test -p kapel-env"
 what = """Serves R-090 (second part). New module crates/kapel-env/src/countersignal.rs; add dependency kapel-word (path) to kapel-env and use its public kapel_word::reason (Trigger, CallReason, inbox_entry_for) and inbox_kind::InboxKind; do not change kapel-word. Trait `ActionRunner { type Error; fn run(&mut self, reached: &Reached) -> Result<(), Self::Error>; }` (the stand-in for whoever performs actions). `on_reached(reached: &Reached, cause: Option<&Trigger>, runner: &mut R) -> Outcome<R::Error>`: always runs the recorded action exactly once through the runner; Outcome { center: EnvEvent, action_result: Result<(), E>, inbox: Option<(InboxKind, CallReason)> }. center is the signal to the center: kind "counter_reached", device empty, package_version None, data keys counter, threshold, count, action, to = "center" (the signal is produced even when the action fails). inbox is Some only when cause is a trigger for which inbox_entry_for gives a kind AND a call reason (one of the four of R-018); with no cause, or a cause without a reason (stuck unit, device needed, rollback notice, center asks without reason), it is None. Tests: threshold reached through Counter::record carries out the recorded action; failing runner still signals the center; no inbox item without a cause and for the no-reason triggers; an inbox entry for a money spend cause."""
+
+# ---------- cut of U-300 by the center: Windows does not enforce a socket file access list on connect: guard an access key file instead. U-300 dropped; its draft is on unit/U-300.
+
+[[unit]]
+id = "U-378"
+item = "P-017"
+title = "Windows: restrict a file to the current user, enforced and tested"
+deps = ["U-299"]
+files = ["crates/kapel-core/src/channel_acl.rs", "crates/kapel-core/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-133. Why: on the real Windows system the access list of a socket file is not enforced on connect, but the access list of an ordinary file is enforced on open; so the channel will guard an access key file (next units). This unit: new module channel_acl in kapel-core with the Windows function `restrict_to_user(path) -> io::Result<()>`: the file gets exactly one access entry, full access for the current user, nothing inherited, explicit entries of others dropped. Take the code of the draft: system tools by absolute path under %SystemRoot% System32 (whoami.exe for the SID, icacls.exe with /reset, then /inheritance:r /grant:r *SID:F), arguments never through a shell, fail closed (missing SystemRoot, failing tool, no SID: error), SID parsing a small pure function with a test that runs on both systems (no dead-code warning on either). The draft's functions named owner_only are not taken: channel.rs stays untouched. Windows tests on ordinary files: one entry for the current user after the call and the file can still be read; an explicit Everyone entry is dropped; the enforcement is real: after `icacls <file> /deny *SID:(R)` opening the file for reading fails with PermissionDenied. icacls output is localized: match no words."""
+
+[[unit]]
+id = "U-379"
+item = "P-017"
+title = "Windows: an access key lets only the current user use the core channel"
+deps = ["U-378"]
+files = ["crates/kapel-core/src/channel.rs", "crates/kapel-core/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """R-133: on Windows the channel must be usable only by the current user, as the socket mode 0600 does on Linux; the system does not enforce a socket file's access list on connect, so the channel layer authenticates clients with a key kept in a file only the user can read. In kapel-core channel, for both systems: `owner_only(socket)` (called by the server right after bind), `connect(socket) -> io::Result<UnixStream>`, `admit(stream: &mut UnixStream) given the socket path -> io::Result<()>` (called by the server first thing in each client's own thread) and `remove(socket) -> io::Result<()>` (removes the socket file and what belongs to it; a missing one is not an error). Unix: owner_only unchanged (0600), connect is a plain connect, admit does nothing, remove removes the socket file. Windows: owner_only makes a fresh key of 32 random bytes (maintained crate getrandom) written as 64 hex characters to the file at the socket path with `.key` appended: remove an old one, create_new an empty file, channel_acl::restrict_to_user it, and only then write the key through a handle opened with std::os::windows::fs::OpenOptionsExt::share_mode(0), so that nobody who opened the empty file earlier can hold a handle while the key is written; any failure removes the key file and is an error. connect reads the key file and sends the 64 characters before anything else; because a client can come between bind and owner_only (or meet a stale key file) the read is retried for a short bounded time (about 1 s) while the file is missing or incomplete; without a readable key connect fails. admit reads exactly 64 bytes (never more: the protocol follows on the same stream; bounded by a read timeout, set it inside admit) and compares them in constant time with the key; mismatch, short input or timeout is PermissionDenied. remove also removes the key file. Tests on both systems: connect then admit succeeds and a line sent after it arrives whole; remove leaves nothing and is Ok twice. Windows tests: a raw UnixStream::connect that sends no key or a wrong key is refused by admit; the key file has exactly the one entry of the current user; after denying the user read access on the key file, connect fails."""
+
+[[unit]]
+id = "U-380"
+item = "P-017"
+title = "The core server admits clients through the channel layer"
+deps = ["U-379"]
+files = ["crates/kapel-core/src/server.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """R-133. crates/kapel-core/src/server.rs (still cfg(unix) until the next unit) uses the channel layer: serve_client calls channel::admit first thing (in the client's own thread, so a slow client does not block accept; a refused client is just dropped and gets nothing), request() connects with channel::connect, the removal of a stale socket and the removal after stop use channel::remove. The liveness probe for AddrInUse may stay a plain connect. Linux behaviour and tests stay exactly the same."""
