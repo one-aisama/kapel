@@ -44,8 +44,10 @@ pub fn evaluate(rule: &Rule, value: &MetricValue, settings: &Settings) -> Result
         .ok_or_else(|| ThresholdError::UnknownSetting(rule.setting.clone()))?;
     let observed = match *value {
         MetricValue::Number(n) => n,
+        MetricValue::Share { part, whole } if whole > 0 && rule.setting.ends_with("_percent") => {
+            part as f64 * 100.0 / whole as f64
+        }
         MetricValue::Share { .. } => match value.ratio() {
-            Some(r) if rule.setting.ends_with("_percent") => r * 100.0,
             Some(r) => r,
             None => return Ok(None),
         },
@@ -99,6 +101,19 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(evaluate(&rule(Direction::Above), &share(50), &settings), Ok(None));
         assert_eq!(evaluate(&rule(Direction::Below), &share(50), &settings), Ok(None));
+    }
+
+    #[test]
+    fn share_exactly_at_a_percent_limit_gives_none() {
+        let mut settings = Settings::default();
+        settings
+            .change("plan_volatility_percent", 7, "owner", "tighter", 1)
+            .unwrap();
+        assert_eq!(evaluate(&rule(Direction::Above), &share(7), &settings), Ok(None));
+        settings
+            .change("plan_volatility_percent", 29, "owner", "tighter", 2)
+            .unwrap();
+        assert_eq!(evaluate(&rule(Direction::Below), &share(29), &settings), Ok(None));
     }
 
     #[test]
