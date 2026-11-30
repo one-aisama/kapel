@@ -19,6 +19,12 @@ impl fmt::Display for Version {
 impl FromStr for Version {
     type Err = VersionError;
     fn from_str(s: &str) -> Result<Self, VersionError> {
+        let canonical = |p: &str| {
+            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0'))
+        };
+        if !s.split('.').all(canonical) {
+            return Err(VersionError::BadVersion);
+        }
         let parts: Vec<u32> = s
             .split('.')
             .map(str::parse)
@@ -35,12 +41,31 @@ impl FromStr for Version {
 pub enum VersionError {
     BadVersion,
     AlreadyPublished,
+    NoWord,
+    WordMismatch,
+    UnknownVersion,
+    ReasonRequired,
+    AlreadyStable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionRecord {
     pub version: Version,
     pub snapshot: u32,
+}
+
+/// The owner's recorded answer about a version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    pub version: Version,
+    pub approved: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseEvent {
+    Released { version: Version },
+    Declined { version: Version, reason: String },
 }
 
 /// A correction request tied to the version it was raised against.
@@ -79,6 +104,31 @@ impl Channels {
         self.fast.push(version);
         Ok(version)
     }
+
+    /// Moves a version to stable only with the owner's matching approving word.
+    pub fn release(&mut self, word: Option<&Word>, version: &Version) -> Result<ReleaseEvent, VersionError> {
+        let word = word.ok_or(VersionError::NoWord)?;
+        if word.version != *version {
+            return Err(VersionError::WordMismatch);
+        }
+        if !self.fast.contains(version) {
+            return Err(VersionError::UnknownVersion);
+        }
+        if word.approved {
+            if self.stable.contains(version) {
+                return Err(VersionError::AlreadyStable);
+            }
+            self.stable.push(*version);
+            return Ok(ReleaseEvent::Released { version: *version });
+        }
+        let reason = word
+            .reason
+            .clone()
+            .filter(|r| !r.trim().is_empty())
+            .ok_or(VersionError::ReasonRequired)?;
+        self.corrections.push(Correction { parent: *version, reason: reason.clone() });
+        Ok(ReleaseEvent::Declined { version: *version, reason })
+    }
 }
 
 #[cfg(test)]
@@ -87,6 +137,10 @@ mod tests {
 
     fn v(s: &str) -> Version {
         s.parse().unwrap()
+    }
+
+    fn word(s: &str, approved: bool, reason: Option<&str>) -> Word {
+        Word { version: v(s), approved, reason: reason.map(String::from) }
     }
 
     fn two() -> Channels {
@@ -106,7 +160,50 @@ mod tests {
     #[test]
     fn duplicate_snapshot_is_error() {
         let mut c = two();
+        let before = c.clone();
         assert_eq!(c.publish_green(10), Err(VersionError::AlreadyPublished));
+        assert_eq!(c.fast, before.fast);
+        assert_eq!(c.versions, before.versions);
+    }
+
+    #[test]
+    fn release_needs_matching_word() {
+        let mut c = two();
+        assert_eq!(c.release(None, &v("0.1.0")), Err(VersionError::NoWord));
+        assert!(c.stable.is_empty());
+        let w = word("0.1.1", true, None);
+        assert_eq!(c.release(Some(&w), &v("0.1.0")), Err(VersionError::WordMismatch));
+        let w = word("0.9.9", true, None);
+        assert_eq!(c.release(Some(&w), &v("0.9.9")), Err(VersionError::UnknownVersion));
+    }
+
+    #[test]
+    fn approved_word_moves_to_stable_once() {
+        let mut c = two();
+        let w = word("0.1.1", true, None);
+        let ev = c.release(Some(&w), &v("0.1.1"));
+        assert_eq!(ev, Ok(ReleaseEvent::Released { version: v("0.1.1") }));
+        assert_eq!(c.stable, vec![v("0.1.1")]);
+        assert!(c.fast.contains(&v("0.1.1")));
+        assert_eq!(c.release(Some(&w), &v("0.1.1")), Err(VersionError::AlreadyStable));
+    }
+
+    #[test]
+    fn no_with_reason_records_correction() {
+        let mut c = two();
+        let w = word("0.1.0", false, Some("button is broken"));
+        assert!(matches!(c.release(Some(&w), &v("0.1.0")), Ok(ReleaseEvent::Declined { .. })));
+        assert!(c.stable.is_empty());
+        assert_eq!(c.corrections[0].parent, v("0.1.0"));
+        assert_eq!(c.corrections[0].reason, "button is broken");
+    }
+
+    #[test]
+    fn no_without_reason_is_error() {
+        let mut c = two();
+        let w = word("0.1.0", false, None);
+        assert_eq!(c.release(Some(&w), &v("0.1.0")), Err(VersionError::ReasonRequired));
+        assert!(c.corrections.is_empty());
     }
 
     #[test]
@@ -116,5 +213,9 @@ mod tests {
         assert!("1.2".parse::<Version>().is_err());
         assert!("1.2.x".parse::<Version>().is_err());
         assert!("1.2.3.999".parse::<Version>().is_err());
+        for bad in ["+1.2.3", "01.2.3", "1.02.3", "1..3", "1.2.-3"] {
+            assert!(bad.parse::<Version>().is_err(), "{bad}");
+        }
+        assert_eq!(v("0.0.0").to_string(), "0.0.0");
     }
 }
