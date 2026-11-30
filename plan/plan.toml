@@ -2999,3 +2999,15 @@ files = ["crates/kapel-metrics/src/waiting.rs"]
 size = 70
 check = "cargo test -p kapel-metrics"
 what = """Four tests in waiting.rs (kapel-waiting, kapel-mainstate, kapel-release, kapel-plan folders) create folders in the system temp folder and never remove them. Add a small cfg(test) guard in the tests module and use it in those four tests. Test-only guard: a small struct under cfg(test) that holds the temp folder path, derefs to Path, and deletes the folder in Drop (ignoring errors), as TmpDir does in crates/kapel-core/src/core.rs. The folder is emptied first on creation. Tests must keep the guard alive for the whole test and keep checking the same behaviour; change only how the folder is made and removed. No new dependency."""
+
+# ---------- units added by a sub-center for item P-013: test temp folders are removed by a drop guard
+
+[[unit]]
+id = "U-198"
+item = "P-013"
+title = "kapel binary tests: remove the temp folders main.rs tests create"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Tests in main.rs use helper temp(name) and remove the folder only at the end of the test, so a failed assert leaks it, and some tests may skip removal. Replace it with a drop guard that removes the folder always and drop the manual remove_dir_all calls. Test-only guard: a small struct under cfg(test) that holds the temp folder path, derefs to Path, and deletes the folder in Drop (ignoring errors), as TmpDir does in crates/kapel-core/src/core.rs. The folder is emptied first on creation. Tests must keep the guard alive for the whole test and keep checking the same behaviour; change only how the folder is made and removed. No new dependency."""
