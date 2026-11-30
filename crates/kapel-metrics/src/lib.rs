@@ -24,6 +24,8 @@ pub mod kind {
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
-pub use plan::PlanChange;
+pub use plan::{
+    PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
+};
 pub use settings::{Change, Settings, SettingsError};
 pub use waiting::{EventView, attempts_per_unit, rework_share, waiting_per_unit};
