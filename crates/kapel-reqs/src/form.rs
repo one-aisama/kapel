@@ -1,4 +1,4 @@
-//! Check the form of a requirements document: the four fields of each requirement (R-025).
+//! Check the form of a requirements document: headings, numbers, fields and origins (R-025).
 
 use std::fmt;
 
@@ -14,20 +14,52 @@ pub enum Field {
     Origin,
 }
 
+/// The accepted beginnings of an `Origin` line.
+const ORIGINS: [&str; 3] = ["owner's view", "owner's decision", "derived"];
+
 /// One defect of form. `at` is the heading of the block that has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
-    MissingField { at: Heading, field: Field },
+    MissingField {
+        at: Heading,
+        field: Field,
+    },
+    MalformedHeading {
+        at: Heading,
+    },
+    /// The number is not greater than `after`, the previous well-formed one.
+    NumberNotGrowing {
+        at: Heading,
+        after: u16,
+    },
+    UnknownOrigin {
+        at: Heading,
+    },
 }
 
 impl fmt::Display for Finding {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self::MissingField { at, field } = self;
+        let (Self::MissingField { at, .. }
+        | Self::MalformedHeading { at }
+        | Self::NumberNotGrowing { at, .. }
+        | Self::UnknownOrigin { at }) = self;
         match at {
             Heading::Requirement { number, .. } => write!(out, "R-{number:03}")?,
             Heading::Malformed(title) => out.write_str(title)?,
         }
-        write!(out, ": the '{field:?}' line is missing or empty")
+        match self {
+            Self::MissingField { field, .. } => {
+                write!(out, ": the '{field:?}' line is missing or empty")
+            }
+            Self::MalformedHeading { .. } => out.write_str(": the heading is not 'R-NNN name'"),
+            Self::NumberNotGrowing { after, .. } => {
+                write!(out, ": the number does not grow after R-{after:03}")
+            }
+            Self::UnknownOrigin { .. } => {
+                let origins = ORIGINS.join("', '");
+                write!(out, ": the origin does not start with one of '{origins}'")
+            }
+        }
     }
 }
 
@@ -60,11 +92,21 @@ pub fn check(document: &str) -> Report {
         requirements: 0,
         findings: Vec::new(),
     };
+    let mut previous = None;
     for block in doc::parse(document) {
-        if matches!(block.heading, Heading::Requirement { .. }) {
+        let at = block.heading.clone();
+        if let Heading::Requirement { number, .. } = block.heading {
             report.requirements += 1;
+            if let Some(after) = previous.replace(number)
+                && number <= after
+            {
+                report.findings.push(Finding::NumberNotGrowing { at, after });
+            }
+        } else {
+            report.findings.push(Finding::MalformedHeading { at });
         }
         check_fields(&block, &mut report.findings);
+        check_origin(&block, &mut report.findings);
     }
     report
 }
@@ -81,6 +123,16 @@ fn check_fields(block: &Block, findings: &mut Vec<Finding>) {
             let at = block.heading.clone();
             findings.push(Finding::MissingField { at, field });
         }
+    }
+}
+
+/// A missing origin is already a missing field.
+fn check_origin(block: &Block, findings: &mut Vec<Finding>) {
+    if let Some(origin) = &block.origin
+        && !ORIGINS.iter().any(|known| origin.starts_with(known))
+    {
+        let at = block.heading.clone();
+        findings.push(Finding::UnknownOrigin { at });
     }
 }
 
@@ -142,7 +194,54 @@ mod tests {
         let expected = "\
 R-002: the 'What' line is missing or empty
 R-002: the 'Source' line is missing or empty
+Loose heading: the heading is not 'R-NNN name'
 Loose heading: the 'What' line is missing or empty
+";
+        assert_eq!(report.to_string(), expected);
+    }
+
+    #[test]
+    fn every_kind_of_finding_is_reported_in_document_order() {
+        let report = check(
+            "\
+### R-005 First
+- What: a thing
+- Check: test
+- Source: notes
+- Origin: owner's decision (frame 1)
+
+### Loose heading
+- What: a thing
+- Check: test
+- Source: notes
+- Origin: guessed
+
+### R-005 Repeat
+- What: a thing
+- Source: notes
+- Origin: derived
+
+### R-004 Lower
+- What: a thing
+- Check: test
+- Source: notes
+- Origin: the owner's view
+
+### R-006 Grows again
+- What: a thing
+- Check: test
+- Source: notes
+- Origin: owner's view
+",
+        );
+        assert_eq!((report.requirements, report.exit_code()), (4, 1));
+        let expected = "\
+Loose heading: the heading is not 'R-NNN name'
+Loose heading: the origin does not start with one of 'owner's view', 'owner's decision', 'derived'
+R-005: the number does not grow after R-005
+R-005: the 'Check' line is missing or empty
+R-004: the number does not grow after R-005
+R-004: the origin does not start with one of 'owner's view', 'owner's decision', 'derived'
 ";
         assert_eq!(report.to_string(), expected);
     }
