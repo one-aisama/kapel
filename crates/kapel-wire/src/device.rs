@@ -141,7 +141,7 @@ mod tests {
     }
 
     /// A live pool with devices `a` (last seen at 10) and `b` (last seen at 1000), and a fresh journal.
-    fn live(name: &str) -> Result<(Core, Pool, Vec<DeviceCard>, std::path::PathBuf), Box<dyn std::error::Error>> {
+    fn live(name: &str) -> Result<(Core, Pool, std::path::PathBuf), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-wire-device-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -154,7 +154,7 @@ mod tests {
                 .map_err(|e| format!("{e:?}"))?;
             core.record(device_event("device_confirmed", &card.id, json!({})))?;
         }
-        Ok((core, pool, cards, dir))
+        Ok((core, pool, dir))
     }
 
     fn vanished_events(core: &Core) -> Vec<Option<String>> {
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn a_silent_device_vanishes_and_is_journaled() -> R {
-        let (mut core, mut pool, _cards, dir) = live("sweep")?;
+        let (mut core, mut pool, dir) = live("sweep")?;
         let gone = sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         assert_eq!(gone.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
         assert_eq!(vanished_events(&core), vec![Some("a".to_string())]);
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn a_fresh_pool_records_nothing() -> R {
-        let (mut core, mut pool, _cards, dir) = live("fresh")?;
+        let (mut core, mut pool, dir) = live("fresh")?;
         assert!(sweep_and_record(&mut core, &mut pool, 1010, 10_000)?.is_empty());
         assert!(vanished_events(&core).is_empty());
         std::fs::remove_dir_all(&dir)?;
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn sweeping_twice_records_the_device_once() -> R {
-        let (mut core, mut pool, _cards, dir) = live("twice-sweep")?;
+        let (mut core, mut pool, dir) = live("twice-sweep")?;
         sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         assert!(sweep_and_record(&mut core, &mut pool, 1020, 100)?.is_empty());
         assert_eq!(vanished_events(&core).len(), 1);
@@ -197,7 +197,8 @@ mod tests {
 
     #[test]
     fn the_rebuilt_pool_agrees_with_the_live_pool() -> R {
-        let (mut core, mut pool, cards, dir) = live("agree")?;
+        let (mut core, mut pool, dir) = live("agree")?;
+        let cards = parse_devices(&format!("{}{}", card("a"), card("b"))).map_err(|e| e.to_string())?;
         sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         let rebuilt = rebuild_pool(&cards, core.events_after(0));
         for name in ["a", "b"] {
