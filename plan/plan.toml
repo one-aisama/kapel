@@ -2192,6 +2192,8 @@ deps = ["U-130"]
 files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/branch.rs"]
 size = 90
 check = "cargo test -p kapel-metrics"
+# Limit of this unit: 170 (center): 169 code lines; the extra lines are the tests the review asked for (journal conversion of main_state, literal kind names); cutting would split a conversion from its test
+size_limit = 170
 what = """Serves R-105. branch.rs works over &[EventView] (as waiting.rs; no clock, times given in tests). Event kind constant MAIN_STATE = "main_state" with data.state one of green, red, unknown (unknown means not checked), documented as the contract with the producers; EventView may need a field for this state (add it with its From conversion). green_share(events, now_ms) -> MetricValue: time-weighted from the first main_state event to now_ms; any unknown time in the span gives NotChecked; green_share_known(events, now_ms) -> Share over known time only (part = green ms, whole = green + red ms; whole 0 gives NoData); no main_state events gives NoData for both. Tests: green 60 s then red 40 s gives a known share of 0.6; an unknown interval makes green_share NotChecked while green_share_known ignores it; no events give NoData. Also, from the U-130 review: the event kind names used by the metrics (status, run_finished, main_state, release, check_marked) are shared constants in one place of kapel-metrics, used by both the catalogue and the functions; a test for a return through rolled_back counted as rework."""
 
 [[unit]]
