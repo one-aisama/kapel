@@ -1,0 +1,19 @@
+[package]
+name = "kapel-word"
+version = "0.1.0"
+description = "Kapel words to the owner: closed list of inbox item kinds"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+kapel-model = { path = "../kapel-model" }
+
+[dev-dependencies]
+serde_json = "1"
