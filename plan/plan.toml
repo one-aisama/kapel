@@ -4947,7 +4947,7 @@ what = """R-133: on Windows the channel must be usable only by the current user,
 id = "U-380"
 item = "P-017"
 title = "The core server admits clients through the channel layer"
-deps = ["U-379"]
+deps = ["U-397"]
 files = ["crates/kapel-core/src/server.rs"]
 size = 40
 check = "cargo test -p kapel-core"
@@ -5108,3 +5108,35 @@ files = ["crates/kapel-metrics/src/rules.rs", "crates/kapel-metrics/src/lib.rs",
 size = 10
 check = "cargo test -p kapel-metrics"
 what = """Serves R-105, R-131. Review note: the first doc line of rules.rs names only rule_violated and rules_loaded as sources; make it also name session_started (keep it one line) and rebuild docs/code-map.md with `python3 <main checkout>/tools/bm codemap` run in the unit worktree. In lib.rs extend the doc of kind::SESSION_STARTED with one sentence: the event also makes its session known to loaded rules, so a session without a usable rules_loaded event shows 'no data'. Doc comments and the code map only, no code change."""
+
+# ---------- cut of U-379 by the center: over size: 180 lines. U-379 dropped; its draft is on unit/U-379.
+
+[[unit]]
+id = "U-395"
+item = "P-017"
+title = "The channel layer has connect, admit and remove"
+deps = ["U-378"]
+files = ["crates/kapel-core/src/channel.rs"]
+size = 60
+check = "cargo test -p kapel-core"
+what = """R-133. First step of the access key for the core channel. In kapel-core channel add, for both systems: `connect(socket: &Path) -> io::Result<UnixStream>` (here a plain connect), `admit(stream: &mut UnixStream, socket: &Path) -> io::Result<()>` (here does nothing) and `remove(socket: &Path) -> io::Result<()>` (removes the socket file; a missing one is not an error). One version of each for both systems in this unit; the next units give Windows its own connect and admit. From the draft take only these three and the two tests that run on both systems: connect then admit succeeds and a line sent after it arrives whole; remove leaves nothing and is Ok twice. No key, no getrandom, no change of owner_only. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-396"
+item = "P-017"
+title = "Windows: the core channel makes an access key file only the current user can read"
+deps = ["U-395"]
+files = ["crates/kapel-core/src/channel.rs", "crates/kapel-core/Cargo.toml", "Cargo.lock"]
+size = 95
+check = "cargo test -p kapel-core"
+what = """R-133: the system does not enforce a socket file's access list on connect, so on Windows clients will prove that they can read a key file. This unit makes the file: on Windows `channel::owner_only(socket)` makes a fresh key of 32 random bytes (maintained crate getrandom, Windows-only dependency) written as 64 hex characters to the file at the socket path with `.key` appended: remove an old one, create_new an empty file, channel_acl::restrict_to_user it, and only then write the key through a handle opened with std::os::windows::fs::OpenOptionsExt::share_mode(0), so that nobody who opened the empty file earlier can hold a handle while the key is written (a short bounded retry on a sharing violation); any failure removes the key file and is an error. `channel::remove` also removes the key file. Unix: owner_only unchanged. From the draft take the private Windows `key` module with only path, retry, owner_only, write_new. connect and admit stay as they are (next unit). Windows tests: the key file holds 64 hex characters and has exactly the one access entry of the current user, made independent of the console code page in the way channel_acl's tests do it (see crates/kapel-core/src/channel_acl.rs, not the draft's whoami-name comparison); two owner_only calls give different keys; after remove no key file is left. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-397"
+item = "P-017"
+title = "Windows: the core channel admits only a client that sends the access key"
+deps = ["U-396"]
+files = ["crates/kapel-core/src/channel.rs"]
+size = 95
+check = "cargo test -p kapel-core"
+what = """R-133. On Windows only: `channel::connect(socket)` connects, reads the key file made by owner_only and sends its 64 characters before anything else; because a client can come between bind and owner_only (or meet a stale key file) the read is retried for a short bounded time (about 1 s) while the file is missing or incomplete or held by the writer; without a readable key connect fails. `channel::admit(stream, socket)` reads exactly 64 bytes (never more: the protocol follows on the same stream; sets the stream blocking and bounds the whole read by a timeout of about 2 s) and compares them in constant time with the key; mismatch, short input or timeout is PermissionDenied. Unix connect and admit stay as they are. Windows tests: a raw UnixStream::connect that sends nothing (closed or left open) or a wrong key is refused by admit; after denying the current user read access on the key file (by SID, not by name), connect fails with PermissionDenied (reset the access list before asserting). The test of connect then admit that runs on both systems must call owner_only first and pass. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
