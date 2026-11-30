@@ -46,11 +46,12 @@ pub enum Trigger {
     Dropped,
 }
 
-/// A trigger that does not fit the state it arrived in.
+/// A trigger that does not fit the state it arrived in; `state` is `None`
+/// when the session has not started yet.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("trigger {trigger:?} is not allowed in state {state:?}")]
+#[error("trigger {trigger:?} is not allowed in {}", .state.map_or("a session that has not started".to_string(), |s| format!("state {s:?}")))]
 pub struct TransitionError {
-    pub state: SessionState,
+    pub state: Option<SessionState>,
     pub trigger: Trigger,
 }
 
@@ -61,10 +62,7 @@ pub fn next(state: Option<SessionState>, trigger: Trigger) -> Result<SessionStat
     let Some(state) = state else {
         return match trigger {
             T::Started => Ok(S::Working),
-            _ => Err(TransitionError {
-                state: S::Dropped,
-                trigger,
-            }),
+            _ => Err(TransitionError { state: None, trigger }),
         };
     };
     let to = match (state, trigger) {
@@ -76,7 +74,12 @@ pub fn next(state: Option<SessionState>, trigger: Trigger) -> Result<SessionStat
         (S::WaitingAnswer, T::QuestionAnswered) => S::Working,
         (s, T::Failed) if !s.is_terminal() => S::Error,
         (s, T::Dropped) if !s.is_terminal() => S::Dropped,
-        _ => return Err(TransitionError { state, trigger }),
+        _ => {
+            return Err(TransitionError {
+                state: Some(state),
+                trigger,
+            });
+        }
     };
     Ok(to)
 }
@@ -110,7 +113,11 @@ mod tests {
     #[test]
     fn started_creates_working() {
         assert_eq!(next(None, T::Started), Ok(S::Working));
-        assert!(next(None, T::Failed).is_err());
+        for t in TRIGGERS.into_iter().filter(|t| *t != T::Started) {
+            let e = next(None, t).unwrap_err();
+            assert_eq!((e.state, e.trigger), (None, t));
+            assert!(e.to_string().contains("has not started"));
+        }
     }
 
     #[test]
@@ -132,26 +139,47 @@ mod tests {
     fn terminal_states_reject_everything() {
         for s in ALL.into_iter().filter(|s| s.is_terminal()) {
             for t in TRIGGERS {
-                assert_eq!(next(Some(s), t), Err(TransitionError { state: s, trigger: t }));
+                assert_eq!(
+                    next(Some(s), t),
+                    Err(TransitionError {
+                        state: Some(s),
+                        trigger: t
+                    })
+                );
             }
         }
     }
 
     #[test]
-    fn invalid_pairs_name_state_and_trigger() {
-        let bad = [
-            (S::Working, T::PermissionAnswered),
-            (S::Working, T::QuestionAnswered),
-            (S::Working, T::Started),
-            (S::WaitingPermission, T::QuestionAnswered),
-            (S::WaitingPermission, T::TurnResult { is_error: false }),
-            (S::WaitingAnswer, T::PermissionAnswered),
-            (S::WaitingAnswer, T::QuestionAsked),
+    fn full_table_valid_and_invalid_pairs() {
+        let fin = T::TurnResult { is_error: false };
+        let err = T::TurnResult { is_error: true };
+        let valid = [
+            (S::Working, fin, S::Finished),
+            (S::Working, err, S::Error),
+            (S::Working, T::PermissionRequested, S::WaitingPermission),
+            (S::Working, T::QuestionAsked, S::WaitingAnswer),
+            (S::WaitingPermission, T::PermissionAnswered, S::Working),
+            (S::WaitingAnswer, T::QuestionAnswered, S::Working),
+            (S::Working, T::Failed, S::Error),
+            (S::WaitingPermission, T::Failed, S::Error),
+            (S::WaitingAnswer, T::Failed, S::Error),
+            (S::Working, T::Dropped, S::Dropped),
+            (S::WaitingPermission, T::Dropped, S::Dropped),
+            (S::WaitingAnswer, T::Dropped, S::Dropped),
         ];
-        for (s, t) in bad {
-            let e = next(Some(s), t).unwrap_err();
-            assert_eq!((e.state, e.trigger), (s, t));
-            assert!(e.to_string().contains(&format!("{s:?}")));
+        for s in ALL {
+            for t in TRIGGERS {
+                let got = next(Some(s), t);
+                match valid.iter().find(|(vs, vt, _)| *vs == s && *vt == t) {
+                    Some((_, _, to)) => assert_eq!(got, Ok(*to), "{s:?} {t:?}"),
+                    None => {
+                        let e = got.unwrap_err();
+                        assert_eq!((e.state, e.trigger), (Some(s), t));
+                        assert!(e.to_string().contains(&format!("{s:?}")));
+                    }
+                }
+            }
         }
     }
 
