@@ -2591,3 +2591,39 @@ also legal); Stuck to InList (after cutting) or Dropped; Dropped is final (R-044
 Stuck and Dropped; Dropped by the center or owner). MoveProof { merged: bool, full_run_green: bool }. Tests: every legal move passes; a table of illegal moves is
 rejected; Done by an Executor is refused; Done without a green full run is refused and names it; Done by Program with both proofs passes; RolledBack
 after Done is legal; a move out of Dropped is refused. The failure counter of R-048 is not part of this unit: kapel-gate counter.rs already holds the one counter across all gates (center decision, one source)."""
+
+# ---------- cut of U-067 by the center: the review decisions go first as their own part; the whole is clearly over the limit 150. U-067 dropped; cut before work.
+
+[[unit]]
+id = "U-165"
+item = "P-010"
+title = "kapel-word: an inbox answer is recorded on the decision's subject"
+deps = ["U-144"]
+files = ["crates/kapel-word/src/inbox.rs"]
+size = 60
+check = "cargo test -p kapel-word"
+what = """Center decisions after the U-144 review (inbox.rs, R-019, R-022): an item carries the subject of the decision (the version number for a release, the plan item id for a plan change, the unit for a view question; set by its constructor) and answer() records the word on that subject, not on the inbox item id, so a later authorization matches; a question with options needs a choice (None is refused there; free text is for items without options); a Session attempt that fails an earlier check is still counted in the recorder's rejections. Tests for each."""
+
+[[unit]]
+id = "U-166"
+item = "P-010"
+title = "kapel-word: routing questions to the center or to the owner"
+deps = ["U-165"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/route.rs"]
+size = 120
+check = "cargo test -p kapel-word"
+what = """route.rs (the routing part of R-006). `pub struct Question { asker: kapel_model::Role, session: String, project, text,
+class: Option<RuleClass>, ask_rule: bool, call: Option<CallReason> }` and `pub enum RuleClass { Security, Quality }`.
+`pub enum Route { ToCenter, OwnerInbox(InboxKind), Refused(RouteRefusal) }` and `pub enum RouteRefusal { SelfAnswer,
+NotAllowedToAsk, OutsideFourOccasions }`. `route(&Question) -> Route`: asker Executor -> ToCenter (never an inbox item); asker
+Center with a call reason in the four occasions -> OwnerInbox(CenterQuestion); asker Center without a reason ->
+Refused(OutsideFourOccasions) (the rule says to ask only on the R-018 occasions); a permission request with class Security and
+ask_rule true -> OwnerInbox(SecurityPermission) whoever the asker; class Security with ask_rule false (a "forbid" rule) is not a
+question at all -> Refused(NotAllowedToAsk) (the program answers "no" by itself, outside this crate); class Quality or none ->
+ToCenter when asked by an executor and Refused(NotAllowedToAsk) when asked by the owner/program role (no such asker).
+`pub fn may_answer(request_session: &str, answering_session: &str) -> bool`: false when equal, so a session cannot answer its own
+request (R-006). `pub fn to_inbox_item(&Question, id) -> Option<InboxItem>` builds the inbox item for OwnerInbox routes (title from
+the text, project kept). Tests (the R-006 check): executor question -> ToCenter and no inbox item built; center question with a
+reason -> inbox item of kind CenterQuestion built and added to an Inbox; center question without a reason refused; security
+ask request -> SecurityPermission item; security forbid rule -> refused, no item; a session cannot answer its own request, a
+different session can; counter from unit 4 can be fed by the caller (not coupled here)."""
