@@ -4,6 +4,7 @@ pub mod bisect;
 pub mod mapcheck;
 pub mod mapqueue;
 pub mod ownerno;
+pub mod protect;
 pub mod queue;
 pub mod snapshot;
 pub mod version;
