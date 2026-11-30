@@ -5432,3 +5432,25 @@ files = ["crates/kapel-code/src/diff.rs"]
 size = 60
 check = "cargo test -p kapel-code"
 what = """R-052, R-056, R-051 (review note on U-309). git prints a path with special or non-ASCII characters in double quotes with C-style escapes (setting core.quotePath), for example a quoted b/ path in which the letter é is written as two three-digit octal byte escapes (303 and 251). diff.rs keeps the quotes and escapes and does not strip the a/ or b/ prefix. In `path`: when the header is quoted, remove the quotes, decode the escapes (an escaped backslash, an escaped quote, the letter escapes for tab, newline and carriage return, and three-digit octal bytes; the bytes are read as UTF-8, lossily if invalid), then strip the prefix; unknown or cut-off escapes are kept as written; no panics. Tests: an octal UTF-8 path and a path with an escaped quote decode, with the prefix stripped."""
+
+# ---------- units added by a sub-center for item P-025: non-blocking review notes of U-412 and U-413 (R-051, SC-21)
+
+[[unit]]
+id = "U-424"
+item = "P-025"
+title = "kapel-env: refuse a code rule id with a line break"
+deps = []
+files = ["crates/kapel-env/src/coderules.rs"]
+size = 20
+check = "cargo test -p kapel-env"
+what = """A non-blocking review note (R-051). A rule id goes into a sub-heading line of the prompt section, so an id with a line break would blur the section's structure. In crates/kapel-env/src/coderules.rs, CodeRules::new refuses an id that holds a control character (line breaks included) with a new CodeRuleError variant naming the id; rule texts are not restricted. Tests: ids with a newline, a carriage return and a tab are refused; a multi-line text is still accepted. Only this file, at most 30 lines."""
+
+[[unit]]
+id = "U-425"
+item = "P-025"
+title = "kapel-env: test both scope names and writing a code rule back"
+deps = ["U-424"]
+files = ["crates/kapel-env/src/coderules.rs"]
+size = 20
+check = "cargo test -p kapel-env"
+what = """A non-blocking review note (R-051). Only the spelling project_only is covered by a test of reading JSON. In the tests of crates/kapel-env/src/coderules.rs add: a rule of each scope is written to JSON with the scope names general and project_only, and reading that JSON gives back the same rule. Test code only, only this file, at most 30 lines."""
