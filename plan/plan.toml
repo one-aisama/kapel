@@ -715,7 +715,7 @@ stable line format `key=value` (one per line, blank lines and lines starting wit
 cpu_model, programs map, claude_version: Option<String>}. Errors: missing required key, non-numeric memory, repeated key, malformed line.
 Output with a trailing carriage return (Windows) parses the same. Tests: plan for Linux and for Windows has the expected keys; a bad program
 name is rejected; a full Linux output and a full Windows output (CRLF) parse; a missing memory key is an error; garbage is an error.
-Serves R-062 (the check is performed on the device itself; this unit makes it data)."""
+Serves R-062 (the check is performed on the device itself; this unit makes it data). Also first, from the U-039 review: DeviceId keeps its invariant itself (private field, DeviceId::new(..) -> Result<DeviceId, CardError>, as_str(), serde through the checking constructor, an id of only spaces is empty); use toml = "0.8" like the rest of the workspace instead of 0.9; parse a card with os macos in a test; error tests compare the whole value including the device id."""
 
 [[unit]]
 id = "U-041"
