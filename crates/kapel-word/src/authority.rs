@@ -68,6 +68,51 @@ impl WordRecorder {
     }
 }
 
+/// Actions that need the owner's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtectedAction {
+    ReleaseVersion,
+    WithdrawOwnerViewItem,
+    OverrideOwnerViewItem,
+    DeferOwnerViewItem,
+    LoosenSecurityBan,
+}
+
+impl ProtectedAction {
+    /// The kind of word that covers this action.
+    pub fn required_word_kind(self) -> WordKind {
+        match self {
+            Self::ReleaseVersion => WordKind::Version,
+            Self::WithdrawOwnerViewItem | Self::OverrideOwnerViewItem | Self::DeferOwnerViewItem => WordKind::PlanItem,
+            Self::LoosenSecurityBan => WordKind::SecurityBan,
+        }
+    }
+}
+
+/// Why an action is not authorized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthError {
+    NoWord,
+    WrongKind,
+    WrongSubject,
+    Refused,
+}
+
+/// Checks that the owner's word covers the action on this subject.
+pub fn authorize(action: ProtectedAction, subject: &Subject, word: Option<&OwnerWord>) -> Result<(), AuthError> {
+    let word = word.ok_or(AuthError::NoWord)?;
+    if word.kind != action.required_word_kind() {
+        return Err(AuthError::WrongKind);
+    }
+    if &word.subject != subject {
+        return Err(AuthError::WrongSubject);
+    }
+    if word.kind == WordKind::Version && word.verdict == Some(Verdict::No) {
+        return Err(AuthError::Refused);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +174,68 @@ mod tests {
         let mut r = WordRecorder::new();
         let w = rec(&mut r, panel("main"), WordKind::View);
         assert_eq!(w.map(|w| w.kind), Ok(WordKind::View));
+        assert!(r.rejections().is_empty());
+    }
+
+    fn subj(t: &str) -> Subject {
+        Subject {
+            project: "p".into(),
+            target: t.into(),
+        }
+    }
+
+    fn say(r: &mut WordRecorder, kind: WordKind, t: &str, v: Option<Verdict>) -> OwnerWord {
+        let w = r.record(panel("main"), kind, "ok".into(), subj(t), 1, v, Some("why".into()));
+        w.expect("owner panel records")
+    }
+
+    const THREE: [ProtectedAction; 3] = [
+        ProtectedAction::ReleaseVersion,
+        ProtectedAction::WithdrawOwnerViewItem,
+        ProtectedAction::LoosenSecurityBan,
+    ];
+
+    #[test]
+    fn no_word_fails_and_panel_words_pass() {
+        let mut r = WordRecorder::new();
+        for a in THREE {
+            assert_eq!(authorize(a, &subj("t"), None), Err(AuthError::NoWord));
+            let w = say(&mut r, a.required_word_kind(), "t", Some(Verdict::Yes));
+            assert_eq!(authorize(a, &subj("t"), Some(&w)), Ok(()));
+        }
+    }
+
+    #[test]
+    fn word_is_bound_to_subject_kind_and_verdict() {
+        let mut r = WordRecorder::new();
+        let a = ProtectedAction::ReleaseVersion;
+        let w = say(&mut r, WordKind::Version, "a", Some(Verdict::Yes));
+        assert_eq!(authorize(a, &subj("b"), Some(&w)), Err(AuthError::WrongSubject));
+        let other = Subject {
+            project: "q".into(),
+            target: "a".into(),
+        };
+        assert_eq!(authorize(a, &other, Some(&w)), Err(AuthError::WrongSubject));
+        let stack = say(&mut r, WordKind::Stack, "a", None);
+        assert_eq!(authorize(a, &subj("a"), Some(&stack)), Err(AuthError::WrongKind));
+        let no = say(&mut r, WordKind::Version, "a", Some(Verdict::No));
+        assert_eq!(authorize(a, &subj("a"), Some(&no)), Err(AuthError::Refused));
+    }
+
+    #[test]
+    fn session_with_owner_role_is_rejected_and_keeps_origin() {
+        let mut r = WordRecorder::new();
+        let o = session(Role::Owner);
+        assert_eq!(rec(&mut r, o.clone(), WordKind::View), Err(RecordError::NotOwnerAction));
+        assert_eq!(r.rejections()[0].origin, o);
+    }
+
+    #[test]
+    fn invalid_word_from_panel_is_a_word_error() {
+        let mut r = WordRecorder::new();
+        let s = subj("t");
+        let res = r.record(panel("main"), WordKind::View, " ".into(), s, 1, None, None);
+        assert_eq!(res, Err(RecordError::Word(WordError::EmptyText)));
         assert!(r.rejections().is_empty());
     }
 }
