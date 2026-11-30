@@ -34,6 +34,8 @@ pub enum RegisterError {
     /// The name is empty or blank.
     EmptyName,
     ZeroNumber,
+    /// A project with this name is already registered.
+    DuplicateName,
     BadPackage(PackageError),
 }
 

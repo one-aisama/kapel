@@ -240,7 +240,10 @@ name = "kapel-project"
 version = "0.1.0"
 dependencies = [
  "kapel-env",
+ "kapel-journal",
+ "kapel-model",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
