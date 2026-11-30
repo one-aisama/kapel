@@ -5,5 +5,6 @@ pub mod baseline;
 pub mod doc;
 pub mod form;
 pub mod freshness;
+pub mod impact;
 pub mod view;
 pub mod wording;
