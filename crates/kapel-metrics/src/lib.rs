@@ -36,18 +36,20 @@ pub mod kind {
     pub const GUARD_TRIGGER: &str = "guard_trigger";
     /// Data field `tokens` (u64); the role is the event's `who.role`.
     pub const TOKENS_USED: &str = "tokens_used";
+    pub const CODEMAP_BUILT: &str = "codemap_built";
+    pub const MERGE_FINISHED: &str = "merge_finished";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
 pub use context::{ContextSize, context_size, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
-pub use freshness::{Freshness, code_map_staleness, freshness};
+pub use freshness::{CodemapTimes, Freshness, code_map_staleness, codemap_times, freshness};
 pub use helpshare::{CheckMark, did_not_help_share, overall_did_not_help};
 pub use load::{RunSpan, device_load, run_spans};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
-pub use projshare::project_share;
+pub use projshare::{finished_runs, project_share};
 pub use rules::{RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations};
 pub use settings::{Change, Settings, SettingsError};
 pub use shortrun::{RunTimes, is_short, run_times, short_run_waiting, wait_ms};

@@ -1,6 +1,7 @@
 //! Code map freshness: merges and time since the latest code map build (R-105).
 
-use crate::MetricValue;
+use crate::{MetricValue, kind};
+use kapel_journal::Recorded;
 
 /// How stale the code map is: merges finished after the latest build and the time since that build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,9 +27,32 @@ pub fn code_map_staleness(codemap_built_ms: &[u64], merge_finished_ms: &[u64], n
     }
 }
 
+/// Journal times of one project's code map builds and finished merges: the input of `code_map_staleness`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodemapTimes {
+    pub built_ms: Vec<u64>,
+    pub merged_ms: Vec<u64>,
+}
+
+/// Times of the codemap_built and merge_finished events of `project`; no data fields are read.
+pub fn codemap_times(events: &[Recorded], project: &str) -> CodemapTimes {
+    let times = |wanted: &str| {
+        events
+            .iter()
+            .filter(|r| r.event().project == project && r.event().kind == wanted)
+            .map(Recorded::at_ms)
+            .collect()
+    };
+    CodemapTimes {
+        built_ms: times(kind::CODEMAP_BUILT),
+        merged_ms: times(kind::MERGE_FINISHED),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testjournal::recorded;
 
     #[test]
     fn merges_after_the_build_are_counted() {
@@ -61,6 +85,47 @@ mod tests {
         assert_eq!(
             freshness(&[250, 100], &[200, 50, 150, 300], 400).map(|f| f.merges_since),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn journal_staleness_counts_this_projects_merges_after_the_build() {
+        let events = recorded(
+            "freshness-merges",
+            &[
+                (kind::MERGE_FINISHED, "a", None, None),
+                (kind::CODEMAP_BUILT, "a", None, None),
+                (kind::MERGE_FINISHED, "a", None, None),
+                (kind::MERGE_FINISHED, "b", None, None),
+                (kind::RUN_FINISHED, "a", None, None),
+                (kind::CODEMAP_BUILT, "b", None, None),
+                (kind::MERGE_FINISHED, "a", None, None),
+            ],
+        );
+        let at: Vec<u64> = events.iter().map(Recorded::at_ms).collect();
+        let times = codemap_times(&events, "a");
+        assert_eq!(times.built_ms, [at[1]]);
+        assert_eq!(times.merged_ms, [at[0], at[2], at[6]]);
+        assert_eq!(
+            code_map_staleness(&times.built_ms, &times.merged_ms, at[6]),
+            MetricValue::Number(2.0)
+        );
+    }
+
+    #[test]
+    fn journal_merges_without_a_build_are_not_checked() {
+        let events = recorded(
+            "freshness-never",
+            &[
+                (kind::MERGE_FINISHED, "a", None, None),
+                (kind::CODEMAP_BUILT, "b", None, None),
+            ],
+        );
+        let times = codemap_times(&events, "a");
+        assert_eq!(times.merged_ms.len(), 1);
+        assert_eq!(
+            code_map_staleness(&times.built_ms, &times.merged_ms, events[1].at_ms()),
+            MetricValue::NotChecked
         );
     }
 
