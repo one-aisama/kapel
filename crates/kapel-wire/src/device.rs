@@ -101,14 +101,22 @@ mod tests {
 
     #[test]
     fn the_same_journal_gives_the_same_states() -> R {
-        let steps = [("device_added", "a"), ("device_confirmed", "a"), ("device_added", "zz")];
-        let (first, second) = (run("twice1", &steps)?, run("twice2", &steps)?);
-        let id = id("a")?;
-        assert_eq!(
-            (first.state(&id), first.last_seen(&id)),
-            (second.state(&id), second.last_seen(&id))
+        let dir = std::env::temp_dir().join(format!("kapel-wire-device-{}-twice", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (kind, dev) in [("device_added", "a"), ("device_confirmed", "a"), ("device_added", "zz")] {
+            core.record(device_event(kind, &id(dev)?, json!({})))?;
+        }
+        let cards = parse_devices(&format!("{}{}", card("a"), card("b"))).map_err(|e| e.to_string())?;
+        let (first, second) = (
+            rebuild_pool(&cards, core.events_after(0)),
+            rebuild_pool(&cards, core.events_after(0)),
         );
+        let id = id("a")?;
         assert_eq!(first.state(&id), Some(PoolState::InPool));
+        assert_eq!(first.state(&id), second.state(&id));
+        assert_eq!(first.last_seen(&id), second.last_seen(&id));
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
