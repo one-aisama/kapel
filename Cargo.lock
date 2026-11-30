@@ -247,6 +247,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-reqs"
+version = "0.1.0"
+
+[[package]]
 name = "kapel-runs"
 version = "0.1.0"
 dependencies = [

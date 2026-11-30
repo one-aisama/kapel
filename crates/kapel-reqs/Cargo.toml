@@ -1,0 +1,12 @@
+[package]
+name = "kapel-reqs"
+version = "0.1.0"
+description = "Kapel requirements: the parser of a requirements document (R-025)"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
