@@ -151,6 +151,7 @@
 | `crates/kapel-system/src/guard.rs` | Changing and adding the guards and checks of one system under the class rules (R-012, R-088). |
 | `crates/kapel-system/src/lib.rs` | Kapel system: the harness-neutral parts a system consists of. |
 | `crates/kapel-system/src/record.rs` | Author and journal record of a system change: a session writes systems, not Kapel (R-011, R-012). |
+| `crates/kapel-system/src/replay.rs` | The store rebuilt from its journal events, refusing any broken one (R-012, R-099). |
 | `crates/kapel-system/src/store.rs` | The system store: saves several systems by name, with every version and its writing session (R-011, R-012). |
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
