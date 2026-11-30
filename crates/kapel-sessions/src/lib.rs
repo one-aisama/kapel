@@ -5,6 +5,7 @@ pub mod decision;
 pub mod params;
 pub mod record;
 pub mod registry;
+pub mod startset;
 pub mod state;
 pub mod stream;
 
@@ -15,5 +16,6 @@ pub use decision::{
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
+pub use startset::{StartItem, check_start_set, is_system};
 pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
