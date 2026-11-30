@@ -1,17 +1,19 @@
 //! Plan validation: ids, parents, items and dependencies of units.
 
 use crate::PlanFile;
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt;
 
-/// One finding of `validate_plan`; every variant carries the id involved.
+/// One finding of `validate_plan`; every variant carries the id involved (and the missing reference).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanIssue {
     DuplicateId(String),
     ItemWithoutParent(String),
-    UnknownParent(String),
+    UnknownParent { item: String, parent: String },
     UnitWithoutItem(String),
-    UnknownDependency(String),
+    UnknownDependency { unit: String, dep: String },
+    DependencyCycle(String),
 }
 
 impl fmt::Display for PlanIssue {
@@ -19,9 +21,10 @@ impl fmt::Display for PlanIssue {
         match self {
             Self::DuplicateId(id) => write!(f, "{id}: duplicate id"),
             Self::ItemWithoutParent(id) => write!(f, "{id}: item has no parent"),
-            Self::UnknownParent(id) => write!(f, "{id}: parent is unknown"),
+            Self::UnknownParent { item, parent } => write!(f, "{item}: parent {parent} is unknown"),
             Self::UnitWithoutItem(id) => write!(f, "{id}: unit item does not exist"),
-            Self::UnknownDependency(id) => write!(f, "{id}: dependency is unknown"),
+            Self::UnknownDependency { unit, dep } => write!(f, "{unit}: dependency {dep} is unknown"),
+            Self::DependencyCycle(id) => write!(f, "{id}: dependency cycle"),
         }
     }
 }
@@ -31,6 +34,50 @@ fn duplicates<'a>(ids: impl Iterator<Item = &'a str>, out: &mut Vec<PlanIssue>) 
     for id in ids {
         if !seen.insert(id) {
             out.push(PlanIssue::DuplicateId(id.to_string()));
+        }
+    }
+}
+
+/// Unit dependencies as indices into `plan.units`; unknown ids are skipped.
+fn edges(plan: &PlanFile) -> Vec<Vec<usize>> {
+    let index: HashMap<&str, usize> = plan
+        .units
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, u)| (u.id.as_str(), i))
+        .collect();
+    let dep = |d: &String| index.get(d.as_str()).copied();
+    plan.units
+        .iter()
+        .map(|u| u.deps.iter().filter_map(dep).collect())
+        .collect()
+}
+
+/// Iterative three-colour search; reports one unit id per back edge found.
+fn cycles(plan: &PlanFile, out: &mut Vec<PlanIssue>) {
+    let adj = edges(plan);
+    let mut state = vec![0u8; adj.len()]; // 0 new, 1 on stack, 2 done
+    for root in 0..adj.len() {
+        if state[root] != 0 {
+            continue;
+        }
+        state[root] = 1;
+        let mut stack = vec![(root, 0usize)];
+        while let Some((n, k)) = stack.pop() {
+            let Some(&next) = adj[n].get(k) else {
+                state[n] = 2;
+                continue;
+            };
+            stack.push((n, k + 1));
+            match state[next] {
+                0 => {
+                    state[next] = 1;
+                    stack.push((next, 0));
+                }
+                1 => out.push(PlanIssue::DependencyCycle(plan.units[next].id.clone())),
+                _ => {}
+            }
         }
     }
 }
@@ -51,7 +98,10 @@ pub fn validate_plan(plan: &PlanFile, known_requirements: &[String]) -> Vec<Plan
                 plan.items.iter().any(|o| o.id == *p && o.id != item.id)
             };
             if !known {
-                out.push(PlanIssue::UnknownParent(item.id.clone()));
+                out.push(PlanIssue::UnknownParent {
+                    item: item.id.clone(),
+                    parent: p.clone(),
+                });
             }
         }
     }
@@ -61,11 +111,39 @@ pub fn validate_plan(plan: &PlanFile, known_requirements: &[String]) -> Vec<Plan
         }
         for d in &u.deps {
             if !plan.units.iter().any(|o| o.id == *d) {
-                out.push(PlanIssue::UnknownDependency(u.id.clone()));
+                out.push(PlanIssue::UnknownDependency {
+                    unit: u.id.clone(),
+                    dep: d.clone(),
+                });
             }
         }
     }
+    cycles(plan, &mut out);
     out
+}
+
+/// Unit ids, each after its dependencies; ties keep file order; `None` on a cycle.
+pub fn topological_order(plan: &PlanFile) -> Option<Vec<String>> {
+    let adj = edges(plan);
+    let mut left: Vec<usize> = adj.iter().map(Vec::len).collect();
+    let mut users = vec![Vec::new(); adj.len()];
+    for (i, deps) in adj.iter().enumerate() {
+        for &d in deps {
+            users[d].push(i);
+        }
+    }
+    let mut ready: BinaryHeap<Reverse<usize>> = (0..adj.len()).filter(|&i| left[i] == 0).map(Reverse).collect();
+    let mut order = Vec::new();
+    while let Some(Reverse(n)) = ready.pop() {
+        order.push(plan.units[n].id.clone());
+        for &u in &users[n] {
+            left[u] -= 1;
+            if left[u] == 0 {
+                ready.push(Reverse(u));
+            }
+        }
+    }
+    (order.len() == adj.len()).then_some(order)
 }
 
 #[cfg(test)]
@@ -132,8 +210,14 @@ mod tests {
         assert!(validate_plan(&ok, &["R-001".to_string()]).is_empty());
         let bad = plan(vec![item("P-1", &["P-1"]), item("P-2", &["P-9"])], vec![]);
         let want = [
-            PlanIssue::UnknownParent("P-1".into()),
-            PlanIssue::UnknownParent("P-2".into()),
+            PlanIssue::UnknownParent {
+                item: "P-1".into(),
+                parent: "P-1".into(),
+            },
+            PlanIssue::UnknownParent {
+                item: "P-2".into(),
+                parent: "P-9".into(),
+            },
         ];
         assert_eq!(validate_plan(&bad, &[]), want);
     }
@@ -148,11 +232,65 @@ mod tests {
         let want = [
             PlanIssue::DuplicateId("P-1".into()),
             PlanIssue::ItemWithoutParent("P-1".into()),
-            PlanIssue::UnknownParent("P-1".into()),
+            PlanIssue::UnknownParent {
+                item: "P-1".into(),
+                parent: "R-9".into(),
+            },
             PlanIssue::UnitWithoutItem("U-1".into()),
-            PlanIssue::UnknownDependency("U-1".into()),
+            PlanIssue::UnknownDependency {
+                unit: "U-1".into(),
+                dep: "U-7".into(),
+            },
         ];
         assert_eq!(got, want);
-        assert_eq!(want[2].to_string(), "P-1: parent is unknown");
+        assert_eq!(want[2].to_string(), "P-1: parent R-9 is unknown");
+        assert_eq!(want[4].to_string(), "U-1: dependency U-7 is unknown");
+    }
+
+    #[test]
+    fn two_unknown_parents_are_distinct() {
+        let p = plan(vec![item("P-1", &["P-8", "P-9"])], vec![]);
+        let got = validate_plan(&p, &[]);
+        assert_eq!(got.len(), 2);
+        assert_ne!(got[0].to_string(), got[1].to_string());
+    }
+
+    #[test]
+    fn two_cycles_and_self_dependency() {
+        let units = vec![
+            unit("U-1", "P-1", &["U-2"]),
+            unit("U-2", "P-1", &["U-1"]),
+            unit("U-3", "P-1", &["U-3"]),
+        ];
+        let got = check(units);
+        assert_eq!(got.len(), 2);
+        assert!(got.contains(&PlanIssue::DependencyCycle("U-3".into())));
+    }
+
+    #[test]
+    fn diamond_order_is_stable() {
+        let units = vec![
+            unit("U-4", "P-1", &["U-2", "U-3"]),
+            unit("U-2", "P-1", &["U-1"]),
+            unit("U-3", "P-1", &["U-1"]),
+            unit("U-1", "P-1", &[]),
+        ];
+        let order = topological_order(&plan(vec![], units));
+        assert_eq!(order, Some(["U-1", "U-2", "U-3", "U-4"].map(String::from).to_vec()));
+        let cyc = vec![unit("U-1", "P-1", &["U-1"])];
+        assert_eq!(topological_order(&plan(vec![], cyc)), None);
+    }
+
+    #[test]
+    fn long_chain_does_not_overflow() {
+        let units: Vec<Unit> = (0..1000)
+            .map(|i| {
+                let dep = format!("U-{}", i + 1);
+                let deps: &[&str] = if i < 999 { &[dep.as_str()] } else { &[] };
+                unit(&format!("U-{i}"), "P-1", deps)
+            })
+            .collect();
+        assert!(check(units.clone()).is_empty());
+        assert_eq!(topological_order(&plan(vec![], units)).map(|o| o.len()), Some(1000));
     }
 }

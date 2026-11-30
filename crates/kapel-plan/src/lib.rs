@@ -2,4 +2,4 @@
 mod types;
 mod validate;
 pub use types::{CutKind, Item, PlanError, PlanFile, Settings, Unit, parse_plan};
-pub use validate::{PlanIssue, validate_plan};
+pub use validate::{PlanIssue, topological_order, validate_plan};
