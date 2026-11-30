@@ -1,8 +1,8 @@
 //! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
 use crate::kind::{
-    CHECK_MARKED, GUARD_TRIGGER, MAIN_STATE, OWNER_APPEAL, PLAN_CHANGE, RELEASE, RUN_FINISHED, RUN_QUEUED, RUN_STARTED,
-    STATUS,
+    CHECK_MARKED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE, RELEASE,
+    RUN_FINISHED, RUN_QUEUED, RUN_STARTED, STATUS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +49,7 @@ metrics! {
     PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", [PLAN_CHANGE];
     ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", [PLAN_CHANGE];
     PlanGrowth, "plan_growth", "Growth of the number of plan items over time.", [PLAN_CHANGE];
-    CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", ["codemap_built", "merge_finished"];
+    CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", [CODEMAP_BUILT, MERGE_FINISHED];
     OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", [OWNER_APPEAL];
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", [GUARD_TRIGGER];
     DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED];
@@ -151,5 +151,7 @@ mod tests {
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
         assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
         assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
+        assert_eq!(crate::kind::CODEMAP_BUILT, "codemap_built");
+        assert_eq!(crate::kind::MERGE_FINISHED, "merge_finished");
     }
 }
