@@ -1,10 +1,11 @@
 //! Rule violations per rule and the rules loaded per session, from rule_violated and rules_loaded events (R-105).
 
 use crate::datafield::{no_data, text_field};
-use crate::kind::{RULE_VIOLATED, RULES_LOADED};
+use crate::kind::{RULE_VIOLATED, RULES_LOADED, SESSION_STARTED};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One rules_loaded event: the session and the rule names it loaded; `None` means the harness could not give them ('no data').
+/// The session and the rule names of one rules_loaded event, or of a session that started without a usable one;
+/// `None` means the harness did not give them ('no data').
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RulesLoaded {
     pub session: String,
@@ -30,16 +31,34 @@ pub fn violated_rules(events: &[kapel_journal::Recorded]) -> Vec<String> {
 
 /// One entry per usable rules_loaded event, in journal order. An event without a session, with a malformed `no_data`,
 /// or without a usable `rules` list that `no_data` does not excuse is skipped.
+/// After these comes one entry with no rules for each session that has a session_started event and no usable
+/// rules_loaded event, in the journal order of its first session_started; a session_started without a session is skipped.
 pub fn rules_loaded(events: &[kapel_journal::Recorded]) -> Vec<RulesLoaded> {
-    events
+    let mut loaded: Vec<RulesLoaded> = events
         .iter()
         .filter(|e| e.event().kind == RULES_LOADED)
         .filter_map(loaded_event)
-        .collect()
+        .collect();
+    let mut seen: BTreeSet<String> = loaded.iter().map(|entry| entry.session.clone()).collect();
+    for event in events.iter().filter(|e| e.event().kind == SESSION_STARTED) {
+        if let Some(session) = session_of(event)
+            && seen.insert(session.clone())
+        {
+            loaded.push(RulesLoaded {
+                session: session.clone(),
+                rules: None,
+            });
+        }
+    }
+    loaded
+}
+
+fn session_of(event: &kapel_journal::Recorded) -> Option<&String> {
+    event.event().who.session.as_ref().filter(|s| !s.trim().is_empty())
 }
 
 fn loaded_event(event: &kapel_journal::Recorded) -> Option<RulesLoaded> {
-    let session = event.event().who.session.as_ref().filter(|s| !s.trim().is_empty())?;
+    let session = session_of(event)?;
     let rules = if no_data(event, "rules")? {
         None
     } else {
@@ -195,6 +214,41 @@ mod tests {
         let envelope = json!({"kind": RULE_VIOLATED, "project": "p", "who": {"role": "program", "session": "s"},
             "data": {"rules": ["a"]}});
         assert!(rules_loaded(&appended("rules-loaded-kinds", vec![envelope])).is_empty());
+    }
+
+    fn read_kinds(name: &str, given: &[(&str, Option<&str>)]) -> Vec<RulesLoaded> {
+        let envelopes = given.iter().map(|(kind, session)| {
+            let who = json!({"role": "program", "session": session});
+            json!({"kind": kind, "project": "p", "who": who, "data": {"rules": ["a"]}})
+        });
+        rules_loaded(&appended(name, envelopes.collect()))
+    }
+
+    #[test]
+    fn started_session_without_rules_loaded_is_no_data() {
+        let found = read_kinds("rules-silent", &[(SESSION_STARTED, Some("s1"))]);
+        assert_eq!(loaded_rules(&found)["s1"], LoadedRules::NoData);
+        assert_eq!(never_loaded(&names(&["a"]), &found), None);
+    }
+
+    #[test]
+    fn started_session_with_rules_loaded_gets_no_extra_entry() {
+        let given = [(SESSION_STARTED, Some("s1")), (RULES_LOADED, Some("s1"))];
+        assert_eq!(read_kinds("rules-started-loaded", &given), [load("s1", &["a"])]);
+    }
+
+    #[test]
+    fn silent_sessions_get_one_entry_each_after_the_loaded_ones() {
+        let given = [
+            (SESSION_STARTED, Some("s2")),
+            (SESSION_STARTED, None),
+            (SESSION_STARTED, Some("  ")),
+            (SESSION_STARTED, Some("s1")),
+            (SESSION_STARTED, Some("s2")),
+            (RULES_LOADED, Some("s3")),
+        ];
+        let expected = [load("s3", &["a"]), no_data("s2"), no_data("s1")];
+        assert_eq!(read_kinds("rules-silent-order", &given), expected);
     }
 
     fn names(items: &[&str]) -> Vec<String> {
