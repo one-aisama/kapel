@@ -1,6 +1,7 @@
 //! Device pool: states and the in-memory registry of devices (R-060, R-062).
 
 use crate::card::{DeviceCard, DeviceId};
+use crate::confirm::{Mismatch, Verdict};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -27,12 +28,15 @@ impl PoolState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolError {
     AlreadyKnown(String),
+    UnknownDevice(String),
+    IllegalTransition { id: String, from: PoolState },
 }
 
 struct Entry {
     card: DeviceCard,
     state: PoolState,
     last_seen: u64,
+    rejection: Vec<Mismatch>,
 }
 
 /// Time is passed in by the caller as plain seconds; the registry never reads a clock.
@@ -56,9 +60,54 @@ impl Pool {
             card,
             state: PoolState::Checking,
             last_seen: now,
+            rejection: Vec::new(),
         };
         self.entries.insert(id, entry);
         Ok(())
+    }
+
+    fn entry_mut(&mut self, id: &DeviceId) -> Result<&mut Entry, PoolError> {
+        self.entries
+            .get_mut(id.as_str())
+            .ok_or_else(|| PoolError::UnknownDevice(id.as_str().to_string()))
+    }
+
+    fn illegal(id: &DeviceId, from: PoolState) -> PoolError {
+        PoolError::IllegalTransition {
+            id: id.as_str().to_string(),
+            from,
+        }
+    }
+
+    /// R-062: a checking device moves to the pool when confirmed, or stays checking with its reasons.
+    pub fn apply_check(&mut self, id: &DeviceId, verdict: Verdict) -> Result<(), PoolError> {
+        let entry = self.entry_mut(id)?;
+        if entry.state != PoolState::Checking {
+            return Err(Pool::illegal(id, entry.state));
+        }
+        match verdict {
+            Verdict::Confirmed => {
+                entry.state = PoolState::InPool;
+                entry.rejection.clear();
+            }
+            Verdict::Rejected(reasons) => entry.rejection = reasons,
+        }
+        Ok(())
+    }
+
+    /// R-062: a device in the pool goes back to checking.
+    pub fn recheck(&mut self, id: &DeviceId) -> Result<(), PoolError> {
+        let entry = self.entry_mut(id)?;
+        if entry.state != PoolState::InPool {
+            return Err(Pool::illegal(id, entry.state));
+        }
+        entry.state = PoolState::Checking;
+        Ok(())
+    }
+
+    /// R-062: the reasons of the last rejected check; empty when the last check was confirmed.
+    pub fn last_rejection(&self, id: &DeviceId) -> Option<&[Mismatch]> {
+        self.entries.get(id.as_str()).map(|e| e.rejection.as_slice())
     }
 
     pub fn state(&self, id: &DeviceId) -> Option<PoolState> {
@@ -95,6 +144,11 @@ mod tests {
 
     fn id(s: &str) -> DeviceId {
         DeviceId::new(s).unwrap()
+    }
+
+    fn pooled(pool: &mut Pool, name: &str) {
+        pool.add(card(name, "p"), 1).unwrap();
+        pool.apply_check(&id(name), Verdict::Confirmed).unwrap();
     }
 
     #[test]
@@ -144,5 +198,77 @@ mod tests {
             assert_eq!(serde_json::from_str::<PoolState>(&json).unwrap(), state);
         }
         assert!(serde_json::from_str::<PoolState>("\"gone\"").is_err());
+    }
+
+    #[test]
+    fn confirmed_check_enters_the_pool() {
+        let mut pool = Pool::new();
+        pool.add(card("dev-a", "p"), 1).unwrap();
+        assert_eq!(pool.apply_check(&id("dev-a"), Verdict::Confirmed), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::InPool));
+        assert_eq!(pool.in_pool_ids(), vec!["dev-a"]);
+        assert!(pool.last_rejection(&id("dev-a")).is_some_and(|r| r.is_empty()));
+    }
+
+    #[test]
+    fn rejected_check_keeps_reasons_and_stays_out() {
+        let mut pool = Pool::new();
+        pool.add(card("dev-a", "p"), 1).unwrap();
+        let rejected = Verdict::Rejected(vec![Mismatch::MemoryOverstated]);
+        assert_eq!(pool.apply_check(&id("dev-a"), rejected), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Checking));
+        assert!(pool.in_pool_ids().is_empty());
+        assert_eq!(
+            pool.last_rejection(&id("dev-a")),
+            Some(&[Mismatch::MemoryOverstated][..])
+        );
+        let rejected = Verdict::Rejected(vec![Mismatch::ClaudeMissing]);
+        assert_eq!(pool.apply_check(&id("dev-a"), rejected), Ok(()));
+        assert_eq!(pool.last_rejection(&id("dev-a")), Some(&[Mismatch::ClaudeMissing][..]));
+        assert_eq!(pool.apply_check(&id("dev-a"), Verdict::Confirmed), Ok(()));
+        assert!(pool.last_rejection(&id("dev-a")).is_some_and(|r| r.is_empty()));
+    }
+
+    #[test]
+    fn recheck_moves_back_to_checking() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, "dev-a");
+        assert_eq!(pool.recheck(&id("dev-a")), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Checking));
+        assert!(pool.in_pool_ids().is_empty());
+        assert_eq!(
+            pool.recheck(&id("dev-a")),
+            Err(PoolError::IllegalTransition {
+                id: "dev-a".into(),
+                from: PoolState::Checking
+            })
+        );
+    }
+
+    #[test]
+    fn apply_check_on_in_pool_device_changes_nothing() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, "dev-a");
+        let rejected = Verdict::Rejected(vec![Mismatch::ClaudeMissing]);
+        assert_eq!(
+            pool.apply_check(&id("dev-a"), rejected),
+            Err(PoolError::IllegalTransition {
+                id: "dev-a".into(),
+                from: PoolState::InPool
+            })
+        );
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::InPool));
+        assert!(pool.last_rejection(&id("dev-a")).is_some_and(|r| r.is_empty()));
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(1));
+        assert_eq!(pool.in_pool_ids(), vec!["dev-a"]);
+    }
+
+    #[test]
+    fn unknown_id_is_a_typed_error() {
+        let mut pool = Pool::new();
+        let unknown = || PoolError::UnknownDevice("dev-z".into());
+        assert_eq!(pool.apply_check(&id("dev-z"), Verdict::Confirmed), Err(unknown()));
+        assert_eq!(pool.recheck(&id("dev-z")), Err(unknown()));
+        assert_eq!(pool.last_rejection(&id("dev-z")), None);
     }
 }
