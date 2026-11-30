@@ -4536,7 +4536,7 @@ what = """R-028. Module baseline.rs. BaselineVersion(number from 1) is its own t
 id = "U-342"
 item = "P-020"
 title = "kapel-reqs: impact of a changed view by links"
-deps = ["U-341"]
+deps = ["U-415"]
 files = ["crates/kapel-reqs/src/impact.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-reqs"
@@ -5326,3 +5326,25 @@ files = ["crates/kapel-env/src/codeprompt.rs", "crates/kapel-env/src/lib.rs", "d
 size = 80
 check = "cargo test -p kapel-env"
 what = """Serves R-095 (executor side; read its full text in docs/requirements.md). New module crates/kapel-env/src/codeprompt.rs using CodeRules from coderules.rs (declare in lib.rs, rebuild the code map). Pure text building; feeding it into a real session start is later wiring and not part of this unit. fn prompt_section(rules: &CodeRules) -> Option<String>: None for an empty set (no bare heading); otherwise a deterministic section: a fixed heading line, then for every rule of the project's set, general and project-only alike, in the set's order, a sub-heading line with the rule id followed by the rule text verbatim (multi-line text stays unchanged), rules separated by a blank line. A public const for the heading line. Tests: the section contains the full text of every rule of both scopes, multi-line included; order is the set's order; exact expected output for a two-rule set; empty set gives None; the section built from for_new_project() holds no project-only text."""
+
+# ---------- cut of U-341 by the center: 159 lines, over the size limit. U-341 dropped; its draft is on unit/U-341.
+
+[[unit]]
+id = "U-414"
+item = "P-020"
+title = "kapel-reqs: baseline version type and the three project version fields"
+deps = ["U-340"]
+files = ["crates/kapel-reqs/src/baseline.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 65
+check = "cargo test -p kapel-reqs"
+what = """R-028. Module baseline.rs. BaselineVersion(number from 1) is its own type, shown as 'requirements-vN' (the name of the version control tag the program sets; this module runs no git), with a read access to the number; outside this module nothing can build an arbitrary one. ProjectVersions holds three different fields with three different types: baseline (BaselineVersion), release (kapel_merge::version::Version) and environment package (kapel_env::package::Version); setting one never changes the others. Do not build the history or its refusals (next unit). Tests: the shown name; setting one field keeps the others. Take from the draft only these items and their test, and only the dependencies they need."""
+
+[[unit]]
+id = "U-415"
+item = "P-020"
+title = "kapel-reqs: a new baseline version with its history and refusals"
+deps = ["U-414"]
+files = ["crates/kapel-reqs/src/baseline.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-028. In baseline.rs: a new baseline version is made only when: the form report of form.rs for the requirements text has exit code 0; the project review kapel_gate::review::Verdict is accepted and is_current for the fingerprint of the reviewed commit (given by the caller); the fingerprint differs from that of the previous baseline (no change, no new version); and a record with non-empty 'what' and non-empty 'why' is given. Each version appends a history record (number, fingerprint, what, why); numbers grow by one and history is never rewritten. Each refusal is its own error value and changes nothing. Tests for each."""
