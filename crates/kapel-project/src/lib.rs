@@ -9,5 +9,6 @@ mod sample;
 pub mod skeleton;
 pub mod stack;
 pub mod stepcheck;
+pub mod steplog;
 pub mod structure;
 pub mod template;
