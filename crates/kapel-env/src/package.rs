@@ -1,7 +1,6 @@
 //! Package manifest of environment elements and docs, with validation.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -36,8 +35,11 @@ pub enum PackageError {
     BadDocPath(String),
 }
 
+/// Pure string rule, independent of the host OS: both `/` and `\\` separate,
+/// no empty or `..` component, no `:` (drive prefix); `.` components are allowed.
 fn is_relative(path: &str) -> bool {
-    !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
+    path.split(['/', '\\'])
+        .all(|c| !c.is_empty() && c != ".." && !c.contains(':'))
 }
 
 impl Package {
@@ -120,8 +122,14 @@ mod tests {
         assert_eq!(p.validate(), Err(PackageError::BadDocPath("/etc/x".into())));
         p.docs = vec![doc("d", "../x")];
         assert_eq!(p.validate(), Err(PackageError::BadDocPath("../x".into())));
-        p.docs = vec![doc("d", "docs/x.md")];
-        assert_eq!(p.validate(), Ok(()));
+        for bad in ["..\\x", "C:\\x", "C:/x", "\\\\srv\\x", "a/../b", "a\\..\\b", "", "a/"] {
+            p.docs = vec![doc("d", bad)];
+            assert_eq!(p.validate(), Err(PackageError::BadDocPath(bad.into())));
+        }
+        for ok in ["docs/x.md", "./x", "a/./b", "a\\b"] {
+            p.docs = vec![doc("d", ok)];
+            assert_eq!(p.validate(), Ok(()));
+        }
     }
 
     #[test]
@@ -142,7 +150,8 @@ mod tests {
 
     #[test]
     fn json_round_trip() {
-        let p = pkg(3, vec![el("a", Class::Security, "x")]);
+        let mut p = pkg(3, vec![el("a", Class::Security, "x")]);
+        p.docs = vec![doc("d", "docs/x.md")];
         let back: Result<Package, _> = serde_json::from_str(&serde_json::to_string(&p).unwrap_or_default());
         assert_eq!(back.ok(), Some(p));
     }
