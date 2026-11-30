@@ -1501,7 +1501,7 @@ required order; unknown device -> None; the rejected event carries the session n
 id = "U-079"
 item = "P-012"
 title = "kapel-sessions: registry of sessions from the journal"
-deps = ["U-078"]
+deps = ["U-158"]
 files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/registry.rs"]
 size = 140
 check = "cargo test -p kapel-sessions"
@@ -2481,3 +2481,33 @@ the summary, and there is no API in this crate that produces an inbox entry (a t
 variants and that EnvEvent kinds contain no "inbox"). Tests: 11 of 100 on a quality check gives SwitchOff with record; 10 of 100
 gives Fine; 11 of 100 on a security check gives SecurityProtected; empty reason refused; marks above triggers refused; zero
 triggers is Fine; custom limit 20 respected."""
+
+# ---------- cut of U-078 by the center: two parts of different files; the whole is clearly over the limit 150. U-078 dropped; cut before work.
+
+[[unit]]
+id = "U-157"
+item = "P-012"
+title = "kapel-sessions: subagent link on message events; message test gaps"
+deps = ["U-119"]
+files = ["crates/kapel-sessions/src/stream.rs"]
+size = 45
+check = "cargo test -p kapel-sessions"
+what = """From the U-119 review (stream.rs), center decision: assistant_text and tool_call events made from a subagent message carry parent_tool_use_id in data, so one event tells main-session work from subagent work. Tests: the CanUseTool leak test serializes the whole event built by into_event; a tool-only assistant message gives no assistant_text; two tool_uses give two tool_call events; chars counts characters, not bytes (a non-ASCII text)."""
+
+[[unit]]
+id = "U-158"
+item = "P-012"
+title = "kapel-sessions: capabilities per device and start check"
+deps = ["U-157"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/capcheck.rs"]
+size = 110
+check = "cargo test -p kapel-sessions"
+what = """capcheck.rs: DeviceCaps { device: String, pinned_version: String, required: Vec<String> } (config data supplied by the caller; no machine
+addresses in code or tests, use placeholders such as "device-a"). A function check_start(caps: &DeviceCaps, seen_version: &str,
+have: &[String]) -> StartCheck: Ok when the seen version equals the pinned one and kapel_claude::capabilities::missing(required, have)
+is empty; Rejected{reason} otherwise. Reason is an enum: VersionMismatch{pinned, seen} or MissingCapabilities(Vec<String>) (version
+mismatch is reported first; if both fail, the version reason wins and the missing list is still included in the journal data). The
+function rejected_event(rec, reason) -> NewEvent (from unit 4) of kind session_start_rejected with the reason in data (R-008: the
+rejection is recorded). A registry fn required_for(devices: &[DeviceCaps], device: &str) -> Option<&DeviceCaps>. Tests: pinned version and
+all capabilities -> Ok; replaced version -> Rejected VersionMismatch; a capability missing -> MissingCapabilities lists exactly those in
+required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008."""
