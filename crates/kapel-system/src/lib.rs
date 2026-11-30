@@ -3,6 +3,7 @@
 pub mod change;
 pub mod content;
 pub mod edit;
+pub mod guard;
 pub mod record;
 pub mod store;
 pub mod system;
