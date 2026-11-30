@@ -66,17 +66,15 @@ pub fn settle_at_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
     use serde_json::Value;
 
-    fn core(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-gateresult-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        let core = Core::open(&dir.join("journal.jsonl"));
-        let _ = std::fs::remove_dir_all(dir);
-        core
+    fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("gateresult", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn mark(codes: &[i32], fp: &Fingerprint) -> GateMark {
@@ -109,7 +107,7 @@ mod tests {
 
     #[test]
     fn green_mark_is_current_and_stale_mark_is_not() -> Result<(), CoreError> {
-        let mut core = core("green")?;
+        let (_dir, mut core) = core("green")?;
         let fp = Fingerprint::of("abc", "1");
         record_gate_result(&mut core, "U-1", &mark(&[0], &fp), &fp)?;
         let data = last_data(&core, "gate_result").ok_or(CoreError::SeqExhausted)?;
@@ -122,7 +120,7 @@ mod tests {
 
     #[test]
     fn red_mark_lists_failed_steps() -> Result<(), CoreError> {
-        let mut core = core("red")?;
+        let (_dir, mut core) = core("red")?;
         let fp = Fingerprint::of("abc", "1");
         record_gate_result(&mut core, "U-1", &mark(&[0, 1], &fp), &fp)?;
         let data = last_data(&core, "gate_result").ok_or(CoreError::SeqExhausted)?;
@@ -135,7 +133,7 @@ mod tests {
 
     #[test]
     fn accepted_and_rejected_verdicts_are_recorded() -> Result<(), CoreError> {
-        let mut core = core("review")?;
+        let (_dir, mut core) = core("review")?;
         let fp = Fingerprint::of("abc", "1");
         record_review(&mut core, "U-1", &verdict(&fp, true)?, &fp)?;
         let data = last_data(&core, "review_verdict").ok_or(CoreError::SeqExhausted)?;
@@ -160,7 +158,7 @@ mod tests {
 
     #[test]
     fn green_mark_and_accepted_verdict_give_the_merge_queue() -> Result<(), MoveRecordError> {
-        let mut core = core("settle-ok")?;
+        let (_dir, mut core) = core("settle-ok")?;
         at_gate(&mut core)?;
         let fp = Fingerprint::of("abc", "1");
         let to = settle_at_gate(&mut core, "U-1", &mark(&[0], &fp), &verdict(&fp, true)?, &fp)?;
@@ -172,7 +170,7 @@ mod tests {
 
     #[test]
     fn red_mark_gives_rework() -> Result<(), MoveRecordError> {
-        let mut core = core("settle-red")?;
+        let (_dir, mut core) = core("settle-red")?;
         at_gate(&mut core)?;
         let fp = Fingerprint::of("abc", "1");
         let to = settle_at_gate(&mut core, "U-1", &mark(&[1], &fp), &verdict(&fp, true)?, &fp)?;
@@ -182,7 +180,7 @@ mod tests {
 
     #[test]
     fn verdict_for_an_old_tip_gives_rework() -> Result<(), MoveRecordError> {
-        let mut core = core("settle-old")?;
+        let (_dir, mut core) = core("settle-old")?;
         at_gate(&mut core)?;
         let (old, tip) = (Fingerprint::of("abc", "1"), Fingerprint::of("abd", "1"));
         let to = settle_at_gate(&mut core, "U-1", &mark(&[0], &tip), &verdict(&old, true)?, &tip)?;

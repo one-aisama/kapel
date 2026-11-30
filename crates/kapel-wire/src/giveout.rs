@@ -68,6 +68,7 @@ pub fn give_out_next(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_plan::parse_plan;
 
     const PLAN: &str = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
@@ -82,8 +83,7 @@ mod tests {
     }
 
     fn run(name: &str, deps: &str, percent: u32) -> (Result<(), GiveOutError>, Vec<String>, Option<UnitStatus>) {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-giveout-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("giveout", name).unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let proof = MoveProof {
             merged: false,
@@ -110,7 +110,6 @@ mod tests {
             .map(|r| r.event().kind.clone())
             .collect();
         let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
-        std::fs::remove_dir_all(&dir).unwrap();
         (result, kinds, status)
     }
 

@@ -41,6 +41,7 @@ pub fn sweep_and_return(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_device::{Verdict, parse_devices};
     use kapel_runs::list::Run;
     use kapel_runs::run::{ProjectId, Requirements, RunKind};
@@ -56,9 +57,8 @@ mod tests {
     }
 
     /// Runs 1 and 2 on device `a`, run 3 on device `b`, over a fresh journal.
-    fn setup(name: &str) -> Result<(Core, RunList, std::path::PathBuf), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-run-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn setup(name: &str) -> Result<(TestDir, Core, RunList), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("run", name)?;
         let core = Core::open(&dir.join("j.jsonl"))?;
         let mut list = RunList::default();
         for (id, device) in [(1, "a"), (2, "a"), (3, "b")] {
@@ -71,12 +71,12 @@ mod tests {
             });
             list.start(RunId(id), device).map_err(|e| format!("{e:?}"))?;
         }
-        Ok((core, list, dir))
+        Ok((dir, core, list))
     }
 
     #[test]
     fn losing_a_device_records_its_runs_and_leaves_the_other_running() -> R {
-        let (mut core, mut list, dir) = setup("lose")?;
+        let (_dir, mut core, mut list) = setup("lose")?;
         let before = core.events_after(0).len() as u64;
         let returned = return_lost_runs(&mut core, &mut list, &[lost("a")])?;
         assert_eq!(returned, [RunId(1), RunId(2)]);
@@ -92,18 +92,16 @@ mod tests {
         assert_eq!(waiting, [RunId(1), RunId(2)]);
         assert_eq!(list.excluded_devices(RunId(1)), ["a".to_owned()]);
         assert!(list.excluded_devices(RunId(3)).is_empty());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn an_empty_lost_list_records_nothing() -> R {
-        let (mut core, mut list, dir) = setup("empty")?;
+        let (_dir, mut core, mut list) = setup("empty")?;
         let before = core.events_after(0).len() as u64;
         assert!(return_lost_runs(&mut core, &mut list, &[])?.is_empty());
         assert!(core.events_after(before).is_empty());
         assert!(list.runs().is_empty());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
@@ -136,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_silent_device_vanishes_and_its_runs_return() -> R {
-        let (mut core, mut list, dir) = setup("sweep")?;
+        let (_dir, mut core, mut list) = setup("sweep")?;
         let mut pool = pool_ab()?;
         let (gone, returned) = sweep_and_return(&mut core, &mut pool, &mut list, 1010, 100)?;
         assert_eq!(gone.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["a"]);
@@ -144,31 +142,28 @@ mod tests {
         assert_eq!(kinds(&core), ["device_vanished", "run_returned", "run_returned"]);
         assert_eq!(list.runs().len(), 2);
         assert!(list.excluded_devices(RunId(3)).is_empty());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_second_sweep_records_nothing() -> R {
-        let (mut core, mut list, dir) = setup("again")?;
+        let (_dir, mut core, mut list) = setup("again")?;
         let mut pool = pool_ab()?;
         sweep_and_return(&mut core, &mut pool, &mut list, 1010, 100)?;
         let (gone, returned) = sweep_and_return(&mut core, &mut pool, &mut list, 1020, 100)?;
         assert!((gone.is_empty(), returned.is_empty()) == (true, true));
         assert_eq!(kinds(&core).len(), 3);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn nothing_silent_records_nothing() -> R {
-        let (mut core, mut list, dir) = setup("quiet")?;
+        let (_dir, mut core, mut list) = setup("quiet")?;
         let mut pool = pool_ab()?;
         let (gone, returned) = sweep_and_return(&mut core, &mut pool, &mut list, 1010, 10_000)?;
         assert!(gone.is_empty() && returned.is_empty());
         assert!(kinds(&core).is_empty());
         assert!(list.runs().is_empty());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
