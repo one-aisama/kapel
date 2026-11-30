@@ -1150,7 +1150,7 @@ steps. Also first, from the U-059 review: plan_install validates the target pack
 id = "U-061"
 item = "P-009"
 title = "kapel-env: did-not-help count for checks"
-deps = ["U-060"]
+deps = ["U-135"]
 files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/helpcount.rs"]
 size = 120
 check = "cargo test -p kapel-env"
@@ -2201,3 +2201,35 @@ files = ["crates/kapel-metrics/src/branch.rs"]
 size = 70
 check = "cargo test -p kapel-metrics"
 what = """Serves R-105. Event kind constant RELEASE = "release" with data.result ok or failed. failed_release_share(events) -> MetricValue: Share of release events with result failed; zero releases gives NoData; an unknown result value is skipped. recovery_times(events) -> Vec<u64>: for each red interval of the main branch followed by a green state, the milliseconds from the red event to the next green event (an interval still red is not listed; unknown between them does not end it); mean_recovery(events) -> Number(mean ms) or NoData. Tests: two releases with one failed give 0.5; red then unknown then green counts recovery from red to green; an unfinished red interval is not listed; no events give NoData."""
+
+# ---------- cut of U-060 by the center: 201 code lines over the limit 150. U-060 dropped; its draft is on unit/U-060.
+
+[[unit]]
+id = "U-133"
+item = "P-009"
+title = "kapel-env: install plan validates the package; downgrade allowed only for a restore"
+deps = ["U-059"]
+files = ["crates/kapel-env/src/package.rs", "crates/kapel-env/src/devicecheck.rs"]
+size = 60
+check = "cargo test -p kapel-env"
+what = """From the U-059 review (R-083, R-088): plan_install validates the target package first (InstallError::Invalid(PackageError); a duplicated id is an error, so a changed Security copy cannot hide behind a later duplicate); a shared plan(target, installed, allow_downgrade) helper, where allow_downgrade is set only by the restore unit; gate_event matches on the block reason exhaustively (no let-else). Tests: a duplicated id in the target is refused; a switched-off Security element switched on with its text changed in the same install needs the owner's word."""
+
+[[unit]]
+id = "U-134"
+item = "P-009"
+title = "kapel-env: package history and restoring the previous version"
+deps = ["U-133"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/rollback.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """Serves R-083 (restore part). rollback.rs: PackageHistory keeps every installed package in install order, never dropped (center decision: a version abandoned by a restore stays in the history, marked abandoned, and previous() skips it). current(), previous() -> Option<&Package>; install(package) -> Result<(), InstallError>: the version must be strictly higher than the current one and the package must validate; restore_previous() -> Result<RestorePlan, RestoreError> moves current back one step and returns the plan built with allow_downgrade; RestoreError::NoPrevious when there is none. Tests: restore goes back by one; after a restore a new higher install works and a lower one is refused; restoring twice walks back two steps; the abandoned version stays in the history and is not previous()."""
+
+[[unit]]
+id = "U-135"
+item = "P-009"
+title = "kapel-env: a broken guard blocks the action and restores the previous version"
+deps = ["U-134"]
+files = ["crates/kapel-env/src/rollback.rs"]
+size = 70
+check = "cargo test -p kapel-env"
+what = """Serves R-096. GuardOutcome { Passed, Broke { guard_id, why } } (a guard that panics or errors is reported as Broke by the caller). on_guard_result(outcome, history: &mut PackageHistory, device: &str) -> GuardResponse { allow_action, restored: Option<RestorePlan>, events: Vec<EnvEvent> }: Passed gives allow_action true and no events; Broke gives allow_action false (the action is blocked, never let through), restores the previous version and emits guard_broke and package_restored with the guard id, the device and both versions; with no previous version the action is still blocked and package_restore_failed is emitted. The fix goes as a new higher version through install. Tests: a broken guard blocks, the version goes back by one, two events; a passed guard changes nothing; a broken guard on the first version blocks and reports restore failed."""
