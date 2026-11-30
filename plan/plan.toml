@@ -1373,7 +1373,7 @@ what = """Module branch.rs (R-105: share of green time of the main branch with t
 id = "U-072"
 item = "P-011"
 title = "kapel-metrics: plan and owner-appeal counters"
-deps = ["U-071"]
+deps = ["U-132"]
 files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs"]
 size = 130
 check = "cargo test -p kapel-metrics"
@@ -2169,3 +2169,35 @@ files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/fork.rs"]
 size = 70
 check = "cargo test -p kapel-gate"
 what = """Serves R-051. fork.rs: SmallEditLimits { max_lines (default 30) } from the settings. EditFacts { from_spec, marked_small_obvious, lines, files_edited, has_check }. ForkDecision { RunningAtOnce, ToProject { reason }, NotApplicable }. small_fork(&EditFacts, &SmallEditLimits): from_spec gives NotApplicable (a unit cut in the Spec that passed the give-out check does not use the fork); otherwise RunningAtOnce only when marked_small_obvious and lines <= max_lines and files_edited == 1 and has_check; any other case gives ToProject naming the first failed condition (the program checks the numbers; the mark alone is not enough). Tests: 30 lines, one file, with a check is RunningAtOnce; 31 lines, 2 files, no check and a missing mark each go to ToProject with their own reason; an 80 line two-file edit from the Spec is NotApplicable."""
+
+# ---------- cut of U-071 by the center: too large for one unit (rework fixes plus four branch metrics); cut before work. U-071 dropped; cut before work.
+
+[[unit]]
+id = "U-130"
+item = "P-011"
+title = "kapel-metrics: rework after any return; attempts only from finished runs"
+deps = ["U-113"]
+files = ["crates/kapel-metrics/src/waiting.rs"]
+size = 50
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. Center decisions after the U-113 review (waiting.rs): rework counts a unit that is running again at any later point after it was at_gate or in_merge_queue (not only right after, so a return through waits_slot or rolled_back counts too); attempts_per_unit counts only events of kind run_finished (the catalogue source), so another kind carrying an outcome is not counted twice. Tests: in_merge_queue then running is rework; at_gate, waits_slot, running is rework; a unit that only waited is not in the whole; an outcome on another kind is not an attempt."""
+
+[[unit]]
+id = "U-131"
+item = "P-011"
+title = "kapel-metrics: share of green time of the main branch, with the not-checked state"
+deps = ["U-130"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/branch.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. branch.rs works over &[EventView] (as waiting.rs; no clock, times given in tests). Event kind constant MAIN_STATE = "main_state" with data.state one of green, red, unknown (unknown means not checked), documented as the contract with the producers; EventView may need a field for this state (add it with its From conversion). green_share(events, now_ms) -> MetricValue: time-weighted from the first main_state event to now_ms; any unknown time in the span gives NotChecked; green_share_known(events, now_ms) -> Share over known time only (part = green ms, whole = green + red ms; whole 0 gives NoData); no main_state events gives NoData for both. Tests: green 60 s then red 40 s gives a known share of 0.6; an unknown interval makes green_share NotChecked while green_share_known ignores it; no events give NoData."""
+
+[[unit]]
+id = "U-132"
+item = "P-011"
+title = "kapel-metrics: failed release share and recovery time"
+deps = ["U-131"]
+files = ["crates/kapel-metrics/src/branch.rs"]
+size = 70
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. Event kind constant RELEASE = "release" with data.result ok or failed. failed_release_share(events) -> MetricValue: Share of release events with result failed; zero releases gives NoData; an unknown result value is skipped. recovery_times(events) -> Vec<u64>: for each red interval of the main branch followed by a green state, the milliseconds from the red event to the next green event (an interval still red is not listed; unknown between them does not end it); mean_recovery(events) -> Number(mean ms) or NoData. Tests: two releases with one failed give 0.5; red then unknown then green counts recovery from red to green; an unfinished red interval is not listed; no events give NoData."""
