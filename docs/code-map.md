@@ -9,6 +9,8 @@
 | `crates/kapel-claude/src/process.rs` | Run a Claude Code process: lines in, parsed output events on a channel. |
 | `crates/kapel-claude/src/session.rs` | Claude Code session: initialize with hooks, user message, interrupt, rule answers to requests. |
 | `crates/kapel-claude/src/turn.rs` | Parse turn messages: text, tools, subagents, compaction, limits. |
+| `crates/kapel-code/src/codemap.rs` | Code map text built from module headers (R-092). |
+| `crates/kapel-code/src/lib.rs` | Crate kapel-code: Kapel's code tools as pure logic. |
 | `crates/kapel-core/src/channel.rs` | Local channel layer: one socket API on Linux and Windows, the one place of the core that knows the OS. |
 | `crates/kapel-core/src/codec.rs` | Line codec of the client protocol: one JSON object per line. |
 | `crates/kapel-core/src/core.rs` | Core state: the journal opened, its events read, and the unit list rebuilt from them. |

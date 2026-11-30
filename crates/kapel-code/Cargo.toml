@@ -1,0 +1,12 @@
+[package]
+name = "kapel-code"
+version = "0.1.0"
+description = "Kapel code tools as pure logic (R-092)"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
