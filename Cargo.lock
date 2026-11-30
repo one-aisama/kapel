@@ -256,6 +256,7 @@ dependencies = [
 name = "kapel-reqs"
 version = "0.1.0"
 dependencies = [
+ "kapel-gate",
  "kapel-word",
 ]
 
