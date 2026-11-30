@@ -46,12 +46,8 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
         let state = match status(&u.id) {
             UnitStatus::Done | UnitStatus::Dropped => TaskState::Final,
             UnitStatus::InList => {
-                let open: Vec<String> = u
-                    .deps
-                    .iter()
-                    .filter(|d| status(d) != UnitStatus::Done)
-                    .cloned()
-                    .collect();
+                let deps = u.deps.iter();
+                let open: Vec<String> = deps.filter(|d| status(d) != UnitStatus::Done).cloned().collect();
                 let clash = u.files.iter().find_map(|f| {
                     let (_, by) = claimed.iter().find(|(c, by)| c == f && *by != u.id)?;
                     Some(TaskState::WaitsForPlace {
@@ -81,11 +77,11 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
 /// Ids of the units that are `Ready`, in plan order.
 pub fn ready_units<'a>(plan: &'a PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str> {
     let list = task_list(plan, statuses);
-    let ready = list
-        .iter()
-        .zip(&plan.units)
-        .filter(|(e, _)| e.state == TaskState::Ready);
-    ready.map(|(_, u)| u.id.as_str()).collect()
+    let ready = plan.units.iter().zip(list);
+    ready
+        .filter(|(_, e)| e.state == TaskState::Ready)
+        .map(|(u, _)| u.id.as_str())
+        .collect()
 }
 
 #[cfg(test)]
