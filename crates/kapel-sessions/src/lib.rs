@@ -1,11 +1,13 @@
 //! Kapel sessions: session parameter types and the session record (R-004, R-013).
 
+pub mod capcheck;
 pub mod decision;
 pub mod params;
 pub mod record;
 pub mod state;
 pub mod stream;
 
+pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };

@@ -40,19 +40,7 @@ impl NewEvent {
 
 /// Events for one incoming stream item of a session; `Other` gives none.
 pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> Vec<NewEvent> {
-    let ev = |kind: &str, data: Value| NewEvent {
-        kind: kind.into(),
-        project: project.into(),
-        who: Who {
-            role: rec.role,
-            session: Some(rec.number.clone()),
-            env: None,
-            model: Some(EnvValue::Value(rec.model.clone())),
-        },
-        device: rec.device.clone(),
-        package_version: Some(rec.system.package_version.clone()),
-        data: with_origin(data, rec),
-    };
+    let ev = |kind: &str, data: Value| new_event(rec, project, kind, data);
     match incoming {
         Incoming::Init {
             model, capabilities, ..
@@ -109,6 +97,23 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
     }
 }
 
+/// One event of a session: who, device and package version come from the record.
+pub(crate) fn new_event(rec: &SessionRecord, project: &str, kind: &str, data: Value) -> NewEvent {
+    NewEvent {
+        kind: kind.into(),
+        project: project.into(),
+        who: Who {
+            role: rec.role,
+            session: Some(rec.number.clone()),
+            env: None,
+            model: Some(EnvValue::Value(rec.model.clone())),
+        },
+        device: rec.device.clone(),
+        package_version: Some(rec.system.package_version.clone()),
+        data: with_origin(data, rec),
+    }
+}
+
 fn with_origin(mut data: Value, rec: &SessionRecord) -> Value {
     if let Some(o) = data.as_object_mut() {
         o.insert("session".into(), rec.number.clone().into());
@@ -118,12 +123,12 @@ fn with_origin(mut data: Value, rec: &SessionRecord) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
 
-    fn rec() -> SessionRecord {
+    pub(crate) fn rec() -> SessionRecord {
         SessionRecord {
             number: "S-1".into(),
             device: "dev-a".into(),
@@ -310,9 +315,21 @@ mod tests {
             {"type": "tool_use", "name": "Bash", "id": "t1", "input": {}}
         ]);
         let sub = kinds(&[assistant(content.clone(), Some("p1"))]);
+        let k: Vec<&str> = sub.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(k, ["assistant_text", "tool_call", "subagent_message"]);
         assert_eq!(sub[0].data["parent_tool_use_id"], "p1");
         assert_eq!(sub[1].data["parent_tool_use_id"], "p1");
         let main = kinds(&[assistant(content, None)]);
         assert!(main.iter().all(|e| e.data.get("parent_tool_use_id").is_none()));
+    }
+
+    #[test]
+    fn user_role_subagent_message_carries_link() {
+        let user = json!({"type": "user", "parent_tool_use_id": "p2", "message": {"content": [{"type": "text", "text": "x"}]}});
+        let evs = kinds(&[user]);
+        let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(k, ["assistant_text", "subagent_message"]);
+        assert_eq!(evs[0].data["role"], "user");
+        assert!(evs.iter().all(|e| e.data["parent_tool_use_id"] == "p2"));
     }
 }
