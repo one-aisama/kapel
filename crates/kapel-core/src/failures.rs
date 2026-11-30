@@ -1,0 +1,121 @@
+//! Records of the core's own failures: start, clean stop, guard crash, stuck-unit analysis (R-116, R-117, R-119).
+//!
+//! The builders are pure: they return an event with `seq` 0. The caller sets `event.seq = core.next_seq()?`
+//! just before `core.append(event)`, because a builder does not know the next seq.
+
+use kapel_journal::{Event, Who};
+use kapel_model::Role;
+use serde_json::{Value, json};
+
+/// The event literal shared by all builders; unit, cause and the optional fields stay empty.
+fn base(kind: &str, role: Role, data: Value) -> Event {
+    Event {
+        seq: 0,
+        kind: kind.to_string(),
+        project: "kapel".to_string(),
+        who: Who {
+            role,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: None,
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(data),
+    }
+}
+
+/// R-116: the core started; `torn_tail` is true when a crash cut the last journal line.
+pub fn core_started(torn_tail: bool) -> Event {
+    base("core_started", Role::Program, json!({"torn_tail": torn_tail}))
+}
+
+/// R-116: the core stopped on purpose.
+pub fn core_stopped_cleanly() -> Event {
+    base("core_stopped", Role::Program, json!({}))
+}
+
+/// R-117: a guard process crashed; only the record, supervision is another unit.
+pub fn guard_crashed(guard: &str, exit: Option<i32>) -> Event {
+    base("guard_crashed", Role::Program, json!({"guard": guard, "exit": exit}))
+}
+
+/// R-119: the center's analysis of a stuck unit; `cause_seq` is the seq of the event that caused it.
+pub fn stuck_analysis(unit: &str, cause: &str, cause_seq: Option<u64>) -> Event {
+    let mut event = base("stuck_analysis", Role::Center, json!({"analysis": cause}));
+    event.unit = Some(unit.to_string());
+    event.cause = cause_seq;
+    event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn start_stop_and_crash_records_have_expected_shape() {
+        let torn = core_started(true);
+        assert_eq!((torn.seq, torn.cause), (0, None));
+        let started = core_started(false);
+        let stopped = core_stopped_cleanly();
+        let crashed = guard_crashed("g1", Some(3));
+        let no_exit = guard_crashed("g1", None);
+        for (e, kind, data) in [
+            (&torn, "core_started", json!({"torn_tail": true})),
+            (&started, "core_started", json!({"torn_tail": false})),
+            (&stopped, "core_stopped", json!({})),
+            (&crashed, "guard_crashed", json!({"guard": "g1", "exit": 3})),
+            (&no_exit, "guard_crashed", json!({"guard": "g1", "exit": null})),
+        ] {
+            assert_eq!(
+                (e.kind.as_str(), e.who.role, e.unit.as_deref()),
+                (kind, Role::Program, None)
+            );
+            assert_eq!(e.data, Some(data));
+        }
+    }
+
+    #[test]
+    fn stuck_analysis_sets_center_unit_cause_and_analysis() {
+        let with = stuck_analysis("U-9", "waiting on dep", Some(7));
+        let without = stuck_analysis("U-9", "x", None);
+        assert_eq!(
+            (with.kind.as_str(), with.who.role, with.unit.as_deref(), with.cause),
+            ("stuck_analysis", Role::Center, Some("U-9"), Some(7))
+        );
+        assert_eq!(with.data, Some(json!({"analysis": "waiting on dep"})));
+        assert_eq!((without.unit.as_deref(), without.cause), (Some("U-9"), None));
+        assert_eq!(without.data, Some(json!({"analysis": "x"})));
+    }
+
+    #[test]
+    fn stuck_analysis_keeps_cause_seq_through_the_journal() -> R {
+        let dir = crate::core::TmpDir::new("failures", "cause")?;
+        let path = dir.join("j.jsonl");
+        let mut core = crate::core::Core::open(&path)?;
+        let mut a = core_started(false);
+        a.seq = core.next_seq()?;
+        core.append(a)?;
+        let mut e = stuck_analysis("U-9", "waiting on dep", Some(1));
+        e.seq = core.next_seq()?;
+        core.append(e)?;
+        let out = kapel_journal::read_all(&path)?;
+        assert_eq!(out.events.len(), 2);
+        let stuck = out.events[1].event();
+        assert_eq!(stuck.seq, 2);
+        assert_eq!(
+            (stuck.kind.as_str(), stuck.cause, stuck.unit.as_deref()),
+            ("stuck_analysis", Some(1), Some("U-9"))
+        );
+        assert_eq!(stuck.data, Some(json!({"analysis": "waiting on dep"})));
+        Ok(())
+    }
+}
