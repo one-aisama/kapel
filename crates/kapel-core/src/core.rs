@@ -1,9 +1,9 @@
 //! Core state: the journal opened, its events read, and the unit list rebuilt from them.
 
 use crate::protocol::{Response, UnitView};
-use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, State, Who, read_all};
+use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, Secrets, State, Who, read_all};
 use kapel_model::Role;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,10 @@ pub enum CoreError {
     Write(#[from] JournalError),
     #[error("the journal's last seq is the maximum; no next seq exists")]
     SeqExhausted,
+    #[error("command names are 1-64 chars of a-z, 0-9 and _")]
+    UnknownCommand,
+    #[error("{0}")]
+    JournalFault(String),
 }
 
 /// Where the core appends events; the real one is the journal, tests use a fake.
@@ -36,6 +40,29 @@ impl EventSink for Journal {
     }
 }
 
+/// A journal opened with secrets: a reopen keeps them, so scrubbing never stops (R-102).
+struct SecretJournal {
+    journal: Journal,
+    pairs: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for SecretJournal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SecretJournal({} names)", self.pairs.len())
+    }
+}
+
+impl EventSink for SecretJournal {
+    fn append(&mut self, event: Event) -> Result<Recorded, JournalError> {
+        self.journal.append(event)
+    }
+
+    fn reopen(&mut self, path: &Path) -> Result<(), JournalError> {
+        self.journal = Journal::open_with_secrets(path, Secrets::new(self.pairs.clone()))?;
+        Ok(())
+    }
+}
+
 /// The core: the open journal and everything recorded in it.
 #[derive(Debug)]
 pub struct Core {
@@ -52,6 +79,14 @@ impl Core {
     /// A torn last line is skipped and remembered; the journal open repairs it before any append.
     pub fn open(path: &Path) -> Result<Self, CoreError> {
         Self::open_with_sink(path, |p| Ok(Box::new(Journal::open(p)?)))
+    }
+
+    /// Like `open`; every recorded event has the secret values (name, value) replaced (R-102).
+    pub fn open_with_secrets(path: &Path, pairs: Vec<(String, String)>) -> Result<Self, CoreError> {
+        Self::open_with_sink(path, |p| {
+            let journal = Journal::open_with_secrets(p, Secrets::new(pairs.clone()))?;
+            Ok(Box::new(SecretJournal { journal, pairs }))
+        })
     }
 
     fn open_with_sink(
@@ -99,7 +134,7 @@ impl Core {
     /// While the fault is set nothing is written; `retry_journal` repairs the file first.
     pub fn append(&mut self, event: Event) -> Result<&Recorded, CoreError> {
         if let Some(fault) = &self.journal_fault {
-            return Err(JournalError::from(std::io::Error::other(fault.clone())).into());
+            return Err(CoreError::JournalFault(fault.clone()));
         }
         self.write(event)
     }
@@ -123,6 +158,45 @@ impl Core {
         self.journal_fault.is_none()
     }
 
+    fn new_event(&self, kind: &str, role: Role, unit: Option<String>, data: Value) -> Result<Event, CoreError> {
+        let who = Who {
+            role,
+            session: None,
+            env: None,
+            model: None,
+        };
+        Ok(Event {
+            seq: self.next_seq()?,
+            kind: kind.to_string(),
+            project: "kapel".to_string(),
+            who,
+            unit,
+            attempt: None,
+            run: None,
+            device: None,
+            commit: None,
+            package_version: None,
+            outcome: None,
+            cause: None,
+            data: Some(data),
+        })
+    }
+
+    /// Records the owner's command (R-100); executing it is for later units.
+    pub fn record_owner_command(&mut self, command: &str, args: &Value) -> Result<Recorded, CoreError> {
+        let valid = (1..=64).contains(&command.len())
+            && command
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !valid {
+            return Err(CoreError::UnknownCommand);
+        }
+        let unit = args.get("unit").and_then(Value::as_str).map(str::to_string);
+        let data = json!({"command": command, "args": args});
+        let event = self.new_event("owner_command", Role::Owner, unit, data)?;
+        self.append(event).cloned()
+    }
+
     /// With a fault set: reopens the writer (cuts a torn fragment), re-reads the file, then appends
     /// one `journal_recovered` event; success clears the fault. Without a fault it does nothing.
     pub fn retry_journal(&mut self) -> Result<(), CoreError> {
@@ -131,26 +205,7 @@ impl Core {
         }
         self.journal.reopen(&self.path)?;
         self.events = read_all(&self.path)?.events;
-        let event = Event {
-            seq: self.next_seq()?,
-            kind: "journal_recovered".to_string(),
-            project: "kapel".to_string(),
-            who: Who {
-                role: Role::Program,
-                session: None,
-                env: None,
-                model: None,
-            },
-            unit: None,
-            attempt: None,
-            run: None,
-            device: None,
-            commit: None,
-            package_version: None,
-            outcome: None,
-            cause: None,
-            data: Some(json!({})),
-        };
+        let event = self.new_event("journal_recovered", Role::Program, None, json!({}))?;
         self.write(event)?;
         self.journal_fault = None;
         Ok(())
@@ -239,9 +294,63 @@ mod tests {
             if self.1.load(Ordering::SeqCst) {
                 return Err(std::io::Error::other("disk full").into());
             }
-            self.0 = Journal::open(path)?;
-            Ok(())
+            EventSink::reopen(&mut self.0, path)
         }
+    }
+
+    fn cmd(core: &mut Core, name: &str, args: Value) -> Result<Recorded, CoreError> {
+        core.record_owner_command(name, &args)
+    }
+
+    #[test]
+    fn command_is_recorded_as_owner_and_seq_is_continuous() -> R {
+        let dir = tmp("cmd")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        let a = cmd(&mut core, "pause_2", json!({"unit": "U-1", "n": 1}))?;
+        let b = cmd(&mut core, "resume", json!({"unit": 5}))?;
+        assert_eq!((a.event().seq, b.event().seq), (1, 2));
+        let e = a.event();
+        assert_eq!(
+            (e.kind.as_str(), e.who.role, e.unit.as_deref()),
+            ("owner_command", Role::Owner, Some("U-1"))
+        );
+        assert_eq!(
+            e.data,
+            Some(json!({"command": "pause_2", "args": {"unit": "U-1", "n": 1}}))
+        );
+        assert!(e.who.session.is_none() && e.who.env.is_none() && e.who.model.is_none());
+        assert_eq!(b.event().unit, None);
+        assert_eq!(core.events, read_all(&path)?.events);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn bad_command_name_writes_nothing() -> R {
+        let dir = tmp("badname")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        for bad in ["", "Pause", "a-b", "a b", "\u{43a}", &"x".repeat(65)] {
+            assert!(matches!(cmd(&mut core, bad, json!({})), Err(CoreError::UnknownCommand)));
+        }
+        assert!(cmd(&mut core, &"x".repeat(64), json!({})).is_ok());
+        assert_eq!(read_all(&path)?.events.len(), 1);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn reopen_keeps_secret_scrubbing() -> R {
+        let dir = tmp("secrets")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_with_secrets(&path, vec![("api_key".into(), "s3cr3t-value".into())])?;
+        core.journal.reopen(&path)?;
+        cmd(&mut core, "run", json!({"note": "has s3cr3t-value inside"}))?;
+        let text = std::fs::read_to_string(&path)?;
+        assert!(text.contains("secret:api_key") && !text.contains("s3cr3t-value"));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
@@ -257,8 +366,12 @@ mod tests {
             fail.store(true, Ordering::SeqCst);
             assert!(matches!(core.append(ev(1)?), Err(CoreError::Write(_))));
             assert!(!core.gate_open());
-            assert!(core.journal_fault().is_some_and(|m| m.contains("disk full")));
-            assert!(matches!(core.append(ev(1)?), Err(CoreError::Write(_))));
+            let fault = core.journal_fault().map(str::to_string).unwrap_or_default();
+            assert!(fault.contains("disk full"));
+            let before = read_all(&path)?.events.len();
+            assert!(matches!(core.append(ev(1)?), Err(CoreError::JournalFault(m)) if m == fault));
+            assert!(matches!(cmd(&mut core, "pause", json!({})), Err(CoreError::JournalFault(m)) if m == fault));
+            assert_eq!(read_all(&path)?.events.len(), before);
             assert!(matches!(core.retry_journal(), Err(CoreError::Write(_))));
             assert!(!core.gate_open());
             assert!(matches!(
@@ -269,6 +382,11 @@ mod tests {
             core.retry_journal()?;
             assert!(core.gate_open());
             assert_eq!(core.journal_fault(), None);
+            assert_eq!(read_all(&path)?.events.len(), before + 1);
+            assert_eq!(
+                core.events.last().map(|r| r.event().kind.as_str()),
+                Some("journal_recovered")
+            );
             let seqs: Vec<u64> = read_all(&path)?.events.iter().map(|r| r.event().seq).collect();
             assert_eq!(seqs.last(), Some(&(seqs.len() as u64)));
             assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
