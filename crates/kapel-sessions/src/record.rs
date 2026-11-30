@@ -1,6 +1,6 @@
 //! Session record: parameters, creation and resume by number (R-004, R-013).
 
-use crate::params::{variant_for, Effort, ParamError, Permissions, RoleVariant, SystemRef};
+use crate::params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 use kapel_model::Role;
 use serde::{Deserialize, Serialize};
 
@@ -64,7 +64,11 @@ impl SessionRecord {
 
     /// Continue a closed session: same parameters, link to the old number (R-004).
     pub fn resume(closed: &SessionRecord, number: String) -> Self {
-        Self { number, resumes: Some(closed.number.clone()), ..closed.clone() }
+        Self {
+            number,
+            resumes: Some(closed.number.clone()),
+            ..closed.clone()
+        }
     }
 }
 
@@ -84,7 +88,10 @@ mod tests {
     }
 
     fn system() -> SystemRef {
-        SystemRef { name: "sys".into(), package_version: "1.2".into() }
+        SystemRef {
+            name: "sys".into(),
+            package_version: "1.2".into(),
+        }
     }
 
     fn make(role: Role) -> Result<SessionRecord, SessionError> {
@@ -100,7 +107,12 @@ mod tests {
         );
         assert_eq!(
             (r.role, r.effort, r.permissions, r.variant),
-            (Role::Executor, Effort::High, Permissions::AcceptEdits, RoleVariant::Executor)
+            (
+                Role::Executor,
+                Effort::High,
+                Permissions::AcceptEdits,
+                RoleVariant::Executor
+            )
         );
         assert_eq!((r.system, r.number, r.resumes), (system(), "S-1".into(), None));
         Ok(())
@@ -131,7 +143,11 @@ mod tests {
         let old = make(Role::Reviewer)?;
         let new = SessionRecord::resume(&old, "S-2".into());
         assert_eq!((new.number.as_str(), new.resumes.as_deref()), ("S-2", Some("S-1")));
-        let same = SessionRecord { number: "S-1".into(), resumes: None, ..new };
+        let same = SessionRecord {
+            number: "S-1".into(),
+            resumes: None,
+            ..new
+        };
         assert_eq!(same, old);
         Ok(())
     }
