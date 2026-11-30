@@ -77,6 +77,7 @@
 | `crates/kapel-sessions/src/lib.rs` | Kapel sessions: session parameter types and the session record (R-004, R-013). |
 | `crates/kapel-sessions/src/params.rs` | Session parameters: effort, permissions, role variant, system reference (R-013). |
 | `crates/kapel-sessions/src/record.rs` | Session record: parameters, creation and resume by number (R-004, R-013). |
+| `crates/kapel-sessions/src/registry.rs` | Session registry folded from journal events: creation and listing, state survives a restart (R-003, R-004). |
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
 | `crates/kapel-word/src/authority.rs` | Who may record the owner's word and which protected actions it authorizes (R-021). |
