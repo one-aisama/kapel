@@ -126,6 +126,7 @@
 | `crates/kapel-project/src/structure.rs` | The two structure diagrams of a project, tied to a requirements baseline (R-030). |
 | `crates/kapel-project/src/template.rs` | The new-project template as ordered steps (R-109). |
 | `crates/kapel-reqs/src/assignment.rs` | The assignment of the project review by a fresh read-only agent before the baseline version (R-027). |
+| `crates/kapel-reqs/src/baseline.rs` | The baseline version number of the requirements and the three version fields of a project (R-028). |
 | `crates/kapel-reqs/src/doc.rs` | Parse the text of a requirements document into its requirement blocks (R-025). |
 | `crates/kapel-reqs/src/form.rs` | Check the form of a requirements document: headings, numbers, fields, origins and wording (R-025). |
 | `crates/kapel-reqs/src/freshness.rs` | Whether a reviewer is fresh, computed from the journal and never from what a session says (R-027). |
