@@ -5,6 +5,7 @@ mod base;
 pub mod counter;
 pub mod device;
 pub mod failure;
+pub mod gateresult;
 pub mod giveout;
 pub mod inbox;
 pub mod merge;
