@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, PackageError, Version};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,7 @@ pub enum SystemError {
 
 impl System {
     /// Checks the name, every part, ids unique across all sections and package elements, then the package.
+    /// A system may have no guard or check (R-011); its docs are checked all the same.
     pub fn validate(&self) -> Result<(), SystemError> {
         if self.name.trim().is_empty() {
             return Err(SystemError::BlankName);
@@ -57,7 +59,20 @@ impl System {
         if let Some(element) = self.package.elements.iter().find(|e| !ids.insert(&e.id)) {
             return Err(SystemError::DuplicateId(element.id.clone()));
         }
-        self.package.validate().map_err(SystemError::Package)
+        if !self.package.elements.is_empty() {
+            return self.package.validate().map_err(SystemError::Package);
+        }
+        // A package refuses an empty list before it reads the docs, so a copy gets a stand-in element.
+        let mut copy = self.package.clone();
+        copy.elements.push(Element {
+            id: "stand-in".into(),
+            kind: ElementKind::Check,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: false,
+            text: String::new(),
+        });
+        copy.validate().map_err(SystemError::Package)
     }
 
     /// The version of the system is the version of its package.
@@ -70,7 +85,8 @@ impl System {
 mod tests {
     use super::*;
     use crate::content::{ActionKind, Moment};
-    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use crate::store::{SystemStore, tests::author};
+    use kapel_env::package::DocEntry;
 
     fn part(id: &str) -> Part {
         Part {
@@ -146,11 +162,28 @@ mod tests {
     }
 
     #[test]
+    fn only_rules_and_steps_is_valid_and_stored() {
+        let mut s = system();
+        s.package.elements.clear();
+        s.hooks.clear();
+        assert_eq!(s.validate(), Ok(()));
+        assert!(SystemStore::default().create(s, &author("s1")).is_ok());
+    }
+
+    #[test]
     fn invalid_package_is_carried() {
         let mut s = system();
         s.package.elements.clear();
-        let error = SystemError::Package(PackageError::NoElements);
-        assert_eq!(s.validate(), Err(error));
+        let doc = |id: &str, path: &str| DocEntry {
+            id: id.into(),
+            path: path.into(),
+        };
+        s.package.docs = vec![doc("d", "../x")];
+        let error = PackageError::BadDocPath("../x".into());
+        assert_eq!(s.validate(), Err(SystemError::Package(error)));
+        s.package.docs = vec![doc("d", "a.md"), doc("d", "b.md")];
+        let error = PackageError::DuplicateDoc("d".into());
+        assert_eq!(s.validate(), Err(SystemError::Package(error)));
     }
 
     #[test]
