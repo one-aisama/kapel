@@ -84,6 +84,16 @@ def code_lines_added(base):
     return n
 
 
+def size_limit_of(unit, u):
+    """The unit's size limit (R-035): the setting, or a legacy limit of an already merged unit. After a failed review of
+    this unit (a "review" journal event with verdict fail) the fix round may exceed it by the review-fix tolerance
+    (a setting, R-106), only with the fix and its tests."""
+    limit = u.get("size_limit") or plan.settings().get("unit_size_limit", 100)
+    if any(e.get("verdict") == "fail" for e in journal.read("review", unit)):
+        limit += plan.settings().get("review_fix_tolerance", 20)
+    return limit
+
+
 def format_skips_added(base):
     """Added .rs lines that turn formatting off. The size limit is counted on formatted code, so a unit may not pack
     lines under a formatting skip (found by the U-145 review: a test was packed from 22 lines into 5 to fit)."""
@@ -147,8 +157,7 @@ def run(unit, who="program", allow_test_removal=False, tries=15):
     changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True,
                              text=True).stdout.split()
     added = code_lines_added(base) if base else 0
-    # A unit may carry its own limit set by the center with a reason in the plan (like #[allow(reason)]).
-    limit = u.get("size_limit") or plan.settings().get("unit_size_limit", 100)
+    limit = size_limit_of(unit, u)
     if added > limit:
         res.append({"name": "unit size", "code": 1, "outcome": "red",
                     "tail": f"{added} .rs lines added, limit {limit} (R-035): the center splits the unit"})

@@ -107,6 +107,11 @@ class Repo(unittest.TestCase):
         git("commit", "-q", "-m", "rs")
         self.assertEqual(gate.format_skips_added(base), 1)
 
+    def test_review_fail_adds_the_fix_tolerance(self):
+        base = gate.size_limit_of("U-001", {})
+        journal.append("review", unit="U-001", verdict="fail", who="reviewer")
+        self.assertEqual(gate.size_limit_of("U-001", {}), base + 20)
+
     def test_merge_refused_without_gate_or_verdict(self):
         head = self.unit_branch()
         self.assertEqual(merge.run("U-001")[0], "refused")
