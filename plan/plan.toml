@@ -5086,3 +5086,25 @@ files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/Cargo.toml", "Car
 size = 70
 check = "cargo test -p kapel-reqs"
 what = """R-033, R-045, center decision: only the owner's word may withdraw or defer a remark item; nothing else drops it. In remark.rs the check of a requested status takes the project name and an optional kapel_word OwnerWord. For a remark item, ItemStatus::Dropped passes only with a word of kind PlanItem with plan_change Withdraw, and ItemStatus::Postponed only with plan_change Defer; in both cases the word's subject has this project and the item id as target and its verdict is not No. Without such a word both are refused, whoever asks and whatever the item's view mark is. The rejection 'without a parent' stays refused for a remark item even with a word. Other statuses and other items pass as before. Tests: each pass and each refusal (no word, other kind, wrong change, other project, other target, verdict No)."""
+
+# ---------- units added by a sub-center for item P-011: SC-11c: review notes of U-298 and U-389
+
+[[unit]]
+id = "U-393"
+item = "P-011"
+title = "Context size mean does not overflow on large sizes"
+deps = []
+files = ["crates/kapel-metrics/src/context.rs"]
+size = 20
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. Review note: context_size in context.rs adds the sizes per role with a u64 `+=`; the sizes now come from journal events, so very large values overflow (panic in debug, wrong value in release). Sum in u128 (u128::from(chars)) and convert to f64 only for the mean; no value is clamped or dropped. Test: two sizes of u64::MAX for one role give the mean u64::MAX as f64."""
+
+[[unit]]
+id = "U-394"
+item = "P-011"
+title = "Docs name session_started as a source of loaded rules"
+deps = ["U-393"]
+files = ["crates/kapel-metrics/src/rules.rs", "crates/kapel-metrics/src/lib.rs", "docs/code-map.md"]
+size = 10
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-131. Review note: the first doc line of rules.rs names only rule_violated and rules_loaded as sources; make it also name session_started (keep it one line) and rebuild docs/code-map.md with `python3 <main checkout>/tools/bm codemap` run in the unit worktree. In lib.rs extend the doc of kind::SESSION_STARTED with one sentence: the event also makes its session known to loaded rules, so a session without a usable rules_loaded event shows 'no data'. Doc comments and the code map only, no code change."""
