@@ -238,7 +238,17 @@ mod tests {
                 .all(|e| e.device == "dev-a" && e.data["guard_id"] == json!("g"))
         );
         assert_eq!(r.events[1].data["reason"], json!("no_previous_version"));
+        assert_eq!(r.events[1].data["why"], json!("failed"));
         assert_eq!(cur(&h), Some(1));
+    }
+
+    #[test]
+    fn events_carry_the_version_the_guard_reported() {
+        let mut h = history(&[1, 2, 3]);
+        let r = on_guard_result(broke(2), &mut h, "dev-a");
+        assert!(!r.events.is_empty());
+        assert!(r.events.iter().all(|e| e.package_version.as_deref() == Some("2")));
+        assert_eq!(cur(&h), Some(3));
     }
 
     #[test]
