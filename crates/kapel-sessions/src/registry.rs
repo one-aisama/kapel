@@ -16,6 +16,8 @@ pub struct Entry {
     /// Project of the session_created event.
     pub project: String,
     pub state: Option<SessionState>,
+    /// Every state the session entered, in journal order (no entry for a rejected transition).
+    pub history: Vec<SessionState>,
 }
 
 /// A state event that was not a valid transition; the session's state stayed unchanged.
@@ -52,6 +54,7 @@ impl Registry {
                     record,
                     project: event.project.clone(),
                     state: None,
+                    history: Vec::new(),
                 });
                 continue;
             }
@@ -65,7 +68,10 @@ impl Registry {
                 continue;
             };
             match result {
-                Ok(state) => entry.state = Some(state),
+                Ok(state) => {
+                    entry.state = Some(state);
+                    entry.history.push(state);
+                }
                 Err(_) => anomalies.push(Anomaly {
                     session: number.into(),
                     kind: event.kind.clone(),
@@ -373,5 +379,72 @@ mod tests {
         let mixed = ["9", "10", "x"].map(|n| rec(n, "dev-a", Role::Executor, RoleVariant::Executor));
         let events = journal_events("next3", mixed.iter().map(|r| created_event(r, "p")).collect());
         assert_eq!(Registry::from_events(&events).next_number(), "11");
+    }
+
+    #[test]
+    fn history_follows_events_and_closed_session_stays_listed() {
+        let r = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let events = journal_events(
+            "hist",
+            vec![
+                created_event(&r, "p"),
+                ev(&r, "session_init", json!({})),
+                ev(&r, "permission_request", json!({})),
+                ev(&r, "permission_answered", json!({})),
+                ev(&r, "session_result", json!({"is_error": false})),
+            ],
+        );
+        let reg = Registry::from_events(&events);
+        let closed = reg.get("1");
+        assert_eq!(
+            closed.map(|e| e.history.clone()),
+            Some(vec![
+                SessionState::Working,
+                SessionState::WaitingPermission,
+                SessionState::Working,
+                SessionState::Finished,
+            ])
+        );
+        assert_eq!(closed.and_then(|e| e.state), Some(SessionState::Finished));
+        assert_eq!(reg.list().len(), 1);
+        assert!(reg.anomalies().is_empty());
+        assert_eq!(
+            closed.map(|e| SessionRecord::resume(&e.record, "2".into()).resumes),
+            Some(Some("1".to_string()))
+        );
+    }
+
+    #[test]
+    fn history_skips_rejected_transition_and_records_start_rejection_and_drop() {
+        let r1 = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let r2 = rec("2", "dev-a", Role::Executor, RoleVariant::Executor);
+        let r3 = rec("3", "dev-a", Role::Executor, RoleVariant::Executor);
+        let events = journal_events(
+            "hist2",
+            vec![
+                created_event(&r1, "p"),
+                created_event(&r2, "p"),
+                created_event(&r3, "p"),
+                ev(&r1, "session_init", json!({})),
+                ev(&r1, "permission_answered", json!({})),
+                ev(&r1, "session_note", json!({})),
+                ev(&r2, "session_start_rejected", json!({"reason": "missing_capabilities"})),
+                ev(&r3, "session_init", json!({})),
+                ev(&r3, "session_dropped", json!({})),
+            ],
+        );
+        let reg = Registry::from_events(&events);
+        assert_eq!(
+            reg.get("1").map(|e| e.history.clone()),
+            Some(vec![SessionState::Working])
+        );
+        assert_eq!(reg.get("1").and_then(|e| e.state), Some(SessionState::Working));
+        assert_eq!(reg.anomalies().len(), 1);
+        assert_eq!(reg.anomalies()[0].kind, "permission_answered");
+        assert_eq!(reg.get("2").map(|e| e.history.clone()), Some(vec![SessionState::Error]));
+        assert_eq!(
+            reg.get("3").map(|e| e.history.clone()),
+            Some(vec![SessionState::Working, SessionState::Dropped])
+        );
     }
 }
