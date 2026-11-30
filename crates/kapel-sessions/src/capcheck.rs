@@ -104,8 +104,12 @@ mod tests {
 
     #[test]
     fn missing_capabilities_follow_required_order() {
-        let got = rejected(check_start(&caps(), "2.1", &v(&["b"])));
-        assert_eq!(got, Some(RejectReason::MissingCapabilities(v(&["a", "c"]))));
+        let c = DeviceCaps {
+            required: v(&["c", "a", "b"]),
+            ..caps()
+        };
+        let got = rejected(check_start(&c, "2.1", &v(&["b"])));
+        assert_eq!(got, Some(RejectReason::MissingCapabilities(v(&["c", "a"]))));
     }
 
     #[test]
@@ -137,5 +141,18 @@ mod tests {
         assert_eq!(e.data["session"], "S-1");
         assert_eq!(e.data["reason"], "missing_capabilities");
         assert_eq!(e.data["missing"], json!(["a"]));
+    }
+
+    #[test]
+    fn version_mismatch_event_keeps_missing_list() {
+        let reason = RejectReason::VersionMismatch {
+            pinned: "2.1".into(),
+            seen: "3.0".into(),
+            missing: v(&["a", "c"]),
+        };
+        let e = rejected_event(&crate::stream::tests::rec(), "proj", &reason);
+        assert_eq!(e.kind, "session_start_rejected");
+        let want = json!({"session": "S-1", "reason": "version_mismatch", "pinned": "2.1", "seen": "3.0", "missing": ["a", "c"]});
+        assert_eq!(e.data, want);
     }
 }
