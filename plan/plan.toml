@@ -5454,3 +5454,15 @@ files = ["crates/kapel-env/src/coderules.rs"]
 size = 20
 check = "cargo test -p kapel-env"
 what = """A non-blocking review note (R-051). Only the spelling project_only is covered by a test of reading JSON. In the tests of crates/kapel-env/src/coderules.rs add: a rule of each scope is written to JSON with the scope names general and project_only, and reading that JSON gives back the same rule. Test code only, only this file, at most 30 lines."""
+
+# ---------- units added by a sub-center for item P-024: review note of U-409: two untested cases of the per-system verdict
+
+[[unit]]
+id = "U-426"
+item = "P-024"
+title = "Tests: red of a system outside the list, and red of another commit"
+deps = ["U-411"]
+files = ["crates/kapel-gate/src/systems.rs"]
+size = 30
+check = "cargo test -p kapel-gate"
+what = """R-133. Tests only, in the tests module of crates/kapel-gate/src/systems.rs, no product code change. (1) With only linux required: linux green, then macos red and windows red recorded in that order, gives red with `red` = [Macos, Windows] (systems outside the required list are named in order of first appearance) and nothing not checked. (2) A red windows result made for another fingerprint is ignored: with linux and windows green for the judged commit the verdict is green with an empty red list. Reuse the existing helpers of the module."""
