@@ -759,7 +759,7 @@ Serves R-060, R-062. Also first, center decision after the U-139 review (card.rs
 id = "U-043"
 item = "P-006"
 title = "kapel-device: vanished device rule"
-deps = ["U-042"]
+deps = ["U-161"]
 files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/vanish.rs"]
 size = 110
 check = "cargo test -p kapel-device"
@@ -2511,3 +2511,35 @@ function rejected_event(rec, reason) -> NewEvent (from unit 4) of kind session_s
 rejection is recorded). A registry fn required_for(devices: &[DeviceCaps], device: &str) -> Option<&DeviceCaps>. Tests: pinned version and
 all capabilities -> Ok; replaced version -> Rejected VersionMismatch; a capability missing -> MissingCapabilities lists exactly those in
 required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008. Also, from the U-157 review (stream.rs): the subagent link test asserts the kinds of the events it reads, and a user-role subagent message carries the link too."""
+
+# ---------- cut of U-042 by the center: 237 code lines over the limit 150. U-042 dropped; its draft is on unit/U-042.
+
+[[unit]]
+id = "U-159"
+item = "P-006"
+title = "kapel-device: a program version on the card is the bare version"
+deps = ["U-139"]
+files = ["crates/kapel-device/src/card.rs"]
+size = 25
+check = "cargo test -p kapel-device"
+what = """Center decision after the U-139 review (card.rs, confirm.rs): a program version on the card must be non-empty and start with a digit (the bare version, like 29.7.2); card parsing refuses an empty version or one with a prefix (v26.8.1) with CardError::BadProgramVersion naming the program, so the version match never succeeds by accident. Tests for both refusals."""
+
+[[unit]]
+id = "U-160"
+item = "P-006"
+title = "kapel-device: pool registry - states, adding a device, the pool list"
+deps = ["U-159"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/pool.rs"]
+size = 110
+check = "cargo test -p kapel-device"
+what = """Serves R-060, R-062. pool.rs: PoolState closed list (in_pool, checking, vanished, retired; snake_case in JSON, unknown value rejected; label method); PoolError typed. Pool, a plain in-memory registry keyed by DeviceId holding card, state and the time of the last seen sign of life (seconds passed in by the caller; the module never reads a clock). add(card, now) puts a new device into checking (R-062: not in the pool before the check); a duplicate id is an error; state(id), card(id), in_pool_ids() sorted by id. Tests: a new device is checking and not listed in in_pool_ids; two projects and three devices are all in one registry (R-060); PoolState JSON names and an unknown value refused."""
+
+[[unit]]
+id = "U-161"
+item = "P-006"
+title = "kapel-device: pool transitions - check result, recheck, retire, sign of life"
+deps = ["U-160"]
+files = ["crates/kapel-device/src/pool.rs"]
+size = 110
+check = "cargo test -p kapel-device"
+what = """Serves R-062. apply_check(id, Verdict) moves checking to in_pool on Confirmed; on Rejected the device stays checking with the stored reasons, readable via last_rejection(id); recheck(id) moves in_pool to checking (in the pool the card is checked again); retire(id) moves any state to retired, final (a retired id cannot be re-added; a later add of the same id is an error); touch(id, now) and last_seen(id) keep the last sign of life; illegal transitions (for example apply_check on an in_pool device) return a typed error and change nothing. Tests: confirmed enters, rejected does not and keeps reasons; recheck moves back; retired is final; an illegal transition changes nothing; touch updates last_seen."""
