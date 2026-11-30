@@ -74,6 +74,7 @@
 | `crates/kapel-metrics/src/rules.rs` | Rule violations per rule and the rules loaded per session, from rule_violated and rules_loaded events (R-105). |
 | `crates/kapel-metrics/src/settings.rs` | Settings with built-in defaults and a history of changes (R-106). |
 | `crates/kapel-metrics/src/shortrun.rs` | Waiting of short runs before they start: the mean time between queued and started (R-105). |
+| `crates/kapel-metrics/src/testjournal.rs` | Test-only journal helper: writes events to a real journal and reads them back. |
 | `crates/kapel-metrics/src/threshold.rs` | Thresholds read from settings and the signals they raise (R-105, R-106). |
 | `crates/kapel-metrics/src/waiting.rs` | Event view, waiting time, attempts and rework share per unit (R-105). |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |

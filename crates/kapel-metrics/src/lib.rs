@@ -12,12 +12,16 @@ pub mod projshare;
 pub mod rules;
 pub mod settings;
 pub mod shortrun;
+#[cfg(test)]
+mod testjournal;
 pub mod threshold;
 pub mod waiting;
 
 /// Journal event kinds the metrics read: the contract with the producers, shared by the catalogue and the functions.
 pub mod kind {
     pub const STATUS: &str = kapel_journal::state::STATUS_KIND;
+    pub const RUN_QUEUED: &str = "run_queued";
+    pub const RUN_STARTED: &str = "run_started";
     pub const RUN_FINISHED: &str = "run_finished";
     /// Data field `state`: green, red or unknown (unknown means not checked).
     pub const MAIN_STATE: &str = "main_state";
@@ -46,7 +50,7 @@ pub use plan::{
 pub use projshare::project_share;
 pub use rules::{RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations};
 pub use settings::{Change, Settings, SettingsError};
-pub use shortrun::{RunTimes, is_short, short_run_waiting, wait_ms};
+pub use shortrun::{RunTimes, is_short, run_times, short_run_waiting, wait_ms};
 pub use threshold::{
     Direction, JOURNAL_WRITE_FAILURE, Rule, Signal, ThresholdError, evaluate, journal_failure_signal, signal_event_data,
 };

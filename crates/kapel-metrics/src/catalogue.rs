@@ -1,6 +1,9 @@
 //! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
-use crate::kind::{CHECK_MARKED, GUARD_TRIGGER, MAIN_STATE, OWNER_APPEAL, PLAN_CHANGE, RELEASE, RUN_FINISHED, STATUS};
+use crate::kind::{
+    CHECK_MARKED, GUARD_TRIGGER, MAIN_STATE, OWNER_APPEAL, PLAN_CHANGE, RELEASE, RUN_FINISHED, RUN_QUEUED, RUN_STARTED,
+    STATUS,
+};
 use serde::{Deserialize, Serialize};
 
 macro_rules! metrics {
@@ -35,13 +38,13 @@ macro_rules! metrics {
 
 metrics! {
     UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", [STATUS];
-    ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", ["run_queued", "run_started"];
+    ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", [RUN_QUEUED, RUN_STARTED];
     MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", [MAIN_STATE];
     Repeats, "repeats", "Number of repeated attempts of the same unit.", [RUN_FINISHED];
     FailedReleaseShare, "failed_release_share", "Share of releases that failed.", [RELEASE];
     RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", [MAIN_STATE];
     ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", [STATUS];
-    DeviceLoad, "device_load", "Share of time each device is busy with runs.", ["run_started", RUN_FINISHED];
+    DeviceLoad, "device_load", "Share of time each device is busy with runs.", [RUN_STARTED, RUN_FINISHED];
     ProjectShare, "project_share", "Share of all work that belongs to each project.", [RUN_FINISHED];
     PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", [PLAN_CHANGE];
     ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", [PLAN_CHANGE];
