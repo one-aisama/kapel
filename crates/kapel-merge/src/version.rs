@@ -115,6 +115,6 @@ mod tests {
         assert_eq!(v("0.4.2").to_string(), "0.4.2");
         assert!("1.2".parse::<Version>().is_err());
         assert!("1.2.x".parse::<Version>().is_err());
-        assert!("1.2.3.a".parse::<Version>().is_err());
+        assert!("1.2.3.999".parse::<Version>().is_err());
     }
 }
