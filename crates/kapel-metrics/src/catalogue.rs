@@ -36,7 +36,7 @@ metrics! {
     UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", ["status"];
     ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", ["run_queued", "run_started"];
     MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", ["main_state"];
-    Repeats, "repeats", "Number of repeated attempts of the same unit.", ["attempt_started"];
+    Repeats, "repeats", "Number of repeated attempts of the same unit.", ["run_finished"];
     FailedReleaseShare, "failed_release_share", "Share of releases that failed.", ["release"];
     RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", ["main_state"];
     ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", ["status"];
@@ -48,7 +48,7 @@ metrics! {
     CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", ["codemap_built", "merge_finished"];
     OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", ["owner_appeal"];
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", ["guard_trigger"];
-    DidNotHelpShare, "did_not_help_share", "Share of checks that did not help to find a defect.", ["check_finished"];
+    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", ["check_marked"];
     RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
@@ -56,6 +56,7 @@ metrics! {
 
 /// A computed metric value; the third state of R-105 is `NotChecked`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MetricValue {
     Number(f64),
     /// A share kept as parts so it is computed on demand.
@@ -111,5 +112,20 @@ mod tests {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok());
         assert_eq!(back, Some(v));
+    }
+
+    #[test]
+    fn value_names_and_sources() {
+        let json = |v: MetricValue| serde_json::to_string(&v).unwrap_or_default();
+        assert_eq!(json(MetricValue::NotChecked), "\"not_checked\"");
+        assert_eq!(json(MetricValue::NoData), "\"no_data\"");
+        assert_eq!(json(MetricValue::Number(1.5)), "{\"number\":1.5}");
+        assert_eq!(
+            json(MetricValue::Share { part: 1, whole: 2 }),
+            "{\"share\":{\"part\":1,\"whole\":2}}"
+        );
+        assert_eq!(MetricId::UnitWaiting.sources(), [kapel_journal::state::STATUS_KIND]);
+        assert_eq!(MetricId::DidNotHelpShare.sources(), ["check_marked"]);
+        assert_eq!(MetricId::Repeats.sources(), ["run_finished"]);
     }
 }

@@ -1,0 +1,154 @@
+//! Settings with built-in defaults and a history of changes (R-106).
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Built-in defaults. Every value is a placeholder that metrics may refine later.
+pub const DEFAULTS: &[(&str, u64)] = &[
+    // Maximum lines of code and tests in one unit (placeholder, refinable by metrics).
+    ("unit_size_limit", 100),
+    // Largest edit that counts as small and obvious (placeholder, refinable by metrics).
+    ("small_edit_lines", 30),
+    // Run length in seconds up to which a run is short (placeholder, refinable by metrics).
+    ("short_run_seconds", 120),
+    // Initial size of the merge check window (placeholder, refinable by metrics).
+    ("merge_window", 4),
+    // Red attempts after which a unit is cut finer (placeholder, refinable by metrics).
+    ("stuck_red_attempts", 3),
+    // Plan volatility share in percent that raises a signal (placeholder, refinable by metrics).
+    ("plan_volatility_percent", 50),
+    // Appeals to the owner per day that raise a signal (placeholder, refinable by metrics).
+    ("owner_appeal_per_day", 20),
+];
+
+/// Why a settings change was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsError {
+    #[error("unknown setting: {0}")]
+    UnknownName(String),
+    #[error("who must not be empty")]
+    EmptyWho,
+    #[error("why must not be empty")]
+    EmptyWhy,
+    #[error("value of {0} is already that")]
+    SameValue(String),
+}
+
+/// One recorded change of a setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    pub name: String,
+    pub was: u64,
+    pub became: u64,
+    pub who: String,
+    pub why: String,
+    pub at_ms: u64,
+}
+
+/// Current setting values and the history of their changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    values: BTreeMap<String, u64>,
+    history: Vec<Change>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let values = DEFAULTS.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        Settings {
+            values,
+            history: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Current value; `None` for an unknown name.
+    pub fn get(&self, name: &str) -> Option<u64> {
+        self.values.get(name).copied()
+    }
+
+    /// Built-in default; `None` for an unknown name.
+    pub fn default_of(name: &str) -> Option<u64> {
+        DEFAULTS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
+    }
+
+    /// Change a value and record who, why and when; the caller gives the time.
+    pub fn change(&mut self, name: &str, new: u64, who: &str, why: &str, at_ms: u64) -> Result<(), SettingsError> {
+        let was = self
+            .get(name)
+            .ok_or_else(|| SettingsError::UnknownName(name.to_string()))?;
+        if who.trim().is_empty() {
+            return Err(SettingsError::EmptyWho);
+        }
+        if why.trim().is_empty() {
+            return Err(SettingsError::EmptyWhy);
+        }
+        if was == new {
+            return Err(SettingsError::SameValue(name.to_string()));
+        }
+        self.values.insert(name.to_string(), new);
+        self.history.push(Change {
+            name: name.into(),
+            was,
+            became: new,
+            who: who.into(),
+            why: why.into(),
+            at_ms,
+        });
+        Ok(())
+    }
+
+    /// All changes in order.
+    pub fn history(&self) -> &[Change] {
+        &self.history
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_readable() {
+        let s = Settings::default();
+        assert_eq!(s.get("unit_size_limit"), Some(100));
+        assert_eq!(s.get("owner_appeal_per_day"), Some(20));
+        assert_eq!(s.get("nope"), None);
+        assert_eq!(Settings::default_of("merge_window"), Some(4));
+    }
+
+    #[test]
+    fn change_records_all_fields() {
+        let mut s = Settings::default();
+        assert_eq!(s.change("merge_window", 6, "center", "more room", 7), Ok(()));
+        assert_eq!(s.get("merge_window"), Some(6));
+        let want = Change {
+            name: "merge_window".into(),
+            was: 4,
+            became: 6,
+            who: "center".into(),
+            why: "more room".into(),
+            at_ms: 7,
+        };
+        assert_eq!(s.history(), &[want]);
+    }
+
+    #[test]
+    fn bad_changes_are_errors_and_keep_history() {
+        let mut s = Settings::default();
+        assert_eq!(
+            s.change("nope", 1, "a", "b", 0),
+            Err(SettingsError::UnknownName("nope".into()))
+        );
+        assert_eq!(s.change("merge_window", 5, "", "b", 0), Err(SettingsError::EmptyWho));
+        assert_eq!(s.change("merge_window", 5, "a", " \t", 0), Err(SettingsError::EmptyWhy));
+        assert_eq!(
+            s.change("merge_window", 4, "a", "b", 0),
+            Err(SettingsError::SameValue("merge_window".into()))
+        );
+        assert!(s.history().is_empty());
+        assert_eq!(s.get("merge_window"), Some(4));
+    }
+}
