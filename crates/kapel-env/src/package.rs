@@ -1,6 +1,6 @@
 //! Package manifest of environment elements and docs, with validation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,62 @@ impl Package {
         }
         Ok(())
     }
+}
+
+/// What an install changes; each list is sorted by element id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPlan {
+    pub add: Vec<String>,
+    /// Same id, different content.
+    pub replace: Vec<String>,
+    pub remove: Vec<String>,
+    pub from: Option<Version>,
+    pub to: Version,
+    removed_security: bool,
+}
+
+impl InstallPlan {
+    /// True when the same version is installed with identical content.
+    pub fn is_noop(&self) -> bool {
+        self.from == Some(self.to) && self.add.is_empty() && self.replace.is_empty() && self.remove.is_empty()
+    }
+
+    /// True when a Security element is removed; the caller needs the owner's word.
+    pub fn removes_security(&self) -> bool {
+        self.removed_security
+    }
+}
+
+/// Why an install cannot be planned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallError {
+    Downgrade,
+}
+
+/// Plans an install of `target` over `installed`; a lower version is refused.
+pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<InstallPlan, InstallError> {
+    if installed.is_some_and(|i| i.version > target.version) {
+        return Err(InstallError::Downgrade);
+    }
+    let old: BTreeMap<&String, &Element> = installed
+        .into_iter()
+        .flat_map(|i| &i.elements)
+        .map(|e| (&e.id, e))
+        .collect();
+    let new: BTreeMap<&String, &Element> = target.elements.iter().map(|e| (&e.id, e)).collect();
+    let ids = |f: &dyn Fn(&String) -> bool| -> Vec<String> {
+        let all: BTreeSet<&String> = new.keys().chain(old.keys()).copied().collect();
+        all.into_iter().filter(|k| f(k)).cloned().collect()
+    };
+    let remove = ids(&|k| !new.contains_key(k));
+    Ok(InstallPlan {
+        removed_security: remove.iter().any(|k| old[k].class == Class::Security),
+        add: ids(&|k| !old.contains_key(k)),
+        replace: ids(&|k| matches!((old.get(k), new.get(k)), (Some(a), Some(b)) if a != b)),
+        remove,
+        from: installed.map(|i| i.version),
+        to: target.version,
+    })
 }
 
 #[cfg(test)]
@@ -154,5 +210,53 @@ mod tests {
         p.docs = vec![doc("d", "docs/x.md")];
         let back: Result<Package, _> = serde_json::from_str(&serde_json::to_string(&p).unwrap_or_default());
         assert_eq!(back.ok(), Some(p));
+    }
+
+    #[test]
+    fn fresh_install_adds_all() {
+        let p = plan_install(
+            &pkg(1, vec![el("b", Class::Quality, "x"), el("a", Class::Quality, "x")]),
+            None,
+        )
+        .ok();
+        assert_eq!(
+            p.as_ref().map(|p| p.add.clone()),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+        assert_eq!(p.map(|p| (p.from, p.to)), Some((None, Version(1))));
+    }
+
+    #[test]
+    fn changed_removed_and_noop() {
+        let old = pkg(1, vec![el("a", Class::Quality, "x"), el("b", Class::Quality, "x")]);
+        let new = pkg(2, vec![el("a", Class::Quality, "y")]);
+        let p = plan_install(&new, Some(&old)).ok();
+        assert_eq!(p.as_ref().map(|p| p.replace.clone()), Some(vec!["a".to_string()]));
+        assert_eq!(p.as_ref().map(|p| p.remove.clone()), Some(vec!["b".to_string()]));
+        assert!(p.is_some_and(|p| p.add.is_empty() && !p.is_noop()));
+        assert!(plan_install(&old, Some(&old)).is_ok_and(|p| p.is_noop()));
+    }
+
+    #[test]
+    fn downgrade_refused() {
+        let (old, new) = (pkg(2, vec![]), pkg(1, vec![]));
+        assert_eq!(plan_install(&new, Some(&old)), Err(InstallError::Downgrade));
+    }
+
+    #[test]
+    fn removes_security_only_for_security() {
+        let sec = pkg(1, vec![el("s", Class::Security, "x"), el("q", Class::Quality, "x")]);
+        let drop_q = pkg(2, vec![el("s", Class::Security, "x")]);
+        let drop_s = pkg(2, vec![el("q", Class::Quality, "x")]);
+        assert!(plan_install(&drop_q, Some(&sec)).is_ok_and(|p| !p.removes_security()));
+        assert!(plan_install(&drop_s, Some(&sec)).is_ok_and(|p| p.removes_security()));
+    }
+
+    #[test]
+    fn security_on_forcing_topic_is_valid() {
+        let mut s = el("s", Class::Security, "x");
+        s.topic = Topic::Secrets;
+        assert!(s.topic.forces_security());
+        assert_eq!(pkg(1, vec![s]).validate(), Ok(()));
     }
 }
