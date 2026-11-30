@@ -739,7 +739,7 @@ memory than probed is Confirmed. Serves R-062."""
 id = "U-042"
 item = "P-006"
 title = "kapel-device: pool states and transitions"
-deps = ["U-041"]
+deps = ["U-139"]
 files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/pool.rs"]
 size = 140
 check = "cargo test -p kapel-device"
@@ -2257,3 +2257,25 @@ files = ["crates/kapel-runs/src/outcome.rs", "crates/kapel-runs/src/order.rs", "
 size = 70
 check = "cargo test -p kapel-runs"
 what = """Center decision and the U-122 review (R-064, R-066, R-067). RunList::device_back(device) removes that device from every waiting run's excluded devices (a returned, re-confirmed device takes work again). OrderRule fields become private with read methods, so a zero weight can only be refused by new(). Tests: device_back lets an excluded run be placed on the device again; order tests that tell the key apart from id order: raised runs where the longest wait has the largest id (ids 8 and 7 at enqueued_at 5, id 9 at 1, expect 9, 7, 8), a lower id that arrived later (the earlier arrival first), equal enqueued_at with reversed slice order (id order); place() with an excluded device that is busy gives WaitBusy."""
+
+# ---------- cut of U-041 by the center: review fail: program version compared as a whole word only; the fix does not fit the 150 line limit. U-041 dropped; its draft is on unit/U-041.
+
+[[unit]]
+id = "U-138"
+item = "P-006"
+title = "kapel-device: confirming a card against a probe - os, memory, cores, programs present, claude pin"
+deps = ["U-096"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/confirm.rs"]
+size = 110
+check = "cargo test -p kapel-device"
+what = """Serves R-062. confirm.rs: confirm(card: &DeviceCard, probed: &Probed, pin: &ClaudePin) -> Verdict; Verdict is Confirmed or Rejected(Vec<Mismatch>), all mismatches collected. Mismatch, a closed enum with a stable machine name (journal_reason(), short ASCII snake_case) and a human message: OsDiffers, MemoryOverstated (card memory above probed; a card below is fine, it may reserve memory), CoresOverstated (same rule), ProgramMissing(name), ClaudeMissing, ClaudeVersionNotPinned. ClaudePin holds the pinned version string, passed in from settings, never hard coded; the claude line matches the pin when one whitespace-separated word of it equals the pin (2.1.332 matches the line 2.1.332 (Claude Code)). A claude entry in card.programs is not probed as a program (the probe prints claude_version, never program:claude). Program versions are not compared in this part. Tests: overstated memory is rejected with MemoryOverstated; an exact card is Confirmed; a card with less memory and fewer cores than probed is Confirmed; OsDiffers, CoresOverstated and ProgramMissing together give exactly those three in order; a wrong claude version is ClaudeVersionNotPinned; a card listing claude in programs with the pinned version is Confirmed; a test asserts journal_reason() of every variant."""
+
+[[unit]]
+id = "U-139"
+item = "P-006"
+title = "kapel-device: program version on the card matches the printed version line"
+deps = ["U-138"]
+files = ["crates/kapel-device/src/confirm.rs"]
+size = 60
+check = "cargo test -p kapel-device"
+what = """Serves R-062 (found by the U-041 review on real version lines). Mismatch::ProgramVersionDiffers(name) with journal_reason program_version_differs_<name>. The card version matches the probed line when it equals one word of the line after the characters around the version token are removed (leading non-digits such as v or jq-, trailing punctuation such as a comma): Docker version 29.7.2, build a7dcaa6fdb matches 29.7.2; v26.8.1 matches 26.8.1; jq-1.8.2 matches 1.8.2; git version 2.50 matches 2.50; but 2.5 does not match 2.50 and 2.50 does not match 2.50.1. Tests for each of these shapes, and the journal_reason of the new variant."""
