@@ -17,7 +17,7 @@
 | `crates/kapel-core/src/protocol.rs` | Client protocol of the core: request and response messages. |
 | `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
 | `crates/kapel-device/src/confirm.rs` | Confirming a device card against what the device itself reported, with the Claude version pin (R-062). |
-| `crates/kapel-device/src/fit.rs` | Fit of a run to the devices of the pool: admission, OS and programs (R-061, R-067). |
+| `crates/kapel-device/src/fit.rs` | Fit of a run to the devices of the pool: admission and OS (R-061, R-067). |
 | `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and the device probe plan. |
 | `crates/kapel-device/src/pool.rs` | Device pool: states and the in-memory registry of devices (R-060, R-062). |
 | `crates/kapel-device/src/probe.rs` | Device probe plan (commands per OS as data) and parsing of what a device printed (R-062). |
