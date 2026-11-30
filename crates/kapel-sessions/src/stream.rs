@@ -81,15 +81,21 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             parent_tool_use_id,
         }) => {
             let mut out = vec![];
+            let link = |mut data: Value| {
+                if let (Some(parent), Some(o)) = (parent_tool_use_id, data.as_object_mut()) {
+                    o.insert("parent_tool_use_id".into(), json!(parent));
+                }
+                data
+            };
             if !text.is_empty() {
                 let chars: usize = text.iter().map(|t| t.chars().count()).sum();
                 out.push(ev(
                     "assistant_text",
-                    json!({"role": role, "blocks": text.len(), "chars": chars}),
+                    link(json!({"role": role, "blocks": text.len(), "chars": chars})),
                 ));
             }
             for (name, id) in tool_uses {
-                out.push(ev("tool_call", json!({"role": role, "name": name, "id": id})));
+                out.push(ev("tool_call", link(json!({"role": role, "name": name, "id": id}))));
             }
             if let Some(parent) = parent_tool_use_id {
                 out.push(ev(
@@ -196,6 +202,8 @@ mod tests {
         let all = kinds(&[req("can_use_tool", json!({"command": "SECRET-VALUE"}))]);
         assert!(!serde_json::to_string(&all.iter().map(|e| &e.data).collect::<Vec<_>>())?.contains("SECRET-VALUE"));
         assert_eq!(all[0].data["keys"], json!(["command"]));
+        let events: Vec<Event> = all.into_iter().map(|e| e.into_event(1)).collect();
+        assert!(!serde_json::to_string(&events)?.contains("SECRET-VALUE"));
         Ok(())
     }
 
@@ -258,5 +266,53 @@ mod tests {
         assert!(!text.contains("TOP-SECRET"));
         assert_eq!(whole[1].package_version.as_deref(), Some("1.2"));
         Ok(())
+    }
+
+    fn assistant(content: Value, parent: Option<&str>) -> Value {
+        json!({"type": "assistant", "parent_tool_use_id": parent, "message": {"content": content}})
+    }
+
+    #[test]
+    fn tool_only_message_gives_no_text_event() {
+        let evs = kinds(&[assistant(
+            json!([{"type": "tool_use", "name": "Bash", "id": "t1", "input": {}}]),
+            None,
+        )]);
+        let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(k, ["tool_call"]);
+    }
+
+    #[test]
+    fn two_tool_uses_give_two_tool_calls() {
+        let content = json!([
+            {"type": "tool_use", "name": "Bash", "id": "t1", "input": {}},
+            {"type": "tool_use", "name": "Read", "id": "t2", "input": {}}
+        ]);
+        let evs = kinds(&[assistant(content, None)]);
+        let pairs: Vec<(&str, &str)> = evs
+            .iter()
+            .filter_map(|e| Some((e.data["name"].as_str()?, e.data["id"].as_str()?)))
+            .collect();
+        assert_eq!(pairs, [("Bash", "t1"), ("Read", "t2")]);
+        assert!(evs.iter().all(|e| e.kind == "tool_call"));
+    }
+
+    #[test]
+    fn chars_count_characters_not_bytes() {
+        let evs = kinds(&[assistant(json!([{"type": "text", "text": "héllo"}]), None)]);
+        assert_eq!(evs[0].data["chars"], 5);
+    }
+
+    #[test]
+    fn subagent_events_carry_parent_link() {
+        let content = json!([
+            {"type": "text", "text": "hi"},
+            {"type": "tool_use", "name": "Bash", "id": "t1", "input": {}}
+        ]);
+        let sub = kinds(&[assistant(content.clone(), Some("p1"))]);
+        assert_eq!(sub[0].data["parent_tool_use_id"], "p1");
+        assert_eq!(sub[1].data["parent_tool_use_id"], "p1");
+        let main = kinds(&[assistant(content, None)]);
+        assert!(main.iter().all(|e| e.data.get("parent_tool_use_id").is_none()));
     }
 }
