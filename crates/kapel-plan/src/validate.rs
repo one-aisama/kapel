@@ -83,7 +83,10 @@ fn cycles(plan: &PlanFile, out: &mut Vec<PlanIssue>) {
 }
 
 /// Return all findings about ids, parents, units and dependencies.
-pub fn validate_plan(plan: &PlanFile, known_requirements: &[String]) -> Vec<PlanIssue> {
+///
+/// `known_parents` lists the external parents that exist: requirement numbers, `remark:<id>` and
+/// `version:<x.y.z>`, each matched as a whole string. Any other parent is the id of another item.
+pub fn validate_plan(plan: &PlanFile, known_parents: &[String]) -> Vec<PlanIssue> {
     let mut out = Vec::new();
     duplicates(plan.items.iter().map(|i| i.id.as_str()), &mut out);
     duplicates(plan.units.iter().map(|u| u.id.as_str()), &mut out);
@@ -92,8 +95,9 @@ pub fn validate_plan(plan: &PlanFile, known_requirements: &[String]) -> Vec<Plan
             out.push(PlanIssue::ItemWithoutParent(item.id.clone()));
         }
         for p in &item.parent {
-            let known = if p.starts_with("R-") {
-                known_requirements.contains(p)
+            let external = ["R-", "remark:", "version:"].iter().any(|prefix| p.starts_with(prefix));
+            let known = if external {
+                known_parents.contains(p)
             } else {
                 plan.items.iter().any(|o| o.id == *p && o.id != item.id)
             };
@@ -221,6 +225,24 @@ mod tests {
             },
         ];
         assert_eq!(validate_plan(&bad, &[]), want);
+    }
+
+    #[test]
+    fn listed_remark_and_version_parents_are_known() {
+        let p = plan(vec![item("P-1", &["remark:7", "version:1.2.3"])], vec![]);
+        let known = ["remark:7".to_string(), "version:1.2.3".to_string()];
+        assert!(validate_plan(&p, &known).is_empty());
+    }
+
+    #[test]
+    fn unlisted_remark_and_version_parents_are_unknown() {
+        let p = plan(vec![item("P-1", &["remark:8", "version:9.0.0"])], vec![]);
+        let known = ["remark:7".to_string(), "version:1.2.3".to_string()];
+        let want = ["remark:8", "version:9.0.0"].map(|parent| PlanIssue::UnknownParent {
+            item: "P-1".into(),
+            parent: parent.into(),
+        });
+        assert_eq!(validate_plan(&p, &known), want);
     }
 
     #[test]
