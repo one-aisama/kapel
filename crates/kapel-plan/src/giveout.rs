@@ -1,6 +1,6 @@
 //! Give-out check: the conditions a unit must meet before it is given out (R-037).
 
-use crate::{CutKind, PlanFile};
+use crate::{CutKind, PlanFile, StopPlan};
 use kapel_model::UnitStatus;
 use std::collections::HashMap;
 
@@ -39,6 +39,7 @@ impl Condition {
 pub enum RefusalKind {
     Condition(Condition),
     UnknownUnit,
+    UsageThreshold,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,10 +134,29 @@ pub fn give_out_check(plan: &PlanFile, unit_id: &str, facts: &GiveOutFacts) -> R
     if refusals.is_empty() { Ok(()) } else { Err(refusals) }
 }
 
+/// Like `give_out_check`, but a stop plan refuses first: usage reached the threshold (R-039).
+pub fn give_out_check_with_usage(
+    plan: &PlanFile,
+    unit_id: &str,
+    facts: &GiveOutFacts,
+    stop: &StopPlan,
+) -> Result<(), Vec<Refusal>> {
+    let ordinary = give_out_check(plan, unit_id, facts);
+    if !stop.refuse_give_out {
+        return ordinary;
+    }
+    let mut refusals = vec![Refusal {
+        kind: RefusalKind::UsageThreshold,
+        reason: format!("Usage reached the stop threshold: unit {unit_id} is not given out."),
+    }];
+    refusals.extend(ordinary.err().unwrap_or_default());
+    Err(refusals)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse_plan;
+    use crate::{UsageDecision, parse_plan, stop_plan};
 
     fn plan(edit: (&str, &str)) -> PlanFile {
         let text = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
@@ -313,5 +333,37 @@ mod tests {
             "env_version",
         ];
         assert_eq!(all.map(Condition::as_str), want);
+    }
+
+    #[test]
+    fn proceed_plan_equals_plain_check() {
+        let go = stop_plan(UsageDecision::Proceed, &[]);
+        let good = plan(("", ""));
+        assert_eq!(
+            give_out_check_with_usage(&good, "U-1", &facts(), &go),
+            give_out_check(&good, "U-1", &facts())
+        );
+        let bad = plan(("size = 50", "size = 500"));
+        assert_eq!(
+            give_out_check_with_usage(&bad, "U-1", &facts(), &go),
+            give_out_check(&bad, "U-1", &facts())
+        );
+    }
+
+    #[test]
+    fn stop_plan_refuses_a_good_unit() {
+        let stop = stop_plan(UsageDecision::Stop, &[]);
+        let got = give_out_check_with_usage(&plan(("", "")), "U-1", &facts(), &stop);
+        assert_eq!(kinds(got), vec![RefusalKind::UsageThreshold]);
+    }
+
+    #[test]
+    fn stop_plan_lists_threshold_before_other_refusals() {
+        let stop = stop_plan(UsageDecision::Stop, &[]);
+        let got = give_out_check_with_usage(&plan(("size = 50", "size = 500")), "U-1", &facts(), &stop);
+        assert_eq!(
+            kinds(got),
+            vec![RefusalKind::UsageThreshold, RefusalKind::Condition(Condition::Size)]
+        );
     }
 }

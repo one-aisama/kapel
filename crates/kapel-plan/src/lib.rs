@@ -9,7 +9,7 @@ mod validate;
 mod wave;
 mod withdraw;
 pub use cutcheck::{CutRefusal, check_cut};
-pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check};
+pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check, give_out_check_with_usage};
 pub use moves::{DoneMissing, MoveError, MoveProof, check_move};
 pub use tasks::{TaskEntry, TaskState, ready_units, task_list};
 pub use types::{CutKind, Item, PlanError, PlanFile, Settings, Unit, parse_plan};
