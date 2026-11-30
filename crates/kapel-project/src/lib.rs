@@ -1,5 +1,6 @@
-//! Kapel projects: the project card and registration.
+//! Kapel projects: the project card, registration and description.
 
 pub mod card;
+pub mod description;
 pub mod registry;
 pub mod template;
