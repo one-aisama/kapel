@@ -1,7 +1,7 @@
 //! Session registry folded from journal events: creation and listing, state survives a restart (R-003, R-004).
 
 use crate::record::SessionRecord;
-use crate::state::SessionState;
+use crate::state::{SessionState, TransitionError, Trigger, next};
 use crate::stream::NewEvent;
 use kapel_journal::{Recorded, Who};
 use kapel_model::EnvValue;
@@ -9,38 +9,64 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// A session as the registry knows it.
-/// `state` is None until a later unit folds state events; this unit always leaves it None.
+/// `state` is None until the session's session_init event; later events move it with next().
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub record: SessionRecord,
     pub state: Option<SessionState>,
 }
 
+/// A state event that was not a valid transition; the session's state stayed unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anomaly {
+    pub session: String,
+    pub kind: String,
+}
+
 /// All sessions of the journal, keyed by session number.
 #[derive(Debug, Default)]
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
+    anomalies: Vec<Anomaly>,
 }
 
 impl Registry {
-    /// Fold the journal in order; only `session_created` events with a valid record count.
+    /// Fold the journal in order. `session_created` (valid record only, first one wins) creates an entry;
+    /// state events move an existing session with next(), and an invalid move becomes an anomaly.
     pub fn from_events(events: &[Recorded]) -> Self {
-        let mut entries = BTreeMap::new();
+        let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
+        let mut anomalies = Vec::new();
         for recorded in events {
             let event = recorded.event();
-            if event.kind != "session_created" {
+            if event.kind == "session_created" {
+                let Some(data) = event.data.clone() else {
+                    continue;
+                };
+                let Ok(record) = serde_json::from_value::<SessionRecord>(data) else {
+                    continue;
+                };
+                let number = record.number.clone();
+                entries.entry(number).or_insert(Entry { record, state: None });
                 continue;
             }
-            let Some(data) = event.data.clone() else {
+            let Some(number) = event.who.session.as_deref() else {
                 continue;
             };
-            let Ok(record) = serde_json::from_value::<SessionRecord>(data) else {
+            let Some(entry) = entries.get_mut(number) else {
                 continue;
             };
-            let number = record.number.clone();
-            entries.entry(number).or_insert(Entry { record, state: None });
+            let Some(result) = apply(&event.kind, event.data.as_ref(), entry.state) else {
+                continue;
+            };
+            match result {
+                Ok(state) => entry.state = Some(state),
+                Err(_) => anomalies.push(Anomaly {
+                    session: number.into(),
+                    kind: event.kind.clone(),
+                }),
+            }
         }
-        Self { entries }
+        Self { entries, anomalies }
     }
 
     /// The session with this exact number.
@@ -54,6 +80,35 @@ impl Registry {
         entries.sort_by_key(|e| (e.record.number.parse::<u64>().ok(), e.record.number.clone()));
         entries
     }
+
+    /// Rejected state transitions, in journal order.
+    pub fn anomalies(&self) -> &[Anomaly] {
+        &self.anomalies
+    }
+}
+
+/// The transition an event kind asks for, or None when the kind does not move session state.
+fn apply(
+    kind: &str,
+    data: Option<&Value>,
+    state: Option<SessionState>,
+) -> Option<Result<SessionState, TransitionError>> {
+    let is_error = data
+        .and_then(|d| d.get("is_error"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(match kind {
+        "session_init" => next(state, Trigger::Started),
+        "session_result" => next(state, Trigger::TurnResult { is_error }),
+        "permission_request" => next(state, Trigger::PermissionRequested),
+        "permission_answered" => next(state, Trigger::PermissionAnswered),
+        "session_dropped" => next(state, Trigger::Dropped),
+        "session_start_rejected" => match state {
+            None => next(None, Trigger::Started).and_then(|working| next(Some(working), Trigger::Failed)),
+            Some(_) => next(state, Trigger::Failed),
+        },
+        _ => return None,
+    })
 }
 
 /// The journal event that records a new session; its data is the whole record.
@@ -78,6 +133,7 @@ mod tests {
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
+    use serde_json::json;
 
     fn rec(number: &str, device: &str, role: Role, variant: RoleVariant) -> SessionRecord {
         SessionRecord {
@@ -107,6 +163,13 @@ mod tests {
             .zip(1u64..)
             .map(|(item, seq)| journal.append(item.into_event(seq)).unwrap())
             .collect()
+    }
+
+    fn ev(r: &SessionRecord, kind: &str, data: Value) -> NewEvent {
+        let mut e = created_event(r, "p");
+        e.kind = kind.into();
+        e.data = data;
+        e
     }
 
     #[test]
@@ -152,5 +215,98 @@ mod tests {
         assert_eq!(reg.list().len(), 1);
         assert!(reg.get("1").is_some());
         assert!(reg.get("2").is_none());
+    }
+
+    #[test]
+    fn session_moves_through_states_by_events() {
+        let r = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let items = [
+            created_event(&r, "p"),
+            ev(&r, "session_init", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "session_result", json!({"is_error": false})),
+        ];
+        let expected = [
+            None,
+            Some(SessionState::Working),
+            Some(SessionState::WaitingPermission),
+            Some(SessionState::Working),
+            Some(SessionState::Finished),
+        ];
+        for n in 1..=5 {
+            let reg = Registry::from_events(&journal_events(&format!("flow{n}"), items[..n].to_vec()));
+            assert_eq!(reg.get("1").and_then(|e| e.state), expected[n - 1]);
+            assert!(reg.anomalies().is_empty());
+        }
+        let others = [
+            (
+                "2",
+                vec![
+                    ("session_init", json!({})),
+                    ("session_result", json!({"is_error": true})),
+                ],
+                SessionState::Error,
+            ),
+            (
+                "3",
+                vec![("session_init", json!({})), ("session_dropped", json!({}))],
+                SessionState::Dropped,
+            ),
+            (
+                "4",
+                vec![("session_start_rejected", json!({"reason": "missing_capabilities"}))],
+                SessionState::Error,
+            ),
+            (
+                "5",
+                vec![
+                    ("session_init", json!({})),
+                    ("session_start_rejected", json!({"reason": "missing_capabilities"})),
+                ],
+                SessionState::Error,
+            ),
+        ];
+        for (number, steps, want) in others {
+            let r = rec(number, "dev-a", Role::Executor, RoleVariant::Executor);
+            let mut events = vec![created_event(&r, "p")];
+            events.extend(steps.into_iter().map(|(kind, data)| ev(&r, kind, data)));
+            let reg = Registry::from_events(&journal_events(&format!("other{number}"), events));
+            assert_eq!(reg.get(number).and_then(|e| e.state), Some(want));
+            assert!(reg.anomalies().is_empty());
+        }
+    }
+
+    #[test]
+    fn invalid_transition_lands_in_anomalies_and_keeps_state() {
+        let r = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let unknown = rec("9", "dev-a", Role::Executor, RoleVariant::Executor);
+        let events = journal_events(
+            "invalid",
+            vec![
+                created_event(&r, "p"),
+                ev(&r, "permission_answered", json!({})),
+                ev(&r, "session_init", json!({})),
+                ev(&r, "session_result", json!({"is_error": false})),
+                ev(&r, "permission_request", json!({})),
+                ev(&unknown, "session_init", json!({})),
+            ],
+        );
+        let reg = Registry::from_events(&events);
+        assert_eq!(reg.get("1").and_then(|e| e.state), Some(SessionState::Finished));
+        assert_eq!(
+            reg.anomalies(),
+            [
+                Anomaly {
+                    session: "1".into(),
+                    kind: "permission_answered".into()
+                },
+                Anomaly {
+                    session: "1".into(),
+                    kind: "permission_request".into()
+                },
+            ]
+        );
+        assert!(reg.get("9").is_none());
     }
 }
