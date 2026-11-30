@@ -2,6 +2,7 @@
 
 pub mod branch;
 pub mod catalogue;
+pub mod context;
 pub mod cost;
 pub mod freshness;
 pub mod helpshare;
@@ -34,6 +35,7 @@ pub mod kind {
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
+pub use context::{ContextSize, context_size, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{Freshness, code_map_staleness, freshness};
 pub use helpshare::{CheckMark, did_not_help_share, overall_did_not_help};
