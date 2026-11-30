@@ -32,9 +32,9 @@ pub fn led_by(core: &Core, center_number: &str) -> Vec<Led> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testdir::TestDir;
     use crate::active::{ActiveKind, record_active_started};
     use crate::session::record_created;
+    use crate::testdir::TestDir;
     use kapel_core::core::CoreError;
     use kapel_model::Role;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
