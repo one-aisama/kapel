@@ -45,4 +45,5 @@
 | `crates/kapel-sessions/src/record.rs` | Session record: parameters, creation and resume by number (R-004, R-013). |
 | `crates/kapel-word/src/inbox_kind.rs` | Closed list of the nine kinds of inbox items that need the owner (R-017). |
 | `crates/kapel-word/src/lib.rs` | Kapel words to the owner: closed lists such as the kinds of inbox items. |
+| `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: for now it only prints the version; commands come per the plan. |

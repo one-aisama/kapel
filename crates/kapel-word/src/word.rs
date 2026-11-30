@@ -1,0 +1,187 @@
+//! The owner's word: ten kinds and the verbatim word record (R-020).
+
+use serde::{Deserialize, Serialize};
+
+/// Kind of the owner's word; closed list of 10.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordKind {
+    Version,
+    View,
+    /// Withdraw, override or defer a plan item.
+    PlanItem,
+    Stack,
+    /// Loosening or switching off a security element.
+    SecurityBan,
+    /// Moving a security element to class quality.
+    SecurityClassChange,
+    /// Answer to a permission request of class "security" (R-006).
+    PermissionAnswer,
+    CenterAnswer,
+    ProjectWeight,
+    /// Admission of projects to a device.
+    DeviceAdmission,
+}
+
+impl WordKind {
+    /// All kinds, in a fixed order.
+    pub fn all() -> [WordKind; 10] {
+        [
+            Self::Version,
+            Self::View,
+            Self::PlanItem,
+            Self::Stack,
+            Self::SecurityBan,
+            Self::SecurityClassChange,
+            Self::PermissionAnswer,
+            Self::CenterAnswer,
+            Self::ProjectWeight,
+            Self::DeviceAdmission,
+        ]
+    }
+
+    /// Stable snake_case label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Version => "version",
+            Self::View => "view",
+            Self::PlanItem => "plan_item",
+            Self::Stack => "stack",
+            Self::SecurityBan => "security_ban",
+            Self::SecurityClassChange => "security_class_change",
+            Self::PermissionAnswer => "permission_answer",
+            Self::CenterAnswer => "center_answer",
+            Self::ProjectWeight => "project_weight",
+            Self::DeviceAdmission => "device_admission",
+        }
+    }
+}
+
+/// Yes or no of the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Yes,
+    No,
+}
+
+/// What the word relates to (a unit, version or inbox item id).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subject {
+    pub project: String,
+    pub target: String,
+}
+
+/// One record of the owner's word.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerWord {
+    pub kind: WordKind,
+    pub text: String,
+    pub subject: Subject,
+    pub at_ms: u64,
+    pub verdict: Option<Verdict>,
+    pub reason: Option<String>,
+}
+
+/// Why a word was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordError {
+    EmptyText,
+    EmptySubject,
+    VersionNoWithoutReason,
+}
+
+impl OwnerWord {
+    /// Builds a word; `at_ms` comes from the caller. The text is kept verbatim.
+    pub fn new(
+        kind: WordKind,
+        text: String,
+        subject: Subject,
+        at_ms: u64,
+        verdict: Option<Verdict>,
+        reason: Option<String>,
+    ) -> Result<OwnerWord, WordError> {
+        if text.trim().is_empty() {
+            return Err(WordError::EmptyText);
+        }
+        if subject.project.is_empty() || subject.target.is_empty() {
+            return Err(WordError::EmptySubject);
+        }
+        let reasoned = reason.as_deref().is_some_and(|r| !r.trim().is_empty());
+        if kind == WordKind::Version && verdict == Some(Verdict::No) && !reasoned {
+            return Err(WordError::VersionNoWithoutReason);
+        }
+        Ok(OwnerWord {
+            kind,
+            text,
+            subject,
+            at_ms,
+            verdict,
+            reason,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn subj() -> Subject {
+        Subject {
+            project: "p".into(),
+            target: "t".into(),
+        }
+    }
+
+    fn word(kind: WordKind, text: &str, v: Option<Verdict>, r: Option<&str>) -> Result<OwnerWord, WordError> {
+        OwnerWord::new(kind, text.into(), subj(), 7, v, r.map(String::from))
+    }
+
+    #[test]
+    fn each_kind_builds_and_round_trips() {
+        assert_eq!(WordKind::all().len(), 10);
+        for k in WordKind::all() {
+            let w = word(k, "ok", None, None).unwrap();
+            let json = serde_json::to_value(&w).unwrap();
+            for f in ["text", "subject", "at_ms"] {
+                assert!(json.get(f).is_some(), "{f}");
+            }
+            assert_eq!(json["kind"], k.label());
+            assert_eq!(serde_json::from_value::<OwnerWord>(json).unwrap(), w);
+        }
+    }
+
+    #[test]
+    fn text_is_verbatim() {
+        let t = "  yes\n ";
+        assert_eq!(word(WordKind::View, t, None, None).unwrap().text, t);
+    }
+
+    #[test]
+    fn empty_inputs_rejected() {
+        assert_eq!(word(WordKind::View, "", None, None), Err(WordError::EmptyText));
+        assert_eq!(word(WordKind::View, " \n\t", None, None), Err(WordError::EmptyText));
+        for (project, target) in [("", "t"), ("p", "")] {
+            let s = Subject {
+                project: project.into(),
+                target: target.into(),
+            };
+            let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
+            assert_eq!(r, Err(WordError::EmptySubject));
+        }
+    }
+
+    #[test]
+    fn version_no_needs_reason() {
+        let no = Some(Verdict::No);
+        assert!(word(WordKind::Version, "no", no, None).is_err());
+        assert!(word(WordKind::Version, "no", no, Some("  ")).is_err());
+        assert!(word(WordKind::Version, "no", no, Some("broken")).is_ok());
+        assert!(word(WordKind::Version, "yes", Some(Verdict::Yes), None).is_ok());
+    }
+
+    #[test]
+    fn unknown_kind_is_error() {
+        assert!(serde_json::from_str::<WordKind>("\"bogus\"").is_err());
+    }
+}
