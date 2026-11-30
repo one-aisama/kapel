@@ -79,7 +79,7 @@ pub struct InstallPlan {
     pub remove: Vec<String>,
     pub from: Option<Version>,
     pub to: Version,
-    removed_security: bool,
+    needs_word: bool,
 }
 
 impl InstallPlan {
@@ -88,9 +88,10 @@ impl InstallPlan {
         self.from == Some(self.to) && self.add.is_empty() && self.replace.is_empty() && self.remove.is_empty()
     }
 
-    /// True when a Security element is removed; the caller needs the owner's word.
-    pub fn removes_security(&self) -> bool {
-        self.removed_security
+    /// True when a Security element is removed, switched off, re-worded or lowered to
+    /// Quality; the caller needs the owner's word. Switching one on does not.
+    pub fn needs_owner_word(&self) -> bool {
+        self.needs_word
     }
 }
 
@@ -116,8 +117,14 @@ pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<Ins
         all.into_iter().filter(|k| f(k)).cloned().collect()
     };
     let remove = ids(&|k| !new.contains_key(k));
+    let weakened = |k: &&String| match (old.get(*k), new.get(*k)) {
+        (Some(a), Some(b)) => {
+            a.class == Class::Security && (!b.enabled || a.text != b.text || b.class == Class::Quality)
+        }
+        _ => false,
+    };
     Ok(InstallPlan {
-        removed_security: remove.iter().any(|k| old[k].class == Class::Security),
+        needs_word: remove.iter().any(|k| old[k].class == Class::Security) || new.keys().any(|k| weakened(k)),
         add: ids(&|k| !old.contains_key(k)),
         replace: ids(&|k| matches!((old.get(k), new.get(k)), (Some(a), Some(b)) if a != b)),
         remove,
@@ -243,13 +250,41 @@ mod tests {
         assert_eq!(plan_install(&new, Some(&old)), Err(InstallError::Downgrade));
     }
 
+    fn needs_word(old: Element, new: Element) -> bool {
+        let plan = plan_install(&pkg(2, vec![new]), Some(&pkg(1, vec![old])));
+        plan.is_ok_and(|p| p.needs_owner_word())
+    }
+
+    #[test]
+    fn replaced_security_needs_word_except_switch_on() {
+        let sec = el("s", Class::Security, "x");
+        let mut off = sec.clone();
+        off.enabled = false;
+        let mut lowered = sec.clone();
+        lowered.class = Class::Quality;
+        assert!(needs_word(sec.clone(), off.clone()));
+        assert!(needs_word(sec.clone(), el("s", Class::Security, "y")));
+        assert!(needs_word(sec.clone(), lowered));
+        assert!(!needs_word(off, sec.clone()));
+        assert!(!needs_word(el("q", Class::Quality, "x"), el("q", Class::Quality, "y")));
+    }
+
+    #[test]
+    fn version_bump_with_same_elements_is_not_noop() {
+        let (old, new) = (
+            pkg(1, vec![el("a", Class::Quality, "x")]),
+            pkg(2, vec![el("a", Class::Quality, "x")]),
+        );
+        assert!(plan_install(&new, Some(&old)).is_ok_and(|p| !p.is_noop()));
+    }
+
     #[test]
     fn removes_security_only_for_security() {
         let sec = pkg(1, vec![el("s", Class::Security, "x"), el("q", Class::Quality, "x")]);
         let drop_q = pkg(2, vec![el("s", Class::Security, "x")]);
         let drop_s = pkg(2, vec![el("q", Class::Quality, "x")]);
-        assert!(plan_install(&drop_q, Some(&sec)).is_ok_and(|p| !p.removes_security()));
-        assert!(plan_install(&drop_s, Some(&sec)).is_ok_and(|p| p.removes_security()));
+        assert!(plan_install(&drop_q, Some(&sec)).is_ok_and(|p| !p.needs_owner_word()));
+        assert!(plan_install(&drop_s, Some(&sec)).is_ok_and(|p| p.needs_owner_word()));
     }
 
     #[test]
