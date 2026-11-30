@@ -2280,7 +2280,7 @@ deps = ["U-141"]
 files = ["crates/kapel-device/src/confirm.rs"]
 size = 60
 check = "cargo test -p kapel-device"
-what = """Serves R-062 (found by the U-041 review on real version lines). Mismatch::ProgramVersionDiffers(name) with journal_reason program_version_differs_<name>. The card version matches the probed line when it equals one word of the line after the characters around the version token are removed (leading non-digits such as v or jq-, trailing punctuation such as a comma): Docker version 29.7.2, build a7dcaa6fdb matches 29.7.2; v26.8.1 matches 26.8.1; jq-1.8.2 matches 1.8.2; git version 2.50 matches 2.50; but 2.5 does not match 2.50 and 2.50 does not match 2.50.1. Tests for each of these shapes, and the journal_reason of the new variant."""
+what = """Serves R-062 (found by the U-041 review on real version lines). Mismatch::ProgramVersionDiffers(name) with journal_reason program_version_differs_<name>. The card version matches the probed line when it equals one word of the line after the characters around the version token are removed (leading non-digits such as v or jq-, trailing punctuation such as a comma): Docker version 29.7.2, build a7dcaa6fdb matches 29.7.2; v26.8.1 matches 26.8.1; jq-1.8.2 matches 1.8.2; git version 2.50 matches 2.50; but 2.5 does not match 2.50 and 2.50 does not match 2.50.1. Tests for each of these shapes, and the journal_reason of the new variant. Also, from the U-141 review: a test that the claude pin is whole-word equality, not a prefix or substring (pin 2.1.33 and pin 2.1 against the line 2.1.332 (Claude Code) give ClaudeVersionNotPinned)."""
 
 # ---------- cut of U-138 by the center: 161 code lines over the limit 150. U-138 dropped; its draft is on unit/U-138.
 
