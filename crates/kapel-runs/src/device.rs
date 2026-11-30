@@ -46,18 +46,20 @@ pub fn fit(req: &Requirements, device: &DeviceView, min_free_cpu_percent: u8) ->
     }
 }
 
-/// Picks the first fitting device by name order, skipping `exclude`d names.
+/// Picks the first fitting device by name order, skipping `exclude`d names (which still make it wait).
 pub fn place(req: &Requirements, devices: &[DeviceView], min_free_cpu_percent: u8, exclude: &[String]) -> Placement {
-    let mut order: Vec<usize> = (0..devices.len())
-        .filter(|&i| !exclude.contains(&devices[i].name))
-        .collect();
+    let mut order: Vec<usize> = (0..devices.len()).collect();
     order.sort_by(|&a, &b| devices[a].name.cmp(&devices[b].name));
     let mut busy = false;
     for i in order {
-        match fit(req, &devices[i], min_free_cpu_percent) {
-            Fit::Fits => return Placement::On(i),
-            Fit::Busy => busy = true,
-            Fit::Lacks => {}
+        let f = fit(req, &devices[i], min_free_cpu_percent);
+        if exclude.contains(&devices[i].name) {
+            // A lost device may come back, so a run that only fits there waits.
+            busy |= f != Fit::Lacks;
+        } else if f == Fit::Fits {
+            return Placement::On(i);
+        } else {
+            busy |= f == Fit::Busy;
         }
     }
     if busy {
@@ -135,5 +137,16 @@ mod tests {
         assert_eq!(place(&named, &pool, 10, &[]), Placement::On(0));
         assert_eq!(place(&req(None), &pool, 10, &[]), Placement::On(1));
         assert_eq!(place(&req(None), &pool, 10, &["a".to_owned()]), Placement::On(0));
+    }
+
+    #[test]
+    fn the_only_fitting_device_being_excluded_waits_instead_of_no_suitable() {
+        let pool = [dev("a", Os::Linux, 4000)];
+        assert_eq!(place(&req(None), &pool, 10, &["a".to_owned()]), Placement::WaitBusy);
+        let windows = req(Some(Os::Windows));
+        assert_eq!(
+            place(&windows, &pool, 10, &["a".to_owned()]),
+            Placement::NoSuitableDevice { need: windows.clone() }
+        );
     }
 }
