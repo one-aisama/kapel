@@ -2330,7 +2330,7 @@ what = """Serves R-017, R-019, R-022. inbox.rs: InboxItem { id, project, kind: I
 id = "U-144"
 item = "P-010"
 title = "kapel-word: answering an inbox item records the owner's word"
-deps = ["U-143"]
+deps = ["U-150"]
 files = ["crates/kapel-word/src/inbox.rs"]
 size = 125
 check = "cargo test -p kapel-word"
@@ -2379,3 +2379,25 @@ files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
 size = 70
 check = "cargo test -p kapel-core"
 what = """From the U-082 review. A test-only guard type TmpDir (in core.rs under cfg(test), shared by the core and handler tests) deletes its folder on drop; every core and handler test uses it, so test runs leave no kapel-* folders in the system temp folder. Tests pin the not_ready message text, exactly one response for a garbage line, and that a wrong-version hello on a greeted session makes it not greeted (state is not_ready afterwards)."""
+
+# ---------- cut of U-143 by the center: 175 code lines over the limit 150. U-143 dropped; its draft is on unit/U-143.
+
+[[unit]]
+id = "U-149"
+item = "P-010"
+title = "kapel-word: the inbox list across projects and option questions"
+deps = ["U-142"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/inbox.rs"]
+size = 135
+check = "cargo test -p kapel-word"
+what = """Serves R-017, R-019. inbox.rs: InboxItem { id, project, kind: InboxKind, title, options, recommended: Option<usize>, waits_unit: Option<String>, plan_change: Option<PlanChange>, state: ItemState }, ItemState { Open, Answered { word_target } }, InboxError. InboxItem::question(...) for a view question: 2 or 3 options and a recommendation inside them are required, else Err; InboxItem::new for other kinds may have no options; a PlanItemChange item names the proposed change (plan_change, center decision: the item carries it so the answer can record a plan item word). Inbox holds items of all projects: add (a duplicate id is Err), open_items() in insertion order with the project name, open_count(), header() exactly "Waiting for you: N" (R-017), by_project(name). Tests: one item of each of the 9 kinds in two projects gives 18 open, all listed with the project name, header Waiting for you: 18; a question with 1 or 4 options is rejected; a duplicate id is rejected; by_project filters."""
+
+[[unit]]
+id = "U-150"
+item = "P-010"
+title = "kapel-word: word kind of an inbox answer; reason test pins"
+deps = ["U-149"]
+files = ["crates/kapel-word/src/inbox.rs", "crates/kapel-word/src/reason.rs"]
+size = 45
+check = "cargo test -p kapel-word"
+what = """Serves R-022. word_kind_for(InboxKind) -> WordKind: ViewQuestion -> View, VersionRelease -> Version, SecurityLoosening -> SecurityBan, SecurityPermission -> PermissionAnswer, PlanItemChange -> PlanItem, StackChoice -> Stack, CenterQuestion -> CenterAnswer, DeviceNeeded -> DeviceAdmission, RollbackMessage -> Version (a planner assumption, flagged in a doc comment); a test asserts all nine. From the U-142 review (reason.rs tests): classify(SecurityRisk { loosens_ban: false }) is pinned to DataOrSecurityRisk with a literal, and the center-question test uses literal reasons; inbox_entry_for is asserted for DeviceNeeded (kind, no reason) and for CenterAsks without a reason (None)."""
