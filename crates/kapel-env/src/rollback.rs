@@ -131,7 +131,11 @@ mod tests {
         assert!(h.restore_previous().is_ok());
         assert_eq!(h.install(pkg(2)), Err(InstallError::Downgrade));
         assert_eq!(h.install(pkg(1)), Err(InstallError::Downgrade));
-        let bad = Package { version: Version(4), elements: vec![], docs: vec![] };
+        let bad = Package {
+            version: Version(4),
+            elements: vec![],
+            docs: vec![],
+        };
         assert_eq!(h.install(bad), Err(InstallError::Invalid(PackageError::NoElements)));
         assert_eq!(cur(&h), Some(2));
         assert_eq!(h.install(pkg(4)), Ok(()));
