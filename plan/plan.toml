@@ -1830,7 +1830,7 @@ deps = ["U-097"]
 files = ["crates/kapel-plan/src/validate.rs"]
 size = 110
 check = "cargo test -p kapel-plan"
-what = """validate_plan also reports DependencyCycle (one id on each cycle, any length, self-dependency included) found by an iterative search (no recursion, a long chain does not overflow). topological_order(plan) -> Option<Vec<String>>: every unit after its dependencies, None on a cycle, ties keep the file order (stable). Tests: two separate cycles give one DependencyCycle each; a self-dependency; the diamond order is stable; a 1000-unit chain does not overflow. Serves R-034."""
+what = """validate_plan also reports DependencyCycle (one id on each cycle, any length, self-dependency included) found by an iterative search (no recursion, a long chain does not overflow). topological_order(plan) -> Option<Vec<String>>: every unit after its dependencies, None on a cycle, ties keep the file order (stable). Tests: two separate cycles give one DependencyCycle each; a self-dependency; the diamond order is stable; a 1000-unit chain does not overflow. Serves R-034. Also first, from the U-097 review: UnknownParent and UnknownDependency carry both the id that has the problem and the missing reference (for example UnknownParent { item, parent }), and Display names the missing reference, so two unknown parents give two different issues; a test asserts each Display string."""
 
 # ---------- cut of U-058 by the center: 160 code lines over the limit 150. U-058 dropped; its draft is on unit/U-058.
 
