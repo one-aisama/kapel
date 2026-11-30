@@ -124,7 +124,14 @@ impl OwnerWord {
         if kind == WordKind::Version && verdict == Some(Verdict::No) && !reasoned {
             return Err(WordError::VersionNoWithoutReason);
         }
-        Ok(OwnerWord { kind, text, subject, at_ms, verdict, reason })
+        Ok(OwnerWord {
+            kind,
+            text,
+            subject,
+            at_ms,
+            verdict,
+            reason,
+        })
     }
 }
 
@@ -133,7 +140,10 @@ mod tests {
     use super::*;
 
     fn subj() -> Subject {
-        Subject { project: "p".into(), target: "t".into() }
+        Subject {
+            project: "p".into(),
+            target: "t".into(),
+        }
     }
 
     fn word(kind: WordKind, text: &str, v: Option<Verdict>, r: Option<&str>) -> Result<OwnerWord, WordError> {
@@ -164,7 +174,10 @@ mod tests {
     fn empty_inputs_rejected() {
         assert_eq!(word(WordKind::View, "", None, None), Err(WordError::EmptyText));
         assert_eq!(word(WordKind::View, " \n\t", None, None), Err(WordError::EmptyText));
-        let s = Subject { project: String::new(), target: "t".into() };
+        let s = Subject {
+            project: String::new(),
+            target: "t".into(),
+        };
         let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
         assert_eq!(r, Err(WordError::EmptySubject));
     }
