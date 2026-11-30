@@ -140,6 +140,7 @@ mod tests {
         live.2.store(true, Ordering::Relaxed);
         live.3.join().map_err(|_| "server panicked")??;
         assert!(!live.1.exists());
+        drop(live.0);
         Ok(())
     }
 
