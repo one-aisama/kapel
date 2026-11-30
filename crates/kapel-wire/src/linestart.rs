@@ -1,0 +1,155 @@
+//! Starting the line of a given-out unit: executor session and run events (R-091, R-016).
+
+use crate::active::{ActiveKind, record_active_started};
+use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
+use crate::session::record_created;
+use crate::status::{MoveRecordError, record_move};
+use kapel_core::core::Core;
+use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_plan::MoveProof;
+use kapel_runs::run::RunId;
+use kapel_sessions::SessionRecord;
+
+/// The executor session that was launched and the device it runs on.
+#[derive(Debug, Clone)]
+pub struct ExecutorStart {
+    pub session: SessionRecord,
+    pub device: String,
+}
+
+/// Launches the executor session of a unit; the error is the reason it did not start.
+pub trait Executor {
+    fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
+}
+
+/// How the start of a line ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineStart {
+    Started(RunId),
+    Failed(String),
+}
+
+/// Starts the line of a unit that is already running (R-091). A started line is recorded as active with its
+/// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck.
+pub fn start_line(
+    core: &mut Core,
+    project: &str,
+    executor: &mut dyn Executor,
+    unit: &str,
+) -> Result<LineStart, MoveRecordError> {
+    let run = next_run_id(core.events_after(0));
+    record_run_queued(core, project, run, unit)?;
+    match executor.start(unit) {
+        Ok(ExecutorStart { session, device }) => {
+            record_created(core, &session, project)?;
+            record_run_started(core, project, run, unit, &device)?;
+            let started_by = session.started_by.as_deref().unwrap_or(&session.number);
+            let id = run.0.to_string();
+            record_active_started(core, ActiveKind::Line, &id, Some(unit), started_by)?;
+            Ok(LineStart::Started(run))
+        }
+        Err(reason) => {
+            record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move(core, unit, UnitStatus::Stuck, Role::Program, &proof)?;
+            Ok(LineStart::Failed(reason))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::active::active_now;
+    use crate::testdir::TestDir;
+    use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    struct StandIn(Result<ExecutorStart, String>);
+
+    impl Executor for StandIn {
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            self.0.clone()
+        }
+    }
+
+    fn started(started_by: Option<&str>) -> ExecutorStart {
+        ExecutorStart {
+            session: SessionRecord {
+                number: "S-2".into(),
+                device: "dev-a".into(),
+                folder: "f".into(),
+                role: Role::Executor,
+                model: "m1".into(),
+                effort: Effort::Low,
+                permissions: Permissions::Default,
+                system: SystemRef {
+                    name: "sys".into(),
+                    package_version: "1.2".into(),
+                },
+                variant: RoleVariant::Executor,
+                resumes: None,
+                started_by: started_by.map(str::to_string),
+            },
+            device: "dev-a".into(),
+        }
+    }
+
+    /// Starts the line of a running unit; gives the result and the kinds the start recorded.
+    fn run(
+        name: &str,
+        mut executor: StandIn,
+    ) -> Result<(TestDir, Core, LineStart, Vec<String>), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("linestart", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let result = start_line(&mut core, "p", &mut executor, "U-1").map_err(|e| format!("{e:?}"))?;
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds = recorded.map(|r| r.event().kind.clone()).collect();
+        Ok((dir, core, result, kinds))
+    }
+
+    #[test]
+    fn a_started_line_is_recorded_in_order_and_is_active() -> R {
+        for (name, by, want) in [("own", None, "S-2"), ("by", Some("S-1"), "S-1")] {
+            let (_dir, core, result, kinds) = run(name, StandIn(Ok(started(by))))?;
+            assert_eq!(result, LineStart::Started(RunId(1)));
+            assert_eq!(
+                kinds,
+                ["run_queued", "session_created", "run_started", "active_started"]
+            );
+            let active = active_now(core.events_after(0));
+            let line = active.first().ok_or("no active line")?;
+            assert_eq!((line.kind, line.id.as_str()), (ActiveKind::Line, "1"));
+            assert_eq!((line.unit.as_deref(), line.started_by.as_str()), (Some("U-1"), want));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_unit_stuck_without_a_session() -> R {
+        let (_dir, core, result, kinds) = run("fail", StandIn(Err("no launch".into())))?;
+        assert_eq!(result, LineStart::Failed("no launch".into()));
+        assert_eq!(kinds, ["run_queued", "run_finished", kapel_journal::state::STATUS_KIND]);
+        let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
+        assert_eq!(status, Some(UnitStatus::Stuck));
+        let finished = core.events_after(0).iter().rev().nth(1).ok_or("no event")?.event();
+        assert_eq!(
+            (finished.outcome, finished.device.as_deref()),
+            (Some(RunOutcome::NoResult), None)
+        );
+        assert!(!format!("{:?}", core.events_after(0)).contains("no launch"));
+        Ok(())
+    }
+}

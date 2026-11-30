@@ -177,6 +177,7 @@
 | `crates/kapel-wire/src/inbox.rs` | Inbox items and their answers recorded in the journal. |
 | `crates/kapel-wire/src/lib.rs` | Wiring: connects the module libraries to the journal and to each other (R-099, R-100). |
 | `crates/kapel-wire/src/linecount.rs` | Which added lines of a file are code, by its language: blank and comment-only lines are not (R-035). |
+| `crates/kapel-wire/src/linestart.rs` | Starting the line of a given-out unit: executor session and run events (R-091, R-016). |
 | `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
 | `crates/kapel-wire/src/mergeapply.rs` | A merge outcome moves the merged units to Merged and the failed one to RolledBack (R-041, R-075, R-099). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
