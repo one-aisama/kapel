@@ -19,7 +19,7 @@ pub enum CoreError {
 }
 
 /// Where the core appends events; the real one is the journal, tests use a fake.
-trait EventSink: std::fmt::Debug {
+trait EventSink: std::fmt::Debug + Send {
     fn append(&mut self, event: Event) -> Result<Recorded, JournalError>;
     /// Opens a fresh writer on the file: repairs a torn tail, takes the chain head from the file.
     fn reopen(&mut self, path: &Path) -> Result<(), JournalError>;
