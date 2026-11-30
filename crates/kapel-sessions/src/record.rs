@@ -22,6 +22,8 @@ pub struct NewSession {
     pub model: String,
     pub effort: Effort,
     pub permissions: Permissions,
+    /// Number of the session that started this one; None for the center's own.
+    pub started_by: Option<String>,
 }
 
 /// A session with all its parameters.
@@ -38,6 +40,9 @@ pub struct SessionRecord {
     pub system: SystemRef,
     pub variant: RoleVariant,
     pub resumes: Option<String>,
+    /// Number of the session that started this one; None for the center's own.
+    #[serde(default)]
+    pub started_by: Option<String>,
 }
 
 impl SessionRecord {
@@ -59,6 +64,7 @@ impl SessionRecord {
             system,
             variant: variant_for(p.role)?,
             resumes: None,
+            started_by: p.started_by,
         })
     }
 
@@ -84,6 +90,7 @@ mod tests {
             model: "model-x".into(),
             effort: Effort::High,
             permissions: Permissions::AcceptEdits,
+            started_by: None,
         }
     }
 
@@ -159,6 +166,32 @@ mod tests {
         assert_eq!(serde_json::from_str::<SessionRecord>(&text)?, r);
         let extra = text.replacen('{', "{\"extra\":1,", 1);
         assert!(serde_json::from_str::<SessionRecord>(&extra).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn started_by_round_trips_and_old_json_parses() -> Result<(), Box<dyn std::error::Error>> {
+        let mut p = params(Role::Executor);
+        p.started_by = Some("S-0".into());
+        let r = SessionRecord::new(p, system(), "S-1".into())?;
+        assert_eq!(r.started_by.as_deref(), Some("S-0"));
+        let text = serde_json::to_string(&r)?;
+        assert_eq!(serde_json::from_str::<SessionRecord>(&text)?, r);
+        let none = serde_json::to_string(&make(Role::Center)?)?;
+        assert_eq!(serde_json::from_str::<SessionRecord>(&none)?.started_by, None);
+        let old = none.replace(",\"started_by\":null", "");
+        assert_ne!(old, none);
+        assert_eq!(serde_json::from_str::<SessionRecord>(&old)?.started_by, None);
+        Ok(())
+    }
+
+    #[test]
+    fn resume_keeps_the_starter() -> Result<(), SessionError> {
+        let mut p = params(Role::Executor);
+        p.started_by = Some("S-0".into());
+        let old = SessionRecord::new(p, system(), "S-1".into())?;
+        let new = SessionRecord::resume(&old, "S-2".into());
+        assert_eq!(new.started_by.as_deref(), Some("S-0"));
         Ok(())
     }
 }
