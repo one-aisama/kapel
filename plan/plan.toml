@@ -468,7 +468,7 @@ The optional limit is a cap on Ready entries (the capacity limit of R-039 is giv
 TaskState::WaitsForCapacity (add it). Function ready_units(...) -> Vec<&str> is a thin helper.
 Serves R-038, R-039 (only the cap input). Tests: two independent units are both Ready; a dependent unit is BlockedByDeps, then Ready after the dep
 is Done; a unit sharing a file with a Running unit is WaitsForPlace and names file and holder; two ready units sharing a file give one Ready and one
-WaitsForPlace; limit 1 with two independent units gives one Ready and one WaitsForCapacity; an unknown unit id in the status map is ignored."""
+WaitsForPlace; limit 1 with two independent units gives one Ready and one WaitsForCapacity; an unknown unit id in the status map is ignored. Also first, from the U-098 review (validate.rs): the cycle test asserts the exact vector [DependencyCycle(U-1), DependencyCycle(U-3)], and a case U-0 -> U-1 -> U-2 -> U-3 -> U-1 gives exactly [DependencyCycle(U-1)]; a test asserts the Display string of every PlanIssue variant."""
 
 [[unit]]
 id = "U-030"
