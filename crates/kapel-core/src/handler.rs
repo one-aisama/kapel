@@ -1,7 +1,7 @@
 //! Request handler: turns one client request into responses, without any transport.
 
 use crate::codec::{decode_request, encode_line};
-use crate::core::Core;
+use crate::core::{Core, CoreError};
 use crate::protocol::{ErrorCode, PROTOCOL_VERSION, Request, Response};
 
 /// Per-connection state.
@@ -38,7 +38,12 @@ pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<R
         }
         _ if !session.greeted => error(ErrorCode::NotReady, "send hello first"),
         Request::State {} => vec![core.handle_state()],
-        Request::Subscribe { .. } | Request::Command { .. } => error(ErrorCode::BadRequest, "not available yet"),
+        Request::Subscribe { .. } => error(ErrorCode::BadRequest, "not available yet"),
+        Request::Command { command, args } => match core.record_owner_command(&command, &args) {
+            Ok(rec) => vec![Response::Ack { seq: rec.event().seq }],
+            Err(e @ CoreError::UnknownCommand) => error(ErrorCode::UnknownCommand, &e.to_string()),
+            Err(e) => error(ErrorCode::JournalUnwritable, &e.to_string()),
+        },
     }
 }
 
@@ -126,6 +131,19 @@ mod tests {
         assert_eq!(code(&respond_line(&mut core, &mut s, "not json"))?, "bad_request");
         assert!(s.greeted);
         assert!(respond_line(&mut core, &mut s, STATE)[0].contains("\"type\":\"state\""));
+        Ok(())
+    }
+
+    #[test]
+    fn command_gets_ack_with_its_seq_and_bad_name_is_refused() -> R {
+        let mut core = core_with_units("command")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let cmd = |name: &str| format!("{{\"type\":\"command\",\"command\":\"{name}\",\"args\":{{}}}}");
+        let ok = respond_line(&mut core, &mut s, &cmd("pause"));
+        assert_eq!(ok, vec![encode_line(&Response::Ack { seq: 3 })?]);
+        assert_eq!(code(&respond_line(&mut core, &mut s, &cmd("No")))?, "unknown_command");
+        assert_eq!(core.next_seq()?, 4);
         Ok(())
     }
 }
