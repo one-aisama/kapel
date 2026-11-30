@@ -137,5 +137,8 @@ mod tests {
         assert_eq!(crate::kind::MAIN_STATE, "main_state");
         assert_eq!(crate::kind::RELEASE, "release");
         assert_eq!(crate::kind::CHECK_MARKED, "check_marked");
+        assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
+        assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
+        assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
     }
 }

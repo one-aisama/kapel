@@ -2,6 +2,7 @@
 
 pub mod branch;
 pub mod catalogue;
+pub mod plan;
 pub mod settings;
 pub mod waiting;
 
@@ -11,10 +12,17 @@ pub mod kind {
     pub const RUN_FINISHED: &str = "run_finished";
     /// Data field `state`: green, red or unknown (unknown means not checked).
     pub const MAIN_STATE: &str = "main_state";
+    /// Data field `result`: ok or failed; another value is skipped.
     pub const RELEASE: &str = "release";
     pub const CHECK_MARKED: &str = "check_marked";
+    /// Data field `change`: added, removed or changed; for added, an optional string `parent`.
+    pub const PLAN_CHANGE: &str = "plan_change";
+    /// An event asking the owner; its `who.role` is not owner.
+    pub const OWNER_APPEAL: &str = "owner_appeal";
+    pub const GUARD_TRIGGER: &str = "guard_trigger";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
+pub use plan::PlanChange;
 pub use settings::{Change, Settings, SettingsError};
 pub use waiting::{EventView, attempts_per_unit, rework_share, waiting_per_unit};

@@ -2,9 +2,10 @@
 
 use crate::MetricValue;
 use crate::branch::MainState;
-use crate::kind::{MAIN_STATE, RELEASE, RUN_FINISHED, STATUS};
+use crate::kind::{MAIN_STATE, PLAN_CHANGE, RELEASE, RUN_FINISHED, STATUS};
+use crate::plan::PlanChange;
 use kapel_journal::Recorded;
-use kapel_model::{RunOutcome, UnitStatus};
+use kapel_model::{Role, RunOutcome, UnitStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A plain view of a journal event: metrics work over it, so tests give times explicitly.
@@ -20,6 +21,10 @@ pub struct EventView {
     pub main_state: Option<MainState>,
     /// Whether the release failed, for release events with a known result only.
     pub release_failed: Option<bool>,
+    /// Who made the event.
+    pub role: Option<Role>,
+    /// The plan change, for plan_change events with a known change only.
+    pub plan: Option<PlanChange>,
 }
 
 impl From<&Recorded> for EventView {
@@ -41,6 +46,9 @@ impl From<&Recorded> for EventView {
                 "failed" => Some(true),
                 _ => None,
             });
+        let plan = (e.kind == PLAN_CHANGE)
+            .then(|| PlanChange::from_data(e.data.as_ref()?))
+            .flatten();
         Self {
             unit: e.unit.clone(),
             kind: e.kind.clone(),
@@ -49,6 +57,8 @@ impl From<&Recorded> for EventView {
             outcome: e.outcome,
             main_state,
             release_failed,
+            role: Some(e.who.role),
+            plan,
         }
     }
 }
@@ -138,6 +148,8 @@ mod tests {
             outcome: None,
             main_state: None,
             release_failed: None,
+            role: None,
+            plan: None,
         }
     }
 
@@ -185,6 +197,8 @@ mod tests {
             outcome: Some(outcome),
             main_state: None,
             release_failed: None,
+            role: None,
+            plan: None,
         }
     }
 
