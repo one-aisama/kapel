@@ -204,7 +204,10 @@ mod tests {
     fn red_second_is_removed_and_rest_rechecked() {
         let mut q = queue(4);
         let f = q.fail(&check("m0", &["c1", "c2"]), "c2");
-        let units: Vec<String> = f.iter().flat_map(|f| f.recheck.iter().map(|e| e.unit.clone())).collect();
+        let units: Vec<String> = f
+            .iter()
+            .flat_map(|f| f.recheck.iter().map(|e| e.unit.clone()))
+            .collect();
         assert_eq!(units, ["U-1", "U-3", "U-4"]);
         assert_eq!(f.as_ref().map(|f| f.removed.clone()), Ok(entry("U-2", "c2")));
         assert_eq!(f.map(|f| f.counter_delta), Ok(1));
