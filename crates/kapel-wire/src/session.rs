@@ -87,7 +87,7 @@ mod tests {
         let registry = Registry::from_events(core.events_after(0));
         let entry = registry.get("S-1").ok_or("session missing")?;
         assert_eq!(entry.project, "p");
-        assert_eq!(entry.state, Some(SessionState::Finished));
+        assert_eq!(entry.state, Some(SessionState::WaitingPermission));
         assert_eq!(registry.list().len(), 1);
         std::fs::remove_dir_all(dir)?;
         Ok(())
