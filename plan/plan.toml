@@ -5650,3 +5650,25 @@ files = ["crates/kapel-metrics/src/settings.rs"]
 size = 60
 check = "cargo test -p kapel-metrics"
 what = """R-106. Pure logic; no device is contacted and no run is started. English only. Add `Settings::replay_lists(self, changes: &[ListChange]) -> Result<Settings, SettingsError>`, so `Settings::replay(DEFAULTS, numbers)?.replay_lists(lists)` rebuilds the whole state; replay() keeps its signature and behaviour. Apply each change in order through change_list (do not duplicate its checks). Before applying: a name not in LIST_SETTINGS is UnknownName; a `was` that differs from the current list (empty when not set) is a new error ListWasMismatch { name, was: Vec<String>, current: Vec<String> }. On an error no Settings value is returned. Tests: a state with two list changes and a number change is rebuilt equal to the original, histories included; wrong was is refused (also a non-empty was on the first change); an unknown name is refused; an empty `became` is refused with EmptyList."""
+
+# ---------- units added by a sub-center for item P-021: SC-24: replay re-checks the guard class rules (gap left by SC-16b)
+
+[[unit]]
+id = "U-444"
+item = "P-021"
+title = "kapel-system: replay re-checks changed and removed guards"
+deps = []
+files = ["crates/kapel-system/src/replayguard.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system/src/replay.rs and guard.rs, kapel-env change.rs and class.rs, and R-088 in docs/requirements.md. Every .rs file starts with a `//!` purpose line; declare the new module in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Do not change kapel-env; use its public API. Gap: replay of a system_changed event does not re-check the guard class rules, so a journal where a security guard is switched off or removed without the owner's word replays cleanly. New module replayguard.rs, pure: `pub struct Breach { pub element: String, pub rule: Rule }` and `pub enum Rule { Refused(kapel_env::change::ChangeError), Reshaped }` (public, because they appear in the public Fault; export as needed), plus `pub(crate) fn recheck(was: &Package, became: &Package, actor: &Actor) -> Result<(), Breach>`. For every element of `was`, matched in `became` by id: missing (removed, a rename of the id included): refused with Refused(OwnerWordRequired) when its class is security and the actor is Actor::Center (live code offers no removal; removing is the strongest weakening, so it needs the owner's word; a quality element may be gone). Present: a different kind or topic is Reshaped whoever the actor is (no live change does that). Otherwise derive one kapel_env::change::Change for each field that differs (text: Edit; enabled: SwitchOff or SwitchOn; class: SetClass) and run apply_change for each against the ORIGINAL `was` element, returning its error as Refused; do not restate its rules. replay.rs: add `Fault::Guard(Breach)`; in `changed`, the actor comes from the event data: no "owner_word" key means Actor::Center; a key present must be a string accepted by Actor::owner_word, else Fault::Data("owner_word"). Call recheck after the existing checks and before the store is touched. The existing replay test (owner switches a security guard off, event carries owner_word) must still pass. Tests, through replay with events built from a live store where practical: removing the owner_word key from the owner's switch-off event is refused with its seq; an empty owner_word is Data; a became that removes a security element is refused without the word and accepted with it; changed text, and class moved to quality, of a security element are refused without the word; topic change is Reshaped even with the word; a quality element switched off or removed without the word replays; switching a security element back on without the word replays."""
+
+[[unit]]
+id = "U-445"
+item = "P-021"
+title = "kapel-system: replay re-checks added guards"
+deps = ["U-444"]
+files = ["crates/kapel-system/src/replayguard.rs"]
+size = 45
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system/src/replayguard.rs, guard.rs (add_guard) and kapel-env class.rs. Do not change kapel-env. add_guard on a live store re-checks a new element with kapel_env::class::create_element and refuses a switched-off one; replay does not. In recheck, every element of `became` whose id is not in `was` must pass the same two checks whatever the actor: add `Rule::Create(CreateError)` (use create_element with the element's own fields, do not repeat its rules) and `Rule::AddedDisabled`. The check is of new ids only; existing elements keep the rules already there. Tests: an added security element that is switched off is refused; an added element with empty text is refused; an element appended by a live add_guard replays."""
