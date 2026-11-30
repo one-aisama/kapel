@@ -2,6 +2,10 @@
 
 use crate::{MetricId, MetricValue, Settings};
 use serde::Serialize;
+use serde_json::{Value, json};
+
+/// The `kind` value of the journal write failure signal (R-103).
+pub const JOURNAL_WRITE_FAILURE: &str = "journal_write_failure";
 
 /// Which side of the limit raises the signal; the limit itself never does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +71,16 @@ pub fn evaluate(rule: &Rule, value: &MetricValue, settings: &Settings) -> Result
         limit,
         action: rule.action.clone(),
     }))
+}
+
+/// The `data` body of the journal event for a signal; the crate never writes the journal itself.
+pub fn signal_event_data(signal: &Signal) -> Value {
+    serde_json::to_value(signal).unwrap_or(Value::Null)
+}
+
+/// The `data` body of the top-line signal about a failed journal write (R-103).
+pub fn journal_failure_signal(message: &str) -> Value {
+    json!({ "kind": JOURNAL_WRITE_FAILURE, "message": message })
 }
 
 #[cfg(test)]
@@ -161,5 +175,28 @@ mod tests {
             evaluate(&unknown, &MetricValue::Number(1.0), &settings),
             Err(ThresholdError::UnknownSetting("nope".into()))
         );
+    }
+
+    #[test]
+    fn signal_body_carries_its_fields() {
+        let signal = evaluate(&rule(Direction::Above), &share(60), &Settings::default())
+            .unwrap()
+            .unwrap();
+        let body = signal_event_data(&signal);
+        assert_eq!(body["metric"], "plan_volatility");
+        assert_eq!(body["setting"], "plan_volatility_percent");
+        assert_eq!(body["limit"], 50);
+        assert_eq!(body["action"], "cut the plan");
+        assert_eq!(body["observed"].as_f64().map(f64::round), Some(60.0));
+        assert_eq!(body.as_object().map(|o| o.len()), Some(5));
+    }
+
+    #[test]
+    fn journal_failure_body_carries_the_kind_constant() {
+        let body = journal_failure_signal("disk full");
+        assert_eq!(body["kind"], JOURNAL_WRITE_FAILURE);
+        assert_eq!(JOURNAL_WRITE_FAILURE, "journal_write_failure");
+        assert_eq!(body["message"], "disk full");
+        assert_eq!(body.as_object().map(|o| o.len()), Some(2));
     }
 }
