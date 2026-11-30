@@ -106,6 +106,14 @@ mod tests {
         assert_eq!(got, Err(WriteRefused::Outside(repo("a.rs"))));
     }
 
+    #[test]
+    fn dot_dot_stops_at_the_root() {
+        // If `..` removed the root or the drive, the result would no longer lie under the worktree.
+        let top = if cfg!(windows) { r"C:\" } else { "/" };
+        let path = Path::new(top).join("../../../repo/wt/U-1/a.rs");
+        assert_eq!(check_write(&path, &roots()), Ok(()));
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn other_letter_case_is_refused() {
