@@ -111,6 +111,7 @@ mod tests {
             what: String::new(),
             cut: CutKind::Vertical,
             contract: None,
+            size_limit: None,
         }
     }
 
