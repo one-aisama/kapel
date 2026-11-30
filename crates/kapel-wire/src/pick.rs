@@ -1,9 +1,11 @@
-//! Build loop: enters every plan unit in the list (R-091).
+//! Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039).
 
+use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::status::{MoveRecordError, record_move};
 use kapel_core::core::Core;
+use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{MoveProof, PlanFile};
+use kapel_plan::{MoveProof, PlanFile, Refusal, RefusalKind, UsageReading, ready_units};
 use std::collections::HashMap;
 
 fn statuses(core: &Core) -> HashMap<String, UnitStatus> {
@@ -24,6 +26,59 @@ pub fn enlist(core: &mut Core, plan: &PlanFile) -> Result<(), MoveRecordError> {
         record_move(core, &u.id, UnitStatus::InList, Role::Program, &proof)?;
     }
     Ok(())
+}
+
+/// What the build loop needs to give out a unit of one project.
+pub struct LoopContext<'a> {
+    pub plan: &'a PlanFile,
+    pub project: &'a str,
+    pub inputs: &'a GiveOutInputs,
+    pub settings: &'a Settings,
+    pub running_subcenters: &'a [String],
+}
+
+/// The unit that was given out, if any, and the ready units that were refused on the way.
+#[derive(Debug)]
+pub struct Picked {
+    pub unit: Option<String>,
+    pub refused: Vec<(String, Vec<Refusal>)>,
+}
+
+/// Gives out the first ready unit in plan order that is not refused, at most one per call;
+/// a usage threshold refusal ends the call (R-091, R-039).
+pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
+    enlist(core, ctx.plan)?;
+    let mut picked = Picked {
+        unit: None,
+        refused: Vec::new(),
+    };
+    for id in ready_units(ctx.plan, &statuses(core)) {
+        let result = give_out_next(
+            core,
+            ctx.plan,
+            id,
+            ctx.inputs,
+            reading,
+            ctx.settings,
+            ctx.running_subcenters,
+        );
+        match result {
+            Ok(()) => {
+                picked.unit = Some(id.to_string());
+                break;
+            }
+            Err(GiveOutError::Refused(refusals)) => {
+                let usage_stop = refusals.iter().any(|r| r.kind == RefusalKind::UsageThreshold);
+                picked.refused.push((id.to_string(), refusals));
+                if usage_stop {
+                    break;
+                }
+            }
+            Err(GiveOutError::Move(e)) => return Err(e),
+            Err(GiveOutError::Core(e)) => return Err(e.into()),
+        }
+    }
+    Ok(picked)
 }
 
 #[cfg(test)]
@@ -71,5 +126,60 @@ mod tests {
         let before = core.events_after(0).len();
         enlist(&mut core, &plan).unwrap();
         assert_eq!(core.events_after(0).len(), before);
+    }
+
+    #[test]
+    fn each_call_gives_out_at_most_the_next_ready_unit() {
+        let dir = TestDir::new("pick", "giveout").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let plan = parse_plan(PLAN).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let first = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        assert_eq!(first.unit.as_deref(), Some("U-1"));
+        assert!(first.refused.is_empty());
+        assert_eq!(statuses(&core)["U-1"], UnitStatus::Running);
+        assert_eq!(statuses(&core)["U-2"], UnitStatus::InList);
+        let second = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        assert_eq!(second.unit, None);
+        assert!(second.refused.is_empty());
+    }
+
+    #[test]
+    fn usage_at_stop_gives_nothing_and_records_one_usage_stop() {
+        let dir = TestDir::new("pick", "usage").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        // Without the dependency both units are ready, so the call must end at the first refusal.
+        let plan = parse_plan(&PLAN.replace("deps = [\"U-1\"]", "")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 99 }).unwrap();
+        assert_eq!(picked.unit, None);
+        assert_eq!(picked.refused.len(), 1);
+        assert_eq!(picked.refused[0].0, "U-1");
+        let events = core.events_after(0);
+        let stops = events.iter().filter(|r| r.event().kind == "usage_stop").count();
+        assert_eq!(stops, 1);
+        assert_eq!(statuses(&core)["U-1"], UnitStatus::InList);
     }
 }
