@@ -84,6 +84,14 @@ def code_lines_added(base):
     return n
 
 
+def format_skips_added(base):
+    """Added .rs lines that turn formatting off. The size limit is counted on formatted code, so a unit may not pack
+    lines under a formatting skip (found by the U-145 review: a test was packed from 22 lines into 5 to fit)."""
+    diff = subprocess.run(["git", "diff", "-U0", base, "HEAD", "--", "*.rs"], capture_output=True, text=True).stdout
+    return sum(1 for line in diff.splitlines()
+               if line.startswith("+") and not line.startswith("+++") and "rustfmt::skip" in line)
+
+
 def read_text(path):
     with open(path, encoding="utf-8", errors="replace") as fh:
         return fh.read()
@@ -144,6 +152,10 @@ def run(unit, who="program", allow_test_removal=False, tries=15):
     if added > limit:
         res.append({"name": "unit size", "code": 1, "outcome": "red",
                     "tail": f"{added} .rs lines added, limit {limit} (R-035): the center splits the unit"})
+    skips = format_skips_added(base) if base else 0
+    if skips:
+        res.append({"name": "unit size", "code": 1, "outcome": "red",
+                    "tail": f"{skips} formatting skip(s) added (rustfmt::skip): the size is counted on formatted code"})
     if base and test_count(base, changed) > test_count("HEAD", changed) and not allow_test_removal:
         res.append({"name": "tests not removed", "code": 1, "outcome": "red",
                     "tail": "fewer tests than before: only through review and the center's word (--allow-test-removal)"})

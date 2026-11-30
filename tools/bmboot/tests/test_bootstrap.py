@@ -100,6 +100,13 @@ class Repo(unittest.TestCase):
         git("commit", "-q", "-m", "rs")
         self.assertEqual(gate.code_lines_added(base), 2)
 
+    def test_format_skip_is_counted(self):
+        base = git("rev-parse", "HEAD")
+        open("b.rs", "w").write("//! purpose\n#[rustfmt::skip]\nfn a() { let x = 1; let y = 2; }\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "rs")
+        self.assertEqual(gate.format_skips_added(base), 1)
+
     def test_merge_refused_without_gate_or_verdict(self):
         head = self.unit_branch()
         self.assertEqual(merge.run("U-001")[0], "refused")
