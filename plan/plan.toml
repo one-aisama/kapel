@@ -3971,3 +3971,95 @@ files = ["crates/kapel-wire/src/diffcheck.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-035, R-099. Review note of U-281 and U-283: the excess must be written to the journal with its reason, but check_size records nothing for WithinTolerance with a blank reason and lets it pass. diffcheck.rs check_size: when the verdict is WithinTolerance and the reason is blank, record size_excess (same data as for Red) and return SizeVerdict::Red with the same excess, so gate_diff is red too. Do not change kapel-gate. Tests on a real journal: fix round, 160 lines at limit 150, tolerance 20, reason of spaces gives Red with one size_excess event; gate_diff with fix_round true and a blank reason is red."""
+
+# ---------- units added by a sub-center for item P-011: R-105 and R-131: remaining metric inputs from journal events, field names named by the center
+
+[[unit]]
+id = "U-290"
+item = "P-011"
+title = "Metric kind contract test covers the queued and started run kinds"
+deps = []
+files = ["crates/kapel-metrics/src/catalogue.rs"]
+size = 8
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105 (review note, R-051). In catalogue.rs, the test kind_names_are_the_contract_with_producers also asserts crate::kind::RUN_QUEUED == "run_queued" and crate::kind::RUN_STARTED == "run_started". Nothing else changes."""
+
+[[unit]]
+id = "U-291"
+item = "P-011"
+title = "A returned run closes its open span; short run waiting lists run_finished"
+deps = ["U-290"]
+files = ["crates/kapel-metrics/src/load.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/testjournal.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. (1) catalogue.rs: the sources of ShortRunWaiting are RUN_QUEUED, RUN_STARTED, RUN_FINISHED (run_times already reads it). (2) Add kind::RUN_RETURNED = "run_returned" in lib.rs with a doc comment: data field `run` is the run number (unsigned integer); add it to the sources of DeviceLoad and to the contract test. (3) load.rs run_spans: a run_returned event closes the open span of that run at the event's journal time. The run is matched by data.run: its decimal text equals the span's envelope run. The envelope project of run_returned is NOT the project of the run (its producer writes it under its own project), so the project is not compared; when the run_returned event names a device, only spans on that device are closed. A missing or non-u64 data.run is skipped; no open match is skipped. After closing, a later run_finished of that run changes nothing, and a later run_started opens a new span while the closed one stays. Update the doc comment of run_spans (it no longer reads only envelope fields). testjournal.rs: add a helper that appends events given as JSON envelopes without seq (so data and who can be set), reusing the same temp-folder code; keep `recorded`. Tests use events written to a real journal in a temp folder removed afterwards (testjournal.rs; compare times with the read-back at_ms only). Cover: return closes the span at its time; start again keeps both spans; another device, a missing or text data.run closes nothing."""
+
+[[unit]]
+id = "U-292"
+item = "P-011"
+title = "Did-not-help share is marks over triggers of a check"
+deps = ["U-291"]
+files = ["crates/kapel-metrics/src/helpshare.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-089, R-097. The meaning changes: a check_marked event is one 'did not help' mark set by the center; a check_triggered event is one trigger of a check; a guard_trigger that names a check also counts as a trigger of it. Share of a check = its marks / its triggers (11 marks in 100 triggers is Share 11/100). Replace CheckMark {check, helped} in helpshare.rs by `CheckCounts { triggers: Vec<String>, marks: Vec<String> }` (one check name per trigger and per mark). did_not_help_share(&CheckCounts) -> BTreeMap<String, MetricValue>: one entry per check named by any trigger or mark; a check with no triggers is NoData. Shares are reported as recorded. overall_did_not_help(&CheckCounts): marks of checks that have triggers over all triggers; no triggers is NoData. lib.rs kind docs: CHECK_MARKED: data `check` (check name) and `reason` (text, required); new CHECK_TRIGGERED = "check_triggered": data `check`; GUARD_TRIGGER: optional data `check`, then it also counts as a trigger of that check. catalogue.rs: sources of DidNotHelpShare are CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER; update the tests and add CHECK_TRIGGERED to the contract test. Update the exports. Tests for 11 of 100, checks not mixing, marks without triggers giving NoData and left out of the overall value, empty input."""
+
+[[unit]]
+id = "U-293"
+item = "P-011"
+title = "Did-not-help counts from journal events"
+deps = ["U-292"]
+files = ["crates/kapel-metrics/src/helpshare.rs", "crates/kapel-metrics/src/datafield.rs", "crates/kapel-metrics/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-089. New module datafield.rs (private `mod datafield;`, starts with a //! line): pub(crate) fn that returns the string data field of an event (`&Recorded` or its data) by key when it is a string that is not empty after trim, else None. In helpshare.rs add `check_counts(events: &[kapel_journal::Recorded]) -> CheckCounts`: check_marked gives a mark of data.check only when data.check and data.reason are both present (reason is required); check_triggered gives a trigger of data.check; guard_trigger with data.check gives a trigger too, without it nothing. Use the kind constants. A missing or malformed field makes the conversion skip the event; never make up a value. Export it. Tests use events written to a real journal in a temp folder removed afterwards (testjournal.rs; compare times with the read-back at_ms only)."""
+
+[[unit]]
+id = "U-294"
+item = "P-011"
+title = "Violated rules from journal events"
+deps = ["U-293"]
+files = ["crates/kapel-metrics/src/rules.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 55
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. Add kind::RULE_VIOLATED = "rule_violated" in lib.rs (doc: data `rule`, the rule name), use it in the sources of RuleViolations in catalogue.rs and add it to the contract test. In rules.rs add `violated_rules(events: &[kapel_journal::Recorded]) -> Vec<String>`: data.rule of each rule_violated event, read with datafield.rs. A missing or malformed field makes the conversion skip the event; never make up a value. A missing name is skipped, not counted as 'unknown'. Export it. Tests use events written to a real journal in a temp folder removed afterwards (testjournal.rs; compare times with the read-back at_ms only)."""
+
+[[unit]]
+id = "U-295"
+item = "P-011"
+title = "Loaded rules show no data when the harness cannot report them"
+deps = ["U-294"]
+files = ["crates/kapel-metrics/src/rules.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-131. In rules.rs: RulesLoaded.rules becomes Option<Vec<String>>; None means the harness could not give the rules ('no data'). Add enum LoadedRules { Rules(BTreeSet<String>), NoData }; loaded_rules returns BTreeMap<String, LoadedRules>: a session is NoData when any of its events has None (a union with an unknown part must not look complete), else the union of its rules. never_loaded returns Option<Vec<String>>: None when any event has None, because then it cannot be told that a rule was never loaded; else the sorted list as now. A reported empty list stays an empty set. Export LoadedRules. Tests: only no data; mixed in one session in both orders; other sessions unaffected; never_loaded None."""
+
+[[unit]]
+id = "U-296"
+item = "P-011"
+title = "Loaded rules from journal events"
+deps = ["U-295"]
+files = ["crates/kapel-metrics/src/rules.rs", "crates/kapel-metrics/src/datafield.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 100
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-131. Add kind::RULES_LOADED = "rules_loaded" in lib.rs; doc: data `rules` is a list of rule names; the session is the envelope who.session; when the harness cannot give a field, data `no_data` is the list of the field names it could not give (here ["rules"]); the harness wrapper is named by the envelope who.env, so there is no data field for it. Use the constant in the sources of LoadedRules in catalogue.rs and add it to the contract test. In datafield.rs add a pub(crate) fn for data.no_data: Some(false) when no_data is absent or does not list the field, Some(true) when it lists it, None when no_data is present but is not a list of strings. In rules.rs add `rules_loaded(events: &[kapel_journal::Recorded]) -> Vec<RulesLoaded>`: skip an event without a non-empty who.session or with a malformed no_data; if no_data lists "rules" the entry has rules None (whatever data.rules holds); else data.rules must be a list of strings that are not empty after trim (an empty list is a real report of no rules), otherwise skip the event. A missing or malformed field makes the conversion skip the event; never make up a value. Export it. Tests use events written to a real journal in a temp folder removed afterwards (testjournal.rs; compare times with the read-back at_ms only)."""
+
+[[unit]]
+id = "U-297"
+item = "P-011"
+title = "Permanent context size shows no data when the harness cannot report it"
+deps = ["U-296"]
+files = ["crates/kapel-metrics/src/context.rs"]
+size = 60
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-131. ContextSize.chars becomes Option<u64>; None means the harness could not give the size ('no data'). context_size: the mean per role is over the known sizes only (an unknown one is never counted as zero); a role whose reports are all unknown is present with MetricValue::NoData. largest_context: the largest known size, NoData when none is known. Tests for an all-unknown role, a mixed role and largest_context with only unknown sizes."""
+
+[[unit]]
+id = "U-298"
+item = "P-011"
+title = "Permanent context sizes from journal events"
+deps = ["U-297"]
+files = ["crates/kapel-metrics/src/context.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 75
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-131. Add kind::SESSION_STARTED = "session_started" in lib.rs; doc: data `context_chars` is the size of the agent's permanent context in characters (unsigned integer); the role is the envelope who.role; data `no_data` listing "context_chars" means the harness could not give it (the wrapper is named by who.env). Use the constant in the sources of PermanentContextSize in catalogue.rs and add it to the contract test. In context.rs add `context_sizes(events: &[kapel_journal::Recorded]) -> Vec<ContextSize>`: for each session_started event: a malformed no_data (see the no_data helper in datafield.rs) skips it; no_data listing context_chars gives chars None; else data.context_chars must be a u64, otherwise skip the event. A missing or malformed field makes the conversion skip the event; never make up a value. Export it. Tests use events written to a real journal in a temp folder removed afterwards (testjournal.rs; compare times with the read-back at_ms only)."""
