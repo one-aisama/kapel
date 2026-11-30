@@ -32,17 +32,17 @@ pub enum PoolError {
     IllegalTransition { id: String, from: PoolState },
 }
 
-struct Entry {
+pub(crate) struct Entry {
     card: DeviceCard,
-    state: PoolState,
-    last_seen: u64,
+    pub(crate) state: PoolState,
+    pub(crate) last_seen: u64,
     rejection: Vec<Mismatch>,
 }
 
 /// Time is passed in by the caller as plain seconds; the registry never reads a clock.
 #[derive(Default)]
 pub struct Pool {
-    entries: BTreeMap<String, Entry>,
+    pub(crate) entries: BTreeMap<String, Entry>,
 }
 
 impl Pool {
