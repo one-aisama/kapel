@@ -2062,7 +2062,7 @@ deps = ["U-126"]
 files = ["crates/kapel-sessions/src/stream.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
-what = """Serves R-007. map_incoming for Message: assistant_text (count of text blocks and total chars, never the text), tool_call (one per entry of tool_uses: name and id), subagent_message (parent_tool_use_id Some: carries that id); a user message from a session is mapped like an assistant one with the role in data. Tests: a turn with a tool call, a subagent message and a compaction gives one record of each kind with the session number (the R-007 check on data); the text content is not in any event."""
+what = """Serves R-007. map_incoming for Message: assistant_text (count of text blocks and total chars, never the text), tool_call (one per entry of tool_uses: name and id), subagent_message (parent_tool_use_id Some: carries that id); a user message from a session is mapped like an assistant one with the role in data. Tests: a turn with a tool call, a subagent message and a compaction gives one record of each kind with the session number (the R-007 check on data); the text content is not in any event. Also, from the U-126 review: the leak test serializes the whole event built by into_event, not only data; package_version is asserted on one of the newer kinds too."""
 
 # ---------- cut of U-065 by the center: 225 code lines over the limit 150. U-065 dropped; its draft is on unit/U-065.
 
