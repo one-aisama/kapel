@@ -1,0 +1,20 @@
+[package]
+name = "kapel-sessions"
+version = "0.1.0"
+description = "Kapel sessions: session parameter types (R-013)"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kapel-model = { path = "../kapel-model" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
