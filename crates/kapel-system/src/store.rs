@@ -15,8 +15,8 @@ pub struct Revision {
 /// A stored system: the current version and all saved versions, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    system: System,
-    history: Vec<Revision>,
+    pub(crate) system: System,
+    pub(crate) history: Vec<Revision>,
 }
 
 impl Entry {
@@ -43,7 +43,7 @@ pub enum StoreError {
 /// All saved systems, each set up separately.
 #[derive(Debug, Default)]
 pub struct SystemStore {
-    entries: BTreeMap<String, Entry>,
+    pub(crate) entries: BTreeMap<String, Entry>,
 }
 
 impl SystemStore {
@@ -78,7 +78,7 @@ impl SystemStore {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::content::Part;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -86,10 +86,10 @@ mod tests {
     use kapel_journal::Who;
     use kapel_model::{EnvValue, Role};
 
-    fn author() -> Author {
+    pub(crate) fn author(session: &str) -> Author {
         Author::new(Who {
             role: Role::Center,
-            session: Some("s7".into()),
+            session: Some(session.into()),
             env: Some(EnvValue::Value("stand-in".into())),
             model: None,
         })
@@ -105,7 +105,7 @@ mod tests {
         }
     }
 
-    fn system(name: &str) -> System {
+    pub(crate) fn system(name: &str) -> System {
         System {
             name: name.into(),
             logic: "build in steps".into(),
@@ -134,8 +134,8 @@ mod tests {
     #[test]
     fn created_system_appears_with_the_session_as_author() {
         let mut store = SystemStore::default();
-        let event = store.create(system("web"), &author()).unwrap();
-        assert_eq!(&event.who, author().who());
+        let event = store.create(system("web"), &author("s7")).unwrap();
+        assert_eq!(&event.who, author("s7").who());
         assert_eq!(event.data["system"], "web");
         let entry = store.get("web").unwrap();
         assert_eq!(entry.system(), &system("web"));
@@ -149,8 +149,8 @@ mod tests {
     #[test]
     fn two_systems_are_both_visible() {
         let mut store = SystemStore::default();
-        store.create(system("web"), &author()).unwrap();
-        store.create(system("docs"), &author()).unwrap();
+        store.create(system("web"), &author("s7")).unwrap();
+        store.create(system("docs"), &author("s7")).unwrap();
         assert_eq!(store.names(), ["docs", "web"]);
         assert!(store.get("web").is_some() && store.get("docs").is_some());
     }
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn refused_systems_leave_the_store_unchanged() {
         let mut store = SystemStore::default();
-        store.create(system("web"), &author()).unwrap();
+        store.create(system("web"), &author("s7")).unwrap();
         let before = store.get("web").cloned();
         let mut duplicate = system("web");
         duplicate.logic = "other".into();
@@ -168,7 +168,7 @@ mod tests {
             (system("web "), StoreError::InvalidName("web ".into())),
         ];
         for (refused, error) in cases {
-            assert_eq!(store.create(refused, &author()), Err(error));
+            assert_eq!(store.create(refused, &author("s7")), Err(error));
             assert_eq!(store.names(), ["web"]);
             assert_eq!(store.get("web"), before.as_ref());
         }
