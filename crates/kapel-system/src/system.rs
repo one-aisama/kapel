@@ -46,10 +46,7 @@ impl System {
             &self.watchers,
             &self.counters,
         ];
-        let parts = sections
-            .into_iter()
-            .flatten()
-            .chain(self.hooks.iter().map(|h| &h.part));
+        let parts = sections.into_iter().flatten().chain(self.hooks.iter().map(|h| &h.part));
         let mut ids = BTreeSet::new();
         for part in parts {
             part.check().map_err(SystemError::Part)?;
