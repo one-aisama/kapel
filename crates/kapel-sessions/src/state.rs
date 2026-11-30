@@ -15,8 +15,20 @@ pub enum SessionState {
 }
 
 impl SessionState {
-    /// English label shown on the Session page.
+    /// Spaced English label for display; translations live in `locales/`.
     pub fn label(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::WaitingAnswer => "waiting for answer",
+            Self::WaitingPermission => "waiting for permission",
+            Self::Finished => "finished",
+            Self::Error => "error",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    /// The snake_case serde name.
+    pub fn machine_name(self) -> &'static str {
         match self {
             Self::Working => "working",
             Self::WaitingAnswer => "waiting_answer",
@@ -152,10 +164,18 @@ mod tests {
     }
 
     #[test]
-    fn labels_match_serde_names() {
-        for s in ALL {
-            let json = serde_json::to_string(&s).unwrap();
-            assert_eq!(json, format!("\"{}\"", s.label()));
+    fn machine_names_match_serde_and_labels_are_explicit() {
+        let table = [
+            (S::Working, "working", "working"),
+            (S::WaitingAnswer, "waiting_answer", "waiting for answer"),
+            (S::WaitingPermission, "waiting_permission", "waiting for permission"),
+            (S::Finished, "finished", "finished"),
+            (S::Error, "error", "error"),
+            (S::Dropped, "dropped", "dropped"),
+        ];
+        for (s, machine, label) in table {
+            assert_eq!(serde_json::to_string(&s).unwrap(), format!("\"{machine}\""));
+            assert_eq!((s.machine_name(), s.label()), (machine, label));
         }
     }
 }
