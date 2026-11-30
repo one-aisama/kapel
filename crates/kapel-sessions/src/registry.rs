@@ -101,6 +101,31 @@ impl Registry {
             .collect()
     }
 
+    /// The number of the session that started this one, if it has a starter.
+    pub fn started_by(&self, number: &str) -> Option<&str> {
+        self.get(number)?.record.started_by.as_deref()
+    }
+
+    /// The sessions started by `parent`, in list order.
+    pub fn children_of(&self, parent: &str) -> Vec<&Entry> {
+        self.list()
+            .into_iter()
+            .filter(|e| e.record.started_by.as_deref() == Some(parent))
+            .collect()
+    }
+
+    /// The Center session that nobody started; the first by list order.
+    pub fn center_session(&self) -> Option<&Entry> {
+        self.list()
+            .into_iter()
+            .find(|e| e.record.role == Role::Center && e.record.started_by.is_none())
+    }
+
+    /// The sessions a center started: its sub-centers.
+    pub fn subcenters_of(&self, center_number: &str) -> Vec<&Entry> {
+        self.children_of(center_number)
+    }
+
     /// How many sessions have this role, across all projects.
     pub fn count_by_role(&self, role: Role) -> usize {
         self.entries.values().filter(|e| e.record.role == role).count()
@@ -471,5 +496,39 @@ mod tests {
             reg.get("3").map(|e| e.history.clone()),
             Some(vec![SessionState::Working, SessionState::Dropped])
         );
+    }
+
+    #[test]
+    fn subcenters_are_the_direct_children_of_the_center() {
+        let center = rec("1", "d", Role::Center, RoleVariant::Orchestrator);
+        let mut sub_a = rec("2", "d", Role::Center, RoleVariant::Orchestrator);
+        let mut sub_b = rec("3", "d", Role::Center, RoleVariant::Orchestrator);
+        let mut grand = rec("4", "d", Role::Executor, RoleVariant::Executor);
+        sub_a.started_by = Some("1".into());
+        sub_b.started_by = Some("1".into());
+        grand.started_by = Some("2".into());
+        let loner = rec("5", "d", Role::Executor, RoleVariant::Executor);
+        let events = journal_events(
+            "subcenters",
+            [&loner, &grand, &sub_b, &sub_a, &center]
+                .into_iter()
+                .map(|r| created_event(r, "p"))
+                .collect(),
+        );
+        let reg = Registry::from_events(&events);
+        let numbers = |v: Vec<&Entry>| v.iter().map(|e| e.record.number.clone()).collect::<Vec<_>>();
+        assert_eq!(numbers(reg.subcenters_of("1")), ["2", "3"]);
+        assert_eq!(numbers(reg.children_of("2")), ["4"]);
+        assert!(reg.subcenters_of("99").is_empty());
+        assert_eq!(reg.started_by("4"), Some("2"));
+        assert_eq!(reg.started_by("1"), None);
+        assert_eq!(reg.center_session().map(|e| e.record.number.as_str()), Some("1"));
+    }
+
+    #[test]
+    fn an_executor_without_a_starter_is_not_the_center_session() {
+        let loner = rec("1", "d", Role::Executor, RoleVariant::Executor);
+        let events = journal_events("nocenter", vec![created_event(&loner, "p")]);
+        assert!(Registry::from_events(&events).center_session().is_none());
     }
 }
