@@ -1,0 +1,129 @@
+//! Class of a guard or check and the mechanical security rule applied when one is created.
+
+use serde::{Deserialize, Serialize};
+
+/// Class of an element; unknown values fail to deserialize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    Security,
+    Quality,
+}
+
+/// Whether an element is a guard or a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElementKind {
+    Guard,
+    Check,
+}
+
+/// Subject of the rule; the first four topics always make an element security-class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Secrets,
+    DataDeletion,
+    OutboundNetwork,
+    AccessRights,
+    Other,
+}
+
+impl Topic {
+    /// True when the topic forces the security class.
+    pub fn forces_security(self) -> bool {
+        !matches!(self, Topic::Other)
+    }
+}
+
+/// A guard or check with its class.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Element {
+    pub id: String,
+    pub kind: ElementKind,
+    pub class: Class,
+    pub topic: Topic,
+    pub enabled: bool,
+    /// The rule body.
+    pub text: String,
+}
+
+/// Why an element was not created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateError {
+    MissingClass,
+    SecurityTopicNotQuality,
+    EmptyId,
+    EmptyText,
+}
+
+/// Creates an enabled element; the class must be requested and a forcing topic cannot be quality.
+pub fn create_element(
+    id: &str,
+    kind: ElementKind,
+    topic: Topic,
+    requested: Option<Class>,
+    text: &str,
+) -> Result<Element, CreateError> {
+    if id.is_empty() {
+        return Err(CreateError::EmptyId);
+    }
+    if text.is_empty() {
+        return Err(CreateError::EmptyText);
+    }
+    let class = requested.ok_or(CreateError::MissingClass)?;
+    if topic.forces_security() && class == Class::Quality {
+        return Err(CreateError::SecurityTopicNotQuality);
+    }
+    Ok(Element { id: id.into(), kind, class, topic, enabled: true, text: text.into() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make(topic: Topic, class: Option<Class>) -> Result<Element, CreateError> {
+        create_element("G-1", ElementKind::Guard, topic, class, "rule")
+    }
+
+    #[test]
+    fn no_class_is_refused() {
+        assert_eq!(make(Topic::Other, None), Err(CreateError::MissingClass));
+    }
+
+    #[test]
+    fn other_accepts_both_classes() {
+        for c in [Class::Quality, Class::Security] {
+            let e = make(Topic::Other, Some(c)).unwrap_or_else(|_| unreachable!());
+            assert_eq!(e.class, c);
+            assert!(e.enabled);
+        }
+    }
+
+    #[test]
+    fn forcing_topics_are_security_only() {
+        for t in [Topic::Secrets, Topic::DataDeletion, Topic::OutboundNetwork, Topic::AccessRights] {
+            assert!(t.forces_security());
+            assert_eq!(make(t, None), Err(CreateError::MissingClass));
+            assert_eq!(make(t, Some(Class::Security)).map(|e| e.class), Ok(Class::Security));
+            assert_eq!(make(t, Some(Class::Quality)), Err(CreateError::SecurityTopicNotQuality));
+        }
+    }
+
+    #[test]
+    fn empty_id_or_text_is_refused() {
+        let k = ElementKind::Check;
+        let q = Some(Class::Quality);
+        assert_eq!(create_element("", k, Topic::Other, q, "t"), Err(CreateError::EmptyId));
+        assert_eq!(create_element("C-1", k, Topic::Other, q, ""), Err(CreateError::EmptyText));
+    }
+
+    #[test]
+    fn json_round_trip_and_unknown_class() {
+        let e = make(Topic::Secrets, Some(Class::Security)).unwrap_or_else(|_| unreachable!());
+        let s = serde_json::to_string(&e).unwrap_or_default();
+        assert!(s.contains("\"class\":\"security\""));
+        assert_eq!(serde_json::from_str::<Element>(&s).ok(), Some(e));
+        assert!(serde_json::from_str::<Class>("\"other\"").is_err());
+    }
+}
