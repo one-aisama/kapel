@@ -2,6 +2,7 @@
 
 pub mod branch;
 pub mod catalogue;
+pub mod cost;
 pub mod plan;
 pub mod settings;
 pub mod threshold;
@@ -22,9 +23,12 @@ pub mod kind {
     pub const OWNER_APPEAL: &str = "owner_appeal";
     /// A guard refused an action.
     pub const GUARD_TRIGGER: &str = "guard_trigger";
+    /// Data field `tokens` (u64); the role is the event's `who.role`.
+    pub const TOKENS_USED: &str = "tokens_used";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
+pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
