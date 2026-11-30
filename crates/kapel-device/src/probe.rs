@@ -42,7 +42,7 @@ pub fn probe_plan(os: Os, programs: &[String]) -> Result<Vec<ProbeStep>, ProbeEr
         Os::Windows => vec![
             step("os", format!(r#"{PS} "'os=windows'; 'os_version=' + [Environment]::OSVersion.Version""#)),
             step("memory", format!(r#"{PS} "'memory_mib=' + [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)""#)),
-            step("cpu", format!(r#"{PS} "$p = Get-CimInstance Win32_Processor | Select-Object -First 1; 'cores=' + $p.NumberOfLogicalProcessors; 'cpu_model=' + $p.Name""#)),
+            step("cpu", format!(r#"{PS} "$p = @(Get-CimInstance Win32_Processor); 'cores=' + ($p | Measure-Object NumberOfLogicalProcessors -Sum).Sum; 'cpu_model=' + $p[0].Name""#)),
         ],
         Os::Macos => return Err(ProbeError::UnsupportedOs),
     };
@@ -62,9 +62,13 @@ pub fn probe_plan(os: Os, programs: &[String]) -> Result<Vec<ProbeStep>, ProbeEr
 
 fn version_command(os: Os, key: &str, name: &str) -> String {
     if os == Os::Windows {
-        format!(r#"{PS} "'{key}=' + ({name} --version 2>&1 | Select-Object -First 1)""#)
+        format!(
+            r#"{PS} "if (Get-Command {name} -ErrorAction SilentlyContinue) {{ '{key}=' + ({name} --version 2>&1 | Select-Object -First 1) }}""#
+        )
     } else {
-        format!(r#"printf '{key}=%s\n' "$({name} --version 2>&1 | head -n 1)""#)
+        format!(
+            r#"if command -v {name} >/dev/null 2>&1; then printf '{key}=%s\n' "$({name} --version 2>&1 | head -n 1)"; fi"#
+        )
     }
 }
 
@@ -82,10 +86,32 @@ mod tests {
         let want = ["os", "memory", "cpu", "program:git", "program:node", "claude_version"];
         assert_eq!(keys(Os::Linux, &["git", "node"]), want);
         assert_eq!(keys(Os::Windows, &["git", "node"]), want);
-        let win = probe_plan(Os::Windows, &[]).unwrap();
-        assert!(win[0].command.starts_with("powershell"));
-        let lin = probe_plan(Os::Linux, &[]).unwrap();
-        assert!(lin[2].command.contains("cores=") && lin[2].command.contains("cpu_model="));
+        for os in [Os::Linux, Os::Windows] {
+            let cmds: Vec<String> = probe_plan(os, &["git".to_string()])
+                .unwrap()
+                .into_iter()
+                .map(|s| s.command)
+                .collect();
+            let has = |i: usize, parts: &[&str]| parts.iter().all(|p| cmds[i].contains(p));
+            assert!(has(0, &["os=", "os_version="]) && has(1, &["memory_mib="]) && has(2, &["cores=", "cpu_model="]));
+            assert!(has(3, &["git --version", "program:git="]));
+            assert!(has(4, &["claude --version", "claude_version="]));
+            let guard = if os == Os::Windows { "Get-Command" } else { "command -v" };
+            assert!(has(3, &[guard]) && has(4, &[guard]));
+        }
+        assert!(
+            probe_plan(Os::Windows, &[]).unwrap()[0]
+                .command
+                .starts_with("powershell")
+        );
+    }
+
+    #[test]
+    fn program_names_are_sorted_and_unique() {
+        assert_eq!(
+            keys(Os::Linux, &["node", "git", "git"])[3..5],
+            ["program:git", "program:node"]
+        );
     }
 
     #[test]
