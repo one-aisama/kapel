@@ -8,6 +8,7 @@ pub mod failure;
 pub mod inbox;
 pub mod merge;
 pub mod plan;
+pub mod reconcile;
 pub mod rolemodel;
 pub mod run;
 pub mod session;
