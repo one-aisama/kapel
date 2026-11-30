@@ -1462,7 +1462,7 @@ with a test. Serves R-006. Also first, from the U-075 review (state.rs): Session
 id = "U-077"
 item = "P-012"
 title = "kapel-sessions: stream events into journal events"
-deps = ["U-076"]
+deps = ["U-106"]
 files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/stream.rs"]
 size = 140
 check = "cargo test -p kapel-sessions"
@@ -1897,3 +1897,25 @@ files = ["crates/kapel-word/src/authority.rs"]
 size = 70
 check = "cargo test -p kapel-word"
 what = """Serves R-021. enum ProtectedAction { ReleaseVersion, WithdrawOwnerViewItem, OverrideOwnerViewItem, DeferOwnerViewItem, LoosenSecurityBan } with required_word_kind() (ReleaseVersion -> Version; the three item changes -> PlanItem; LoosenSecurityBan -> SecurityBan). authorize(action, subject: &Subject, word: Option<&OwnerWord>) -> Result<(), AuthError>: no word -> NoWord; another kind -> WrongKind; a different subject (project and target) -> WrongSubject, so an ok said on another occasion cannot pass as consent; a Version word with verdict No -> Refused; otherwise Ok. Tests (the R-021 check): authorize with None fails for ReleaseVersion, WithdrawOwnerViewItem and LoosenSecurityBan; the same three with words recorded through OwnerPanel pass; a word for subject A does not authorize an action on subject B; a Stack word does not authorize ReleaseVersion; a Version No is Refused."""
+
+# ---------- cut of U-076 by the center: 180 code lines over the limit 150. U-076 dropped; its draft is on unit/U-076.
+
+[[unit]]
+id = "U-105"
+item = "P-012"
+title = "kapel-sessions: state labels; permission decision by rules"
+deps = ["U-075"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/state.rs", "crates/kapel-sessions/src/decision.rs"]
+size = 130
+check = "cargo test -p kapel-sessions"
+what = """First, from the U-075 review (state.rs): SessionState::label() is a spaced English display label (for example 'waiting for permission'), machine_name() is the snake_case serde name, as in kapel-model; the labels test uses an explicit table. Then decision.rs (R-006): pure decide(rules: &[PermRule], req: &PermRequest) -> Decision. PermRule { tool: Pattern, effect: Effect, class: Option<Class> }, Effect = allow | deny | ask, Class = security | other; Pattern is an exact tool name or a prefix ending in * (for example Read or mcp__*). PermRequest { tool_name, input: serde_json::Value, asker: Asker }, Asker = executor | center. Decision: Allow; Deny { reason }; DenyNoRule { tool } (no rule matched: answer no, journal record, signal to the center to add a rule); AskOwner { tool } (an ask rule of class security: inbox item and wait). Order: any matching deny -> Deny (deny wins over allow, a security deny never asks the owner); else a security ask -> AskOwner; else an allow -> Allow; an ask rule of another class counts as no rule; no match or no rules -> DenyNoRule. Tests: one per branch, deny beats allow, prefix pattern, an exact pattern does not match a longer name, security ask vs security deny, a non-security ask falls to DenyNoRule."""
+
+[[unit]]
+id = "U-106"
+item = "P-012"
+title = "kapel-sessions: decision to session answer; question routing"
+deps = ["U-105"]
+files = ["crates/kapel-sessions/Cargo.toml", "crates/kapel-sessions/src/decision.rs"]
+size = 45
+check = "cargo test -p kapel-sessions"
+what = """Serves R-006. Add kapel-claude as a path dependency. to_answer(&Decision) -> Option<Answer> (kapel_claude::session::Answer): Allow -> Some(Answer::Allow); Deny and DenyNoRule -> Some(Answer::Deny(msg)); AskOwner -> None (no answer until the owner's word; the session never answers itself). Pure route_question(asker) -> Route { Center, Owner }: executor -> center, center -> owner. Tests: to_answer for each branch; route_question for both askers."""
