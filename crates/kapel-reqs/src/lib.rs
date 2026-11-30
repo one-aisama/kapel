@@ -1,6 +1,7 @@
 //! Kapel requirements: reading, form and wording check of a project's requirements document (R-025).
 
 pub mod assignment;
+pub mod baseline;
 pub mod doc;
 pub mod form;
 pub mod freshness;

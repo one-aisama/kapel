@@ -260,8 +260,10 @@ dependencies = [
 name = "kapel-reqs"
 version = "0.1.0"
 dependencies = [
+ "kapel-env",
  "kapel-gate",
  "kapel-journal",
+ "kapel-merge",
  "kapel-word",
  "serde_json",
 ]
