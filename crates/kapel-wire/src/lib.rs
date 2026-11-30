@@ -11,5 +11,6 @@ pub mod plan;
 pub mod run;
 pub mod session;
 pub mod status;
+pub mod subcenter;
 pub mod wave;
 pub mod word;
