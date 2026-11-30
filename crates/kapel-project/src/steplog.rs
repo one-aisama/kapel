@@ -135,7 +135,7 @@ mod tests {
             .collect::<Result<_, _>>()?;
         assert_eq!(steps, Step::all());
         let position = |wanted| steps.iter().position(|step| *step == wanted);
-        assert!(position(Step::Stack) > position(Step::Requirements));
+        assert!(position(Step::Stack) > position(Step::BaseVersion));
         assert_eq!(progress("p", &events).next(), None);
         Ok(())
     }

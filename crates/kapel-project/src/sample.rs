@@ -113,6 +113,10 @@ impl Sample {
                 retelling: &self.retelling,
                 words: &self.words,
             },
+            Evidence::BaseVersion {
+                number: 1,
+                review_passed: true,
+            },
             Evidence::Stack {
                 project: PROJECT,
                 record: &self.stack,
@@ -120,10 +124,6 @@ impl Sample {
             },
             Evidence::Structure(&self.structure),
             Evidence::Skeleton(&self.skeleton),
-            Evidence::BaseVersion {
-                number: 1,
-                review_passed: true,
-            },
             Evidence::Plan { items: 1 },
         ]
     }
