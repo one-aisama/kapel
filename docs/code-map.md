@@ -92,4 +92,4 @@
 | `crates/kapel-word/src/reason.rs` | The four reasons to call the owner, the triggers that raise them and a call counter (R-018). |
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
-| `crates/kapel/src/main.rs` | Entry point of the `kapel` program: for now it only prints the version; commands come per the plan. |
+| `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |
