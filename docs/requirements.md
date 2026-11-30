@@ -674,8 +674,8 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
 ### R-109 A new project follows a template
-- What: a new project follows a template: description, project principles (quality and checks; they become the rules core), requirements, confirmation of the owner's view, stack, structure, skeleton, base version, plan.
-- Check: inspection: for a sample new project the journal has 9 steps in this order; the step "stack" comes after "requirements"; skipping a step is rejected.
+- What: a new project follows a template: description, project principles (quality and checks; they become the rules core), requirements, confirmation of the owner's view, baseline version of the requirements (R-028), stack, structure, skeleton, plan.
+- Check: inspection: for a sample new project the journal has 9 steps in this order; the step "stack" comes after the baseline version of the requirements (R-029), and the structure is tied to it (R-030); skipping a step is rejected.
 - Source: frame 13 (u13r17-u13r43); end-to-end check 14
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
