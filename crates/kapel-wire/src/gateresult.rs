@@ -77,7 +77,7 @@ mod tests {
 
     fn last_data(core: &Core, kind: &str) -> Option<Value> {
         let all = core.events_after(0).iter().map(|r| r.event());
-        all.filter(|e| e.kind == kind).next_back()?.data.clone()
+        all.rfind(|e| e.kind == kind)?.data.clone()
     }
 
     #[test]
