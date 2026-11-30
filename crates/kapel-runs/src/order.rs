@@ -18,8 +18,7 @@ pub struct OrderRule {
 /// Order waiting runs: raised (aged) first, then by kind, projects by weighted turns.
 pub fn order(runs: &[Run], now: u64, rule: &OrderRule) -> Vec<RunId> {
     let wait = |r: &Run| now.saturating_sub(r.enqueued_at);
-    let (mut raised, rest): (Vec<&Run>, Vec<&Run>) =
-        runs.iter().partition(|r| wait(r) > rule.aging_threshold_secs);
+    let (mut raised, rest): (Vec<&Run>, Vec<&Run>) = runs.iter().partition(|r| wait(r) > rule.aging_threshold_secs);
     raised.sort_by_key(|r| (Reverse(wait(r)), r.id));
     let mut out: Vec<RunId> = raised.iter().map(|r| r.id).collect();
     for kind in [RunKind::HoldsOtherWork, RunKind::Short, RunKind::Long] {
@@ -55,7 +54,13 @@ mod tests {
 
     fn run(id: u64, project: &str, kind: RunKind, at: u64) -> Run {
         let project = ProjectId(project.to_owned());
-        Run { id: RunId(id), project, kind, requirements: Requirements::default(), enqueued_at: at }
+        Run {
+            id: RunId(id),
+            project,
+            kind,
+            requirements: Requirements::default(),
+            enqueued_at: at,
+        }
     }
 
     fn ids(v: Vec<RunId>) -> Vec<u64> {
@@ -65,7 +70,10 @@ mod tests {
     fn rule(a: u32, b: u32) -> OrderRule {
         let w = [("A", a), ("B", b)];
         let weights = w.iter().map(|(p, n)| (ProjectId((*p).to_owned()), *n)).collect();
-        OrderRule { weights, aging_threshold_secs: 1000 }
+        OrderRule {
+            weights,
+            aging_threshold_secs: 1000,
+        }
     }
 
     #[test]
@@ -96,7 +104,10 @@ mod tests {
     fn an_aged_long_run_jumps_ahead_and_the_rule_is_live() {
         let runs = [run(1, "A", RunKind::Long, 0), run(2, "A", RunKind::Short, 990)];
         assert_eq!(ids(order(&runs, 1001, &rule(1, 1))), [1, 2]);
-        let strict = OrderRule { aging_threshold_secs: 5000, ..rule(1, 1) };
+        let strict = OrderRule {
+            aging_threshold_secs: 5000,
+            ..rule(1, 1)
+        };
         assert_eq!(ids(order(&runs, 1001, &strict)), [2, 1]);
     }
 }
