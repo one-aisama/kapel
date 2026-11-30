@@ -33,11 +33,11 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
-    let (mut session, mut line) = (Session::default(), String::new());
+    let (mut session, mut line) = (Session::default(), Vec::new());
     while !stop.load(Ordering::Relaxed) {
-        let complete = match reader.read_line(&mut line) {
+        let complete = match reader.read_until(b'\n', &mut line) {
             Ok(0) => return Ok(()),
-            Ok(_) => line.ends_with('\n'),
+            Ok(_) => line.ends_with(b"\n"),
             Err(e) if timed_out(&e) => false,
             Err(e) => return Err(e),
         };
@@ -45,7 +45,8 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
         {
             let mut core = core.lock().map_err(busy)?;
             if complete {
-                lines = respond_line(&mut core, &mut session, &line);
+                let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
+                lines = respond_line(&mut core, &mut session, text);
                 line.clear();
             }
             lines.extend(
@@ -127,6 +128,11 @@ mod tests {
         assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
         assert_eq!(std::fs::metadata(&socket)?.permissions().mode() & 0o777, 0o600);
         stop.store(true, Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        while !handle.is_finished() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(handle.is_finished(), "stop did not end the server");
         handle.join().map_err(|_| "server panicked")??;
         assert!(!socket.exists());
         Ok(())
