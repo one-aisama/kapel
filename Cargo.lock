@@ -210,6 +210,7 @@ name = "kapel-sessions"
 version = "0.1.0"
 dependencies = [
  "kapel-claude",
+ "kapel-journal",
  "kapel-model",
  "serde",
  "serde_json",

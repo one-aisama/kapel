@@ -4,8 +4,12 @@ pub mod decision;
 pub mod params;
 pub mod record;
 pub mod state;
+pub mod stream;
 
-pub use decision::{Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, decide};
+pub use decision::{
+    Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
+};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use state::{SessionState, TransitionError, Trigger, next};
+pub use stream::{NewEvent, map_incoming};
