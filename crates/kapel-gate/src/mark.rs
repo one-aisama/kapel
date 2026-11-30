@@ -47,6 +47,15 @@ impl GateMark {
         }
     }
 
+    /// A mark combined from other marks; crate-private, so no outside code picks an outcome.
+    pub(crate) fn combined(fingerprint: Fingerprint, outcome: RunOutcome, failed_steps: Vec<String>) -> Self {
+        Self {
+            fingerprint,
+            outcome,
+            failed_steps,
+        }
+    }
+
     /// The fingerprint this mark was made for.
     pub fn fingerprint(&self) -> &Fingerprint {
         &self.fingerprint
