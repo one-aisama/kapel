@@ -87,7 +87,10 @@ mod tests {
     use super::*;
 
     fn win(size: u32) -> Window {
-        Window { size, rule: WindowRule::default() }
+        Window {
+            size,
+            rule: WindowRule::default(),
+        }
     }
 
     #[test]
