@@ -5194,3 +5194,35 @@ files = ["crates/kapel-project/src/stack.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-project"
 what = """In module stack (R-029): fn StackRecord::target() -> &'static str = "stack"; fn chosen(&self, project: &str, words: &[kapel_word::OwnerWord]) -> Option<&StackOption>: Some only when problems() is empty and the latest WordKind::Stack word for (project, "stack") exists (words are in journal order) and its verdict is not No. Without a record of the owner's word the stack is not considered chosen. Tests: complete record with a word - chosen; without a word - not chosen; a later No takes it back; both decision forms; a word of another kind, project or target does not count; a record with a problem is not chosen."""
+
+# ---------- cut of U-373 by the center: over size: 178 lines. U-373 dropped; its draft is on unit/U-373.
+
+[[unit]]
+id = "U-403"
+item = "P-022"
+title = "kapel-merge: required branch protection as data and its weaknesses"
+deps = ["U-372"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/protection.rs", "crates/kapel-merge/src/protect.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-merge"
+what = """R-077. New module protection.rs, server side: `BranchProtection { branch, push_allowed: Vec<protect::Writer>, force_push_allowed: bool, delete_allowed: bool }`, `Weakness { WrongBranch, AgentMayPush, AgentMayUpdate, ForceAllowed, DeleteAllowed }`, `required_protection(main_branch)` (only the queue pushes, no force, no delete) and `protection_weaknesses(main_branch, &BranchProtection) -> Vec<Weakness>`. Branch names are compared with the same rule as protect.rs, heads/ and refs/heads/ forms included: make its short_name pub(crate) and use it, no second copy. Nothing is applied and no server is called. Tests: the required settings have no weakness, also for the long branch forms; each weakness is listed on its own (use a type alias so clippy does not report type_complexity)."""
+
+[[unit]]
+id = "U-404"
+item = "P-022"
+title = "kapel-merge: required agent sandbox rule as data and its weaknesses"
+deps = ["U-403"]
+files = ["crates/kapel-merge/src/protection.rs"]
+size = 60
+check = "cargo test -p kapel-merge"
+what = """R-077. In protection.rs add the sandbox side: `SandboxRule { branch, agent_may_update_branch: bool, agent_may_push_branch: bool }` (local update of the main ref and push of it), `required_sandbox(main_branch)` (the agent may do neither) and `sandbox_weaknesses(main_branch, &SandboxRule) -> Vec<Weakness>`, same branch comparison as the server side. Nothing is applied and no server is called. Tests: the required rule has no weakness; each weakness is listed on its own."""
+
+[[unit]]
+id = "U-405"
+item = "P-022"
+title = "kapel-merge: gaps of the main branch protection layers"
+deps = ["U-404"]
+files = ["crates/kapel-merge/src/protection.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-merge"
+what = """R-077. In protection.rs add `Layers { server: Option<BranchProtection>, sandbox: Option<SandboxRule> }`, `Layer { Server, Sandbox }`, `Gap { Weak(Layer, Weakness), NoLayer }` and `gaps(main_branch, &Layers) -> Vec<Gap>`: the rule is met when at least one present layer has no weakness (the requirement says branch protection or the sandbox), then the result is empty; otherwise every weakness of each present layer, or NoLayer when none is present. Tests: one complete layer covers a weak other one, both ways; no layers is a gap; layers for another branch do not count."""
