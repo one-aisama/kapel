@@ -1477,7 +1477,7 @@ parent_tool_use_id Some: carries that id), compaction (CompactBoundary), rate_li
 produces nothing. A user message from a session is mapped like an assistant one with role in data. Tests: a turn with a tool call plus
 a subagent message plus a compaction gives a record of each kind with the session number (the R-007 check on data); text content is not in
 the events; CanUseTool input values never appear in the serialized event; Other produces no events; into_event keeps seq/project/who.
-Serves R-007."""
+Serves R-007. Also first, from the U-106 review: the order test of decide() uses a deny rule of class security (not None) together with the security ask; lib.rs re-exports Route, to_answer and route_question like the other items of decision.rs."""
 
 [[unit]]
 id = "U-078"
