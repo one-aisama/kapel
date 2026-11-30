@@ -2,11 +2,13 @@
 
 // Modes (the first argument):
 // "ctl": after the first input line, ask can_use_tool (q1). "hook": like "ctl", then also hook_callback (q2).
+// "closed": read the first input line, close own input, ask can_use_tool (q1), stay alive.
 // "args": after init, print a line with the own arguments (checks --resume).
 // "wrap": echo each input line inside {"type":"echo","line":<line>} (parsed as Other, so the whole line is compared).
 // "noise": a non-JSON line, an empty line, a valid line, stderr lines (one not UTF-8, then a good one), then bytes
 // that are not UTF-8. "exit": exit right after init. "hang": after input closes, stay alive (same pid).
 
+use filedescriptor::{FileDescriptor, Pipe, StdioDescriptor};
 use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
@@ -18,6 +20,15 @@ fn emit(mut to: impl Write, line: &[u8]) -> io::Result<()> {
     to.write_all(line)?;
     to.write_all(b"\n")?;
     to.flush()
+}
+
+/// Close the read end of the input pipe, so that the parent's next write fails: another pipe takes the place of
+/// stdin, and the returned original (the only handle of the input pipe here) is dropped.
+fn close_input() -> io::Result<()> {
+    let spare = Pipe::new().map_err(io::Error::other)?;
+    let original = FileDescriptor::redirect_stdio(&spare.read, StdioDescriptor::Stdin).map_err(io::Error::other)?;
+    drop(original);
+    Ok(())
 }
 
 fn main() -> io::Result<()> {
@@ -38,6 +49,13 @@ fn main() -> io::Result<()> {
             return out(b"\xff");
         }
         "exit" => return Ok(()),
+        "closed" => {
+            io::stdin().lock().read_until(b'\n', &mut Vec::new())?;
+            close_input()?;
+            out(CAN_USE_TOOL.as_bytes())?;
+            std::thread::sleep(Duration::from_secs(60));
+            return Ok(());
+        }
         "args" => {
             let joined = args.join(" ");
             let line = format!(r#"{{"type":"system","subtype":"args","args":"{joined}"}}"#);
