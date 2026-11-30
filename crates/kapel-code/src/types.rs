@@ -67,8 +67,11 @@ pub fn type_check_exit(found: &[TypeWeakening]) -> i32 {
     i32::from(!found.is_empty())
 }
 
-/// Whole-token matches of the pattern in the line, up to a `//` comment.
+/// Whole-token matches of the pattern in the line, up to a `//` comment; an empty pattern has none.
 fn matches(text: &str, pattern: &str) -> usize {
+    if pattern.is_empty() {
+        return 0;
+    }
     let code = text.split_once("//").map_or(text, |(code, _)| code);
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$');
     code.match_indices(pattern)
@@ -114,6 +117,16 @@ mod tests {
     fn anyone_is_no_match() {
         let new = "let x: anyone = y as anyType; has any; company[]; // z as any";
         assert_eq!(check("a.ts", "let x: number;", new), []);
+    }
+
+    #[test]
+    fn an_empty_pattern_is_no_match() {
+        let diff = parse_diff("--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,2 @@\n+let x: any;\n+\n").unwrap();
+        let sign = TypeSign {
+            extension: "ts".to_string(),
+            pattern: String::new(),
+        };
+        assert_eq!(weakened_types(&diff, &[sign]), []);
     }
 
     #[test]
