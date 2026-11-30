@@ -100,56 +100,27 @@ mod tests {
         full_run_green: true,
     };
 
-    const ALL_STATUSES: [S; 11] = [
-        S::InList,
-        S::WaitsSlot,
-        S::WaitsAnswer,
-        S::Running,
-        S::AtGate,
-        S::InMergeQueue,
-        S::Merged,
-        S::RolledBack,
-        S::Done,
-        S::Stuck,
-        S::Dropped,
-    ];
-
-    const LEGAL: [(Option<S>, S); 26] = [
-        (None, S::InList),
-        (Some(S::InList), S::WaitsSlot),
-        (Some(S::InList), S::Running),
-        (Some(S::InList), S::Dropped),
-        (Some(S::WaitsSlot), S::Running),
-        (Some(S::WaitsSlot), S::InList),
-        (Some(S::WaitsSlot), S::Dropped),
-        (Some(S::Running), S::AtGate),
-        (Some(S::Running), S::WaitsAnswer),
-        (Some(S::Running), S::Stuck),
-        (Some(S::Running), S::Dropped),
-        (Some(S::WaitsAnswer), S::Running),
-        (Some(S::WaitsAnswer), S::Dropped),
-        (Some(S::AtGate), S::InMergeQueue),
-        (Some(S::AtGate), S::Running),
-        (Some(S::AtGate), S::Stuck),
-        (Some(S::InMergeQueue), S::Merged),
-        (Some(S::InMergeQueue), S::Running),
-        (Some(S::InMergeQueue), S::Dropped),
-        (Some(S::Merged), S::Done),
-        (Some(S::Merged), S::RolledBack),
-        (Some(S::Done), S::RolledBack),
-        (Some(S::RolledBack), S::InList),
-        (Some(S::RolledBack), S::Dropped),
-        (Some(S::Stuck), S::InList),
-        (Some(S::Stuck), S::Dropped),
+    const LEGAL: [(Option<S>, &[S]); 12] = [
+        (None, &[S::InList]),
+        (Some(S::InList), &[S::WaitsSlot, S::Running, S::Dropped]),
+        (Some(S::WaitsSlot), &[S::Running, S::InList, S::Dropped]),
+        (Some(S::Running), &[S::AtGate, S::WaitsAnswer, S::Stuck, S::Dropped]),
+        (Some(S::WaitsAnswer), &[S::Running, S::Dropped]),
+        (Some(S::AtGate), &[S::InMergeQueue, S::Running, S::Stuck]),
+        (Some(S::InMergeQueue), &[S::Merged, S::Running, S::Dropped]),
+        (Some(S::Merged), &[S::Done, S::RolledBack]),
+        (Some(S::Done), &[S::RolledBack]),
+        (Some(S::RolledBack), &[S::InList, S::Dropped]),
+        (Some(S::Stuck), &[S::InList, S::Dropped]),
+        (Some(S::Dropped), &[]),
     ];
 
     #[test]
     fn every_pair_matches_the_table() {
-        let froms = std::iter::once(None).chain(ALL_STATUSES.map(Some));
-        for from in froms {
-            for to in ALL_STATUSES {
+        for (from, legal) in LEGAL {
+            for to in LEGAL.iter().filter_map(|row| row.0) {
                 let who = if to == S::Dropped { Role::Center } else { Role::Program };
-                let expected = if LEGAL.contains(&(from, to)) {
+                let expected = if legal.contains(&to) {
                     Ok(())
                 } else {
                     Err(MoveError::IllegalMove { from, to })
