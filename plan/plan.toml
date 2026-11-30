@@ -1456,7 +1456,7 @@ function to_answer(&Decision) -> Option<kapel_claude::Answer> maps Allow -> Some
 AskOwner -> None (no answer until the owner's word; the session never answers itself). Tests: one per branch, deny beats allow, prefix
 pattern, exact pattern does not match a longer name, security ask vs security deny, non-security ask falls to DenyNoRule, to_answer for
 each branch. Question routing (executor -> center, center -> owner) is a separate pure fn route_question(asker) -> Route {Center, Owner}
-with a test. Serves R-006."""
+with a test. Serves R-006. Also first, from the U-075 review (state.rs): SessionState::label() follows the repository convention of kapel-model: label() is a spaced English display label (for example 'waiting for permission'), machine_name() is the snake_case serde name; the labels test is adjusted to that."""
 
 [[unit]]
 id = "U-077"
