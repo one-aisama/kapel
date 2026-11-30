@@ -74,6 +74,31 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
         Incoming::Turn(Turn::RateLimit { kind, status }) => {
             vec![ev("rate_limit", json!({"kind": kind, "status": status}))]
         }
+        Incoming::Turn(Turn::Message {
+            role,
+            text,
+            tool_uses,
+            parent_tool_use_id,
+        }) => {
+            let mut out = vec![];
+            if !text.is_empty() {
+                let chars: usize = text.iter().map(|t| t.chars().count()).sum();
+                out.push(ev(
+                    "assistant_text",
+                    json!({"role": role, "blocks": text.len(), "chars": chars}),
+                ));
+            }
+            for (name, id) in tool_uses {
+                out.push(ev("tool_call", json!({"role": role, "name": name, "id": id})));
+            }
+            if let Some(parent) = parent_tool_use_id {
+                out.push(ev(
+                    "subagent_message",
+                    json!({"role": role, "parent_tool_use_id": parent}),
+                ));
+            }
+            out
+        }
         _ => vec![],
     }
 }
@@ -192,5 +217,46 @@ mod tests {
         assert_eq!(e.who.role, Role::Executor);
         assert_eq!(e.who.session.as_deref(), Some("S-1"));
         assert_eq!(e.who.model, Some(EnvValue::Value("m1".into())));
+    }
+
+    #[test]
+    fn message_turn_gives_events_without_text() -> Result<(), serde_json::Error> {
+        let content = json!([
+            {"type": "text", "text": "TOP-SECRET-TEXT"},
+            {"type": "text", "text": "ab"},
+            {"type": "tool_use", "name": "Bash", "id": "tu1", "input": {"command": "TOP-SECRET-INPUT"}}
+        ]);
+        let evs = kinds(&[
+            json!({"type": "assistant", "message": {"content": content}}),
+            json!({"type": "user", "parent_tool_use_id": "tu1", "message": {"content": [{"type": "text", "text": "TOP-SECRET-SUB"}]}}),
+            json!({"type": "system", "subtype": "compact_boundary"}),
+        ]);
+        let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            k,
+            [
+                "assistant_text",
+                "tool_call",
+                "assistant_text",
+                "subagent_message",
+                "compaction"
+            ]
+        );
+        for e in &evs {
+            assert_eq!(e.data["session"], "S-1");
+        }
+        assert_eq!(evs[0].data["blocks"], 2);
+        assert_eq!(evs[0].data["chars"], 17);
+        assert_eq!(
+            (evs[1].data["name"].clone(), evs[1].data["id"].clone()),
+            (json!("Bash"), json!("tu1"))
+        );
+        assert_eq!(evs[2].data["role"], "user");
+        assert_eq!(evs[3].data["parent_tool_use_id"], "tu1");
+        let whole: Vec<Event> = evs.into_iter().map(|e| e.into_event(1)).collect();
+        let text = serde_json::to_string(&whole)?;
+        assert!(!text.contains("TOP-SECRET"));
+        assert_eq!(whole[1].package_version.as_deref(), Some("1.2"));
+        Ok(())
     }
 }
