@@ -48,6 +48,7 @@
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
 | `crates/kapel-merge/src/bisect.rs` | Bisection of a red snapshot to the guilty merge, and the rollback plan. |
 | `crates/kapel-merge/src/lib.rs` | Kapel merge queue, snapshots and versions. |
+| `crates/kapel-merge/src/ownerno.rs` | The owner's no on a stable version: a project setting chooses correction or rollback. |
 | `crates/kapel-merge/src/queue.rs` | Merge queue logic: admission of a checked change stack on the fresh main branch. |
 | `crates/kapel-merge/src/snapshot.rs` | Snapshots of merged units and the one-full-run-per-snapshot state machine. |
 | `crates/kapel-merge/src/version.rs` | Version numbers and the fast channel: each green snapshot gets the next patch number. |
