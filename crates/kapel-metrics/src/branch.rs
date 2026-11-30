@@ -113,6 +113,8 @@ mod tests {
             outcome: None,
             main_state: Some(state),
             release_failed: None,
+            role: None,
+            plan: None,
         }
     }
 
@@ -165,6 +167,13 @@ mod tests {
         let ev = [ms(Green, 0), ms(Red, 10), ms(Unknown, 20), ms(Green, 50)];
         assert_eq!(recovery_times(&ev), vec![40]);
         assert_eq!(mean_recovery(&ev), MetricValue::Number(40.0));
+    }
+
+    #[test]
+    fn repeated_red_keeps_the_first_and_two_intervals_average() {
+        let ev = [ms(Red, 0), ms(Green, 10), ms(Red, 20), ms(Red, 25), ms(Green, 50)];
+        assert_eq!(recovery_times(&ev), vec![10, 30]);
+        assert_eq!(mean_recovery(&ev), MetricValue::Number(20.0));
     }
 
     #[test]
