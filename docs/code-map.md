@@ -30,6 +30,7 @@
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
 | `crates/kapel-env/src/package.rs` | Package manifest of environment elements and docs, with validation. |
 | `crates/kapel-env/src/rollback.rs` | Package history with restore, and the response to a broken guard: block and restore the previous version. |
+| `crates/kapel-gate/src/batch.rs` | One review for a batch of small units of one module, one verdict each (R-057). |
 | `crates/kapel-gate/src/counter.rs` | Unit failure counter across all gates: the cut finer decision (R-048, R-059). |
 | `crates/kapel-gate/src/fixsize.rs` | Size verdict with the tolerance for the fix round after a failed review (R-035). |
 | `crates/kapel-gate/src/fmtoff.rs` | Refuses an edit that turns formatting off (R-035). |
