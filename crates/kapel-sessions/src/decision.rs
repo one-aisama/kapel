@@ -1,5 +1,6 @@
-//! Permission decision by rules (R-006).
+//! Permission decision by rules and question routing (R-006).
 
+use kapel_claude::session::Answer;
 use serde_json::Value;
 
 /// What a matching rule says.
@@ -60,6 +61,13 @@ pub enum Decision {
     },
 }
 
+/// Who receives a question from a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Center,
+    Owner,
+}
+
 fn matches(pattern: &str, tool: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => tool.starts_with(prefix),
@@ -84,6 +92,24 @@ pub fn decide(rules: &[PermRule], req: &PermRequest) -> Decision {
         return Decision::Allow;
     }
     Decision::DenyNoRule { tool }
+}
+
+/// The answer to send to the session; `None` until the owner speaks.
+pub fn to_answer(d: &Decision) -> Option<Answer> {
+    match d {
+        Decision::Allow => Some(Answer::Allow),
+        Decision::Deny { reason } => Some(Answer::Deny(reason.clone())),
+        Decision::DenyNoRule { tool } => Some(Answer::Deny(format!("no rule for tool {tool}"))),
+        Decision::AskOwner { .. } => None,
+    }
+}
+
+/// An executor asks the center; the center asks the owner.
+pub fn route_question(asker: Asker) -> Route {
+    match asker {
+        Asker::Executor => Route::Center,
+        Asker::Center => Route::Owner,
+    }
 }
 
 #[cfg(test)]
@@ -133,6 +159,30 @@ mod tests {
             rule("Bash", Effect::Ask, Some(Class::Security)),
         ];
         assert_eq!(run(&rules, "Bash"), Decision::AskOwner { tool: "Bash".into() });
+    }
+
+    #[test]
+    fn security_ask_and_deny_on_same_tool_give_deny() {
+        let rules = [
+            rule("Bash", Effect::Ask, Some(Class::Security)),
+            rule("Bash", Effect::Deny, None),
+        ];
+        assert!(matches!(run(&rules, "Bash"), Decision::Deny { .. }));
+    }
+
+    #[test]
+    fn decision_to_answer() {
+        assert!(matches!(to_answer(&Decision::Allow), Some(Answer::Allow)));
+        let deny = Decision::Deny { reason: "r".into() };
+        assert!(matches!(to_answer(&deny), Some(Answer::Deny(m)) if m == "r"));
+        assert!(matches!(to_answer(&no_rule("X")), Some(Answer::Deny(m)) if m.contains('X')));
+        assert!(to_answer(&Decision::AskOwner { tool: "X".into() }).is_none());
+    }
+
+    #[test]
+    fn questions_route_up_one_level() {
+        assert_eq!(route_question(Asker::Executor), Route::Center);
+        assert_eq!(route_question(Asker::Center), Route::Owner);
     }
 
     #[test]

@@ -15,7 +15,7 @@ pub enum SessionState {
 }
 
 impl SessionState {
-    /// Spaced English label for display; translations live in `locales/`.
+    /// Spaced English display label; translations come with the interface.
     pub fn label(self) -> &'static str {
         match self {
             Self::Working => "working",
