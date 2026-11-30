@@ -262,9 +262,50 @@ mod tests {
             unit("U-2", "P-1", &["U-1"]),
             unit("U-3", "P-1", &["U-3"]),
         ];
-        let got = check(units);
-        assert_eq!(got.len(), 2);
-        assert!(got.contains(&PlanIssue::DependencyCycle("U-3".into())));
+        let want = [
+            PlanIssue::DependencyCycle("U-1".into()),
+            PlanIssue::DependencyCycle("U-3".into()),
+        ];
+        assert_eq!(check(units), want);
+    }
+
+    #[test]
+    fn cycle_behind_a_tail_is_reported_once() {
+        let units = vec![
+            unit("U-0", "P-1", &["U-1"]),
+            unit("U-1", "P-1", &["U-2"]),
+            unit("U-2", "P-1", &["U-3"]),
+            unit("U-3", "P-1", &["U-1"]),
+        ];
+        assert_eq!(check(units), [PlanIssue::DependencyCycle("U-1".into())]);
+    }
+
+    #[test]
+    fn every_issue_has_its_text() {
+        let s = |x: &str| x.to_string();
+        let cases = [
+            (PlanIssue::DuplicateId(s("U-1")), "U-1: duplicate id"),
+            (PlanIssue::ItemWithoutParent(s("P-1")), "P-1: item has no parent"),
+            (
+                PlanIssue::UnknownParent {
+                    item: s("P-1"),
+                    parent: s("R-9"),
+                },
+                "P-1: parent R-9 is unknown",
+            ),
+            (PlanIssue::UnitWithoutItem(s("U-1")), "U-1: unit item does not exist"),
+            (
+                PlanIssue::UnknownDependency {
+                    unit: s("U-1"),
+                    dep: s("U-7"),
+                },
+                "U-1: dependency U-7 is unknown",
+            ),
+            (PlanIssue::DependencyCycle(s("U-2")), "U-2: dependency cycle"),
+        ];
+        for (issue, text) in cases {
+            assert_eq!(issue.to_string(), text);
+        }
     }
 
     #[test]
