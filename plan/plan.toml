@@ -1168,7 +1168,7 @@ creates an inbox item; the function metrics_line(stats) -> String returns a stab
 the summary, and there is no API in this crate that produces an inbox entry (a test asserts evaluate returns only the three
 variants and that EnvEvent kinds contain no "inbox"). Tests: 11 of 100 on a quality check gives SwitchOff with record; 10 of 100
 gives Fine; 11 of 100 on a security check gives SecurityProtected; empty reason refused; marks above triggers refused; zero
-triggers is Fine; custom limit 20 respected."""
+triggers is Fine; custom limit 20 respected. Also first, center decision after the U-135 review (rollback.rs, R-096): GuardOutcome::Broke carries the package version the guard ran on; on_guard_result restores only when that version is the current one, so a second report of the same broken guard (for example from another device) blocks the action but does not walk back a second time and does not mark a good version abandoned; package_restore_failed carries the restore reason (no_previous_version) besides the guard's why. Tests: two reports of one broken guard against version 3 restore once (current 2, version 2 not abandoned); the first-version test checks the device, the guard id and that guard_broke comes first."""
 
 [[item]]
 id = "P-010"
