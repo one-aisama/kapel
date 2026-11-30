@@ -721,7 +721,7 @@ Serves R-062 (the check is performed on the device itself; this unit makes it da
 id = "U-041"
 item = "P-006"
 title = "kapel-device: confirming a card against a probe, claude version pin"
-deps = ["U-040"]
+deps = ["U-096"]
 files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/confirm.rs"]
 size = 120
 check = "cargo test -p kapel-device"
@@ -1777,3 +1777,35 @@ files = ["crates/kapel-merge/src/queue.rs"]
 size = 60
 check = "cargo test -p kapel-merge"
 what = """Serves R-075. Queue::fail(check, culprit) -> Result<Failed, AdmitError>: the culprit entry is removed from the queue, the rest keep their order and must be re-checked; Failed { removed, recheck, counter_delta } with counter_delta = 1; a culprit not in the check stack is AdmitError::NotInStack; the same base and prefix rules as admit apply. Tests: queue of 4, the 2nd red: the 2nd removed, recheck is [1, 3, 4], counter_delta 1; a culprit outside the stack is an error and nothing changes."""
+
+# ---------- cut of U-040 by the center: 208 code lines over the limit 150. U-040 dropped; its draft is on unit/U-040.
+
+[[unit]]
+id = "U-094"
+item = "P-006"
+title = "kapel-device: device id keeps its invariant; one toml version"
+deps = ["U-039"]
+files = ["crates/kapel-device/Cargo.toml", "crates/kapel-device/src/card.rs"]
+size = 50
+check = "cargo test -p kapel-device"
+what = """From the U-039 review. DeviceId keeps its invariant itself: private field, DeviceId::new(..) -> Result<DeviceId, CardError>, as_str(), serde through the checking constructor; an id of only spaces is empty. Use toml = "0.8" like the rest of the workspace instead of 0.9. Tests: a card with os macos parses; error tests compare the whole value including the device id; an id of spaces is refused."""
+
+[[unit]]
+id = "U-095"
+item = "P-006"
+title = "kapel-device: the device check plan as data"
+deps = ["U-094"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/probe.rs"]
+size = 95
+check = "cargo test -p kapel-device"
+what = """probe.rs, nothing is executed here. probe_plan(os, programs) -> Result<Vec<ProbeStep>, ProbeError>: ProbeStep { key (os, memory, cpu, program:<name>, claude_version), command line as a plain string per OS (Linux and Windows differ; programs by `<name> --version`; claude always included and not probed twice) }; each step's command prints key=value lines in the format parse_probe reads (the cpu step prints cores= and cpu_model=). A program name with characters outside [A-Za-z0-9._+-] is rejected (injection guard). Os::Macos gives ProbeError::UnsupportedOs for now. Tests: the plan for Linux and for Windows has the expected keys; a bad program name is rejected; claude appears once. Serves R-062."""
+
+[[unit]]
+id = "U-096"
+item = "P-006"
+title = "kapel-device: parsing the device check output"
+deps = ["U-095"]
+files = ["crates/kapel-device/src/probe.rs"]
+size = 85
+check = "cargo test -p kapel-device"
+what = """parse_probe(output) -> Result<Probed, ProbeError>: stable line format key=value, one per line, blank lines and lines starting with # ignored, a trailing carriage return (Windows) parses the same; Probed { os, os_version, memory_mib, cores, cpu_model, programs map, claude_version: Option<String> }. Errors: missing required key, non-numeric memory, repeated key, malformed line. Tests: a full Linux output and a full Windows output (CRLF) parse; a missing memory key is an error; garbage is an error; a repeated key is an error. Serves R-062."""
