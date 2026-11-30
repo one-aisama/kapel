@@ -73,6 +73,7 @@ pub enum CardError {
     ZeroMemory(String),
     UnknownOs(String),
     UnknownKind(String),
+    BadProgramVersion(String),
 }
 
 impl std::fmt::Display for CardError {
@@ -87,6 +88,8 @@ struct Probe {
     os: String,
     kind: String,
     memory_mib: u64,
+    #[serde(default)]
+    programs: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +113,11 @@ pub fn parse_devices(toml_text: &str) -> Result<Vec<DeviceCard>, CardError> {
             return Err(CardError::UnknownOs(id));
         } else if !matches!(p.kind.as_str(), "own" | "cloud") {
             return Err(CardError::UnknownKind(id));
+        }
+        // A bare version such as 29.7.2: it must start with a digit, so a prefix like `v` is refused.
+        let bare = |v: &String| v.starts_with(|c: char| c.is_ascii_digit());
+        if let Some((name, _)) = p.programs.iter().find(|(_, v)| !bare(v)) {
+            return Err(CardError::BadProgramVersion(name.clone()));
         }
     }
     Ok(toml::from_str::<File<DeviceCard>>(toml_text).map_err(syntax)?.device)
@@ -170,6 +178,18 @@ mod tests {
             parse_devices(&card("dev-a", "linux", 0, "own")),
             Err(CardError::ZeroMemory("dev-a".into()))
         );
+    }
+
+    #[test]
+    fn empty_or_prefixed_program_version_is_refused() {
+        for bad in ["", "v26.8.1"] {
+            let text = card("dev-a", "linux", 1, "own").replace("git = \"2.50\"", &format!("git = \"{bad}\""));
+            assert_eq!(
+                parse_devices(&text),
+                Err(CardError::BadProgramVersion("git".into())),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
