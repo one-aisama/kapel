@@ -6,5 +6,6 @@ pub mod registry;
 pub mod retelling;
 pub mod skeleton;
 pub mod stack;
+pub mod stepcheck;
 pub mod structure;
 pub mod template;
