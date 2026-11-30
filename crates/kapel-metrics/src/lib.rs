@@ -29,12 +29,15 @@ pub mod kind {
     pub const MAIN_STATE: &str = "main_state";
     /// Data field `result`: ok or failed; another value is skipped.
     pub const RELEASE: &str = "release";
+    /// One 'did not help' mark set by the center; data `check` (check name) and `reason` (text, required).
     pub const CHECK_MARKED: &str = "check_marked";
+    /// One trigger of a check; data `check`.
+    pub const CHECK_TRIGGERED: &str = "check_triggered";
     /// Data field `change`: added, removed or changed; for added, an optional `parent`, a string or a list of strings.
     pub const PLAN_CHANGE: &str = "plan_change";
     /// An event asking the owner; its `who.role` is not owner.
     pub const OWNER_APPEAL: &str = "owner_appeal";
-    /// A guard refused an action.
+    /// A guard refused an action; with the optional data `check` it also counts as a trigger of that check.
     pub const GUARD_TRIGGER: &str = "guard_trigger";
     /// Data field `tokens` (u64); the role is the event's `who.role`.
     pub const TOKENS_USED: &str = "tokens_used";
@@ -46,7 +49,7 @@ pub use catalogue::{MetricId, MetricValue};
 pub use context::{ContextSize, context_size, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{CodemapTimes, Freshness, code_map_staleness, codemap_times, freshness};
-pub use helpshare::{CheckMark, did_not_help_share, overall_did_not_help};
+pub use helpshare::{CheckCounts, did_not_help_share, overall_did_not_help};
 pub use load::{RunSpan, device_load, run_spans};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
