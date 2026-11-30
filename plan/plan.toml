@@ -2028,6 +2028,8 @@ deps = ["U-098"]
 files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/tasks.rs"]
 size = 130
 check = "cargo test -p kapel-plan"
+# Limit of this unit: 155 (center): 151 code lines after the review fix wired the module; rustfmt expands struct literals; one line over is not a separate outcome
+size_limit = 155
 what = """Serves R-038. task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<TaskEntry> in plan file order (a unit missing from the map is InList; an unknown id in the map is ignored). TaskEntry { unit, state: TaskState }. TaskState: Ready (InList, every dep Done, no file conflict); BlockedByDeps(Vec<String>) (the unfinished deps); WaitsForPlace { file, held_by } (a file of the unit is also in the file list of a unit that is Running, AtGate or InMergeQueue; the first conflicting file in list order is named); Active (past InList and not final; Stuck, RolledBack and Merged count as Active, document the choice); Final (Done or Dropped). Two ready units sharing a file are not both Ready in one pass: the earlier in plan order is Ready, the later is WaitsForPlace held by the earlier (a Ready unit claims its files for later units). ready_units(...) -> Vec<&str> is a thin helper. Tests: two independent units are both Ready; a dependent unit is BlockedByDeps, then Ready after the dep is Done; a unit sharing a file with a Running unit is WaitsForPlace naming file and holder; two ready units sharing a file give one Ready and one WaitsForPlace; an unknown id in the status map is ignored."""
 
 [[unit]]
