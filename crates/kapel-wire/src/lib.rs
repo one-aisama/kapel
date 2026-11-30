@@ -2,6 +2,7 @@
 
 pub mod active;
 mod base;
+pub mod buildloop;
 pub mod counter;
 pub mod device;
 pub mod diffcheck;
