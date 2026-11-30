@@ -1808,7 +1808,7 @@ deps = ["U-095"]
 files = ["crates/kapel-device/src/probe.rs"]
 size = 85
 check = "cargo test -p kapel-device"
-what = """parse_probe(output) -> Result<Probed, ProbeError>: stable line format key=value, one per line, blank lines and lines starting with # ignored, a trailing carriage return (Windows) parses the same; Probed { os, os_version, memory_mib, cores, cpu_model, programs map, claude_version: Option<String> }. Errors: missing required key, non-numeric memory, repeated key, malformed line. Tests: a full Linux output and a full Windows output (CRLF) parse; a missing memory key is an error; garbage is an error; a repeated key is an error. Serves R-062."""
+what = """parse_probe(output) -> Result<Probed, ProbeError>: stable line format key=value, one per line, blank lines and lines starting with # ignored, a trailing carriage return (Windows) parses the same; Probed { os, os_version, memory_mib, cores, cpu_model, programs map, claude_version: Option<String> }. Errors: missing required key, non-numeric memory, repeated key, malformed line. Tests: a full Linux output and a full Windows output (CRLF) parse; a missing memory key is an error; garbage is an error; a repeated key is an error. Serves R-062. Also first, from the U-095 review (probe.rs): a program name that starts with '-' or is '.' or '..' is rejected (it produced a bogus value line); a test that names with the allowed special characters (g++, python3.12) are accepted."""
 
 # ---------- cut of U-028 by the center: 226 added lines over the limit 150. U-028 dropped; its draft is on unit/U-028.
 
