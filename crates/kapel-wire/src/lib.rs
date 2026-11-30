@@ -9,6 +9,7 @@ pub mod failure;
 pub mod gateresult;
 pub mod giveout;
 pub mod inbox;
+pub mod linecount;
 pub mod merge;
 pub mod mergeapply;
 pub mod plan;
