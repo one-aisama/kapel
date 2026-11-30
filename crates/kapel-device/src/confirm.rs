@@ -13,6 +13,7 @@ pub enum Mismatch {
     MemoryOverstated,
     CoresOverstated,
     ProgramMissing(String),
+    ProgramVersionDiffers(String),
     ClaudeMissing,
     ClaudeVersionNotPinned,
 }
@@ -25,6 +26,7 @@ impl Mismatch {
             Mismatch::MemoryOverstated => "memory_overstated".into(),
             Mismatch::CoresOverstated => "cores_overstated".into(),
             Mismatch::ProgramMissing(n) => format!("program_missing_{}", slug(n)),
+            Mismatch::ProgramVersionDiffers(n) => format!("program_version_differs_{}", slug(n)),
             Mismatch::ClaudeMissing => "claude_missing".into(),
             Mismatch::ClaudeVersionNotPinned => "claude_version_not_pinned".into(),
         }
@@ -36,6 +38,7 @@ impl Mismatch {
             Mismatch::MemoryOverstated => "the card states more memory than the device has".into(),
             Mismatch::CoresOverstated => "the card states more cores than the device has".into(),
             Mismatch::ProgramMissing(n) => format!("program {n} is not on the device"),
+            Mismatch::ProgramVersionDiffers(n) => format!("program {n} has another version than the card says"),
             Mismatch::ClaudeMissing => "Claude Code is not on the device".into(),
             Mismatch::ClaudeVersionNotPinned => "Claude Code is not the pinned version".into(),
         }
@@ -58,6 +61,16 @@ fn has_version(printed: &str, want: &str) -> bool {
     printed.split_whitespace().any(|w| w == want)
 }
 
+/// A program prints text like `Docker version 29.7.2, build a7dcaa6fdb` or `jq-1.8.2`; the card version
+/// is one word of it once the characters around the version (a leading `v` or `jq-`, a trailing comma) are removed.
+fn program_has_version(printed: &str, want: &str) -> bool {
+    printed.split_whitespace().any(|w| {
+        w.trim_start_matches(|c: char| !c.is_ascii_digit())
+            .trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
+            == want
+    })
+}
+
 /// Collects every mismatch; a card below the probed memory or cores is fine (the card may reserve).
 pub fn confirm(card: &DeviceCard, probed: &Probed, pin: &ClaudePin) -> Verdict {
     let mut found = Vec::new();
@@ -70,9 +83,13 @@ pub fn confirm(card: &DeviceCard, probed: &Probed, pin: &ClaudePin) -> Verdict {
     if card.processor.cores > probed.cores {
         found.push(Mismatch::CoresOverstated);
     }
-    for name in card.programs.keys().filter(|n| n.as_str() != "claude") {
-        if !probed.programs.contains_key(name) {
-            found.push(Mismatch::ProgramMissing(name.clone()));
+    for (name, want) in card.programs.iter().filter(|(n, _)| n.as_str() != "claude") {
+        match probed.programs.get(name) {
+            None => found.push(Mismatch::ProgramMissing(name.clone())),
+            Some(got) if !program_has_version(got, want) => {
+                found.push(Mismatch::ProgramVersionDiffers(name.clone()));
+            }
+            Some(_) => {}
         }
     }
     match &probed.claude_version {
@@ -174,6 +191,10 @@ mod tests {
             (Mismatch::MemoryOverstated, "memory_overstated"),
             (Mismatch::CoresOverstated, "cores_overstated"),
             (Mismatch::ProgramMissing("Git".into()), "program_missing_git"),
+            (
+                Mismatch::ProgramVersionDiffers("jq".into()),
+                "program_version_differs_jq",
+            ),
             (Mismatch::ClaudeMissing, "claude_missing"),
             (Mismatch::ClaudeVersionNotPinned, "claude_version_not_pinned"),
         ];
@@ -181,5 +202,39 @@ mod tests {
             assert_eq!(m.journal_reason(), reason);
             assert!(!m.message().is_empty());
         }
+    }
+
+    fn git_line(card_version: &str, printed: &str) -> Verdict {
+        let card = CARD.replace("\"2.50\"", &format!("\"{card_version}\""));
+        run(&card, &PROBE.replace("git version 2.50", printed))
+    }
+
+    #[test]
+    fn card_version_matches_real_printed_lines() {
+        let cases = [
+            ("29.7.2", "Docker version 29.7.2, build a7dcaa6fdb"),
+            ("26.8.1", "v26.8.1"),
+            ("1.8.2", "jq-1.8.2"),
+            ("2.50", "git version 2.50"),
+        ];
+        for (card_version, printed) in cases {
+            assert_eq!(git_line(card_version, printed), Verdict::Confirmed, "{printed}");
+        }
+    }
+
+    #[test]
+    fn card_version_must_equal_the_whole_version() {
+        let differs = Verdict::Rejected(vec![Mismatch::ProgramVersionDiffers("git".into())]);
+        assert_eq!(git_line("2.5", "git version 2.50"), differs);
+        assert_eq!(git_line("2.50", "git version 2.50.1"), differs);
+        assert_eq!(git_line("7", "git version a7dcaa6fdb"), differs);
+    }
+
+    #[test]
+    fn claude_pin_is_whole_word_equality() {
+        let real = PROBE.replace("claude_version=2.1", "claude_version=2.1.332 (Claude Code)");
+        let want = Verdict::Rejected(vec![Mismatch::ClaudeVersionNotPinned]);
+        assert_eq!(run_pin(CARD, &real, "2.1.33"), want);
+        assert_eq!(run_pin(CARD, &real, "2.1"), want);
     }
 }
