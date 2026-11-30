@@ -38,17 +38,15 @@ pub fn record_guard_crash(core: &mut Core, guard: &str, exit: Option<i32>) -> Re
 mod tests {
     use super::*;
     use crate::merge::record_failure;
+    use crate::testdir::TestDir;
     use kapel_gate::counter::StuckReason;
     use kapel_merge::queue::{Check, Entry, Queue};
     use serde_json::json;
 
     /// A core whose journal holds one merge_failed event of U-1.
-    fn core_with_failure(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-failure-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+    fn core_with_failure(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("failure", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
-        let _ = std::fs::remove_dir_all(dir);
         let mut q = Queue::new("m0");
         let entry = Entry {
             unit: "U-1".into(),
@@ -60,7 +58,7 @@ mod tests {
             stack: vec!["c1".into()],
         };
         record_failure(&mut core, &q.fail(&check, "c1").map_err(|_| CoreError::SeqExhausted)?)?;
-        Ok(core)
+        Ok((dir, core))
     }
 
     fn stuck(reason: StuckReason) -> CounterAction {
@@ -76,7 +74,7 @@ mod tests {
             (StuckReason::TwoCutsFailed, "TwoCutsFailed"),
             (StuckReason::NoMovement, "NoMovement"),
         ] {
-            let mut core = core_with_failure(name)?;
+            let (_dir, mut core) = core_with_failure(name)?;
             let rec = record_counter_action(&mut core, "U-1", stuck(reason))?.ok_or(CoreError::SeqExhausted)?;
             let analyses = core
                 .events_after(0)
@@ -90,7 +88,7 @@ mod tests {
 
     #[test]
     fn continue_and_cut_finer_record_nothing() -> Result<(), CoreError> {
-        let mut core = core_with_failure("quiet")?;
+        let (_dir, mut core) = core_with_failure("quiet")?;
         let before = core.events_after(0).len();
         for action in [CounterAction::Continue, CounterAction::CutFiner] {
             assert!(record_counter_action(&mut core, "U-1", action)?.is_none());
@@ -101,7 +99,7 @@ mod tests {
 
     #[test]
     fn the_analysis_points_at_the_merge_failed_event() -> Result<(), CoreError> {
-        let mut core = core_with_failure("cause")?;
+        let (_dir, mut core) = core_with_failure("cause")?;
         let failed_seq = core.events_after(0).last().map(|r| r.event().seq);
         let rec = record_counter_action(&mut core, "U-1", stuck(StuckReason::NoMovement))?;
         let event = rec.ok_or(CoreError::SeqExhausted)?.event().clone();
@@ -113,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_guard_crash_is_recorded_with_the_exit_code() -> Result<(), CoreError> {
-        let mut core = core_with_failure("crash")?;
+        let (_dir, mut core) = core_with_failure("crash")?;
         let rec = record_guard_crash(&mut core, "g1", Some(3))?;
         assert_eq!(rec.event().kind, "guard_crashed");
         assert_eq!(rec.event().data, Some(json!({"guard": "g1", "exit": 3})));

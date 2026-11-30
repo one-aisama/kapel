@@ -60,6 +60,7 @@ pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_device::parse_devices;
     use serde_json::json;
@@ -80,15 +81,13 @@ mod tests {
 
     /// Records the steps (kind, device) in a fresh journal and rebuilds the pool from it.
     fn run(name: &str, steps: &[(&str, &str)]) -> Result<Pool, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-device-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("device", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (kind, dev) in steps {
             core.record(device_event(kind, &id(dev)?, json!({})))?;
         }
         let cards = parse_devices(&format!("{}{}", card("a"), card("b"))).map_err(|e| e.to_string())?;
         let pool = rebuild_pool(&cards, core.events_after(0));
-        std::fs::remove_dir_all(&dir)?;
         Ok(pool)
     }
 
@@ -121,8 +120,7 @@ mod tests {
 
     #[test]
     fn the_same_journal_gives_the_same_states() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-device-{}-twice", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("device", "twice")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for (kind, dev) in [("device_added", "a"), ("device_confirmed", "a"), ("device_added", "zz")] {
             core.record(device_event(kind, &id(dev)?, json!({})))?;
@@ -136,14 +134,12 @@ mod tests {
         assert_eq!(first.state(&id), Some(PoolState::InPool));
         assert_eq!(first.state(&id), second.state(&id));
         assert_eq!(first.last_seen(&id), second.last_seen(&id));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     /// A live pool with devices `a` (last seen at 10) and `b` (last seen at 1000), and a fresh journal.
-    fn live(name: &str) -> Result<(Core, Pool, std::path::PathBuf), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-device-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn live(name: &str) -> Result<(TestDir, Core, Pool), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("device", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let cards = parse_devices(&format!("{}{}", card("a"), card("b"))).map_err(|e| e.to_string())?;
         let mut pool = Pool::new();
@@ -154,7 +150,7 @@ mod tests {
                 .map_err(|e| format!("{e:?}"))?;
             core.record(device_event("device_confirmed", &card.id, json!({})))?;
         }
-        Ok((core, pool, dir))
+        Ok((dir, core, pool))
     }
 
     fn vanished_events(core: &Core) -> Vec<Option<String>> {
@@ -166,45 +162,41 @@ mod tests {
 
     #[test]
     fn a_silent_device_vanishes_and_is_journaled() -> R {
-        let (mut core, mut pool, dir) = live("sweep")?;
+        let (_dir, mut core, mut pool) = live("sweep")?;
         let gone = sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         assert_eq!(gone.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
         assert_eq!(vanished_events(&core), vec![Some("a".to_string())]);
         assert_eq!(pool.state(&id("a")?), Some(PoolState::Vanished));
         assert_eq!(pool.state(&id("b")?), Some(PoolState::InPool));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn a_fresh_pool_records_nothing() -> R {
-        let (mut core, mut pool, dir) = live("fresh")?;
+        let (_dir, mut core, mut pool) = live("fresh")?;
         assert!(sweep_and_record(&mut core, &mut pool, 1010, 10_000)?.is_empty());
         assert!(vanished_events(&core).is_empty());
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn sweeping_twice_records_the_device_once() -> R {
-        let (mut core, mut pool, dir) = live("twice-sweep")?;
+        let (_dir, mut core, mut pool) = live("twice-sweep")?;
         sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         assert!(sweep_and_record(&mut core, &mut pool, 1020, 100)?.is_empty());
         assert_eq!(vanished_events(&core).len(), 1);
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
     #[test]
     fn the_rebuilt_pool_agrees_with_the_live_pool() -> R {
-        let (mut core, mut pool, dir) = live("agree")?;
+        let (_dir, mut core, mut pool) = live("agree")?;
         let cards = parse_devices(&format!("{}{}", card("a"), card("b"))).map_err(|e| e.to_string())?;
         sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         let rebuilt = rebuild_pool(&cards, core.events_after(0));
         for name in ["a", "b"] {
             assert_eq!(rebuilt.state(&id(name)?), pool.state(&id(name)?));
         }
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

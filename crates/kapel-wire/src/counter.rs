@@ -50,14 +50,13 @@ pub fn on_merge_failed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_core::core::{Core, CoreError};
     use kapel_merge::queue::{Check, Entry, Queue};
 
     /// Records one merge failure per name in `culprits` ("c1" is unit U-1) and returns the journal events.
     fn journal(name: &str, culprits: &[&str]) -> Result<Vec<Recorded>, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-counter-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let dir = TestDir::new("counter", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         for culprit in culprits {
             let mut q = Queue::new("m0");
@@ -75,9 +74,7 @@ mod tests {
             let failed = q.fail(&check, culprit).map_err(|_| CoreError::SeqExhausted)?;
             record_failure(&mut core, &failed)?;
         }
-        let events = core.events_after(0).to_vec();
-        let _ = std::fs::remove_dir_all(dir);
-        Ok(events)
+        Ok(core.events_after(0).to_vec())
     }
 
     #[test]
@@ -138,22 +135,19 @@ mod tests {
         q.fail(&check, culprit).map_err(|_| CoreError::SeqExhausted)
     }
 
-    fn merged_core(name: &str, unit: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-onfail-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+    fn merged_core(name: &str, unit: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("onfail", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let path = [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate];
         for to in path.into_iter().chain([UnitStatus::InMergeQueue, UnitStatus::Merged]) {
             record_move(&mut core, unit, to, Role::Program, &NONE).map_err(|_| CoreError::SeqExhausted)?;
         }
-        let _ = std::fs::remove_dir_all(dir);
-        Ok(core)
+        Ok((dir, core))
     }
 
     #[test]
     fn a_failure_after_merge_rolls_the_unit_back_and_continues() -> Result<(), CoreError> {
-        let mut core = merged_core("first", "U-1")?;
+        let (_dir, mut core) = merged_core("first", "U-1")?;
         let action = on_merge_failed(&mut core, &failed("c1")?, &CounterSettings::default(), &NONE);
         assert!(matches!(action, Ok(CounterAction::Continue)));
         assert!(core.events_after(0).iter().any(|r| r.event().kind == "merge_failed"));
@@ -163,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_failure_past_the_threshold_cuts_finer() -> Result<(), CoreError> {
-        let mut core = merged_core("cut", "U-2")?;
+        let (_dir, mut core) = merged_core("cut", "U-2")?;
         for _ in 0..2 {
             record_failure(&mut core, &failed("c2")?)?;
         }
