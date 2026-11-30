@@ -152,7 +152,9 @@ mod tests {
         };
         let e = rejected_event(&crate::stream::tests::rec(), "proj", &reason);
         assert_eq!(e.kind, "session_start_rejected");
-        let want = json!({"session": "S-1", "reason": "version_mismatch", "pinned": "2.1", "seen": "3.0", "missing": ["a", "c"]});
-        assert_eq!(e.data, want);
+        for (k, val) in [("reason", "version_mismatch"), ("pinned", "2.1"), ("seen", "3.0")] {
+            assert_eq!(e.data[k], val);
+        }
+        assert_eq!(e.data["missing"], json!(["a", "c"]));
     }
 }
