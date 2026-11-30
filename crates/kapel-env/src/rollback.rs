@@ -42,9 +42,10 @@ impl PackageHistory {
         self.entries[..end].iter().rposition(|e| !e.abandoned)
     }
 
-    /// The version must be strictly higher than the current one and the package must validate.
+    /// The version must be strictly higher than every version in the history, abandoned ones included,
+    /// so an abandoned number is never reused; the package must validate.
     pub fn install(&mut self, package: Package) -> Result<(), InstallError> {
-        if self.current().is_some_and(|c| c.version >= package.version) {
+        if self.entries.iter().any(|e| e.package.version >= package.version) {
             return Err(InstallError::Downgrade);
         }
         plan(&package, self.current(), false)?;
@@ -140,6 +141,17 @@ mod tests {
         assert_eq!(cur(&h), Some(2));
         assert_eq!(h.install(pkg(4)), Ok(()));
         assert_eq!((cur(&h), prev(&h)), (Some(4), Some(2)));
+    }
+
+    #[test]
+    fn abandoned_version_number_is_never_reused() {
+        let mut h = history(&[1, 2, 3]);
+        assert!(h.restore_previous().is_ok());
+        assert_eq!(h.install(pkg(3)), Err(InstallError::Downgrade));
+        assert_eq!(h.entries.len(), 3);
+        assert_eq!((cur(&h), prev(&h)), (Some(2), Some(1)));
+        assert_eq!(h.install(pkg(4)), Ok(()));
+        assert_eq!(cur(&h), Some(4));
     }
 
     #[test]
