@@ -4,6 +4,8 @@ pub mod card;
 pub mod description;
 pub mod registry;
 pub mod retelling;
+#[cfg(test)]
+mod sample;
 pub mod skeleton;
 pub mod stack;
 pub mod stepcheck;
