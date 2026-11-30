@@ -3,4 +3,5 @@
 pub mod bisect;
 pub mod queue;
 pub mod snapshot;
+pub mod version;
 pub mod window;
