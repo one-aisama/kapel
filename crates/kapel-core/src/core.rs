@@ -38,15 +38,15 @@ impl Core {
                 .map_err(JournalError::from)?,
         );
         let outcome = read_all(path)?;
-        let journal = Journal::open(path)?;
-        let core = Self {
-            journal,
+        if outcome.events.last().is_some_and(|r| r.event().seq == u64::MAX) {
+            return Err(CoreError::SeqExhausted);
+        }
+        Ok(Self {
+            journal: Journal::open(path)?,
             path: path.to_path_buf(),
             events: outcome.events,
             torn_tail: outcome.torn_tail,
-        };
-        core.next_seq()?;
-        Ok(core)
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -218,7 +218,10 @@ mod tests {
         let dir = tmp("maxseq")?;
         let path = dir.join("j.jsonl");
         Core::open(&path)?.append(ev(u64::MAX)?)?;
+        std::fs::OpenOptions::new().append(true).open(&path)?.write_all(b"{\"seq\":")?;
+        let before = std::fs::read(&path)?;
         assert!(matches!(Core::open(&path), Err(CoreError::SeqExhausted)));
+        assert_eq!(std::fs::read(&path)?, before);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
