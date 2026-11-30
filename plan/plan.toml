@@ -1363,7 +1363,7 @@ what = """Module waiting.rs (R-105: waiting per unit, repeats, rework). Pure fun
 id = "U-071"
 item = "P-011"
 title = "kapel-metrics: main branch green share, failed releases, recovery time"
-deps = ["U-070"]
+deps = ["U-113"]
 files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/branch.rs"]
 size = 140
 check = "cargo test -p kapel-metrics"
@@ -1973,3 +1973,25 @@ files = ["crates/kapel-core/src/core.rs"]
 size = 70
 check = "cargo test -p kapel-core"
 what = """Serves R-099, R-101 (last-move time per unit), R-116. Because kapel_journal::State cannot list its units, Core::units() -> Vec<UnitView> sorted by id collects the ids from the events' unit field and takes the values from State::status and State::last_move_ms (last status event data.status wins; the last event of the unit sets last_move_ms). handle_state() returns Response::State. Tests: empty journal gives no units; units and statuses survive a reopen with the same next_seq; units() agrees with State for every unit; a unit with only non-status events has status None."""
+
+# ---------- cut of U-070 by the center: 165 code lines over the limit 150; tests depended on the real clock. U-070 dropped; its draft is on unit/U-070.
+
+[[unit]]
+id = "U-112"
+item = "P-011"
+title = "kapel-metrics: event view and waiting per unit"
+deps = ["U-102"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/waiting.rs"]
+size = 100
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. waiting.rs works over a plain view of an event, not over kapel_journal::Recorded, so tests give times explicitly and never sleep or read a clock (center decision: the U-070 draft needed 3 ms pauses between journal appends). EventView { unit: Option<String>, kind: String, at_ms: u64, status: Option<UnitStatus>, outcome: Option<RunOutcome> } with From<&Recorded> (status read from data.status of kind STATUS_KIND). waiting_per_unit(events: &[EventView], now_ms) -> BTreeMap<String, u64>: milliseconds each unit spent in waits_slot or waits_answer; an interval is closed by the next status event of the same unit; an open last interval closes at now_ms, never negative (now before the last event counts 0). Tests with views built directly: a unit waiting 3 intervals sums them; an open interval closes at now; now before the last event gives 0; events of two units do not mix; one test writes two status events to a journal in a temp dir, reads them with read_all and checks the From conversion (status, unit, kind)."""
+
+[[unit]]
+id = "U-113"
+item = "P-011"
+title = "kapel-metrics: attempts and rework share"
+deps = ["U-112"]
+files = ["crates/kapel-metrics/src/waiting.rs"]
+size = 60
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. Over &[EventView]: attempts_per_unit(events) -> BTreeMap<String, u32> counts events with an outcome whose RunOutcome::counts_as_attempt() is true (a no-result outcome does not count, R-064). rework_share(events) -> MetricValue: Share of units that returned to running after at_gate or in_merge_queue at least once, over units that ever ran; no running unit gives NoData. Tests with views built directly: no-result outcomes are not attempts; a unit going at_gate then running again counts as rework, a straight run to done does not; empty input gives an empty map and NoData."""
