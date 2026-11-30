@@ -1,8 +1,9 @@
-//! The gate counts the changed lines of a unified diff and checks the size of the unit (R-035, R-099).
+//! The gate counts the changed lines of a unified diff and checks its size and formatting (R-035, R-099).
 
 use crate::base::draft;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::fixsize::{SizeFacts, SizeVerdict, size_verdict};
+use kapel_gate::fmtoff::check_formatting;
 use kapel_model::Role;
 use serde_json::json;
 
@@ -71,6 +72,15 @@ pub fn check_size(
         core.record(draft(kind, Role::Program, Some(unit), data))?;
     }
     Ok(verdict)
+}
+
+/// True when the diff turns no formatting off; else records `format_off` with the offending lines.
+pub fn check_format(core: &mut Core, unit: &str, diff: &str) -> Result<bool, CoreError> {
+    let Err(lines) = check_formatting(diff) else {
+        return Ok(true);
+    };
+    core.record(draft("format_off", Role::Program, Some(unit), json!({"lines": lines})))?;
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -171,6 +181,25 @@ new file mode 100644
         assert_eq!(verdict, SizeVerdict::WithinTolerance { excess: 10 });
         let data = json!({"excess": 10, "reason": "review fix"});
         assert_eq!(recorded(&core), one("size_tolerance", data));
+        Ok(())
+    }
+
+    #[test]
+    fn a_clean_diff_keeps_formatting_on_and_records_nothing() -> R {
+        let (_dir, mut core) = open("format-clean")?;
+        assert!(check_format(&mut core, "U-1", SMALL)?);
+        assert!(recorded(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_added_skip_attribute_is_refused_with_one_event() -> R {
+        let (_dir, mut core) = open("format-off")?;
+        // Joined at run time so this file's own diff does not contain the marker.
+        let line = format!("+#[{}::skip]", "rustfmt");
+        let diff = format!("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n{line}\n fn a() {{}}\n");
+        assert!(!check_format(&mut core, "U-1", &diff)?);
+        assert_eq!(recorded(&core), one("format_off", json!({"lines": [line]})));
         Ok(())
     }
 }
