@@ -78,10 +78,10 @@ mod tests {
         }
     }
     fn rejected(r: StartCheck) -> Option<RejectReason> {
-        match r {
-            StartCheck::Rejected { reason } => Some(reason),
-            StartCheck::Ok => None,
-        }
+        let StartCheck::Rejected { reason } = r else {
+            return None;
+        };
+        Some(reason)
     }
 
     #[test]
