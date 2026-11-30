@@ -620,7 +620,7 @@ so decide() gives Start. Method cancel_stale(&mut self, running: &[RunRef], curr
 String, commit: String } returns the runs whose commit differs from the unit's new tip (the stale runs to cancel), leaving current ones.
 Tests: second decide with the same input is Reuse and creates no start; changed package version gives Start; NoResult is not cached;
 Green then Red on one fingerprint is Flaky and the first is kept; Same on a repeat; cancel_stale returns only old-tip runs, and with an
-empty list returns an empty list."""
+empty list returns an empty list. Also first, from the U-035 review: Fingerprint derives PartialOrd, Ord and Hash (it is a map key here; you may edit mark.rs for this); GateMark fields become private with read methods fingerprint(), outcome(), failed_steps(), so a mark is built only by from_gate or deserialization."""
 
 [[unit]]
 id = "U-037"
