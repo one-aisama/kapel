@@ -4152,3 +4152,112 @@ files = ["crates/kapel-sessions/src/writeguard.rs"]
 size = 90
 check = "cargo test -p kapel-sessions"
 what = """R-133, R-016. crates/kapel-sessions/src/writeguard.rs: on Windows the guard is right for drive letters, backslashes and forward slashes, and letter case: components (and the drive letter) are compared ignoring ASCII case on Windows (ASCII only, so that anything doubtful is refused); on Linux the comparison stays exact. It stays a pure lexical check (no disk access) and refuses when in doubt: on Windows a path component that ends with a dot or a space (other than the exact `.` and `..`) is refused, because the system strips these and `.. ` could escape; a rooted path without a drive and a drive-relative path (C:x) are refused as not absolute; `..` never climbs above the drive root. The four tests that fail on Windows today (dot_dot_escape_is_refused, file_in_worktree_passes, prefix_sibling_is_refused, repository_root_file_is_refused) pass on both systems with the same meaning, by building the paths from an OS-specific root helper in the tests (e.g. C:\\repo on Windows, /repo on Linux). Add Windows-only tests for: other letter case passes, forward slashes pass, other drive refused, trailing dot/space component refused; and a Linux test that other letter case is refused. Before finishing, from the worktree run `wincheck.sh test -p kapel-sessions` and `wincheck.sh clippy -p kapel-sessions --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+# Item added by a sub-center for the center: code tools crate kapel-code (sub-center SC-13)
+[[item]]
+id = "P-018"
+title = "Code tools: code map, weakening of tests and types, mutants on changed lines, rules keeper"
+parent = ["R-092", "R-054", "R-052", "R-056", "R-094"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-018: code tools crate kapel-code (sub-center SC-13)
+
+[[unit]]
+id = "U-307"
+item = "P-018"
+title = "kapel-code: code map text from module headers"
+deps = []
+files = ["crates/kapel-code/Cargo.toml", "Cargo.lock", "crates/kapel-code/src/lib.rs", "crates/kapel-code/src/codemap.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel-code"
+what = """R-092. Create crate kapel-code (Cargo.toml with the same workspace keys as the other crates and `[lints] workspace = true`; src/lib.rs starts with `//! <purpose>`). This crate holds Kapel's code tools as pure logic. Module codemap.rs: `SourceFile { path: String, text: String }`; `header_of(text) -> Option<&str>`: the first line, trimmed, must start with `//!` followed by a non-empty purpose (trimmed). `build_map(files: &[SourceFile]) -> Result<String, Vec<String>>`: the Err value lists every path without a header, sorted; the Ok value has exactly the format of the map that tools/bmboot/codemap.py writes (identical title line and table header, one row per file sorted by path, trailing newline). Tests: rows sorted by path; a file without a header and a file with an empty `//!` are both named; the header only on the second line does not count."""
+
+[[unit]]
+id = "U-308"
+item = "P-018"
+title = "kapel-code: stale code map check and rebuild on disk"
+deps = ["U-307"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/mapfs.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-code"
+what = """R-092. New module mapfs.rs. `collect_sources(root: &Path) -> io::Result<Vec<SourceFile>>`: every `.rs` file under root/crates/*/src, recursively, paths relative to root with `/` separators, sorted; symbolic links are not followed. `MapState { Fresh, Stale, MissingHeader(Vec<String>) }` and `check_map(root, map_path) -> io::Result<MapState>`: a missing map file is Stale; any difference from the built text (a manual edit) is Stale; a module without a header is MissingHeader (a red check). `rebuild_map(root, map_path) -> io::Result<MapState>`: when no header is missing, writes the built text over whatever is there (a manual edit is overwritten, R-092) and returns Fresh; with a missing header writes nothing. Tests use a temp folder under std::env::temp_dir that is removed when dropped; cover: manual edit is Stale then overwritten by rebuild; missing header is red and nothing is written; missing map is Stale."""
+
+[[unit]]
+id = "U-309"
+item = "P-018"
+title = "kapel-code: read the added and removed lines of a unified diff"
+deps = ["U-308"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/diff.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-code"
+what = """R-052, R-056. New module diff.rs: `FileDiff { old_path: Option<String>, new_path: Option<String>, added: Vec<Line>, removed: Vec<Line> }`, `Line { number: u32, text: String }` (added lines numbered in the new file, removed lines in the old file, text without the leading +/-). `parse_diff(diff: &str) -> Vec<FileDiff>` for `git diff` output: `--- a/x` and `+++ b/x` headers (`/dev/null` gives None), several files and several hunks, hunk headers `@@ -a,b +c,d @@` with omitted counts meaning 1. Inside a hunk use the counts of the header, so a content line that starts with `++ ` or `-- ` is not taken for a file header; the no-newline-at-end-of-file marker line belongs to neither side. A malformed hunk header or a truncated hunk must not be silently ignored: return `Result<Vec<FileDiff>, DiffError>` naming the line. Tests: two files with line numbers; new and deleted file; the `+++ ` content line inside a hunk; bad header is an error."""
+
+[[unit]]
+id = "U-310"
+item = "P-018"
+title = "kapel-code: blank comments and literals of Rust source"
+deps = ["U-309"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/mask.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-code"
+what = """R-054. New module mask.rs: `mask_rust(source: &str) -> String` replaces the contents of line comments, block comments (nested), string literals (normal with escapes, raw with any number of `#`, byte and C strings) and char literals with spaces, keeping every newline, so that later scanning of braces, attributes and assert names is not fooled by text. Lifetimes such as `'a` must stay and not open a char literal. Tests: assert inside a string and inside a comment disappears; a brace char literal disappears; lifetimes survive; nested block comment; raw string with a quote inside; line count unchanged."""
+
+[[unit]]
+id = "U-311"
+item = "P-018"
+title = "kapel-code: recorded signs of the tests in Rust source"
+deps = ["U-310"]
+files = ["crates/kapel-code/Cargo.toml", "Cargo.lock", "crates/kapel-code/src/lib.rs", "crates/kapel-code/src/testsigns.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-code"
+what = """R-054. New module testsigns.rs. Reuse the existing home of the weakening rule: add kapel-gate (path dependency) and fill its `kapel_gate::weaken::TestSigns`; do not define a second signs type or a second comparison. `add_signs(signs: &mut TestSigns, path: &str, source: &str)`: work on `mask::mask_rust(source)`; a test is a fn carrying `#[test]` or a path attribute ending in `::test` (for example tokio::test, also with arguments); its key is `<path>::<fn name>`; checks[key] = number of macro calls in its body (braces matched) whose name starts with `assert` or `debug_assert`; a test with `#[ignore]` or a `cfg_attr(..)` that applies ignore goes into skipped, whatever the attribute order. Two tests with the same name in one file (different modules) must not hide each other: sum their checks. Tests: counts per test; ignored before and after #[test]; tokio test; a helper fn without the attribute is not a test; a commented-out test is not recorded."""
+
+[[unit]]
+id = "U-312"
+item = "P-018"
+title = "kapel-code: lower thresholds and the weakened-test report of a change"
+deps = ["U-311"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/testsigns.rs", "crates/kapel-code/src/testchange.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """R-054. In testsigns.rs also record `thresholds[key]`: the sum of the integer literals that stand as lower bounds inside the assert calls of a test: `x >= N`, `x > N`, `N <= x`, `N < x` (underscores in literals allowed; `=>`, `->`, `<<`, `>>` and generics are not comparisons); a test with no lower bound has no entry. New module testchange.rs: `weakened_tests(old: &[SourceFile], new: &[SourceFile]) -> Vec<kapel_gate::weaken::Weakening>`: builds both sign sets and calls `kapel_gate::weaken::detect_weakening` (the gate decision stays `kapel_gate::weaken::weaken_gate`: the review mark is there). `old` and `new` are the touched files before and after; a deleted file is simply absent from `new`. If a test keeps its checks but loses every lower bound it had, that must also be reported as LowerThreshold with `to: 0`. Tests: the requirement's check: one test deleted and the threshold of another lowered gives both names, and weaken_gate without a review mark is Closed with both; with the mark it is Open; a removed bound is reported."""
+
+[[unit]]
+id = "U-313"
+item = "P-018"
+title = "kapel-code: weakened types in a diff against recorded signs"
+deps = ["U-312"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/types.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """R-052 (the detection part only, not an editor hook). New module types.rs. `TypeSign { extension: String, pattern: String }`: a recorded sign is data given by the caller: in files with this extension the pattern means a type was widened. `default_signs()` returns signs for the top type `any` of TypeScript files (`ts`, `tsx`: `: any`, `as any`, `<any>`, `any[]`) only, because that is the case the requirement names. `weakened_types(diff: &[diff::FileDiff], signs: &[TypeSign]) -> Vec<TypeWeakening { path, line: u32, pattern }>`: per file and per sign, count whole-token matches (the characters around the pattern must not extend an identifier, so `: anyone` is no match) in added and in removed lines; report only when the added count is larger than the removed count (moving or editing a line that already had it is not a new weakening), naming the added lines that carry the pattern, as many as the net increase, the last ones. Blank text after `//` on a line is ignored. A deleted file reports nothing. `type_check_exit(found) -> i32`: 0 when empty, 1 otherwise. Tests: replacing a type with any is red; an unchanged moved line is green; `anyone` is no match; another extension is no match."""
+
+[[unit]]
+id = "U-314"
+item = "P-018"
+title = "kapel-code: select mutants only on changed lines covered by tests"
+deps = ["U-313"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/mutants.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-code"
+what = """R-056 (selection only, no mutation engine). New module mutants.rs: `LineRef { path: String, line: u32 }`; `Candidate { at: LineRef, change: String }` (a mutation proposed by an outside engine, the change is its text). `changed_lines(diff: &[diff::FileDiff]) -> BTreeMap<LineRef, String>` (added lines of the new files with their text). `select(changed, covered: &BTreeSet<LineRef>, candidates: &[Candidate]) -> Vec<Candidate>`: keep only candidates on a line that is both changed and covered, at most one per line (deterministic: the smallest change text), sorted by line. Tests: the requirement's check: 10 changed lines, 6 covered, several candidates per line and some on unchanged lines: at most 6 mutants, all on changed covered lines; the order of candidates does not change the result."""
+
+[[unit]]
+id = "U-315"
+item = "P-018"
+title = "kapel-code: mutant judgments stored by fingerprint, not repeated on a tip"
+deps = ["U-314"]
+files = ["crates/kapel-code/Cargo.toml", "Cargo.lock", "crates/kapel-code/src/lib.rs", "crates/kapel-code/src/judgments.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-code"
+what = """R-056. New module judgments.rs. Add sha2 (same version as kapel-journal uses) and serde with derive. `fingerprint(candidate, line_text) -> String`: SHA-256 hex over path, line number, line text and change, with an unambiguous separation of the fields. `Judgment { Killed, Survived }`. `JudgmentStore` (Serialize, Deserialize, Default; serde_json round trip must work): `plan(tip, selected: &[(Candidate, String line_text)]) -> Vec<Candidate>` returns only the mutants to create: none whose fingerprint already has a judgment, and none at all for the same fingerprint already planned on this same tip, so a repeated start on the same tip creates no mutants (R-056). `record(fingerprint, Judgment)` keeps the first judgment; `judgment(fingerprint) -> Option<Judgment>`. A planned mutant that got no judgment (the run ended with no result) must be able to be planned again after `abandon(tip)` clears the planned marks of that tip. No clock, no files. Tests: second start on the same tip gives no mutants, also after a serde round trip; a judged mutant is not recreated; changed line text gives a new fingerprint; abandon lets unjudged ones return but not judged ones."""
+
+[[unit]]
+id = "U-316"
+item = "P-018"
+title = "kapel-code: rules keeper criterion"
+deps = ["U-315"]
+files = ["crates/kapel-code/src/lib.rs", "crates/kapel-code/src/ruleskeeper.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-code"
+what = """R-094. New module ruleskeeper.rs: `ErrorFound { class: String, finding: String }` (one time checks found an error of this class; `finding` identifies that time, for example the check run and place); `CodeRule { name, class, check: Option<String> }` where check is the mechanical check (a command or lint name; blank counts as none). `Refusal { FoundTooRarely { found: u32 }, NotMechanical }`, each with an English reason via Display. `admit(rule, found: &[ErrorFound]) -> Result<(), Vec<Refusal>>`: accepted only when at least 2 distinct findings of the rule's class exist AND there is a mechanical check; every failed condition is named. The same finding listed twice counts once. `RulesKeeper` holds accepted rules: `offer(rule, found)` adds it only when admitted and returns the refusals otherwise; offering a rule with an accepted name again does not duplicate it. Tests: the requirement's check: 2 violations and a check is accepted; 1 violation refused with the reason; no check refused with the reason; both failures give both reasons; repeated finding counts once; another class does not count."""
