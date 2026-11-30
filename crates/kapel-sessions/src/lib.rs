@@ -9,6 +9,7 @@ pub mod rolemodel;
 pub mod startset;
 pub mod state;
 pub mod stream;
+pub mod workerinput;
 pub mod workway;
 
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
@@ -22,4 +23,5 @@ pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
 pub use startset::{StartItem, check_start_set, is_system};
 pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
+pub use workerinput::{InputError, WorkerInput, check_worker_input};
 pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
