@@ -1,10 +1,10 @@
-//! Recorded signs of the tests in Rust source: checks per test and skipped tests (R-054).
+//! Recorded signs of the tests in Rust source: checks and lower thresholds per test, skipped tests (R-054).
 
 use crate::mask::mask_rust;
 use kapel_gate::weaken::TestSigns;
 
 /// Adds the signs of every test in `source` under the key `<path>::<fn name>`. Tests that
-/// share a name in one file share the key, and their checks are summed.
+/// share a name in one file share the key, and their checks and thresholds are summed.
 pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
     let masked = mask_rust(source);
     let tokens = tokenize(&masked);
@@ -27,7 +27,12 @@ pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
                 if ignored {
                     signs.skipped.insert(key.clone());
                 }
-                *signs.checks.entry(key).or_default() += count_asserts(&tokens[open..end]);
+                let body = &tokens[open..end];
+                if let Some(bound) = lower_bounds(body) {
+                    let sum = signs.thresholds.entry(key.clone()).or_default();
+                    *sum = sum.saturating_add(bound);
+                }
+                *signs.checks.entry(key).or_default() += assert_calls(body).map(|_| 1).sum::<u32>();
                 (test, ignored) = (false, false);
                 at = end;
             }
@@ -95,14 +100,63 @@ fn applies_ignore(attr: &[&str]) -> bool {
     }
 }
 
-/// Calls of macros whose name starts with `assert` or `debug_assert`.
-fn count_asserts(body: &[&str]) -> u32 {
-    let calls = body.windows(3).filter(|w| {
+/// Calls of macros whose name starts with `assert` or `debug_assert`: where each one opens.
+fn assert_calls(body: &[&str]) -> impl Iterator<Item = usize> {
+    let calls = body.windows(3).enumerate().filter(|(_, w)| {
         (w[0].starts_with("assert") || w[0].starts_with("debug_assert"))
             && w[1] == "!"
             && matches!(w[2], "(" | "[" | "{")
     });
-    calls.map(|_| 1).sum()
+    calls.map(|(at, _)| at + 2)
+}
+
+/// The sum of the integers in `x >= N`, `x > N`, `N <= x` and `N < x` inside the assert
+/// calls, or `None` when there is no such bound.
+fn lower_bounds(body: &[&str]) -> Option<u64> {
+    let mut bounds = Vec::new();
+    for open in assert_calls(body) {
+        let close = match body[open] {
+            "(" => ")",
+            "[" => "]",
+            _ => "}",
+        };
+        let call = &body[open..closing(body, open, body[open], close)];
+        let token = |i: usize| call.get(i).copied().unwrap_or_default();
+        // A call starts with its delimiter, so an operator is never the first token.
+        for i in 1..call.len() {
+            let (before, after) = (token(i - 1), token(i + 1));
+            // The neighbours rule out `=>`, `->`, `<<` and `>>`.
+            let (number, outer) = match token(i) {
+                ">" if !matches!(before, "=" | "-" | ">") && after != ">" => {
+                    let at = i + 1 + usize::from(after == "=");
+                    (token(at), token(at + 1))
+                }
+                "<" if before != "<" && after != "<" => (before, token(i.saturating_sub(2))),
+                _ => continue,
+            };
+            // A dot next to the number makes it a part of a float or a tuple field.
+            if outer != "." {
+                bounds.extend(integer(number));
+            }
+        }
+    }
+    let sum = bounds.iter().fold(0, |sum: u64, &n| sum.saturating_add(n));
+    (!bounds.is_empty()).then_some(sum)
+}
+
+/// The value of an integer literal, with or without underscores, a radix and a type.
+fn integer(token: &str) -> Option<u64> {
+    let plain = token.replace('_', "");
+    let (radix, digits) = match plain.get(..2) {
+        Some("0x") => (16, &plain[2..]),
+        Some("0o") => (8, &plain[2..]),
+        Some("0b") => (2, &plain[2..]),
+        _ => (10, plain.as_str()),
+    };
+    let end = digits.find(|c: char| !c.is_digit(radix));
+    let (value, suffix) = digits.split_at(end.unwrap_or(digits.len()));
+    let typed = suffix.is_empty() || suffix.starts_with(['u', 'i']);
+    u64::from_str_radix(value, radix).ok().filter(|_| typed)
 }
 
 #[cfg(test)]
@@ -170,5 +224,21 @@ mod tests {
     fn commented_out_test_is_not_recorded() {
         let source = "// #[test]\n// fn a() {}\n/* #[test] fn b() {} */\nfn c() {}";
         assert_eq!(signs(source), TestSigns::default());
+    }
+
+    #[test]
+    fn sums_the_lower_bounds_inside_asserts() {
+        let source = r#"
+            #[test]
+            fn t() { assert!(a >= 1_000 && b > 20u64); assert!(3 <= c, "d > 500"); assert![4 < e]; if f > 9 {} }
+            #[test]
+            fn none() {
+                assert!(a < 1 && 2 >= b && c > 0.5 && 0.5 < c && t.1 < d && e << 3 > f && g >> 4 == 0);
+                assert!(matches!(h, X { .. } if i == Vec::<u8>::new()));
+                assert!(match j { _ => 5 } == k(|| -> 6 { 6 }));
+            }
+        "#;
+        let expected = [("a.rs::t".to_string(), 1027)];
+        assert_eq!(signs(source).thresholds, expected.into());
     }
 }
