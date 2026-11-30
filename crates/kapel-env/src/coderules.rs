@@ -25,6 +25,8 @@ pub struct CodeRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeRuleError {
     BlankId,
+    /// An id with a control character; it would break the id's sub-heading line in a prompt.
+    ControlInId(String),
     BlankText(String),
     DuplicateId(String),
 }
@@ -36,12 +38,16 @@ pub struct CodeRules {
 }
 
 impl CodeRules {
-    /// Refuses an id or a text that is blank after trim, and a duplicate id.
+    /// Refuses an id or a text that is blank after trim, an id with a control character
+    /// (line breaks included), and a duplicate id.
     pub fn new(rules: Vec<CodeRule>) -> Result<CodeRules, CodeRuleError> {
         let mut ids = BTreeSet::new();
         for rule in &rules {
             if rule.id.trim().is_empty() {
                 return Err(CodeRuleError::BlankId);
+            }
+            if rule.id.chars().any(char::is_control) {
+                return Err(CodeRuleError::ControlInId(rule.id.clone()));
             }
             if rule.text.trim().is_empty() {
                 return Err(CodeRuleError::BlankText(rule.id.clone()));
@@ -90,6 +96,15 @@ mod tests {
         }
         let twice = vec![rule("a", General, "x"), rule("a", ProjectOnly, "y")];
         assert_eq!(CodeRules::new(twice), Err(CodeRuleError::DuplicateId("a".into())));
+    }
+
+    #[test]
+    fn control_character_in_id_is_refused() {
+        for id in ["a\nb", "a\rb", "a\tb"] {
+            let refused = CodeRules::new(vec![rule(id, General, "t")]);
+            assert_eq!(refused, Err(CodeRuleError::ControlInId(id.into())));
+        }
+        assert!(CodeRules::new(vec![rule("a", General, "one\r\n\ttwo")]).is_ok());
     }
 
     #[test]
