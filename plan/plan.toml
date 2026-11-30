@@ -2434,6 +2434,8 @@ deps = ["U-082"]
 files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/protocol.rs"]
 size = 85
 check = "cargo test -p kapel-core"
+# Limit of this unit: 170 (center): 169 code lines; the extra lines are the recovery fix and the three failed-append cases the review required (a journal must stay readable after recovery)
+size_limit = 170
 what = """Serves R-118, R-099. Core writes through a private trait EventSink (append(Event) -> Result<Recorded, JournalError>) implemented for kapel_journal::Journal, with open_with_sink for tests; tests use a fake sink that fails on demand. A failed append sets the sticky journal_fault: Option<String> (the I/O error message); while set, gate_open() is false; state still answers and carries journal_fault (a new Response::State field, skipped when None; update the protocol round-trip test). retry_journal() appends one journal_recovered event and clears the flag on success. Tests: a failing sink sets the fault and closes the gate; state shows the fault; after the fake recovers retry_journal clears it and gate_open is true."""
 
 [[unit]]
