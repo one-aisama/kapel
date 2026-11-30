@@ -35,20 +35,32 @@ mod tests {
 
     #[test]
     fn executor_system_only_passes() {
-        let items = [StartItem::Rules, StartItem::Plan, StartItem::Permissions, StartItem::Hooks, StartItem::RoleTools];
+        let items = [
+            StartItem::Rules,
+            StartItem::Plan,
+            StartItem::Permissions,
+            StartItem::Hooks,
+            StartItem::RoleTools,
+        ];
         assert_eq!(check_start_set(Role::Executor, &items), Ok(()));
     }
 
     #[test]
     fn executor_personal_file_refused() {
         let items = [StartItem::Rules, StartItem::OwnerPersonalFile];
-        assert_eq!(check_start_set(Role::Executor, &items), Err(vec![StartItem::OwnerPersonalFile]));
+        assert_eq!(
+            check_start_set(Role::Executor, &items),
+            Err(vec![StartItem::OwnerPersonalFile])
+        );
     }
 
     #[test]
     fn reviewer_harness_memory_refused() {
         let items = [StartItem::HarnessMemory];
-        assert_eq!(check_start_set(Role::Reviewer, &items), Err(vec![StartItem::HarnessMemory]));
+        assert_eq!(
+            check_start_set(Role::Reviewer, &items),
+            Err(vec![StartItem::HarnessMemory])
+        );
     }
 
     #[test]
@@ -59,6 +71,9 @@ mod tests {
     #[test]
     fn center_personal_file_refused() {
         let items = [StartItem::Plan, StartItem::OwnerPersonalFile];
-        assert_eq!(check_start_set(Role::Center, &items), Err(vec![StartItem::OwnerPersonalFile]));
+        assert_eq!(
+            check_start_set(Role::Center, &items),
+            Err(vec![StartItem::OwnerPersonalFile])
+        );
     }
 }
