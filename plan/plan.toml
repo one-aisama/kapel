@@ -3905,3 +3905,35 @@ files = ["crates/kapel-wire/src/diffcheck.rs"]
 size = 85
 check = "cargo test -p kapel-wire"
 what = """R-035, R-058, R-099. diffcheck.rs: gate_diff(core, unit, diff: &str, size: &SizeInputs, read: ReadFacts, report: &AgentReport) -> Result<DiffGate, CoreError>. SizeInputs {limit, tolerance, fix_round, reason}. The program counts the lines itself (diff_lines) and puts them into read.size_lines before reconcile::gate_facts, so an agent's reported size that differs is recorded as report_mismatch; then check_size and check_format. DiffGate {facts: ReadFacts, size: SizeVerdict, format_ok: bool, red: bool} with red true when the size is Red or the format is off. Tests on a real journal: a clean diff with an honest report is not red and records nothing; an agent reporting 10 lines for a 160-line diff records one report_mismatch and size_excess and is red; a formatting-off diff is red."""
+
+# ---------- units added by a sub-center for item P-011: R-105 metric inputs built from journal events
+
+[[unit]]
+id = "U-284"
+item = "P-011"
+title = "Short run waiting from journal events"
+deps = []
+files = ["crates/kapel-metrics/src/shortrun.rs", "crates/kapel-metrics/src/testjournal.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. In shortrun.rs add `run_times(events: &[kapel_journal::Recorded]) -> Vec<RunTimes>`, so short_run_waiting is computed from recorded events. Only envelope fields are used (no data fields): `run`, `project`, the journal time. Runs are keyed by (project, run). Kind run_queued creates the entry (queued_ms = its time; the first one wins); the first later run_started sets started_ms; the first run_finished after the start sets finished_ms (needed to know that a run is short). An event without `run` (or with an empty one) is skipped; run_started or run_finished of a run that has no run_queued is skipped (no made-up queue time); output in order of first queueing, RunTimes.run = the run field. Add constants RUN_QUEUED and RUN_STARTED to `kind` in lib.rs and use them in catalogue.rs sources instead of the literals. New test-only module testjournal.rs (`#[cfg(test)] mod testjournal;` in lib.rs, starts with a //! line): a helper that makes a temp folder removed on drop, appends given events (kind, project, optional run, optional device) to a real kapel_journal::Journal and returns read_all events; later units reuse it. The journal sets the times, so tests compare with the at_ms read back, never with fixed numbers. Tests: queued, started, finished events read back give a RunTimes with those times and short_run_waiting with a large limit gives the Number of the read-back wait; events without run and a start without a queue are skipped; only skipped events give NoData; two projects with the same run id stay apart."""
+
+[[unit]]
+id = "U-285"
+item = "P-011"
+title = "Device load from journal events"
+deps = ["U-284"]
+files = ["crates/kapel-metrics/src/load.rs", "crates/kapel-metrics/src/testjournal.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. In load.rs add `run_spans(events: &[kapel_journal::Recorded]) -> Vec<RunSpan>`, so device_load is computed from recorded events. Only envelope fields are used: `run`, `device`, `project`, the journal time. kind run_started with a non-empty run and device opens a span keyed by (project, run); kind run_finished (kind::RUN_FINISHED) of the same key closes the open span (its own device field is not needed). An event lacking a needed field is skipped; a finish without an open span is skipped. A second run_started of a key that is still open drops the earlier span, because its end is not known (never invent an end); this also applies when the second start has no device: then no span is open for the key. A span still open at the end of the events has finished_ms None. Export run_spans in lib.rs; use kind::RUN_STARTED. Test on events written to a real journal with the testjournal.rs helper (times are the read-back at_ms): start and finish give one closed span; an unfinished run gives an open span; a start without device or run and a lone finish give nothing and device_load of the result is empty; a restart keeps only the later span."""
+
+[[unit]]
+id = "U-286"
+item = "P-011"
+title = "Project share and code map freshness from journal events"
+deps = ["U-285"]
+files = ["crates/kapel-metrics/src/projshare.rs", "crates/kapel-metrics/src/freshness.rs", "crates/kapel-metrics/src/testjournal.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105. In projshare.rs add `finished_runs(events: &[kapel_journal::Recorded]) -> Vec<String>`: the envelope `project` of every run_finished event, as is (project_share already counts an empty name as unknown). In freshness.rs add a struct `CodemapTimes { built_ms: Vec<u64>, merged_ms: Vec<u64> }` and `codemap_times(events, project: &str) -> CodemapTimes`: journal times of the codemap_built and merge_finished events of that project only; no data fields are read. Add constants CODEMAP_BUILT and MERGE_FINISHED to `kind` in lib.rs, use them in catalogue.rs, export the new items. Test on events written to a real journal with the testjournal.rs helper (times are read back): project_share of finished_runs gives the right shares and other kinds are not counted; no run_finished gives an empty map; code_map_staleness over codemap_times counts only that project's merges after the build (the journal times never go backwards but may be equal in one millisecond, so a test that needs a merge strictly after the build must wait at least 2 ms between appends or compare with the read-back times); a project with merges but no codemap_built gives NotChecked."""
