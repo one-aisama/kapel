@@ -126,7 +126,7 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Origin: owner's decision
 
 ### R-020 The owner's word is recorded verbatim
-- What: each decision "by the owner's word" is recorded as one record: the verbatim text, what it relates to, when. Kinds: version, view, plan item with the owner's view (withdraw, override, defer), stack, security ban and its class (R-088), answer to a permission request of class "security" (R-006), answer to the center's question, weight of a project, admission of projects to a device.
+- What: each decision "by the owner's word" is recorded as one record: the verbatim text, what it relates to, when. Kinds (10): version, view, plan item with the owner's view (withdraw, override, defer), stack, loosening or switching off a security element (R-088), moving a security element to class "quality" (R-088), answer to a permission request of class "security" (R-006), answer to the center's question, weight of a project, admission of projects to a device.
 - Check: test: give one decision of each kind (10 kinds); the journal has 10 records with three fields; a "no" on a version contains the reason.
 - Source: design notes ("The owner's word"); cross-check 12
 - Origin: derived

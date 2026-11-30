@@ -1203,6 +1203,9 @@ deps = ["U-062"]
 files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/word.rs"]
 size = 120
 check = "cargo test -p kapel-word"
+# Limit of this unit: 160 (center 2026-11-30): one record type with ten kinds and its checks, 154 code lines; cutting off 4
+# lines would split the type from its tests.
+size_limit = 160
 what = """word.rs: `pub enum WordKind`, the complete list of 10 (R-020, decision of the center "10 in all"): Version, View, PlanItem
 (withdraw, override, defer), Stack, SecurityBan (ban and its class, R-088), PermissionAnswer (class "security", R-006), CenterAnswer,
 ProjectWeight, DeviceAdmission (admission of projects to a device). serde snake_case, `all()`, `label()`.
