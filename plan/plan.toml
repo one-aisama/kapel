@@ -2137,3 +2137,35 @@ files = ["crates/kapel-sessions/src/stream.rs"]
 size = 70
 check = "cargo test -p kapel-sessions"
 what = """Serves R-007. map_incoming adds permission_request (CanUseTool: the tool name and a keys list of the top-level input keys only - no input value reaches the journal), hook_callback (callback id), compaction (CompactBoundary), rate_limit (kind and status). Tests: CanUseTool input values never appear in the serialized event; each of the four kinds carries the session number and the device."""
+
+# ---------- cut of U-038 by the center: too large for one unit (three parts: counter decisions, fresh review verdict, small edit fork); cut before work. U-038 dropped; cut before work.
+
+[[unit]]
+id = "U-127"
+item = "P-005"
+title = "kapel-gate: no movement only after a cut; stuck stays until the center resolves it"
+deps = ["U-108"]
+files = ["crates/kapel-gate/src/counter.rs"]
+size = 50
+check = "cargo test -p kapel-gate"
+what = """Serves R-048 (at the threshold cut finer; stuck when cuts did not help or no movement). Center decisions after the U-108 review: NoMovement counts only after at least one cut (cuts >= 1), so the first response to the same failing steps is CutFiner; Stuck is sticky - once Stuck, record() keeps returning the same Stuck until the center calls resolve() after its analysis; the field comment of no_movement_threshold matches this. Tests: x, x, x at cuts 0 gives CutFiner; after a cut x, x, x gives Stuck(NoMovement); after Stuck a different red still gives Stuck; resolve() clears it."""
+
+[[unit]]
+id = "U-128"
+item = "P-005"
+title = "kapel-gate: verdict of a fresh reviewer only"
+deps = ["U-127"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/review.rs"]
+size = 90
+check = "cargo test -p kapel-gate"
+what = """Serves R-057. review.rs: const REVIEW_QUESTION = "Is it more complex than needed now?" (style is not assessed; the text says so). review_prompt(unit_title) -> String contains REVIEW_QUESTION and the statement that the reviewer has no write permission. ReviewerFacts { reviewer_session, executor_session, reviewer_started_at: u64, commit_at: u64, history_items: u32 } (journal order numbers set by the program). check_fresh(&ReviewerFacts) -> Result<(), NotFresh>: SameSession, StartedBeforeCommit, HasHistory, checked in that order. Verdict { fingerprint: Fingerprint, accepted, text }; Verdict::record(facts, fingerprint, accepted, text) is the only constructor and fails with NotFresh for a reviewer that is not fresh; is_current(&self, tip) is false after the tip changes. Tests: the prompt contains the question and the no-write statement; same session fails; start before the commit fails; history fails; a fresh reviewer gives a verdict carrying the fingerprint; the verdict is stale for a new tip."""
+
+[[unit]]
+id = "U-129"
+item = "P-005"
+title = "kapel-gate: the small and obvious edit fork, checked by numbers"
+deps = ["U-128"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/fork.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """Serves R-051. fork.rs: SmallEditLimits { max_lines (default 30) } from the settings. EditFacts { from_spec, marked_small_obvious, lines, files_edited, has_check }. ForkDecision { RunningAtOnce, ToProject { reason }, NotApplicable }. small_fork(&EditFacts, &SmallEditLimits): from_spec gives NotApplicable (a unit cut in the Spec that passed the give-out check does not use the fork); otherwise RunningAtOnce only when marked_small_obvious and lines <= max_lines and files_edited == 1 and has_check; any other case gives ToProject naming the first failed condition (the program checks the numbers; the mark alone is not enough). Tests: 30 lines, one file, with a check is RunningAtOnce; 31 lines, 2 files, no check and a missing mark each go to ToProject with their own reason; an 80 line two-file edit from the Spec is NotApplicable."""
