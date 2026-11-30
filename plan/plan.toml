@@ -5704,3 +5704,145 @@ files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/src/lib.rs", "doc
 size = 50
 check = "cargo test -p kapel-reqs"
 what = """R-033. In remark.rs: a check of a requested status (kapel_model::ItemStatus) refuses Dropped for a remark item, and a check of a rejection 'without a parent' refuses to reject a remark item; other statuses and other items pass. Tests for each rule."""
+
+# ---------- units added by a sub-center for item P-018: SC-25: review notes of P-018 left without units (R-051)
+
+[[unit]]
+id = "U-449"
+item = "P-018"
+title = "kapel-code: the code map title is pinned by a literal test"
+deps = []
+files = ["crates/kapel-code/src/codemap.rs"]
+size = 20
+check = "cargo test -p kapel-code"
+what = """R-092, R-051 (review note of P-018). Missing test: the tests of codemap.rs build the expected map from the HEAD constant itself, so a changed title or table header goes unnoticed. Add a test that compares build_map of one file with a fully literal expected string (title line, empty line, table header, separator, one row, final newline), written out in the test without HEAD. The text must be what tools/bmboot/codemap.py prints. No product code change."""
+
+[[unit]]
+id = "U-450"
+item = "P-018"
+title = "kapel-code: tests of source collection and of a lone CR in the map"
+deps = ["U-449"]
+files = ["crates/kapel-code/src/mapfs.rs"]
+size = 70
+check = "cargo test -p kapel-code"
+what = """R-092, R-051 (review notes of P-018). Missing tests in mapfs.rs. (1) collect_sources: files in nested folders under src are collected, paths use / and the result is sorted by path across crates; non-.rs files are left out; on Unix (cfg(unix)) a symbolic link to a file, to a folder and a crate whose src is a link are not followed. (2) check_map: a map on disk with a lone CR (not followed by LF) inserted is Stale. No product code change unless a test shows a defect."""
+
+[[unit]]
+id = "U-451"
+item = "P-018"
+title = "kapel-code: a missing crates folder gives an empty code map"
+deps = ["U-450"]
+files = ["crates/kapel-code/src/mapfs.rs"]
+size = 30
+check = "cargo test -p kapel-code"
+what = """R-092, R-051 (review note of P-018). In mapfs.rs collect_sources returns an error when root/crates does not exist, while the Python tool (tools/bmboot/codemap.py) gives an empty map. Make them agree: a missing crates folder (NotFound) gives an empty list, so rebuild_map writes the map with the heading and no rows, byte for byte what the Python tool prints for no files. Other errors stay errors. Test: a root without crates gives an empty list, and rebuild_map then check_map are Fresh with the literal expected text."""
+
+[[unit]]
+id = "U-452"
+item = "P-018"
+title = "kapel-code: the code map is written atomically"
+deps = ["U-451"]
+files = ["crates/kapel-code/src/mapfs.rs"]
+size = 70
+check = "cargo test -p kapel-code"
+what = """R-092, R-051 (review note of P-018). rebuild_map in mapfs.rs uses fs::write on the map itself, so a crash or a full disk leaves a cut-off map. Write the text to a new temporary file in the same folder as the map (a name unique per process and call, opened with create_new so nothing existing is written through), sync it, then rename it over the map. If any step after creating it fails, remove the temporary file and return the first error. Do not add dependencies. Tests: on Unix (cfg(unix)) a hard link to the old map keeps the old text after a rebuild (the map was replaced, not rewritten in place); after a successful rebuild and after a failed one (the map path is a non-empty folder) no extra file is left in the folder of the map."""
+
+[[unit]]
+id = "U-453"
+item = "P-018"
+title = "kapel-code: DiffError has Display and is an Error"
+deps = ["U-452"]
+files = ["crates/kapel-code/src/diff.rs"]
+size = 25
+check = "cargo test -p kapel-code"
+what = """R-052, R-056, R-051 (review note of P-018). DiffError in diff.rs has no Display and does not implement std::error::Error, so a caller cannot show it or pass it on with ?. Implement both; the text names the 1-based line of the diff text and the reason, for example `diff line 3: truncated hunk`. Test: the exact text of one real error from parse_diff, used through a &dyn std::error::Error."""
+
+[[unit]]
+id = "U-454"
+item = "P-018"
+title = "kapel-code: diff error lines are counted in linear time"
+deps = ["U-453"]
+files = ["crates/kapel-code/src/diff.rs"]
+size = 50
+check = "cargo test -p kapel-code"
+what = """R-052, R-056, R-051 (review notes of P-018). parse_diff in diff.rs finds the current line number with total - rest.clone().count(), which walks the rest of the diff for every line outside a hunk, so parsing is quadratic. Count the number as the lines are taken instead (for example an enumerated line iterator shared with read_hunk); the reported lines stay as they are. Tests: a malformed hunk header after earlier files and hunks is reported at its exact line; and the missing test of the marker in the middle of a hunk: the `No newline at end of file` marker line (it starts with a backslash) between the removed and the added line belongs to neither side, does not shift line numbers, and the hunk still reads to its end."""
+
+[[unit]]
+id = "U-455"
+item = "P-018"
+title = "kapel-code: test of the escaped quote char literal in the mask"
+deps = ["U-454"]
+files = ["crates/kapel-code/src/mask.rs"]
+size = 15
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review note of P-018). Missing test in mask.rs: the char literal written as quote, backslash, double quote, quote (and its byte form) must not open a string. Test: in a source with these literals followed by a real assert! call and a string that contains assert!, the code after the literals stays and only the contents of the literals and of the string are blanked (compare the exact masked text). No product code change unless the test shows a defect."""
+
+[[unit]]
+id = "U-456"
+item = "P-018"
+title = "kapel-code: tests of the shift guard and of lost bounds with fewer checks"
+deps = ["U-455"]
+files = ["crates/kapel-code/src/testsigns.rs", "crates/kapel-code/src/testchange.rs"]
+size = 35
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review notes of P-018). Two missing tests. (1) testsigns.rs: in lower_bounds the guard on `<<` has no test that fails without it: `assert!(3 << x != y)` and `assert!(a != 1 << b)` must record no threshold. (2) testchange.rs: weakened_tests reports a lost bound as LowerThreshold to 0 only when the test keeps at least as many checks; add a test where a test loses its bound together with one of its asserts: the result has FewerChecks for it and no LowerThreshold. No product code change unless a test shows a defect."""
+
+[[unit]]
+id = "U-457"
+item = "P-018"
+title = "kapel-code: a test inside macro_rules is keyed by the macro and variable"
+deps = ["U-456"]
+files = ["crates/kapel-code/src/testsigns.rs"]
+size = 50
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review note of P-018). In testsigns.rs a test written inside macro_rules as `#[test] fn $name() {..}` is recorded under the key `<path>::$`, so the templates of different macros share one key and their checks are summed. When the token after fn is `$` followed by a word, record the key `<path>::<macro>$<word>`, where <macro> is the name of the nearest preceding `macro_rules ! <macro>` in the file; with no such macro the key is `<path>::$<word>`. The checks, thresholds and ignore of the template are recorded as for any test. Test: two macros with a `fn $name` test each get two keys with their own check counts."""
+
+[[unit]]
+id = "U-458"
+item = "P-018"
+title = "kapel-code: nested cfg_attr is followed to a fixed depth"
+deps = ["U-457"]
+files = ["crates/kapel-code/src/testsigns.rs"]
+size = 50
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review note of P-018). applies_ignore in testsigns.rs recurses into cfg_attr without a limit, so deeply nested attributes in a source file overflow the stack. Follow at most 32 nested cfg_attr levels (a named constant). Deeper than that, do not recurse: count the attribute as applying ignore if any of its remaining tokens is `ignore`, so a hidden skip is reported rather than missed. Tests: ignore nested a few levels deep is found; 100000 nested cfg_attr with ignore inside is recorded as skipped without a crash; the same depth without ignore is not skipped."""
+
+[[unit]]
+id = "U-459"
+item = "P-018"
+title = "kapel-code: tests of the net increase of type signs and of a deleted file"
+deps = ["U-458"]
+files = ["crates/kapel-code/src/types.rs"]
+size = 40
+check = "cargo test -p kapel-code"
+what = """R-052, R-051 (review note of P-018). Missing tests in types.rs for weakened_types. (1) Net increase: a file diff with one removed line carrying a sign and three added lines carrying it reports exactly the last two added lines with their new line numbers. (2) A deleted file (new side /dev/null) whose removed lines carry signs gives no findings, and it does not hide a finding in another file of the same diff. No product code change unless a test shows a defect."""
+
+[[unit]]
+id = "U-460"
+item = "P-018"
+title = "kapel-code: a type sign of only spaces matches nothing"
+deps = ["U-459"]
+files = ["crates/kapel-code/src/types.rs"]
+size = 20
+check = "cargo test -p kapel-code"
+what = """R-052, R-051 (review note of P-018). In types.rs a caller's sign whose pattern is only white space matches at nearly every line. A pattern that is empty after trim must match nothing, like the empty one; patterns with other characters keep their spaces as written. Test: a diff with indented added lines and signs with the patterns of one space, several spaces and a tab gives no findings."""
+
+[[unit]]
+id = "U-461"
+item = "P-018"
+title = "kapel-code: test of the mutant lines of a deleted file"
+deps = ["U-460"]
+files = ["crates/kapel-code/src/mutants.rs"]
+size = 20
+check = "cargo test -p kapel-code"
+what = """R-056, R-051 (review note of P-018). Missing test in mutants.rs: changed_lines of a diff with a deleted file (new side /dev/null) next to a changed one contains only the added lines of the changed file, with their path and numbers. No product code change unless the test shows a defect."""
+
+[[unit]]
+id = "U-462"
+item = "P-018"
+title = "kapel-code: the rules keeper does not silently replace a rule"
+deps = ["U-461"]
+files = ["crates/kapel-code/src/ruleskeeper.rs"]
+size = 60
+check = "cargo test -p kapel-code"
+what = """R-094, R-051 (review notes of P-018). RulesKeeper::offer in ruleskeeper.rs lets an admitted rule silently replace a different accepted rule with the same name. Offering the identical rule again stays Ok and changes nothing; offering a different rule (other class or check) under a taken name is refused with a new Refusal::NameTaken, which has its Display text naming the reason, and the old rule stays. A rule that also fails admit gets only the refusals of admit. Update the doc comments. Tests: the different rule under a taken name is refused and the old one is kept; and the missing test: a rule without a mechanical check offered through offer is refused with NotMechanical and not kept."""
