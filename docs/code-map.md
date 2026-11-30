@@ -23,7 +23,7 @@
 | `crates/kapel-env/src/devicecheck.rs` | Version check of a device before work is given out (R-083). |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
 | `crates/kapel-env/src/package.rs` | Package manifest of environment elements and docs, with validation. |
-| `crates/kapel-env/src/rollback.rs` | Package history: every installed version is kept; restoring goes back to the previous one. |
+| `crates/kapel-env/src/rollback.rs` | Package history with restore, and the response to a broken guard: block and restore the previous version. |
 | `crates/kapel-gate/src/counter.rs` | Unit failure counter across all gates: the cut finer decision (R-048, R-059). |
 | `crates/kapel-gate/src/fork.rs` | Small and obvious edit fork: decided by numbers, not by the mark alone (R-051). |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
