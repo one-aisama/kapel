@@ -13,6 +13,7 @@ pub mod linecount;
 pub mod linestart;
 pub mod merge;
 pub mod mergeapply;
+pub mod pick;
 pub mod plan;
 pub mod reconcile;
 pub mod rolemodel;
