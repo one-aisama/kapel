@@ -1754,7 +1754,7 @@ deps = ["U-090"]
 files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/list.rs"]
 size = 70
 check = "cargo test -p kapel-runs"
-what = """list.rs: Run { id, project, kind, requirements, enqueued_at: u64 } (time is plain seconds passed in by the caller; the crate never reads a clock). RunList holds runs in arrival order: enqueue(run) and runs(); a run whose requirements failed strict parsing never reaches the list (R-069). Tests: three runs of different projects queued give 3 records with project, requirements and kind in arrival order (R-065); JSON round trip of Run. Serves R-065, R-069."""
+what = """list.rs: Run { id, project, kind, requirements, enqueued_at: u64 } (time is plain seconds passed in by the caller; the crate never reads a clock). RunList holds runs in arrival order: enqueue(run) and runs(); a run whose requirements failed strict parsing never reaches the list (R-069). Tests: three runs of different projects queued give 3 records with project, requirements and kind in arrival order (R-065); JSON round trip of Run. Serves R-065, R-069. Also, from the U-090 review: a test pins the JSON names of RunKind (holds_other_work, short, long); reading a Run from JSON goes through Requirements::from_json semantics (unknown requirement -> RequirementError::Unknown, programs normalized), not around them; Requirements::from_json refuses input that is not a JSON object."""
 
 # ---------- cut of U-052 by the center: 165 code lines over the limit 150. U-052 dropped; its draft is on unit/U-052.
 
