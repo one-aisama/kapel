@@ -6,7 +6,7 @@ use crate::failures::core_stopped_cleanly;
 use crate::handler::{Session, pending_events, respond_line};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,11 +33,11 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
-    let (mut session, mut line) = (Session::default(), String::new());
+    let (mut session, mut line) = (Session::default(), Vec::new());
     while !stop.load(Ordering::Relaxed) {
-        let complete = match reader.read_line(&mut line) {
+        let complete = match reader.read_until(b'\n', &mut line) {
             Ok(0) => return Ok(()),
-            Ok(_) => line.ends_with('\n'),
+            Ok(_) => line.ends_with(b"\n"),
             Err(e) if timed_out(&e) => false,
             Err(e) => return Err(e),
         };
@@ -45,7 +45,8 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
         {
             let mut core = core.lock().map_err(busy)?;
             if complete {
-                lines = respond_line(&mut core, &mut session, &line);
+                let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
+                lines = respond_line(&mut core, &mut session, text);
                 line.clear();
             }
             lines.extend(
@@ -65,6 +66,9 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
 /// A stale socket file is replaced; one a live core answers on is `AddrInUse`.
 pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
     if socket.exists() {
+        if !std::fs::symlink_metadata(socket)?.file_type().is_socket() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file"));
+        }
         if UnixStream::connect(socket).is_ok() {
             return Err(io::ErrorKind::AddrInUse.into());
         }
@@ -113,6 +117,7 @@ mod tests {
     use super::*;
     use crate::core::TmpDir;
     use std::thread::JoinHandle;
+    use std::time::Instant;
 
     type R = Result<(), Box<dyn std::error::Error>>;
     const STATE: &str = "{\"type\":\"state\"}";
@@ -130,7 +135,8 @@ mod tests {
         let (socket, stop) = (dir.join("s.sock"), Arc::new(AtomicBool::new(false)));
         let (s, t) = (socket.clone(), stop.clone());
         let handle = std::thread::spawn(move || serve(core, &s, t));
-        while !socket.exists() {
+        let started = Instant::now();
+        while !socket.exists() && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(Live(dir, socket, stop, handle))
@@ -138,6 +144,11 @@ mod tests {
 
     fn finish(live: Live) -> R {
         live.2.store(true, Ordering::Relaxed);
+        let started = Instant::now();
+        while !live.3.is_finished() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(live.3.is_finished(), "stop did not end the server");
         live.3.join().map_err(|_| "server panicked")??;
         assert!(!live.1.exists());
         drop(live.0);
@@ -165,9 +176,13 @@ mod tests {
         let sent = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
         assert!(request(&live.1, sent, WAIT)?[1].contains("\"ack\""));
         let mut event = String::new();
+        let started = Instant::now();
         while !event.contains("owner_command") {
             event.clear();
-            reader.read_line(&mut event)?;
+            assert!(
+                reader.read_line(&mut event)? > 0 && started.elapsed() < WAIT,
+                "no event"
+            );
         }
         finish(live)
     }
@@ -185,6 +200,23 @@ mod tests {
             .map(|e| e.kind());
         assert_eq!(err, Some(io::ErrorKind::AddrInUse));
         finish(live)
+    }
+
+    #[test]
+    fn a_regular_file_is_never_removed() -> R {
+        let dir = TmpDir::new("server", "file")?;
+        let file = dir.join("j.jsonl");
+        std::fs::write(&file, "data")?;
+        assert!(
+            serve(
+                Core::open(&dir.join("a.jsonl"))?,
+                &file,
+                Arc::new(AtomicBool::new(true))
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&file)?, "data");
+        Ok(())
     }
 
     #[test]
