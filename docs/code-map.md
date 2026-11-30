@@ -117,6 +117,7 @@
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
 | `crates/kapel-project/src/retelling.rs` | The retelling to the owner, confirmed only by the owner's word (R-023). |
 | `crates/kapel-project/src/stack.rs` | The stack choice record, its problems and the chosen stack (R-029). |
+| `crates/kapel-project/src/structure.rs` | The two structure diagrams of a project, tied to a requirements baseline (R-030). |
 | `crates/kapel-project/src/template.rs` | The new-project template as ordered steps (R-109). |
 | `crates/kapel-reqs/src/doc.rs` | Parse the text of a requirements document into its requirement blocks (R-025). |
 | `crates/kapel-reqs/src/form.rs` | Check the form of a requirements document: headings, numbers, fields, origins and wording (R-025). |

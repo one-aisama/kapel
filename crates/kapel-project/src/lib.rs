@@ -5,4 +5,5 @@ pub mod description;
 pub mod registry;
 pub mod retelling;
 pub mod stack;
+pub mod structure;
 pub mod template;
