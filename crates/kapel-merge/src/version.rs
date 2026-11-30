@@ -19,9 +19,8 @@ impl fmt::Display for Version {
 impl FromStr for Version {
     type Err = VersionError;
     fn from_str(s: &str) -> Result<Self, VersionError> {
-        let canonical = |p: &str| {
-            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0'))
-        };
+        let canonical =
+            |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0'));
         if !s.split('.').all(canonical) {
             return Err(VersionError::BadVersion);
         }
@@ -126,8 +125,14 @@ impl Channels {
             .clone()
             .filter(|r| !r.trim().is_empty())
             .ok_or(VersionError::ReasonRequired)?;
-        self.corrections.push(Correction { parent: *version, reason: reason.clone() });
-        Ok(ReleaseEvent::Declined { version: *version, reason })
+        self.corrections.push(Correction {
+            parent: *version,
+            reason: reason.clone(),
+        });
+        Ok(ReleaseEvent::Declined {
+            version: *version,
+            reason,
+        })
     }
 }
 
@@ -140,7 +145,11 @@ mod tests {
     }
 
     fn word(s: &str, approved: bool, reason: Option<&str>) -> Word {
-        Word { version: v(s), approved, reason: reason.map(String::from) }
+        Word {
+            version: v(s),
+            approved,
+            reason: reason.map(String::from),
+        }
     }
 
     fn two() -> Channels {
@@ -192,7 +201,10 @@ mod tests {
     fn no_with_reason_records_correction() {
         let mut c = two();
         let w = word("0.1.0", false, Some("button is broken"));
-        assert!(matches!(c.release(Some(&w), &v("0.1.0")), Ok(ReleaseEvent::Declined { .. })));
+        assert!(matches!(
+            c.release(Some(&w), &v("0.1.0")),
+            Ok(ReleaseEvent::Declined { .. })
+        ));
         assert!(c.stable.is_empty());
         assert_eq!(c.corrections[0].parent, v("0.1.0"));
         assert_eq!(c.corrections[0].reason, "button is broken");
