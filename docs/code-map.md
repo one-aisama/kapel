@@ -87,7 +87,7 @@
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
-| `crates/kapel-wire/src/inbox.rs` | Inbox items recorded in the journal. |
+| `crates/kapel-wire/src/inbox.rs` | Inbox items and their answers recorded in the journal. |
 | `crates/kapel-wire/src/lib.rs` | Wiring: connects the module libraries to the journal and to each other (R-099, R-100). |
 | `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
