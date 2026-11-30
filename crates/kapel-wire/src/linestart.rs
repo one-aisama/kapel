@@ -99,11 +99,10 @@ mod tests {
         }
     }
 
+    type Ran = (TestDir, Core, LineStart, Vec<String>);
+
     /// Starts the line of a running unit; gives the result and the kinds the start recorded.
-    fn run(
-        name: &str,
-        mut executor: StandIn,
-    ) -> Result<(TestDir, Core, LineStart, Vec<String>), Box<dyn std::error::Error>> {
+    fn run(name: &str, mut executor: StandIn) -> Result<Ran, Box<dyn std::error::Error>> {
         let dir = TestDir::new("linestart", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let proof = MoveProof {
