@@ -295,4 +295,35 @@ mod tests {
                 .all(|v| v.unit.as_deref() == Some("U-1") && v.kind == STATUS)
         );
     }
+
+    #[test]
+    fn view_reads_main_state_from_a_journal() {
+        let dir = std::env::temp_dir().join(format!("kapel-mainstate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("j.jsonl");
+        let mut journal = Journal::open(&path).unwrap();
+        for (seq, kind, state) in [
+            (1, "main_state", "green"),
+            (2, "main_state", "red"),
+            (3, "main_state", "unknown"),
+            (4, "note", "green"),
+        ] {
+            let event: Event = serde_json::from_value(serde_json::json!({
+                "seq": seq, "kind": kind, "project": "kapel",
+                "who": {"role": "program"}, "data": { "state": state },
+            }))
+            .unwrap();
+            journal.append(event).unwrap();
+        }
+        let recorded = read_all(&path).unwrap().events;
+        let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
+        let states: Vec<_> = views.iter().map(|v| v.main_state).collect();
+        assert_eq!(
+            states,
+            [Some(MainState::Green), Some(MainState::Red), Some(MainState::Unknown), None]
+        );
+        let now = views[3].at_ms + 1;
+        assert_eq!(crate::green_share(&views, now), MetricValue::NotChecked);
+    }
 }
