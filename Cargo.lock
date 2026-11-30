@@ -157,6 +157,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-plan"
+version = "0.1.0"
+dependencies = [
+ "kapel-model",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "kapel-sessions"
 version = "0.1.0"
 dependencies = [
