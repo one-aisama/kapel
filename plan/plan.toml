@@ -2445,3 +2445,39 @@ files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs", "crate
 size = 70
 check = "cargo test -p kapel-core"
 what = """Serves R-100, R-118. Core::record_owner_command(command, args) appends one event of kind owner_command, project kapel, who.role Owner (no session, env or model), unit from args.unit when it is a string, data {command, args}; the time is set by the journal; the handler answers ack {seq} and the new event joins the in-memory list. The command name is non-empty lowercase ASCII letters, digits and underscores, at most 64 chars, else error unknown_command and nothing is written. While journal_fault is set every command is refused with journal_unwritable without writing; a failed append answers journal_unwritable. subscribe and command have separate match arms. Tests: a command is recorded with role owner and the right data and the ack seq matches; a bad name writes nothing; a command is refused while the fault is set; seq is continuous across commands."""
+
+# ---------- cut of U-061 by the center: two parts of different files; the whole is clearly over the limit 150. U-061 dropped; cut before work.
+
+[[unit]]
+id = "U-155"
+item = "P-009"
+title = "kapel-env: a repeated report of a broken guard restores only once"
+deps = ["U-135"]
+files = ["crates/kapel-env/src/rollback.rs"]
+size = 45
+check = "cargo test -p kapel-env"
+what = """Center decision after the U-135 review (rollback.rs, R-096): GuardOutcome::Broke carries the package version the guard ran on; on_guard_result restores only when that version is the current one, so a second report of the same broken guard (for example from another device) blocks the action but does not walk back a second time and does not mark a good version abandoned; package_restore_failed carries the restore reason (no_previous_version) besides the guard's why. Tests: two reports of one broken guard against version 3 restore once (current 2, version 2 not abandoned); the first-version test checks the device, the guard id and that guard_broke comes first."""
+
+[[unit]]
+id = "U-156"
+item = "P-009"
+title = "kapel-env: did-not-help count for checks"
+deps = ["U-155"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/helpcount.rs"]
+size = 130
+check = "cargo test -p kapel-env"
+what = """Serves R-089 and R-097. In helpcount.rs: struct CheckStats { triggers: u32, not_helped: u32, marks: Vec<Mark> } with Mark
+{ reason: String } (reason must be non-empty, as the center sets the mark with a reason). record_trigger(), mark_not_helped(
+reason) -> Result<(), MarkError> (refuses empty reason and a mark count above triggers). Pure function evaluate(element:
+&Element, stats: &CheckStats, limit_percent: u32) -> Verdict where the limit comes from settings (default constant 10) and
+the rate is not_helped * 100 / triggers using integer math with a minimum of one trigger; the limit is exceeded only when
+strictly above it (10 of 100 is at the limit, 11 of 100 is above; zero triggers never exceeds). Verdict::{Fine, SwitchOff {
+record: EnvEvent }, SecurityProtected { event: EnvEvent }}: a Quality check above the limit gives SwitchOff with an event "check_switched_off" carrying
+check id, counts and the limit (the caller applies it through the class rules; switching off is the center acting on a quality
+element and is accepted by apply_change); a Security element above the limit never switches off, it gives SecurityProtected
+with an event "security_check_needs_fix" (the change itself still needs the owner's word, R-088). R-097: mark_not_helped never
+creates an inbox item; the function metrics_line(stats) -> String returns a stable text such as "not_helped=11 triggers=100" for
+the summary, and there is no API in this crate that produces an inbox entry (a test asserts evaluate returns only the three
+variants and that EnvEvent kinds contain no "inbox"). Tests: 11 of 100 on a quality check gives SwitchOff with record; 10 of 100
+gives Fine; 11 of 100 on a security check gives SecurityProtected; empty reason refused; marks above triggers refused; zero
+triggers is Fine; custom limit 20 respected."""
