@@ -1,5 +1,6 @@
 //! Unix socket server of the core and a sync client helper; the Windows named pipe is a later unit.
 
+use crate::channel;
 use crate::codec::encode_line;
 use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
@@ -26,8 +27,9 @@ fn timed_out(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-/// Serves one client until it disconnects or `stop` is set: answers, then the events it subscribed to.
-fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io::Result<()> {
+/// Serves one admitted client until it disconnects or `stop` is set: answers, then the events it subscribed to.
+fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop: &AtomicBool) -> io::Result<()> {
+    channel::admit(&mut stream, socket)?;
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(POLL))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
@@ -72,7 +74,7 @@ pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>
         if UnixStream::connect(socket).is_ok() {
             return Err(io::ErrorKind::AddrInUse.into());
         }
-        std::fs::remove_file(socket)?;
+        channel::remove(socket)?;
     }
     let listener = UnixListener::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
@@ -84,7 +86,7 @@ pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>
             match listener.accept() {
                 Ok((stream, _)) => {
                     let core = &core;
-                    scope.spawn(move || drop(serve_client(core, stream, stop)));
+                    scope.spawn(move || drop(serve_client(core, stream, socket, stop)));
                 }
                 Err(e) if timed_out(&e) => std::thread::sleep(POLL),
                 Err(e) => {
@@ -98,13 +100,13 @@ pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>
         .into_inner()
         .map_err(busy)
         .and_then(|mut c| c.record(core_stopped_cleanly()).map(drop).map_err(busy));
-    drop(std::fs::remove_file(socket));
+    drop(channel::remove(socket));
     result.and(stopped)
 }
 
 /// Sends `hello` and then `line` to the core on `socket`; returns every reply line until the core closes.
 pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<String>> {
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = channel::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     writeln!(stream, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{line}")?;
