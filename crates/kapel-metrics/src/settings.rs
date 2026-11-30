@@ -19,6 +19,10 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("plan_volatility_percent", 50),
     // Appeals to the owner per day that raise a signal (placeholder, refinable by metrics).
     ("owner_appeal_per_day", 20),
+    // Usage percent of the plan window at which agents stop taking work (placeholder, refinable by metrics).
+    ("usage_stop_percent", 99),
+    // Seconds added after the usage window resets before agents wake (placeholder, refinable by metrics).
+    ("wake_margin_secs", 300),
 ];
 
 /// Why a settings operation was refused.
@@ -159,6 +163,18 @@ mod tests {
         }
         assert_eq!(s.get("nope"), None);
         assert_eq!(Settings::default_of("merge_window"), Some(4));
+    }
+
+    #[test]
+    fn usage_defaults_and_recorded_change() {
+        assert_eq!(Settings::default_of("usage_stop_percent"), Some(99));
+        assert_eq!(Settings::default_of("wake_margin_secs"), Some(300));
+        let mut s = Settings::default();
+        assert_eq!(s.change("usage_stop_percent", 95, "center", "safer", 9), Ok(()));
+        assert_eq!(s.history().len(), 1);
+        assert_eq!(s.history()[0].name, "usage_stop_percent");
+        assert_eq!(s.history()[0].was, 99);
+        assert_eq!(s.history()[0].became, 95);
     }
 
     #[test]
