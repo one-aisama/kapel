@@ -20,6 +20,8 @@
 | `crates/kapel-journal/src/secrets.rs` | Secrets never reach the journal (R-102): a value is replaced by a reference "secret:<name>". |
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
+| `crates/kapel-merge/src/lib.rs` | Kapel merge queue, snapshots and versions. |
+| `crates/kapel-merge/src/window.rs` | Check window rule: how many items are checked at once, and how it moves. |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
 | `crates/kapel-model/src/role.rs` | Role of a step author (center, executor, reviewer, program, owner) and an environment value or explicit "no data" (R-131). |

@@ -141,6 +141,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-merge"
+version = "0.1.0"
+dependencies = [
+ "kapel-model",
+]
+
+[[package]]
 name = "kapel-model"
 version = "0.1.0"
 dependencies = [
