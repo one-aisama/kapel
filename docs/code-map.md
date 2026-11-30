@@ -16,6 +16,8 @@
 | `crates/kapel-journal/src/secrets.rs` | Secrets never reach the journal (R-102): a value is replaced by a reference "secret:<name>". |
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
+| `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
+| `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 19 metrics and the value type (R-105). |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
 | `crates/kapel-model/src/role.rs` | Role of a step author (center, executor, reviewer, program, owner) and an environment value or explicit "no data" (R-131). |

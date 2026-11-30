@@ -125,6 +125,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-metrics"
+version = "0.1.0"
+dependencies = [
+ "kapel-journal",
+ "kapel-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kapel-model"
 version = "0.1.0"
 dependencies = [
