@@ -2684,3 +2684,25 @@ files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/wave.rs"]
 size = 90
 check = "cargo test -p kapel-plan"
 what = """Serves R-043, R-044, R-045. enum ItemOutcome { Continue, CutFiner, Override, Withdraw, Defer } with a snake_case name. fn check_outcome(item: &Item, outcome: ItemOutcome, who: Role, owner_word: bool, reason: &str) -> Result<(), OutcomeError>: an item with view = true (the badge) and outcome Override, Withdraw or Defer needs owner_word = true, else OwnerWordRequired; Continue and CutFiner by the Center pass without a word; a technical item (view = false) with Override, Withdraw or Defer by the Center needs a non-blank reason, else ReasonRequired; an Executor or Reviewer may record no outcome (RoleNotAllowed). R-044: nothing here deletes an item: fn outcome_status(outcome) -> Option<ItemStatus> maps Withdraw to Dropped, Defer to Postponed, Continue to InProgress, CutFiner to Detailed and Override to None (the old wording stays in the history; the new item is a new record). Tests: each of the five outcomes is accepted for a technical item with a reason; Withdraw, Defer and Override on a badge item fail without the word and pass with it; CutFiner on a badge item passes without the word; a blank reason is refused; an Executor is refused; outcome_status of all five. Also, from the U-169 review (wave.rs): the all-final test includes Dropped and RolledBack units; a test that WaveEventKind serializes to started and ended."""
+
+# ---------- cut of U-079 by the center: 222 code lines over the limit 150. U-079 dropped; its draft is on unit/U-079.
+
+[[unit]]
+id = "U-171"
+item = "P-012"
+title = "kapel-sessions: session registry from the journal - folding and listing"
+deps = ["U-158"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/registry.rs"]
+size = 110
+check = "cargo test -p kapel-sessions"
+what = """Serves R-003, R-004. registry.rs: Registry built purely from journal events (Recorded from kapel-journal), so state survives a restart: Registry::from_events(&[Recorded]) folds session events of kinds session_created (data holds the SessionRecord), session_init, session_result, permission_request, permission_answered, session_dropped and session_start_rejected using next(); unknown kinds are ignored; an event that is an invalid transition goes to a list anomalies (session number, kind) and does not change the state. Entry (record + state); get(number), list() sorted by number, by_project_role(project, role), count_by_role(role), next_number() (the highest numeric session number plus one, as a decimal string); created_event(rec) -> NewEvent of kind session_created. A small journal-backed test helper (temp journal file, Journal::append) because Recorded cannot be built outside kapel-journal. Tests: three sessions on two devices in one project keep their own role and device and one package version (the R-003 check on data); next_number skips used numbers."""
+
+[[unit]]
+id = "U-172"
+item = "P-012"
+title = "kapel-sessions: session registry - state history, anomalies and closed sessions"
+deps = ["U-171"]
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-004, R-006. Tests over the registry from the journal: state follows init -> permission request -> answer -> result; a closed session stays listed with its history so resume() can find it by number; unknown event kinds are ignored; an invalid transition goes to anomalies and leaves the state unchanged; a rejected start and a dropped session are recorded with their states."""
