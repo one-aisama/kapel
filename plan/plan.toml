@@ -5488,3 +5488,15 @@ files = ["crates/kapel-reqs/src/redirect.rs", "crates/kapel-reqs/src/lib.rs", "d
 size = 100
 check = "cargo test -p kapel-reqs"
 what = """R-046. In redirect.rs: the impact (impact.rs) is given only for a confirmed record: an owner's word (kapel_word OwnerWord) of kind View with verdict Yes whose subject has this project and the record id as target; without it, with another kind, with No or no verdict, or with a word for another project or record, the result is a refusal (each its own value) and no impact. Return the record, the owner's word text and the impact together. The requirements and the baseline version are updated through baseline.rs by the caller after the requirements text changes; do not change them here. Tests for each refusal and the confirmed case."""
+
+# ---------- units added by a sub-center for item P-021: SC-16b: center decision, a system with only rules and steps is valid
+
+[[unit]]
+id = "U-429"
+item = "P-021"
+title = "kapel-system: a system without a guard or check is valid"
+deps = []
+files = ["crates/kapel-system/src/system.rs", "docs/code-map.md"]
+size = 40
+check = "cargo test -p kapel-system"
+what = """First read crates/kapel-system/src/system.rs and crates/kapel-env/src/package.rs (do not change kapel-env). Center decision: a system with only rules and steps is valid (R-011), so System::validate must not refuse a system whose package has no guard or check. Today Package::validate returns PackageError::NoElements for an empty element list, and it returns that before it checks the docs. The doc checks (duplicate doc id, bad doc path) must still apply to a system with no elements: do not just ignore the NoElements error. One way inside system.rs: when the element list is empty, validate a clone of the package that holds one throwaway quality element (topic Other), never stored in the system. A system with elements is validated as before, and PackageError::NoElements is never returned for a system. Tests in system.rs: a system with only rules and steps (no elements, docs, hooks or utilities) is valid and SystemStore::create accepts it; keep the test name invalid_package_is_carried and make it assert that a system with no elements and a bad doc path (and one with a duplicate doc id) is refused with that package error. Fix any other test or comment of the crate that relied on the old refusal."""
