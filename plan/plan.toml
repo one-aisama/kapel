@@ -2504,8 +2504,8 @@ deps = ["U-157"]
 files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/capcheck.rs"]
 size = 110
 check = "cargo test -p kapel-sessions"
-# Limit of this unit: 155 (center): 151 code lines; the unit also carries the two U-157 review tests (stream.rs)
-size_limit = 155
+# Limit of this unit: 170 (center): 169 code lines; above the code, the unit carries the two U-157 review tests and the version_mismatch journal test its own review required
+size_limit = 170
 what = """capcheck.rs: DeviceCaps { device: String, pinned_version: String, required: Vec<String> } (config data supplied by the caller; no machine
 addresses in code or tests, use placeholders such as "device-a"). A function check_start(caps: &DeviceCaps, seen_version: &str,
 have: &[String]) -> StartCheck: Ok when the seen version equals the pinned one and kapel_claude::capabilities::missing(required, have)
