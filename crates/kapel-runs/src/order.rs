@@ -10,9 +10,9 @@ use crate::run::{ProjectId, RunId, RunKind};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRule {
     /// Project share; a project that is missing has weight 1.
-    pub weights: BTreeMap<ProjectId, u32>,
+    weights: BTreeMap<ProjectId, u32>,
     /// A run waiting longer than this many seconds is raised.
-    pub aging_threshold_secs: u64,
+    aging_threshold_secs: u64,
 }
 
 /// A project weight of 0 was given; weights are at least 1.
@@ -20,6 +20,14 @@ pub struct OrderRule {
 pub struct ZeroWeight(pub ProjectId);
 
 impl OrderRule {
+    pub fn weights(&self) -> &BTreeMap<ProjectId, u32> {
+        &self.weights
+    }
+
+    pub fn aging_threshold_secs(&self) -> u64 {
+        self.aging_threshold_secs
+    }
+
     pub fn new(weights: BTreeMap<ProjectId, u32>, aging_threshold_secs: u64) -> Result<Self, ZeroWeight> {
         match weights.iter().find(|(_, w)| **w == 0) {
             Some((p, _)) => Err(ZeroWeight(p.clone())),
@@ -138,13 +146,19 @@ mod tests {
         ];
         assert_eq!(ids(order(&runs, 1, &rule(1, 1))), [3, 2, 1]);
         let raised = [
-            run(9, "A", RunKind::Short, 5),
             run(8, "A", RunKind::Short, 5),
-            run(7, "B", RunKind::Long, 1),
+            run(7, "B", RunKind::Short, 5),
+            run(9, "A", RunKind::Long, 1),
         ];
-        assert_eq!(ids(order(&raised, 2000, &rule(1, 1))), [7, 8, 9]);
+        assert_eq!(ids(order(&raised, 2000, &rule(1, 1))), [9, 7, 8]);
         let back = [run(2, "A", RunKind::Short, 50), run(1, "A", RunKind::Short, 10)];
         assert_eq!(ids(order(&back, 60, &rule(1, 1))), [1, 2]);
+        let late = [run(1, "A", RunKind::Short, 50), run(2, "A", RunKind::Short, 10)];
+        assert_eq!(ids(order(&late, 60, &rule(1, 1))), [2, 1]);
+        let tie = [run(9, "A", RunKind::Short, 10), run(8, "A", RunKind::Short, 10)];
+        assert_eq!(ids(order(&tie, 60, &rule(1, 1))), [8, 9]);
+        assert_eq!(rule(1, 2).weights().len(), 2);
+        assert_eq!(rule(1, 2).aging_threshold_secs(), 1000);
     }
 
     #[test]

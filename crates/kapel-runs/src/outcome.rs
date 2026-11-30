@@ -10,6 +10,8 @@ use crate::run::RunId;
 pub enum RunError {
     Unknown(RunId),
     AlreadyStarted(RunId),
+    /// The device is in the run's excluded list until `device_back`.
+    DeviceExcluded(RunId),
 }
 
 /// What happened to a run that ended.
@@ -26,6 +28,9 @@ impl RunList {
             return Err(RunError::AlreadyStarted(id));
         }
         let at = self.runs.iter().position(|r| r.id == id).ok_or(RunError::Unknown(id))?;
+        if self.excluded_devices(id).iter().any(|n| n == device) {
+            return Err(RunError::DeviceExcluded(id));
+        }
         self.running.insert(id, (self.runs.remove(at), device.to_owned()));
         Ok(())
     }
@@ -93,6 +98,36 @@ mod tests {
             place(req, &pool[..1], 10, l.excluded_devices(RunId(1))),
             Placement::WaitBusy
         );
+    }
+
+    #[test]
+    fn device_back_lets_the_run_use_the_device_and_start_refuses_it_before() {
+        let mut l = list_of(1);
+        assert_eq!(l.start(RunId(1), "a"), Ok(()));
+        assert_eq!(l.finish(RunId(1), RunOutcome::NoResult), Ok(Finished::Requeued));
+        assert_eq!(l.start(RunId(1), "a"), Err(RunError::DeviceExcluded(RunId(1))));
+        l.device_back("a");
+        assert!(l.excluded_devices(RunId(1)).is_empty());
+        let req = &l.runs()[0].requirements;
+        assert_eq!(
+            place(req, &[dev("a")], 10, l.excluded_devices(RunId(1))),
+            Placement::On(0)
+        );
+        assert_eq!(l.start(RunId(1), "a"), Ok(()));
+    }
+
+    #[test]
+    fn waiting_run_cannot_finish_and_green_or_red_clear_its_excluded_entry() {
+        let mut l = list_of(2);
+        assert_eq!(l.finish(RunId(1), RunOutcome::Green), Err(RunError::Unknown(RunId(1))));
+        for (id, outcome) in [(1, RunOutcome::Green), (2, RunOutcome::Red)] {
+            assert_eq!(l.start(RunId(id), "a"), Ok(()));
+            assert_eq!(l.finish(RunId(id), RunOutcome::NoResult), Ok(Finished::Requeued));
+            assert_eq!(l.excluded_devices(RunId(id)), ["a".to_owned()]);
+            assert_eq!(l.start(RunId(id), "b"), Ok(()));
+            assert!(l.finish(RunId(id), outcome).is_ok());
+            assert!(l.excluded_devices(RunId(id)).is_empty());
+        }
     }
 
     #[test]

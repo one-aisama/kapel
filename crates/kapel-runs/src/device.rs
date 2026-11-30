@@ -140,6 +140,16 @@ mod tests {
     }
 
     #[test]
+    fn an_excluded_device_that_is_busy_gives_wait_busy() {
+        let pool = [dev("a", Os::Linux, 100)];
+        let need = Requirements {
+            min_memory_mb: 2000,
+            ..Requirements::default()
+        };
+        assert_eq!(place(&need, &pool, 10, &["a".to_owned()]), Placement::WaitBusy);
+    }
+
+    #[test]
     fn the_only_fitting_device_being_excluded_waits_instead_of_no_suitable() {
         let pool = [dev("a", Os::Linux, 4000)];
         assert_eq!(place(&req(None), &pool, 10, &["a".to_owned()]), Placement::WaitBusy);
