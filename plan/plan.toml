@@ -3937,3 +3937,15 @@ files = ["crates/kapel-metrics/src/projshare.rs", "crates/kapel-metrics/src/fres
 size = 95
 check = "cargo test -p kapel-metrics"
 what = """Serves R-105. In projshare.rs add `finished_runs(events: &[kapel_journal::Recorded]) -> Vec<String>`: the envelope `project` of every run_finished event, as is (project_share already counts an empty name as unknown). In freshness.rs add a struct `CodemapTimes { built_ms: Vec<u64>, merged_ms: Vec<u64> }` and `codemap_times(events, project: &str) -> CodemapTimes`: journal times of the codemap_built and merge_finished events of that project only; no data fields are read. Add constants CODEMAP_BUILT and MERGE_FINISHED to `kind` in lib.rs, use them in catalogue.rs, export the new items. Test on events written to a real journal with the testjournal.rs helper (times are read back): project_share of finished_runs gives the right shares and other kinds are not counted; no run_finished gives an empty map; code_map_staleness over codemap_times counts only that project's merges after the build (the journal times never go backwards but may be equal in one millisecond, so a test that needs a merge strictly after the build must wait at least 2 ms between appends or compare with the read-back times); a project with merges but no codemap_built gives NotChecked."""
+
+# ---------- units added by a sub-center for item P-011: review note of U-284
+
+[[unit]]
+id = "U-287"
+item = "P-011"
+title = "Contract test covers the run kind names"
+deps = []
+files = ["crates/kapel-metrics/src/catalogue.rs"]
+size = 10
+check = "cargo test -p kapel-metrics"
+what = """Review note of U-284 (R-105, R-051). In the test kind_names_are_the_contract_with_producers in catalogue.rs, also assert that kind::RUN_QUEUED is "run_queued" and kind::RUN_STARTED is "run_started". Add assertions for any other constant of `kind` in lib.rs that this test does not check yet (read the module and the test). No product code changes."""
