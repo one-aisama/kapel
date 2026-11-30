@@ -2378,7 +2378,7 @@ deps = ["U-154"]
 files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
 size = 70
 check = "cargo test -p kapel-core"
-what = """From the U-082 review. A test-only guard type TmpDir (in core.rs under cfg(test), shared by the core and handler tests) deletes its folder on drop; every core and handler test uses it, so test runs leave no kapel-* folders in the system temp folder. Tests pin the not_ready message text, exactly one response for a garbage line, and that a wrong-version hello on a greeted session makes it not greeted (state is not_ready afterwards)."""
+what = """From the U-082 review. A test-only guard type TmpDir (in core.rs under cfg(test), shared by the core and handler tests) deletes its folder on drop; every core and handler test uses it, so test runs leave no kapel-* folders in the system temp folder. Tests pin the not_ready message text, exactly one response for a garbage line, and that a wrong-version hello on a greeted session makes it not greeted (state is not_ready afterwards). Also, from the U-154 review (handler.rs, core.rs): a handler test that a command during a journal fault and a command whose append fails both answer journal_unwritable (make the core's sink constructor reachable from the handler tests); core_with_units uses the TmpDir guard too."""
 
 # ---------- cut of U-143 by the center: 175 code lines over the limit 150. U-143 dropped; its draft is on unit/U-143.
 
