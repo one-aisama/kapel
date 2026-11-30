@@ -101,9 +101,7 @@ mod tests {
     type R = Result<(), Box<dyn std::error::Error>>;
 
     fn ev(seq: u64) -> Result<Event, serde_json::Error> {
-        serde_json::from_value(
-            json!({"seq": seq, "kind": "note", "project": "kapel", "who": {"role": "program"}}),
-        )
+        serde_json::from_value(json!({"seq": seq, "kind": "note", "project": "kapel", "who": {"role": "program"}}))
     }
 
     fn unit_ev(seq: u64, kind: &str, unit: &str, status: Option<&str>) -> Result<Event, serde_json::Error> {
@@ -167,7 +165,10 @@ mod tests {
         drop(core);
         let text = std::fs::read_to_string(&path)?;
         std::fs::write(&path, text.replacen("note", "nope", 1))?;
-        assert!(matches!(Core::open(&path), Err(CoreError::Read(ReadError::Chain { .. }))));
+        assert!(matches!(
+            Core::open(&path),
+            Err(CoreError::Read(ReadError::Chain { .. }))
+        ));
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
