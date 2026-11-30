@@ -11,5 +11,8 @@ pub(crate) fn no_data(event: &kapel_journal::Recorded, field: &str) -> Option<bo
     let Some(value) = event.event().data.as_ref().and_then(|data| data.get("no_data")) else {
         return Some(false);
     };
-    value.as_array()?.iter().try_fold(false, |listed, name| Some(listed | (name.as_str()? == field)))
+    value
+        .as_array()?
+        .iter()
+        .try_fold(false, |listed, name| Some(listed | (name.as_str()? == field)))
 }
