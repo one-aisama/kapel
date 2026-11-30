@@ -1,6 +1,7 @@
-//! The gate counts the changed lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099).
+//! The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099).
 
 use crate::base::draft;
+use crate::linecount::{Lang, LineCounter, lang_of};
 use crate::reconcile::gate_facts;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::fixsize::{SizeFacts, SizeVerdict, size_verdict};
@@ -9,40 +10,45 @@ use kapel_gate::readfacts::{AgentReport, ReadFacts};
 use kapel_model::Role;
 use serde_json::json;
 
-/// Added and removed lines of a unified diff. The hunk header says how long a hunk is, so inside it
-/// every `+` or `-` line counts unless it is blank or a `//` comment; the `--- ` / `+++ ` file
-/// headers are outside hunks.
+/// Added lines of code in the code and test files of a unified diff (R-035): removed lines do not
+/// count, nor do blank and comment-only lines by the file's language. The hunk header says how long
+/// a hunk is, so a `+++ ` file header, which names the file, is read only outside hunks.
 pub fn diff_lines(diff: &str) -> u32 {
-    let (mut old, mut new, mut changed) = (0u32, 0u32, 0u32);
+    let (mut old, mut new, mut added) = (0u32, 0u32, 0u32);
+    let (mut lang, mut counter) = (None, None);
     for line in diff.lines() {
         if old == 0 && new == 0 {
+            if let Some(header) = line.strip_prefix("+++ ") {
+                lang = header_lang(header);
+            }
             (old, new) = hunk_lengths(line).unwrap_or_default();
+            counter = lang.map(LineCounter::new);
             continue;
         }
         match line.bytes().next() {
-            Some(b'+') => {
-                new = new.saturating_sub(1);
-                changed = changed.saturating_add(u32::from(is_code(line)));
-            }
-            Some(b'-') => {
-                old = old.saturating_sub(1);
-                changed = changed.saturating_add(u32::from(is_code(line)));
-            }
+            Some(b'-') => old = old.saturating_sub(1),
             // "\ No newline at end of file" belongs to neither side.
             Some(b'\\') => {}
-            _ => {
-                old = old.saturating_sub(1);
+            marker => {
                 new = new.saturating_sub(1);
+                let is_added = marker == Some(b'+');
+                if !is_added {
+                    old = old.saturating_sub(1);
+                }
+                // Context lines are fed too: they may open or close a block comment.
+                let text = line.get(1..).unwrap_or_default();
+                let is_code = counter.as_mut().is_some_and(|c| c.counts(text));
+                added = added.saturating_add(u32::from(is_added && is_code));
             }
         }
     }
-    changed
+    added
 }
 
-/// True when a `+` or `-` line of a hunk is neither blank nor a `//` comment (R-035).
-fn is_code(line: &str) -> bool {
-    let content = line.get(1..).unwrap_or_default().trim();
-    !content.is_empty() && !content.starts_with("//")
+/// The language of the file a `+++ ` header names; `/dev/null` has none.
+fn header_lang(header: &str) -> Option<Lang> {
+    let path = header.split_once('\t').map_or(header, |(path, _)| path);
+    lang_of(path.strip_prefix("b/").unwrap_or(path))
 }
 
 /// Old and new line counts of an `@@ -a,b +c,d @@` header; an omitted count is 1.
@@ -154,9 +160,9 @@ mod tests {
     type R = Result<(), CoreError>;
 
     const SMALL: &str = "\
-diff --git a/q.sql b/q.sql
---- a/q.sql
-+++ b/q.sql
+diff --git a/q.rs b/q.rs
+--- a/q.rs
++++ b/q.rs
 @@ -1,3 +1,3 @@
  select 1;
 --- old comment
@@ -167,10 +173,10 @@ diff --git a/q.sql b/q.sql
 \\ No newline at end of file
 +last
 +more
-diff --git a/new.txt b/new.txt
+diff --git a/new.rs b/new.rs
 new file mode 100644
 --- /dev/null
-+++ b/new.txt
++++ b/new.rs
 @@ -0,0 +1 @@
 +hello
 ";
@@ -202,7 +208,7 @@ new file mode 100644
 
     #[test]
     fn headers_are_not_counted_but_look_alikes_inside_hunks_are() {
-        assert_eq!(diff_lines(SMALL), 6);
+        assert_eq!(diff_lines(SMALL), 4);
         assert_eq!(diff_lines("--- a/x\n+++ b/x\n"), 0);
     }
 
@@ -230,7 +236,40 @@ new file mode 100644
             "@@ -0,0 +1 @@",
             "+fn b() {}",
         ];
-        assert_eq!(diff_lines(&diff.join("\n")), 3);
+        assert_eq!(diff_lines(&diff.join("\n")), 2);
+    }
+
+    #[test]
+    fn removed_lines_are_not_counted() {
+        let diff = "--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +0,0 @@\n-fn a() {}\n-fn b() {}\n";
+        assert_eq!(diff_lines(diff), 0);
+    }
+
+    #[test]
+    fn a_file_that_is_neither_code_nor_test_counts_nothing() {
+        let diff = "--- a/x.md\n+++ b/x.md\n@@ -0,0 +1 @@\n+Some text\n";
+        assert_eq!(diff_lines(diff), 0);
+    }
+
+    #[test]
+    fn a_python_file_skips_hash_lines() {
+        // The tab and what follows it are not part of the file name.
+        let diff = "--- a/x.py\n+++ b/x.py\t2026-01-01\n@@ -0,0 +1,3 @@\n+# note\n+    # more\n+x = 1\n";
+        assert_eq!(diff_lines(diff), 1);
+    }
+
+    #[test]
+    fn a_context_line_opening_a_block_comment_hides_the_added_line() {
+        let diff = "--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,3 @@\n /* a\n+hidden();\n  */\n";
+        assert_eq!(diff_lines(diff), 0);
+    }
+
+    #[test]
+    fn a_rename_or_a_deletion_counts_nothing() {
+        let rename = "diff --git a/a.rs b/b.rs\nrename from a.rs\nrename to b.rs\n";
+        assert_eq!(diff_lines(rename), 0);
+        let deletion = "--- a/x.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-fn a() {}\n";
+        assert_eq!(diff_lines(deletion), 0);
     }
 
     #[test]
@@ -315,8 +354,8 @@ new file mode 100644
     #[test]
     fn a_clean_diff_with_an_honest_report_is_not_red_and_records_nothing() -> R {
         let (_dir, mut core) = open("gate-clean")?;
-        let found = gate(&mut core, SMALL, 6, false)?;
-        assert_eq!((found.facts.size_lines, found.size), (6, SizeVerdict::Within));
+        let found = gate(&mut core, SMALL, 4, false)?;
+        assert_eq!((found.facts.size_lines, found.size), (4, SizeVerdict::Within));
         assert!(found.format_ok && !found.red);
         assert!(recorded(&core).is_empty());
         Ok(())
