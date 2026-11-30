@@ -1419,7 +1419,7 @@ JSON round trip; a foreign effort value is rejected. Serves R-004, R-013."""
 id = "U-075"
 item = "P-012"
 title = "kapel-sessions: session states and transitions"
-deps = ["U-074"]
+deps = ["U-087"]
 files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/state.rs"]
 size = 120
 check = "cargo test -p kapel-sessions"
@@ -1674,3 +1674,37 @@ and state with the units of a prepared journal; a command sent over the socket i
 receives its event; a stale socket file is replaced, a live one gives AddrInUse; stop ends the loop and removes the socket;
 two clients at once both get answers. Serves R-099, R-101, R-116 (state back after restart, the gate is only for a running core)
 and the client-link part of docs/structure.md."""
+
+# ---------- cut of U-074 by the center (2026-11-30): it came out at 212 .rs lines (limit 150). U-074 dropped; its draft
+# (uncommitted, tests passed) is kept outside the repository for the two parts below.
+[[unit]]
+id = "U-086"
+item = "P-012"
+title = "kapel-sessions: crate and session parameter types"
+deps = []
+files = ["crates/kapel-sessions/Cargo.toml", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/params.rs"]
+size = 110
+check = "cargo test -p kapel-sessions"
+what = """New crate kapel-sessions (workspace keys, [lints] workspace = true; dependencies: kapel-model by path, serde with derive,
+thiserror; dev-dependency serde_json). params.rs: closed enums Effort (low, medium, high, max), Permissions (default, accept_edits,
+plan, bypass), RoleVariant (orchestrator, executor, reviewer), all snake_case serde, unknown values rejected; SystemRef { name,
+package_version }; variant_for(Role) -> Result<RoleVariant, ParamError> (R-013: center -> orchestrator, executor -> executor,
+reviewer -> reviewer; program and owner have no variant -> error). Types are local for now and may move to kapel-model later.
+Tests: variant_for for all five roles; JSON round trip of each enum value; a foreign effort or permissions value is rejected.
+Serves R-013. A draft of this code exists from the dropped unit U-074 (kept outside the repository); take only this part."""
+
+[[unit]]
+id = "U-087"
+item = "P-012"
+title = "kapel-sessions: session record, creation and resume"
+deps = ["U-086"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/record.rs"]
+size = 120
+check = "cargo test -p kapel-sessions"
+what = """record.rs: SessionRecord { number, device, folder, role: Role, model, effort: Effort, permissions: Permissions, system:
+SystemRef, variant: RoleVariant, resumes: Option<String> }. SessionRecord::new(params: NewSession, system: SystemRef, number)
+validates (device, folder, model not empty after trim; the role has a variant) and fills the variant; the system is not a
+parameter of the owner but comes from the project (R-004, R-013). SessionRecord::resume(closed, number) copies the parameters of
+a closed session and sets resumes to the old number (R-004). Unknown JSON fields are rejected. Tests: each parameter is kept;
+empty device, folder or model is an error; role program has no variant; resume keeps parameters and links the old number; JSON
+round trip. Serves R-004, R-013. A draft exists from the dropped unit U-074 (kept outside the repository); take only this part."""
