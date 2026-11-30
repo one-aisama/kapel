@@ -41,6 +41,12 @@ pub enum SettingsError {
     SameValue(String),
     #[error("history of {name} does not match: was {was}, current {current}")]
     WasMismatch { name: String, was: u64, current: u64 },
+    #[error("history of {name} does not match: was {was:?}, current {current:?}")]
+    ListWasMismatch {
+        name: String,
+        was: Vec<String>,
+        current: Vec<String>,
+    },
     #[error("list of {0} must not be empty")]
     EmptyList(String),
     #[error("list of {0} must not hold a blank item")]
@@ -205,6 +211,25 @@ impl Settings {
             s.change(&c.name, c.became, &c.who, &c.why, c.at_ms)?;
         }
         Ok(s)
+    }
+
+    /// Apply a list history on top of this state; a change whose `was` differs from the current list is refused.
+    pub fn replay_lists(mut self, changes: &[ListChange]) -> Result<Settings, SettingsError> {
+        for c in changes {
+            if !LIST_SETTINGS.contains(&c.name.as_str()) {
+                return Err(SettingsError::UnknownName(c.name.clone()));
+            }
+            let current = self.get_list(&c.name).unwrap_or_default();
+            if current != c.was.as_slice() {
+                return Err(SettingsError::ListWasMismatch {
+                    name: c.name.clone(),
+                    was: c.was.clone(),
+                    current: current.to_vec(),
+                });
+            }
+            self.change_list(&c.name, &c.became, &c.who, &c.why, c.at_ms)?;
+        }
+        Ok(self)
     }
 }
 
@@ -405,5 +430,50 @@ mod tests {
         assert_eq!(back.as_ref(), s.list_history().first());
         let extra = format!("{},\"x\":1}}", json.trim_end_matches('}'));
         assert!(serde_json::from_str::<ListChange>(&extra).is_err());
+    }
+
+    fn two_list_changes() -> Settings {
+        let mut s = changed();
+        let (one, two) = (list(&["linux"]), list(&["linux", "windows"]));
+        assert_eq!(s.change_list("required_systems", &one, "owner", "start", 10), Ok(()));
+        assert_eq!(s.change_list("required_systems", &two, "center", "more", 11), Ok(()));
+        s
+    }
+
+    fn replay_both(s: &Settings, lists: &[ListChange]) -> Result<Settings, SettingsError> {
+        Settings::replay(DEFAULTS, s.history())?.replay_lists(lists)
+    }
+
+    #[test]
+    fn replay_lists_rebuilds_whole_state() {
+        let s = two_list_changes();
+        assert_eq!(replay_both(&s, s.list_history()), Ok(s));
+    }
+
+    #[test]
+    fn replay_lists_rejects_wrong_was() {
+        let s = two_list_changes();
+        for (index, current) in [(0, list(&[])), (1, list(&["linux"]))] {
+            let mut bad = s.list_history().to_vec();
+            bad[index].was = list(&["windows"]);
+            let want = SettingsError::ListWasMismatch {
+                name: "required_systems".into(),
+                was: list(&["windows"]),
+                current,
+            };
+            assert_eq!(replay_both(&s, &bad), Err(want));
+        }
+    }
+
+    #[test]
+    fn replay_lists_rejects_unknown_name_and_empty_list() {
+        let s = two_list_changes();
+        let mut bad = s.list_history().to_vec();
+        bad[1].became = Vec::new();
+        let empty = SettingsError::EmptyList("required_systems".into());
+        assert_eq!(replay_both(&s, &bad), Err(empty));
+        bad[0].name = "nope".into();
+        let unknown = SettingsError::UnknownName("nope".into());
+        assert_eq!(replay_both(&s, &bad), Err(unknown));
     }
 }
