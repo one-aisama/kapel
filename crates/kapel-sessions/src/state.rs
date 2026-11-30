@@ -121,42 +121,10 @@ mod tests {
     }
 
     #[test]
-    fn valid_transitions() {
-        let ok = |s, t, to| assert_eq!(next(Some(s), t), Ok(to), "{s:?} {t:?}");
-        ok(S::Working, T::TurnResult { is_error: false }, S::Finished);
-        ok(S::Working, T::TurnResult { is_error: true }, S::Error);
-        ok(S::Working, T::PermissionRequested, S::WaitingPermission);
-        ok(S::WaitingPermission, T::PermissionAnswered, S::Working);
-        ok(S::Working, T::QuestionAsked, S::WaitingAnswer);
-        ok(S::WaitingAnswer, T::QuestionAnswered, S::Working);
-        for s in ALL.into_iter().filter(|s| !s.is_terminal()) {
-            ok(s, T::Failed, S::Error);
-            ok(s, T::Dropped, S::Dropped);
-        }
-    }
-
-    #[test]
-    fn terminal_states_reject_everything() {
-        for s in ALL.into_iter().filter(|s| s.is_terminal()) {
-            for t in TRIGGERS {
-                assert_eq!(
-                    next(Some(s), t),
-                    Err(TransitionError {
-                        state: Some(s),
-                        trigger: t
-                    })
-                );
-            }
-        }
-    }
-
-    #[test]
     fn full_table_valid_and_invalid_pairs() {
-        let fin = T::TurnResult { is_error: false };
-        let err = T::TurnResult { is_error: true };
         let valid = [
-            (S::Working, fin, S::Finished),
-            (S::Working, err, S::Error),
+            (S::Working, T::TurnResult { is_error: false }, S::Finished),
+            (S::Working, T::TurnResult { is_error: true }, S::Error),
             (S::Working, T::PermissionRequested, S::WaitingPermission),
             (S::Working, T::QuestionAsked, S::WaitingAnswer),
             (S::WaitingPermission, T::PermissionAnswered, S::Working),
