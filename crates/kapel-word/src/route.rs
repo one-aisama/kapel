@@ -1,6 +1,6 @@
 //! Routing of a session question to the center or to the owner's inbox (R-006).
 
-use crate::inbox::{InboxError, InboxItem};
+use crate::inbox::{Inbox, InboxError, InboxItem};
 use crate::inbox_kind::InboxKind;
 use crate::reason::CallReason;
 use kapel_model::Role;
@@ -77,10 +77,17 @@ pub fn to_inbox_item(q: &Question, id: &str) -> Result<Option<InboxItem>, InboxE
     InboxItem::new(id, &q.project, kind, &title, &q.session).map(Some)
 }
 
+/// Routes a question and, for an owner route, adds its item to the inbox at once (R-018).
+pub fn raise_now(inbox: &mut Inbox, q: &Question, id: &str) -> Result<Route, InboxError> {
+    if let Some(item) = to_inbox_item(q, id)? {
+        inbox.add(item)?;
+    }
+    Ok(route(q))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inbox::Inbox;
 
     fn q(asker: Role, class: Option<RuleClass>, ask_rule: bool, call: Option<CallReason>) -> Question {
         Question {
@@ -152,5 +159,37 @@ mod tests {
     fn session_cannot_answer_own_request() {
         assert!(!may_answer("s1", "s1"));
         assert!(may_answer("s1", "s2"));
+    }
+
+    #[test]
+    fn center_question_reaches_inbox_at_once() -> Result<(), InboxError> {
+        let mut inbox = Inbox::default();
+        let question = q(Role::Center, None, false, Some(CallReason::Money));
+        let routed = raise_now(&mut inbox, &question, "i1")?;
+        assert_eq!(routed, Route::OwnerInbox(InboxKind::CenterQuestion));
+        assert_eq!(inbox.open_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn security_ask_reaches_inbox_at_once() -> Result<(), InboxError> {
+        let mut inbox = Inbox::default();
+        let question = q(Role::Executor, Some(RuleClass::Security), true, None);
+        let routed = raise_now(&mut inbox, &question, "i1")?;
+        assert_eq!(routed, Route::OwnerInbox(InboxKind::SecurityPermission));
+        assert_eq!(inbox.open_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn executor_and_refused_leave_inbox_empty() -> Result<(), InboxError> {
+        let mut inbox = Inbox::default();
+        let executor = q(Role::Executor, None, false, None);
+        assert_eq!(raise_now(&mut inbox, &executor, "i1")?, Route::ToCenter);
+        let refused = q(Role::Center, None, false, None);
+        let routed = raise_now(&mut inbox, &refused, "i2")?;
+        assert_eq!(routed, Route::Refused(RouteRefusal::OutsideFourOccasions));
+        assert_eq!(inbox.open_count(), 0);
+        Ok(())
     }
 }

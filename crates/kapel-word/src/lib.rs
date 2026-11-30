@@ -11,5 +11,5 @@ pub use authority::{AuthError, Origin, ProtectedAction, RecordError, Rejection, 
 pub use inbox::{Answer, AnswerError, Inbox, InboxError, InboxItem, ItemState};
 pub use inbox_kind::InboxKind;
 pub use reason::{CallCounter, CallReason, Trigger, classify, inbox_entry_for, inbox_kind_for};
-pub use route::{Question, Route, RouteRefusal, RuleClass, may_answer, route, to_inbox_item};
+pub use route::{Question, Route, RouteRefusal, RuleClass, may_answer, raise_now, route, to_inbox_item};
 pub use word::{OwnerWord, PlanChange, Subject, Verdict, WordError, WordKind};
