@@ -10,4 +10,7 @@ pub use moves::{DoneMissing, MoveError, MoveProof, check_move};
 pub use tasks::{TaskEntry, TaskState, ready_units, task_list};
 pub use types::{CutKind, Item, PlanError, PlanFile, Settings, Unit, parse_plan};
 pub use validate::{PlanIssue, topological_order, validate_plan};
-pub use wave::{WaveEvent, WaveEventKind, stalled_items, wave_ended, wave_started};
+pub use wave::{
+    ItemOutcome, OutcomeError, WaveEvent, WaveEventKind, check_outcome, outcome_status, stalled_items, wave_ended,
+    wave_started,
+};
