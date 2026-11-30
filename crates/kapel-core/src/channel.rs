@@ -41,17 +41,21 @@ pub fn owner_only(socket: &Path) -> io::Result<()> {
 /// The access key file next to the socket file. Windows does not enforce a socket file's access list on connect.
 #[cfg(windows)]
 mod key {
-    use super::remove_if_present;
+    use super::{UnixStream, remove_if_present};
     use crate::channel_acl::restrict_to_user;
     use std::fs::OpenOptions;
-    use std::io::{self, Write};
+    use std::io::{self, Read, Write};
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const SHARING_VIOLATION: i32 = 32;
     const TRIES: u32 = 50;
     const PAUSE: Duration = Duration::from_millis(20);
+    /// Two hex characters for each of the 32 random bytes.
+    const LENGTH: usize = 64;
+    /// The longest a client may take to send its whole key.
+    const ADMIT_WAIT: Duration = Duration::from_secs(2);
 
     /// The socket path with `.key` appended.
     pub fn path(socket: &Path) -> PathBuf {
@@ -94,16 +98,92 @@ mod key {
         let hex: Vec<String> = secret.iter().map(|byte| format!("{byte:02x}")).collect();
         handle.write_all(hex.concat().as_bytes())
     }
+
+    /// The key from the file next to `socket`, waiting about a second while it is missing, incomplete or being written.
+    pub fn read(socket: &Path) -> io::Result<Vec<u8>> {
+        let file = path(socket);
+        for _ in 1..TRIES {
+            match std::fs::read(&file) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(SHARING_VIOLATION) => {}
+                Ok(key) if key.len() < LENGTH => {}
+                done => return done.and_then(whole),
+            }
+            std::thread::sleep(PAUSE);
+        }
+        std::fs::read(&file).and_then(whole)
+    }
+
+    fn whole(key: Vec<u8>) -> io::Result<Vec<u8>> {
+        if key.len() == LENGTH {
+            Ok(key)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the access key file is not a key",
+            ))
+        }
+    }
+
+    fn denied() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the client did not send the access key",
+        )
+    }
+
+    /// Reads exactly the key's length from the client, all of it within one deadline, and compares it with the key.
+    pub fn admit(stream: &mut UnixStream, socket: &Path) -> io::Result<()> {
+        let key = whole(std::fs::read(path(socket))?)?;
+        // An accepted socket takes over the non-blocking mode of its listener.
+        stream.set_nonblocking(false)?;
+        let deadline = Instant::now() + ADMIT_WAIT;
+        let mut sent = [0u8; LENGTH];
+        let mut filled = 0;
+        while filled < LENGTH {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(denied());
+            }
+            stream.set_read_timeout(Some(left))?;
+            match stream.read(&mut sent[filled..]) {
+                Ok(0) | Err(_) => return Err(denied()),
+                Ok(count) => filled += count,
+            }
+        }
+        // Every byte is looked at, so the time taken does not tell how much of a wrong key was right.
+        let difference = sent.iter().zip(&key).fold(0, |all, (a, b)| all | (a ^ b));
+        if std::hint::black_box(difference) != 0 {
+            return Err(denied());
+        }
+        stream.set_read_timeout(None)
+    }
 }
 
 /// Opens a client connection to the socket at `socket`.
+#[cfg(unix)]
 pub fn connect(socket: &Path) -> io::Result<UnixStream> {
     UnixStream::connect(socket)
 }
 
-/// Checks an accepted client before anything else is read from it; for now every client passes.
+/// Opens a client connection to the socket at `socket` and proves access: the key goes before anything else.
+#[cfg(windows)]
+pub fn connect(socket: &Path) -> io::Result<UnixStream> {
+    use std::io::Write;
+    let mut stream = UnixStream::connect(socket)?;
+    stream.write_all(&key::read(socket)?)?;
+    Ok(stream)
+}
+
+/// Checks an accepted client before anything else is read from it; the socket file's mode 0600 already did.
+#[cfg(unix)]
 pub fn admit(_stream: &mut UnixStream, _socket: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Checks an accepted client before anything else is read from it: it must send the key, or it is `PermissionDenied`.
+#[cfg(windows)]
+pub fn admit(stream: &mut UnixStream, socket: &Path) -> io::Result<()> {
+    key::admit(stream, socket)
 }
 
 /// Removes the socket file and, on Windows, its key file; a missing one is not an error.
@@ -196,6 +276,7 @@ mod tests {
         let dir = TmpDir::new("channel", "admit")?;
         let socket = dir.join("s.sock");
         let listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
         let mut client = connect(&socket)?;
         let (mut server, _) = listener.accept()?;
         admit(&mut server, &socket)?;
@@ -254,6 +335,56 @@ mod tests {
         assert_ne!(std::fs::read_to_string(dir.join("s.sock.key"))?, first);
         remove(&socket)?;
         assert_eq!(std::fs::read_dir(&*dir)?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_client_without_the_key_is_refused() -> R {
+        let dir = TmpDir::new("channel", "refuse")?;
+        let socket = dir.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let wrong = "x".repeat(64);
+        for (sent, closed) in [("", true), ("", false), (wrong.as_str(), false)] {
+            let mut client = UnixStream::connect(&socket)?;
+            client.write_all(sent.as_bytes())?;
+            let (mut server, _) = listener.accept()?;
+            let open = (!closed).then_some(client);
+            let refused = admit(&mut server, &socket).map_err(|e| e.kind());
+            assert_eq!(
+                refused,
+                Err(io::ErrorKind::PermissionDenied),
+                "{sent:?}, closed: {closed}"
+            );
+            drop(open);
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn connect_fails_when_the_key_file_may_not_be_read() -> R {
+        use std::process::Command;
+        let dir = TmpDir::new("channel", "denied")?;
+        let socket = dir.join("s.sock");
+        let _listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let who = Command::new("whoami.exe")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()?;
+        let row = String::from_utf8_lossy(&who.stdout).into_owned();
+        // The SID is the last quoted field.
+        let sid = row.trim().trim_end_matches('"').rsplit('"').next().unwrap_or_default();
+        let file = dir.join("s.sock.key");
+        let mut deny = Command::new("icacls.exe");
+        let deny = deny.arg(&file).arg("/deny").arg(format!("*{sid}:(R)")).output()?;
+        assert!(deny.status.success());
+        let connected = connect(&socket).map(drop).map_err(|e| e.kind());
+        // Lift the deny entry before the assert, so that the folder can be removed.
+        let reset = Command::new("icacls.exe").arg(&file).arg("/reset").output()?;
+        assert!(reset.status.success());
+        assert_eq!(connected, Err(io::ErrorKind::PermissionDenied));
         Ok(())
     }
 
