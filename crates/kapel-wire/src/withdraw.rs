@@ -42,6 +42,9 @@ impl From<MoveRecordError> for WithdrawApplyError {
 }
 
 /// Withdraws the unit; a refusal comes before anything is changed or recorded.
+/// Journal first: the run list and the queue change only after every write succeeded; when one fails,
+/// they stay as before. The journal is append-only, so events written before the failing one stay.
+/// The status move is last, so the journal does not show the unit as Dropped.
 /// `branch_closed` only records the decision: closing the git branch is the caller's job.
 pub fn apply_withdraw(
     core: &mut Core,
@@ -59,7 +62,7 @@ pub fn apply_withdraw(
     // The plan trusts the facts; the journal's status must allow the move too.
     let current = State::from_events(core.events_after(0)).status(&plan.unit);
     status_event(&plan.unit, current, UnitStatus::Dropped, who, &proof).map_err(MoveRecordError::from)?;
-    apply_withdraw_effects(core, list, queue, &plan)?;
+    let ids = record_effects(core, &plan)?;
     let unit = Some(plan.unit.as_str());
     if plan.close_branch {
         core.record(draft("branch_closed", Role::Program, unit, json!({})))?;
@@ -67,35 +70,57 @@ pub fn apply_withdraw(
     let data = json!({"record": plan.record});
     core.record(draft("unit_withdrawn", who, unit, data))?;
     record_move(core, &plan.unit, UnitStatus::Dropped, who, &proof)?;
+    change_effects(list, queue, &plan, &ids);
     Ok(plan)
 }
 
 /// Cancels each run of the plan (one `run_cancelled` event each) and, when planned, removes the unit from the queue (`queue_left`).
+/// All events are written first; the list and the queue change only after every write succeeded.
+/// The journal is append-only, so events written before a failing one stay.
 pub fn apply_withdraw_effects(
     core: &mut Core,
     list: &mut RunList,
     queue: &mut Queue,
     plan: &WithdrawPlan,
 ) -> Result<(), WithdrawApplyError> {
+    let ids = record_effects(core, plan)?;
+    change_effects(list, queue, plan, &ids);
+    Ok(())
+}
+
+/// Parses every run id (a bad one is refused before anything is recorded), then writes the events.
+fn record_effects(core: &mut Core, plan: &WithdrawPlan) -> Result<Vec<RunId>, WithdrawApplyError> {
     let ids = plan
         .cancel_runs
         .iter()
-        .map(|s| s.parse::<u64>().map_err(|_| WithdrawApplyError::BadRunId(s.clone())))
+        .map(|s| {
+            s.parse()
+                .map(RunId)
+                .map_err(|_| WithdrawApplyError::BadRunId(s.clone()))
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    for id in ids {
-        list.cancel(RunId(id));
+    for id in &ids {
         core.record(draft(
             "run_cancelled",
             Role::Program,
             Some(&plan.unit),
-            json!({"run": id}),
+            json!({"run": id.0}),
         ))?;
     }
     if plan.leave_queue {
-        queue.entries.retain(|e| e.unit != plan.unit);
         core.record(draft("queue_left", Role::Program, Some(&plan.unit), json!({})))?;
     }
-    Ok(())
+    Ok(ids)
+}
+
+/// Changes the run list and the queue; call only after every event is written.
+fn change_effects(list: &mut RunList, queue: &mut Queue, plan: &WithdrawPlan, ids: &[RunId]) {
+    for &id in ids {
+        list.cancel(id);
+    }
+    if plan.leave_queue {
+        queue.entries.retain(|e| e.unit != plan.unit);
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +269,46 @@ mod tests {
         assert_eq!(added[4].event().who.role, Role::Center);
         let state = State::from_events(core.events_after(0));
         assert_eq!(state.status("U-2"), Some(UnitStatus::Dropped));
+        Ok(())
+    }
+
+    /// Lets exactly `n` further records succeed; the next one finds no free seq.
+    fn fail_after(core: &mut Core, n: u64) -> R {
+        let mut filler = draft("filler", Role::Program, None, json!({}));
+        filler.seq = u64::MAX - n;
+        core.append(filler)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_list_and_queue_unchanged() -> R {
+        for n in 0..=5 {
+            let (_dir, mut core, mut list, mut queue) = setup(&format!("fail{n}"))?;
+            move_to(&mut core, &TO_GATE)?;
+            fail_after(&mut core, n)?;
+            let at_gate = facts(UnitStatus::AtGate);
+            let r = apply_withdraw(&mut core, &mut list, &mut queue, &at_gate, Role::Center, "late");
+            let state = State::from_events(core.events_after(0));
+            let (ok, left, status) = match n {
+                5 => (true, 2, UnitStatus::Dropped),
+                _ => (false, 3, UnitStatus::AtGate),
+            };
+            assert_eq!(r.is_ok(), ok, "n = {n}");
+            assert_eq!(list.runs().len(), left, "n = {n}");
+            assert_eq!(queue.entries.len(), left, "n = {n}");
+            assert_eq!(state.status("U-2"), Some(status), "n = {n}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effects_failing_on_the_second_write_change_nothing() -> R {
+        let (_dir, mut core, mut list, mut queue) = setup("second")?;
+        fail_after(&mut core, 1)?;
+        let r = apply_withdraw_effects(&mut core, &mut list, &mut queue, &plan(&["1", "3"], true));
+        assert!(matches!(r, Err(WithdrawApplyError::Core(CoreError::SeqExhausted))));
+        assert_eq!(list.runs().len(), 3);
+        assert_eq!(queued(&queue), vec!["U-1", "U-2", "U-3"]);
         Ok(())
     }
 
