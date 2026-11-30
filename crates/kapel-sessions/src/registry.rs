@@ -48,9 +48,11 @@ impl Registry {
         self.entries.get(number)
     }
 
-    /// All sessions in plain string order of their numbers.
+    /// All sessions sorted by number: numerically when the number is decimal, then by text.
     pub fn list(&self) -> Vec<&Entry> {
-        self.entries.values().collect()
+        let mut entries: Vec<&Entry> = self.entries.values().collect();
+        entries.sort_by_key(|e| (e.record.number.parse::<u64>().ok(), e.record.number.clone()));
+        entries
     }
 }
 
@@ -132,15 +134,23 @@ mod tests {
         assert_eq!(numbers, ["1", "2", "3"]);
         assert!(reg.get("9").is_none());
         assert_eq!(reg.get("1").map(|e| &e.record), Some(&a));
+        let ten = rec("10", "dev-b", Role::Executor, RoleVariant::Executor);
+        let order = journal_events("order", vec![created_event(&ten, "p"), created_event(&b, "p")]);
+        let reg = Registry::from_events(&order);
+        let numbers: Vec<&str> = reg.list().iter().map(|e| e.record.number.as_str()).collect();
+        assert_eq!(numbers, ["2", "10"]);
     }
 
     #[test]
     fn unknown_kind_is_ignored() {
         let a = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
-        let note = crate::stream::new_event(&a, "p", "session_note", serde_json::json!({}));
+        let b = rec("2", "dev-b", Role::Executor, RoleVariant::Executor);
+        let mut note = created_event(&b, "p");
+        note.kind = "session_note".into();
         let events = journal_events("unknown", vec![created_event(&a, "p"), note]);
         let reg = Registry::from_events(&events);
         assert_eq!(reg.list().len(), 1);
         assert!(reg.get("1").is_some());
+        assert!(reg.get("2").is_none());
     }
 }
