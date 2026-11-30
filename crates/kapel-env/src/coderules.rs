@@ -134,4 +134,16 @@ mod tests {
         assert!(parse(r#"{"id":"a","scope":"shared","text":"t"}"#).is_err());
         assert!(parse(r#"{"id":"a","scope":null,"text":"t"}"#).is_err());
     }
+
+    #[test]
+    fn each_scope_is_written_by_name_and_read_back() {
+        for (scope, name) in [(General, "general"), (ProjectOnly, "project_only")] {
+            let given = rule("a", scope, "t");
+            let json = serde_json::to_string(&given);
+            let expected = format!(r#"{{"id":"a","scope":"{name}","text":"t"}}"#);
+            assert!(json.as_ref().is_ok_and(|j| *j == expected), "{json:?}");
+            let back = json.and_then(|j| serde_json::from_str::<CodeRule>(&j));
+            assert_eq!(back.ok(), Some(given));
+        }
+    }
 }
