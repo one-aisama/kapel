@@ -59,6 +59,14 @@ impl RunList {
         &self.runs
     }
 
+    /// A returned, re-confirmed device takes work again: no waiting run avoids it.
+    pub fn device_back(&mut self, device: &str) {
+        for names in self.excluded.values_mut() {
+            names.retain(|n| n != device);
+        }
+        self.excluded.retain(|_, names| !names.is_empty());
+    }
+
     /// Device names to pass as `exclude` to `place` for this run.
     pub fn excluded_devices(&self, id: RunId) -> &[String] {
         self.excluded.get(&id).map_or(&[], Vec::as_slice)
