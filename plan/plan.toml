@@ -4452,3 +4452,132 @@ files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/steplog.rs
 size = 90
 check = "cargo test -p kapel-project"
 what = """Module steplog (R-109). fn step_event(project: &str, step: Step, who: kapel_journal::Who) -> kapel_journal::Event: kind "project_step_done", seq 0, project = the name, data {"step": step}, other optional fields None. fn progress(project: &str, events: &[Recorded]) -> Progress: folds this project's project_step_done events in order through Progress::complete, starting only after this project's project_registered event; events before registration, out of order, repeated, unparsable or of other projects are ignored. fn record(project, events: &[Recorded], who, evidence: &Evidence) -> Result<Event, RecordStepError>: NotRegistered, ExistingProject (the template is for new projects only; read the kind with registry()), Step(StepError); on success returns the event for the caller to append. Test (the R-109 check): register a new project, record nine steps through a real Journal in a temp folder, the journal has 9 step events in the template order with stack after requirements; a skipping step is rejected."""
+
+# Item added by a sub-center for the center: SC-15: requirements crate kapel-reqs
+[[item]]
+id = "P-020"
+title = "Requirements: form check, baseline version, owner's view, review, impact of a changed view"
+parent = ["R-025", "R-028", "R-026", "R-027", "R-046", "R-033", "R-034", "R-042"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-020: SC-15: requirements crate kapel-reqs
+
+[[unit]]
+id = "U-335"
+item = "P-020"
+title = "kapel-reqs: crate and requirements document parser"
+deps = []
+files = ["crates/kapel-reqs/src/doc.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 85
+check = "cargo test -p kapel-reqs"
+what = """R-025. New crate crates/kapel-reqs (pure logic, workspace lints, same Cargo.toml shape as the other crates). Module doc.rs parses the text of a requirements document in the format of docs/requirements.md (tools/req_check.py is a working example of the form, read it): a requirement is a block that starts with a line '### ...' and ends before the next '### ' or '## ' line or at the end. Heading 'R-NNN <name>' (exactly three digits, a non-empty name) gives the number and the name; any other '### ' heading is kept as a malformed block with its heading text. Fields: the lines '- What:', '- Check:', '- Source:', '- Origin:'; each is the trimmed rest of its line, absent or empty is None. Keep the whole block text for later wording checks. Parsing never fails and drops no block. Tests with a small document: all fields, a missing and an empty field, a malformed heading, a section heading that ends a block, order kept."""
+
+[[unit]]
+id = "U-336"
+item = "P-020"
+title = "kapel-reqs: form check of fields, numbers and origin, with exit code"
+deps = ["U-335"]
+files = ["crates/kapel-reqs/src/form.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """R-025. Module form.rs over the parsed document: findings (a closed enum, each naming the requirement by number R-NNN where it has one): malformed heading; number that does not grow after the previous one (a repeat counts); each of the four fields missing or empty (the missing 'Check' line is the missing way to check); an Origin that does not start with one of 'owner's view', 'owner's decision', 'derived'. A report holds the number of requirements and the findings in document order, renders one text line per finding that starts with the number (or the heading), and has exit_code(): 0 only when there is at least one requirement and no finding, otherwise 1. Tests include: a requirement without a way to check gives exit code 1 and the finding names its number; a clean document gives 0; an empty document gives 1."""
+
+[[unit]]
+id = "U-337"
+item = "P-020"
+title = "kapel-reqs: wording check - vague and deferred words, no 'how' in What"
+deps = ["U-336"]
+files = ["crates/kapel-reqs/src/wording.rs", "crates/kapel-reqs/src/form.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-reqs"
+what = """R-025. Module wording.rs adds two checks to the report of form.rs, same behaviour as tools/req_check.py. (1) No deferred phrasing and no vague word anywhere in a requirement block, case-insensitive, matched as whole words or phrases (no letter, digit or underscore directly before or after; written by hand, no regex crate needed). The default list is exactly the VAGUE tuple of tools/req_check.py, kept as data; the check takes the list as an argument so a project can pass a longer one. (2) 'What' says what, not how: a backtick-quoted span in What that contains one of the whole words fn, struct, impl, crate, tokio, serde, cargo, ratatui is a finding. Findings name the requirement number and the word. Tests: each kind of hit, a word inside a longer word is no hit, a phrase of the list, a caller's own list, the report exit code, and one test that the repository's docs/requirements.md (include_str!) gives exit code 0."""
+
+[[unit]]
+id = "U-338"
+item = "P-020"
+title = "kapel-reqs: the owner confirms only records of their view"
+deps = ["U-337"]
+files = ["crates/kapel-reqs/src/view.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """R-026. Module view.rs. Each requirement is marked from its Origin field: 'owner's view' is View; 'owner's decision' and 'derived' are not asked for confirmation (keep the three origins distinct in the type). Using the public API of kapel-word (kapel_word word: OwnerWord, WordKind::View, Verdict): a View record is confirmed when there is an owner's word of kind View with verdict Yes whose subject has this project and the requirement number as target; a No or a word of another kind, project or number does not confirm. Functions: the list of requirement numbers that wait for the owner's confirmation (only View records without such a word, in document order) and a check of a list of requested confirmations that refuses every number which is not a View record (derived and owner's decision records get no confirmation item in 'Waiting for you'), naming the numbers. Tests for each rule."""
+
+[[unit]]
+id = "U-339"
+item = "P-020"
+title = "kapel-reqs: project review assignment for a read-only reviewer"
+deps = ["U-338"]
+files = ["crates/kapel-reqs/src/assignment.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-027. Module assignment.rs builds the assignment of the project review before the baseline version: it covers the requirements text and the structure text (both required, empty is an error), contains the question taken from kapel_gate::review::REVIEW_QUESTION (reuse, do not write it again) and the condition 'Do not touch style.', and says the reviewer has no write permission. The write ban lives in the tool set: the assignment's tool list is made with kapel_gate::reviewban::allowed_tools, and a check of a reviewer tool list uses kapel_gate::reviewban::check_reviewer_tools (a write tool is refused). Tests: question and style condition in the text, both documents present, write tools removed and refused, empty input refused. No session is started."""
+
+[[unit]]
+id = "U-340"
+item = "P-020"
+title = "kapel-reqs: reviewer freshness computed from the journal"
+deps = ["U-339"]
+files = ["crates/kapel-reqs/src/freshness.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-027. Module freshness.rs: 'fresh' is decided from journal records (kapel_journal::Recorded in journal order), never from what a session says. Input: the events, the commit fingerprint under review, the reviewer's session number. The commit of the work is the first event of kind 'project_work_committed' whose Event.commit equals the fingerprint; its who.session is the author's session (no such event or no author session: refusal). The reviewer's start is the journal position of its 'session_created' event (data field 'number' equals the reviewer's number; see crates/kapel-sessions/src/registry.rs for that shape; read the data as JSON, no new dependency on kapel-sessions needed); none: refusal. History items are the events before that start whose who.session is the reviewer's number. Positions (index in the slice) are the order numbers. Fill kapel_gate::review::ReviewerFacts and decide with kapel_gate::review::check_fresh (reuse: same session, started before commit, has history). Return the facts when fresh so the caller can record a kapel_gate Verdict. Tests write a real journal with kapel_journal::Journal in a temp folder removed by a drop guard (also on failure) and cover each refusal and the fresh case."""
+
+[[unit]]
+id = "U-341"
+item = "P-020"
+title = "kapel-reqs: baseline version number of the requirements"
+deps = ["U-340"]
+files = ["crates/kapel-reqs/src/baseline.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-028. Module baseline.rs. BaselineVersion(number from 1) is its own type, shown as 'requirements-vN' (the name of the version control tag the program sets; this module runs no git). ProjectVersions holds three different fields with three different types: baseline (BaselineVersion), release (kapel_merge::version::Version) and environment package (kapel_env::package::Version); setting one never changes the others. A new baseline version is made only when: the form report of form.rs for the requirements text has exit code 0; the project review kapel_gate::review::Verdict is accepted and is_current for the fingerprint of the reviewed commit (given by the caller); the fingerprint differs from that of the previous baseline (no change, no new version); and a record with non-empty 'what' and non-empty 'why' is given. Each version appends a history record (number, fingerprint, what, why); numbers grow by one and history is never rewritten. Each refusal is its own error value and changes nothing. Tests for each."""
+
+[[unit]]
+id = "U-342"
+item = "P-020"
+title = "kapel-reqs: impact of a changed view by links"
+deps = ["U-341"]
+files = ["crates/kapel-reqs/src/impact.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-046. Module impact.rs, pure computation. Input: the requirement numbers linked to the changed view, a kapel_plan::PlanFile and the status (kapel_model::UnitStatus) of each unit by id. Affected: those requirements; the plan items whose parent list holds one of them, and items whose parent is an affected item (transitively, no loop on a cycle); the units of affected items, grouped as in flight (running, waits for an answer, at the gate, in merge queue), finished code (merged, done) and not yet started (in list, waits for a slot, stuck, rolled back); dropped units are left out. A unit with no given status counts as in list. The result also lists the in-flight units that are not affected, which go on: nothing here interrupts any unit. Keep plan file order. Test: a view linked to 2 of 5 running units names exactly these 2 and lists the other 3 as going on; other groups; transitive items."""
+
+[[unit]]
+id = "U-343"
+item = "P-020"
+title = "kapel-reqs: redirection on a new view needs the owner's yes on the retelling"
+deps = ["U-342"]
+files = ["crates/kapel-reqs/src/redirect.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """R-046. Module redirect.rs. The center records a new view: a record with an id, the new view text, the retelling and the linked requirement numbers (all non-empty); only kapel_model::Role::Center may make it. The impact (impact.rs) is given only for a confirmed record: an owner's word (kapel_word OwnerWord) of kind View with verdict Yes whose subject has this project and the record id as target; without it, with No, or with a word for another subject, the result is a refusal and no impact. Return the record, the owner's word text and the impact together. The requirements and the baseline version are updated through baseline.rs by the caller after the requirements text changes; do not change them here. Tests for each refusal and the confirmed case."""
+
+[[unit]]
+id = "U-344"
+item = "P-020"
+title = "kapel-reqs: the owner's remark becomes a plan item that is not discarded"
+deps = ["U-343"]
+files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 95
+check = "cargo test -p kapel-reqs"
+what = """R-033. Module remark.rs. The parent of such an item is the owner's remark (an id of a recorded remark with non-empty id and text) or a version (kapel_merge::version::Version that exists in kapel_merge Channels.versions), written into kapel_plan::Item.parent as 'remark:<id>' or 'version:<x.y.z>'; a parent that does not exist is refused. Placing the item: only kapel_model::Role::Center (R-031); the center gives the item id, non-empty title, wave and whether it carries the owner's view; the result is a kapel_plan::Item. is_remark_item(item) is true when its parents hold such a parent. Not discarded: a check of a requested status (kapel_model::ItemStatus) refuses Dropped for a remark item, and a check of a rejection 'without a parent' refuses to reject a remark item; other statuses and other items pass. Tests for each rule."""
+
+[[unit]]
+id = "U-345"
+item = "P-020"
+title = "kapel-reqs: near wave in detail, far in outline"
+deps = ["U-344"]
+files = ["crates/kapel-reqs/src/outline.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-reqs"
+what = """R-034. Module outline.rs inspects a kapel_plan::PlanFile; the near wave is plan.wave. Findings (each naming ids): an item of a later wave has units; for each unit of a near-wave item - an empty or blank way of checking; a dependency that names no unit of the plan; its item has no link to a requirement (no parent starting with 'R-'). An empty dependency list means no dependencies and is no finding. Items of earlier waves are not inspected. A near-wave item without units yet is no finding. Tests for each finding and a clean sample plan."""
+
+[[unit]]
+id = "U-346"
+item = "P-020"
+title = "kapel-reqs: 'ready' belongs to a version"
+deps = ["U-345"]
+files = ["crates/kapel-reqs/src/ready.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-042. Module ready.rs: a version is ready only when it is in the stable channel (kapel_merge::version::Channels.stable; moving there is done by Channels::release, do not build it again) and there is the owner's word record (kapel_word OwnerWord) of kind Version with verdict Yes whose subject has this project and the version number text as target. The ready answer carries that word. The function takes versions only; there is no way to ask it about a unit. Tests: ready; not in stable; no word; a No; a word for another version or project or kind; and no value of kapel_model::UnitStatus serializes or is labelled as 'ready' (list all 11 values)."""
