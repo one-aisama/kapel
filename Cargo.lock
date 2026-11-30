@@ -114,6 +114,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-env"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kapel-journal"
 version = "0.1.0"
 dependencies = [

@@ -75,7 +75,14 @@ pub fn create_element(
     if topic.forces_security() && class == Class::Quality {
         return Err(CreateError::SecurityTopicNotQuality);
     }
-    Ok(Element { id: id.into(), kind, class, topic, enabled: true, text: text.into() })
+    Ok(Element {
+        id: id.into(),
+        kind,
+        class,
+        topic,
+        enabled: true,
+        text: text.into(),
+    })
 }
 
 #[cfg(test)]
@@ -102,7 +109,12 @@ mod tests {
 
     #[test]
     fn forcing_topics_are_security_only() {
-        for t in [Topic::Secrets, Topic::DataDeletion, Topic::OutboundNetwork, Topic::AccessRights] {
+        for t in [
+            Topic::Secrets,
+            Topic::DataDeletion,
+            Topic::OutboundNetwork,
+            Topic::AccessRights,
+        ] {
             assert!(t.forces_security());
             assert_eq!(make(t, None), Err(CreateError::MissingClass));
             assert_eq!(make(t, Some(Class::Security)).map(|e| e.class), Ok(Class::Security));
@@ -115,7 +127,10 @@ mod tests {
         let k = ElementKind::Check;
         let q = Some(Class::Quality);
         assert_eq!(create_element("", k, Topic::Other, q, "t"), Err(CreateError::EmptyId));
-        assert_eq!(create_element("C-1", k, Topic::Other, q, ""), Err(CreateError::EmptyText));
+        assert_eq!(
+            create_element("C-1", k, Topic::Other, q, ""),
+            Err(CreateError::EmptyText)
+        );
     }
 
     #[test]
