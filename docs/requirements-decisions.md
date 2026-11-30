@@ -77,3 +77,4 @@ The base version of the requirements is the tag `requirements-v1`.
 - R-033: only the owner's word may withdraw or defer a remark item.
 - R-025: the list of vague words is the one of `tools/req_check.py`, extensible by the caller.
 - R-108: the project card holds number, name, kind and environment package version; the caller supplies the package.
+- R-131, loaded rules (U-389): a session is known only through `session_started`; a harness that sends neither `session_started` nor `rules_loaded` does not appear in loaded rules; a session whose only `rules_loaded` is malformed shows "no data"; any such session makes "never loaded" give no answer.
