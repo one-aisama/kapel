@@ -4,7 +4,7 @@ use crate::base::draft;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
-use kapel_word::{Answer, InboxItem};
+use kapel_word::{Answer, Inbox, InboxError, InboxItem, Question, Route, raise_now};
 use serde_json::{Value, json};
 
 /// The event for a new inbox item; the unit that waits for the answer is the event's unit.
@@ -40,6 +40,24 @@ pub fn record_item(core: &mut Core, item: &InboxItem) -> Result<(), CoreError> {
 /// Appends the answer to the journal.
 pub fn record_answer(core: &mut Core, a: &Answer) -> Result<(), CoreError> {
     core.record(answered_event(a)).map(drop)
+}
+
+/// Why a question could not be raised.
+#[derive(Debug)]
+pub enum RaiseError {
+    Inbox(InboxError),
+    Core(CoreError),
+}
+
+/// Routes the question; an item for the owner is added to the inbox and recorded in the journal.
+pub fn raise_question(core: &mut Core, inbox: &mut Inbox, q: &Question, id: &str) -> Result<Route, RaiseError> {
+    let route = raise_now(inbox, q, id).map_err(RaiseError::Inbox)?;
+    if matches!(route, Route::OwnerInbox(_))
+        && let Some(item) = inbox.open_items().into_iter().find(|i| i.id == id)
+    {
+        record_item(core, item).map_err(RaiseError::Core)?;
+    }
+    Ok(route)
 }
 
 /// An item that was added to the journal and is not answered yet.
@@ -86,7 +104,7 @@ pub fn waiting_header(events: &[Recorded]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_word::{Inbox, Origin, PlanChange, WordRecorder};
+    use kapel_word::{Origin, PlanChange, RouteRefusal, RuleClass, WordRecorder};
 
     fn open(name: &str) -> Result<(Core, std::path::PathBuf), String> {
         let path = std::env::temp_dir().join(format!("kapel-wire-inbox-{}-{name}.jsonl", std::process::id()));
@@ -221,6 +239,48 @@ mod tests {
         drop(core);
         let reopened = Core::open(&path).map_err(|e| e.to_string())?;
         assert_eq!(waiting_from_events(reopened.events_after(0)), before);
+        drop(std::fs::remove_file(path));
+        Ok(())
+    }
+
+    fn ask(asker: Role, class: Option<RuleClass>) -> Question {
+        let (session, project, text) = ("s1".to_string(), "p1".to_string(), "Run rm?".to_string());
+        Question {
+            asker,
+            session,
+            project,
+            text,
+            class,
+            ask_rule: true,
+            call: None,
+        }
+    }
+
+    #[test]
+    fn security_ask_is_recorded_and_waiting() -> Result<(), String> {
+        let (mut core, path) = open("raise-security")?;
+        let mut inbox = Inbox::default();
+        let q = ask(Role::Executor, Some(RuleClass::Security));
+        let routed = raise_question(&mut core, &mut inbox, &q, "i1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(routed, Route::OwnerInbox(kapel_word::InboxKind::SecurityPermission));
+        assert_eq!(data_of(&core, "inbox_item_added").len(), 1);
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!((waiting.len(), waiting[0].kind.as_str()), (1, "security_permission"));
+        drop(std::fs::remove_file(path));
+        Ok(())
+    }
+
+    #[test]
+    fn executor_question_and_refused_route_record_nothing() -> Result<(), String> {
+        let (mut core, path) = open("raise-none")?;
+        let mut inbox = Inbox::default();
+        let executor = ask(Role::Executor, None);
+        let routed = raise_question(&mut core, &mut inbox, &executor, "i1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(routed, Route::ToCenter);
+        let center = ask(Role::Center, None);
+        let routed = raise_question(&mut core, &mut inbox, &center, "i2").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(routed, Route::Refused(RouteRefusal::OutsideFourOccasions));
+        assert!(data_of(&core, "inbox_item_added").is_empty());
         drop(std::fs::remove_file(path));
         Ok(())
     }
