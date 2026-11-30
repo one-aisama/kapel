@@ -1244,7 +1244,7 @@ said on another occasion cannot pass as consent; a Version word with verdict No 
 Tests (the R-021 check): center session tries ReleaseVersion, WithdrawOwnerViewItem and LoosenSecurityBan: all three recording
 attempts are rejected, rejections() has 3 entries and no word exists, authorize with None fails; the same three through
 OwnerPanel record and authorize Ok; executor/reviewer/program origins rejected; empty panel name rejected; a word for subject A
-does not authorize an action on subject B; word of kind Stack does not authorize ReleaseVersion."""
+does not authorize an action on subject B; word of kind Stack does not authorize ReleaseVersion. Also first, from the U-063 review (word.rs): label() follows the repository convention of InboxKind and kapel-model: label() is a short spaced English display label (for example 'plan item'), machine_name() is the snake_case serde name; the test that compares the kind with its name uses machine_name(); a test checks that the ten entries of WordKind::all() are distinct (a HashSet of 10); a test shows that a No without a reason is accepted for a kind other than Version."""
 
 [[unit]]
 id = "U-065"
