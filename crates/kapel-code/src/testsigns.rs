@@ -139,7 +139,14 @@ fn lower_bounds(body: &[&str]) -> Option<u64> {
                     let at = i + 1 + usize::from(after == "=");
                     (token(at), token(at + 1))
                 }
-                "<" if before != "<" && after != "<" => (before, token(i.saturating_sub(2))),
+                "<" if before != "<" && after != "<" => {
+                    let outer = token(i.saturating_sub(2));
+                    // A negated number is not a lower bound, as in `x > -5`.
+                    if outer == "-" {
+                        continue;
+                    }
+                    (before, outer)
+                }
                 _ => continue,
             };
             // A dot next to the number makes it a part of a float or a tuple field.
@@ -260,5 +267,14 @@ mod tests {
         "#;
         let expected = [("a.rs::t".to_string(), 1027)];
         assert_eq!(signs(source).thresholds, expected.into());
+    }
+
+    #[test]
+    fn negated_number_is_not_a_lower_bound() {
+        let negated = "#[test] fn t() { assert!(-5 < x && -3 <= y); }";
+        assert!(signs(negated).thresholds.is_empty());
+        let plain = "#[test] fn t() { assert!(3 < x); }";
+        let expected = [("a.rs::t".to_string(), 3)];
+        assert_eq!(signs(plain).thresholds, expected.into());
     }
 }
