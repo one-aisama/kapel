@@ -40,8 +40,24 @@ impl WordKind {
         ]
     }
 
-    /// Stable snake_case label.
+    /// Short English label for display; translations live in `locales/`.
     pub fn label(self) -> &'static str {
+        match self {
+            Self::Version => "version",
+            Self::View => "view",
+            Self::PlanItem => "plan item",
+            Self::Stack => "stack",
+            Self::SecurityBan => "security ban",
+            Self::SecurityClassChange => "security class change",
+            Self::PermissionAnswer => "permission answer",
+            Self::CenterAnswer => "center answer",
+            Self::ProjectWeight => "project weight",
+            Self::DeviceAdmission => "device admission",
+        }
+    }
+
+    /// Machine name; equals the serde name.
+    pub fn machine_name(self) -> &'static str {
         match self {
             Self::Version => "version",
             Self::View => "view",
@@ -146,9 +162,20 @@ mod tests {
             for f in ["text", "subject", "at_ms"] {
                 assert!(json.get(f).is_some(), "{f}");
             }
-            assert_eq!(json["kind"], k.label());
+            assert_eq!(json["kind"], k.machine_name());
             assert_eq!(serde_json::from_value::<OwnerWord>(json).unwrap(), w);
         }
+    }
+
+    #[test]
+    fn kinds_are_distinct() {
+        let set: std::collections::HashSet<_> = WordKind::all().into_iter().collect();
+        assert_eq!(set.len(), 10);
+    }
+
+    #[test]
+    fn no_without_reason_ok_outside_version() {
+        assert!(word(WordKind::Stack, "no", Some(Verdict::No), None).is_ok());
     }
 
     #[test]
