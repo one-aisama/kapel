@@ -77,6 +77,7 @@ mod tests {
         assert_eq!(
             kinds,
             [
+                "core_started",
                 "session_created",
                 "session_init",
                 "permission_request",
