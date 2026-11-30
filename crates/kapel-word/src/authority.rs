@@ -1,6 +1,6 @@
-//! Who may record the owner's word: only an owner panel action (R-021).
+//! Who may record the owner's word and which protected actions it authorizes (R-021).
 
-use crate::word::{OwnerWord, Subject, Verdict, WordError, WordKind};
+use crate::word::{OwnerWord, PlanChange, Subject, Verdict, WordError, WordKind};
 use kapel_model::Role;
 
 /// Where a request to record a word comes from.
@@ -50,10 +50,11 @@ impl WordRecorder {
         at_ms: u64,
         verdict: Option<Verdict>,
         reason: Option<String>,
+        plan_change: Option<PlanChange>,
     ) -> Result<OwnerWord, RecordError> {
         match &origin {
             Origin::OwnerPanel { panel } if !panel.trim().is_empty() => {
-                OwnerWord::new(kind, text, subject, at_ms, verdict, reason).map_err(RecordError::Word)
+                OwnerWord::new(kind, text, subject, at_ms, verdict, reason, plan_change).map_err(RecordError::Word)
             }
             _ => {
                 self.rejections.push(Rejection { origin, kind, subject });
@@ -87,6 +88,16 @@ impl ProtectedAction {
             Self::LoosenSecurityBan => WordKind::SecurityBan,
         }
     }
+
+    /// The plan change a word must name to cover this action, if it is a plan action.
+    pub fn required_plan_change(self) -> Option<PlanChange> {
+        match self {
+            Self::WithdrawOwnerViewItem => Some(PlanChange::Withdraw),
+            Self::OverrideOwnerViewItem => Some(PlanChange::Override),
+            Self::DeferOwnerViewItem => Some(PlanChange::Defer),
+            Self::ReleaseVersion | Self::LoosenSecurityBan => None,
+        }
+    }
 }
 
 /// Why an action is not authorized.
@@ -95,6 +106,8 @@ pub enum AuthError {
     NoWord,
     WrongKind,
     WrongSubject,
+    WrongPlanChange,
+    NoVerdict,
     Refused,
 }
 
@@ -107,10 +120,14 @@ pub fn authorize(action: ProtectedAction, subject: &Subject, word: Option<&Owner
     if &word.subject != subject {
         return Err(AuthError::WrongSubject);
     }
-    if word.verdict == Some(Verdict::No) {
-        return Err(AuthError::Refused);
+    if word.plan_change != action.required_plan_change() {
+        return Err(AuthError::WrongPlanChange);
     }
-    Ok(())
+    match word.verdict {
+        Some(Verdict::Yes) => Ok(()),
+        Some(Verdict::No) => Err(AuthError::Refused),
+        None => Err(AuthError::NoVerdict),
+    }
 }
 
 #[cfg(test)]
@@ -122,7 +139,7 @@ mod tests {
             project: "p".into(),
             target: "t".into(),
         };
-        r.record(o, kind, "ok".into(), subject, 1, Some(Verdict::Yes), None)
+        r.record(o, kind, "ok".into(), subject, 1, Some(Verdict::Yes), None, None)
     }
 
     fn panel(name: &str) -> Origin {
@@ -185,7 +202,8 @@ mod tests {
     }
 
     fn say(r: &mut WordRecorder, kind: WordKind, t: &str, v: Option<Verdict>) -> OwnerWord {
-        let w = r.record(panel("main"), kind, "ok".into(), subj(t), 1, v, Some("why".into()));
+        let c = (kind == WordKind::PlanItem).then_some(PlanChange::Withdraw);
+        let w = r.record(panel("main"), kind, "ok".into(), subj(t), 1, v, Some("why".into()), c);
         w.expect("owner panel records")
     }
 
@@ -216,7 +234,7 @@ mod tests {
             target: "a".into(),
         };
         assert_eq!(authorize(a, &other, Some(&w)), Err(AuthError::WrongSubject));
-        let stack = say(&mut r, WordKind::Stack, "a", None);
+        let stack = say(&mut r, WordKind::Stack, "a", Some(Verdict::Yes));
         assert_eq!(authorize(a, &subj("a"), Some(&stack)), Err(AuthError::WrongKind));
         let no = say(&mut r, WordKind::Version, "a", Some(Verdict::No));
         assert_eq!(authorize(a, &subj("a"), Some(&no)), Err(AuthError::Refused));
@@ -255,8 +273,43 @@ mod tests {
     fn invalid_word_from_panel_is_a_word_error() {
         let mut r = WordRecorder::new();
         let s = subj("t");
-        let res = r.record(panel("main"), WordKind::View, " ".into(), s, 1, None, None);
+        let res = r.record(panel("main"), WordKind::View, " ".into(), s, 1, None, None, None);
         assert_eq!(res, Err(RecordError::Word(WordError::EmptyText)));
         assert!(r.rejections().is_empty());
+    }
+
+    #[test]
+    fn missing_verdict_is_not_a_yes() {
+        let mut r = WordRecorder::new();
+        let w = say(&mut r, WordKind::Version, "a", None);
+        let a = ProtectedAction::ReleaseVersion;
+        assert_eq!(authorize(a, &subj("a"), Some(&w)), Err(AuthError::NoVerdict));
+    }
+
+    #[test]
+    fn plan_word_must_name_the_same_change() {
+        use ProtectedAction::*;
+        let mut r = WordRecorder::new();
+        let w = say(&mut r, WordKind::PlanItem, "a", Some(Verdict::Yes));
+        assert_eq!(authorize(WithdrawOwnerViewItem, &subj("a"), Some(&w)), Ok(()));
+        for a in [DeferOwnerViewItem, OverrideOwnerViewItem] {
+            assert_eq!(authorize(a, &subj("a"), Some(&w)), Err(AuthError::WrongPlanChange));
+        }
+        let defer = r.record(
+            panel("main"),
+            WordKind::PlanItem,
+            "ok".into(),
+            subj("a"),
+            1,
+            Some(Verdict::Yes),
+            None,
+            Some(PlanChange::Defer),
+        );
+        let defer = defer.expect("owner panel records");
+        assert_eq!(authorize(DeferOwnerViewItem, &subj("a"), Some(&defer)), Ok(()));
+        assert_eq!(
+            authorize(WithdrawOwnerViewItem, &subj("a"), Some(&defer)),
+            Err(AuthError::WrongPlanChange)
+        );
     }
 }

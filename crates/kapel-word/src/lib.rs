@@ -4,6 +4,6 @@ pub mod authority;
 pub mod inbox_kind;
 pub mod word;
 
-pub use authority::{Origin, RecordError, Rejection, WordRecorder};
+pub use authority::{AuthError, Origin, ProtectedAction, RecordError, Rejection, WordRecorder, authorize};
 pub use inbox_kind::InboxKind;
-pub use word::{OwnerWord, Subject, Verdict, WordError, WordKind};
+pub use word::{OwnerWord, PlanChange, Subject, Verdict, WordError, WordKind};

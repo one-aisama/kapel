@@ -81,6 +81,15 @@ pub enum Verdict {
     No,
 }
 
+/// How a plan item word changes the item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanChange {
+    Withdraw,
+    Override,
+    Defer,
+}
+
 /// What the word relates to (a unit, version or inbox item id).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subject {
@@ -97,6 +106,8 @@ pub struct OwnerWord {
     pub at_ms: u64,
     pub verdict: Option<Verdict>,
     pub reason: Option<String>,
+    /// Set exactly for `PlanItem` words.
+    pub plan_change: Option<PlanChange>,
 }
 
 /// Why a word was rejected.
@@ -105,6 +116,8 @@ pub enum WordError {
     EmptyText,
     EmptySubject,
     VersionNoWithoutReason,
+    PlanChangeMissing,
+    PlanChangeNotAllowed,
 }
 
 impl OwnerWord {
@@ -116,6 +129,7 @@ impl OwnerWord {
         at_ms: u64,
         verdict: Option<Verdict>,
         reason: Option<String>,
+        plan_change: Option<PlanChange>,
     ) -> Result<OwnerWord, WordError> {
         if text.trim().is_empty() {
             return Err(WordError::EmptyText);
@@ -127,6 +141,11 @@ impl OwnerWord {
         if kind == WordKind::Version && verdict == Some(Verdict::No) && !reasoned {
             return Err(WordError::VersionNoWithoutReason);
         }
+        match (kind == WordKind::PlanItem, plan_change.is_some()) {
+            (true, false) => return Err(WordError::PlanChangeMissing),
+            (false, true) => return Err(WordError::PlanChangeNotAllowed),
+            _ => {}
+        }
         Ok(OwnerWord {
             kind,
             text,
@@ -134,6 +153,7 @@ impl OwnerWord {
             at_ms,
             verdict,
             reason,
+            plan_change,
         })
     }
 }
@@ -150,7 +170,8 @@ mod tests {
     }
 
     fn word(kind: WordKind, text: &str, v: Option<Verdict>, r: Option<&str>) -> Result<OwnerWord, WordError> {
-        OwnerWord::new(kind, text.into(), subj(), 7, v, r.map(String::from))
+        let change = (kind == WordKind::PlanItem).then_some(PlanChange::Defer);
+        OwnerWord::new(kind, text.into(), subj(), 7, v, r.map(String::from), change)
     }
 
     #[test]
@@ -200,7 +221,7 @@ mod tests {
                 project: project.into(),
                 target: target.into(),
             };
-            let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None);
+            let r = OwnerWord::new(WordKind::View, "x".into(), s, 1, None, None, None);
             assert_eq!(r, Err(WordError::EmptySubject));
         }
     }
@@ -217,5 +238,15 @@ mod tests {
     #[test]
     fn unknown_kind_is_error() {
         assert!(serde_json::from_str::<WordKind>("\"bogus\"").is_err());
+    }
+
+    #[test]
+    fn plan_change_is_required_for_plan_item_only() {
+        let s = subj;
+        let item = |c| OwnerWord::new(WordKind::PlanItem, "x".into(), s(), 1, None, None, c);
+        assert_eq!(item(None), Err(WordError::PlanChangeMissing));
+        assert!(item(Some(PlanChange::Override)).is_ok());
+        let other = OwnerWord::new(WordKind::View, "x".into(), s(), 1, None, None, Some(PlanChange::Defer));
+        assert_eq!(other, Err(WordError::PlanChangeNotAllowed));
     }
 }
