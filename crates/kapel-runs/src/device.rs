@@ -46,26 +46,33 @@ pub fn fit(req: &Requirements, device: &DeviceView, min_free_cpu_percent: u8) ->
     }
 }
 
-/// Picks the first fitting device by name order, skipping `exclude`d names (which still make it wait).
+/// Picks the first fitting device by name order. Excluded names are a preference: they are used only
+/// when no device outside `exclude` can ever take the run.
 pub fn place(req: &Requirements, devices: &[DeviceView], min_free_cpu_percent: u8, exclude: &[String]) -> Placement {
     let mut order: Vec<usize> = (0..devices.len()).collect();
     order.sort_by(|&a, &b| devices[a].name.cmp(&devices[b].name));
-    let mut busy = false;
+    let (mut busy, mut fallback, mut fallback_busy) = (false, None, false);
     for i in order {
         let f = fit(req, &devices[i], min_free_cpu_percent);
-        if exclude.contains(&devices[i].name) {
-            // A lost device may come back, so a run that only fits there waits.
-            busy |= f != Fit::Lacks;
+        if f == Fit::Lacks {
+            continue;
+        }
+        if !exclude.contains(&devices[i].name) {
+            if f == Fit::Fits {
+                return Placement::On(i);
+            }
+            busy = true;
         } else if f == Fit::Fits {
-            return Placement::On(i);
+            fallback = fallback.or(Some(i));
         } else {
-            busy |= f == Fit::Busy;
+            fallback_busy = true;
         }
     }
-    if busy {
-        Placement::WaitBusy
-    } else {
-        Placement::NoSuitableDevice { need: req.clone() }
+    match (busy, fallback, fallback_busy) {
+        (true, _, _) => Placement::WaitBusy,
+        (false, Some(i), _) => Placement::On(i),
+        (false, None, true) => Placement::WaitBusy,
+        _ => Placement::NoSuitableDevice { need: req.clone() },
     }
 }
 
@@ -150,12 +157,19 @@ mod tests {
     }
 
     #[test]
-    fn the_only_fitting_device_being_excluded_waits_instead_of_no_suitable() {
+    fn exclusion_is_a_preference() {
         let pool = [dev("a", Os::Linux, 4000)];
-        assert_eq!(place(&req(None), &pool, 10, &["a".to_owned()]), Placement::WaitBusy);
+        let ex = ["a".to_owned()];
+        assert_eq!(place(&req(None), &pool, 10, &ex), Placement::On(0));
+        let busy_other = [dev("a", Os::Linux, 4000), dev("b", Os::Linux, 0)];
+        let need = Requirements {
+            min_memory_mb: 2000,
+            ..Requirements::default()
+        };
+        assert_eq!(place(&need, &busy_other, 10, &ex), Placement::WaitBusy);
         let windows = req(Some(Os::Windows));
         assert_eq!(
-            place(&windows, &pool, 10, &["a".to_owned()]),
+            place(&windows, &pool, 10, &ex),
             Placement::NoSuitableDevice { need: windows.clone() }
         );
     }

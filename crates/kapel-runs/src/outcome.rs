@@ -5,13 +5,14 @@ use kapel_model::RunOutcome;
 use crate::list::RunList;
 use crate::run::RunId;
 
+/// Reason string the caller writes to the journal when a device is lost (R-063).
+pub const DEVICE_LOST: &str = "device_lost";
+
 /// A run could not be started or finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunError {
     Unknown(RunId),
     AlreadyStarted(RunId),
-    /// The device is in the run's excluded list until `device_back`.
-    DeviceExcluded(RunId),
 }
 
 /// What happened to a run that ended.
@@ -28,9 +29,6 @@ impl RunList {
             return Err(RunError::AlreadyStarted(id));
         }
         let at = self.runs.iter().position(|r| r.id == id).ok_or(RunError::Unknown(id))?;
-        if self.excluded_devices(id).iter().any(|n| n == device) {
-            return Err(RunError::DeviceExcluded(id));
-        }
         self.running.insert(id, (self.runs.remove(at), device.to_owned()));
         Ok(())
     }
@@ -44,9 +42,26 @@ impl RunList {
                 counts_as_attempt: outcome.counts_as_attempt(),
             });
         }
-        self.excluded.entry(id).or_default().push(device);
+        let names = self.excluded.entry(id).or_default();
+        if !names.contains(&device) {
+            names.push(device);
+        }
         self.runs.push(run);
         Ok(Finished::Requeued)
+    }
+
+    /// Every run on the lost device ends with no result; returns their ids for the journal.
+    pub fn device_lost(&mut self, device: &str) -> Vec<RunId> {
+        let hit: Vec<RunId> = self
+            .running
+            .iter()
+            .filter(|(_, (_, d))| d == device)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &hit {
+            let _ = self.finish(*id, RunOutcome::NoResult);
+        }
+        hit
     }
 }
 
@@ -96,24 +111,42 @@ mod tests {
         assert_eq!(place(req, &pool, 10, l.excluded_devices(RunId(1))), Placement::On(1));
         assert_eq!(
             place(req, &pool[..1], 10, l.excluded_devices(RunId(1))),
-            Placement::WaitBusy
+            Placement::On(0)
         );
     }
 
     #[test]
-    fn device_back_lets_the_run_use_the_device_and_start_refuses_it_before() {
-        let mut l = list_of(1);
-        assert_eq!(l.start(RunId(1), "a"), Ok(()));
-        assert_eq!(l.finish(RunId(1), RunOutcome::NoResult), Ok(Finished::Requeued));
-        assert_eq!(l.start(RunId(1), "a"), Err(RunError::DeviceExcluded(RunId(1))));
+    fn device_back_is_selective_and_start_ignores_exclusion() {
+        let mut l = list_of(2);
+        for (id, devs) in [(1, vec!["a"]), (2, vec!["a", "b"])] {
+            for d in devs {
+                assert_eq!(l.start(RunId(id), d), Ok(()));
+                assert_eq!(l.finish(RunId(id), RunOutcome::NoResult), Ok(Finished::Requeued));
+            }
+        }
+        assert_eq!(l.excluded_devices(RunId(2)), ["a".to_owned(), "b".to_owned()]);
         l.device_back("a");
         assert!(l.excluded_devices(RunId(1)).is_empty());
-        let req = &l.runs()[0].requirements;
-        assert_eq!(
-            place(req, &[dev("a")], 10, l.excluded_devices(RunId(1))),
-            Placement::On(0)
-        );
-        assert_eq!(l.start(RunId(1), "a"), Ok(()));
+        assert_eq!(l.excluded_devices(RunId(2)), ["b".to_owned()]);
+        assert_eq!(l.start(RunId(2), "b"), Ok(()));
+        assert_eq!(l.finish(RunId(2), RunOutcome::NoResult), Ok(Finished::Requeued));
+        assert_eq!(l.excluded_devices(RunId(2)), ["b".to_owned()]);
+    }
+
+    #[test]
+    fn losing_a_device_requeues_its_runs_and_keeps_wait_time() {
+        let mut l = list_of(3);
+        for (id, d) in [(1, "a"), (2, "a"), (3, "b")] {
+            assert_eq!(l.start(RunId(id), d), Ok(()));
+        }
+        assert_eq!(l.device_lost("a"), [RunId(1), RunId(2)]);
+        let mut waiting: Vec<_> = l.runs().iter().map(|r| (r.id.0, r.enqueued_at)).collect();
+        waiting.sort();
+        assert_eq!(waiting, [(1, 10), (2, 20)]);
+        assert_eq!(l.excluded_devices(RunId(2)), ["a".to_owned()]);
+        assert!(l.excluded_devices(RunId(3)).is_empty());
+        assert!(l.device_lost("zzz").is_empty());
+        assert_eq!(DEVICE_LOST, "device_lost");
     }
 
     #[test]
