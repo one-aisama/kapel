@@ -1,4 +1,4 @@
-//! Fit of a run to the devices of the pool: admission and OS (R-061, R-067).
+//! Fit of a run to the devices of the pool: admission, OS, programs, free memory and cores (R-060, R-061, R-067).
 
 use crate::card::{DeviceCard, DeviceId, Os};
 use crate::pool::Pool;
@@ -51,8 +51,8 @@ pub fn admits(card: &DeviceCard, project: &str) -> bool {
     card.projects.iter().any(|name| name == project)
 }
 
-/// Returns the in-pool devices that fit the run, sorted by id.
-pub fn fit(pool: &Pool, _loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
+/// Returns the in-pool devices that fit the run, most free memory first, then by id.
+pub fn fit(pool: &Pool, loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
     let mut cards: Vec<&DeviceCard> = pool
         .in_pool_ids()
         .into_iter()
@@ -74,6 +74,26 @@ pub fn fit(pool: &Pool, _loads: &BTreeMap<String, Load>, need: &Need) -> Result<
     if cards.is_empty() {
         return Err(NoFit::NoDeviceWithProgram);
     }
+    let free_memory = |c: &DeviceCard| {
+        let used = loads.get(c.id.as_str()).map_or(0, |l| l.used_memory_mib);
+        c.memory_mib.saturating_sub(used)
+    };
+    cards.retain(|c| free_memory(c) >= need.memory_mib);
+    if cards.is_empty() {
+        return Err(NoFit::NotEnoughFreeMemory);
+    }
+    cards.retain(|c| {
+        let busy = loads.get(c.id.as_str()).map_or(0, |l| l.busy_cores);
+        c.processor.cores.saturating_sub(busy) >= need.cores
+    });
+    if cards.is_empty() {
+        return Err(NoFit::NotEnoughFreeCores);
+    }
+    cards.sort_by(|a, b| {
+        free_memory(b)
+            .cmp(&free_memory(a))
+            .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+    });
     Ok(cards.into_iter().map(|c| c.id.clone()).collect())
 }
 
@@ -164,6 +184,65 @@ mod tests {
             card("dev-b", "linux", "\"proj-a\"", "git = \"2.50\"\nnode = \"24\"\n"),
         );
         let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &["git", "node"]));
+        assert_eq!(result, Ok(vec![DeviceId::new("dev-b").unwrap()]));
+    }
+
+    fn load(used_memory_mib: u64, busy_cores: u32) -> Load {
+        Load {
+            used_memory_mib,
+            busy_cores,
+            sessions: 0,
+        }
+    }
+
+    #[test]
+    fn full_memory_excludes_the_device() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", ""));
+        let loads = BTreeMap::from([("dev-a".to_string(), load(1000, 0))]);
+        let mut n = need("proj-a", None, &[]);
+        n.memory_mib = 100;
+        assert_eq!(fit(&pool, &loads, &n), Err(NoFit::NotEnoughFreeMemory));
+        assert_eq!(NoFit::NotEnoughFreeMemory.label(), "not_enough_free_memory");
+        n.memory_mib = 24;
+        assert_eq!(fit(&pool, &loads, &n), Ok(vec![DeviceId::new("dev-a").unwrap()]));
+    }
+
+    #[test]
+    fn too_few_free_cores_exclude_the_device() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", ""));
+        let loads = BTreeMap::from([("dev-a".to_string(), load(0, 1))]);
+        let mut n = need("proj-a", None, &[]);
+        n.cores = 2;
+        assert_eq!(fit(&pool, &loads, &n), Err(NoFit::NotEnoughFreeCores));
+        assert_eq!(NoFit::NotEnoughFreeCores.label(), "not_enough_free_cores");
+        n.cores = 1;
+        assert_eq!(fit(&pool, &loads, &n), Ok(vec![DeviceId::new("dev-a").unwrap()]));
+    }
+
+    #[test]
+    fn order_is_free_memory_descending_then_id() {
+        let mut pool = Pool::new();
+        for id in ["dev-c", "dev-a", "dev-b"] {
+            pooled(&mut pool, card(id, "linux", "\"proj-a\"", ""));
+        }
+        let loads = BTreeMap::from([("dev-a".to_string(), load(500, 0)), ("dev-c".to_string(), load(500, 0))]);
+        let ids = |v: &[&str]| v.iter().map(|s| DeviceId::new(*s).unwrap()).collect::<Vec<_>>();
+        let expected = Ok(ids(&["dev-b", "dev-a", "dev-c"]));
+        assert_eq!(fit(&pool, &loads, &need("proj-a", None, &[])), expected);
+        assert_eq!(fit(&pool, &loads, &need("proj-a", None, &[])), expected);
+    }
+
+    #[test]
+    fn vanished_device_is_never_offered() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", ""));
+        pooled(&mut pool, card("dev-b", "linux", "\"proj-a\"", ""));
+        pool.touch(&DeviceId::new("dev-b").unwrap(), 100).unwrap();
+        let gone = crate::vanish::sweep(&mut pool, 100, 50);
+        assert_eq!(gone.len(), 1);
+        let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
         assert_eq!(result, Ok(vec![DeviceId::new("dev-b").unwrap()]));
     }
 }
