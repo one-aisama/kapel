@@ -16,13 +16,31 @@ pub fn is_socket(path: &Path) -> io::Result<bool> {
         use std::os::unix::fs::FileTypeExt;
         Ok(meta.file_type().is_socket())
     }
-    // std has no socket type on Windows: a socket file is a reparse point that is not a link.
+    // std has no socket type on Windows: a socket file is an empty reparse point with a tag of its own. Other kinds
+    // (app execution aliases) look the same in the metadata, so the tag decides.
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
+        const DIRECTORY: u32 = 0x10;
         const REPARSE_POINT: u32 = 0x400;
-        Ok(meta.file_attributes() & REPARSE_POINT != 0 && !meta.file_type().is_symlink())
+        let kind = meta.file_attributes() & (DIRECTORY | REPARSE_POINT);
+        let shaped = kind == REPARSE_POINT && !meta.file_type().is_symlink() && meta.len() == 0;
+        Ok(shaped && has_socket_tag(path)?)
     }
+}
+
+/// Whether the reparse tag of `path` is that of a socket. std does not give the tag, so the system's `fsutil` reads it;
+/// a failed query is an error, never a guess.
+#[cfg(windows)]
+fn has_socket_tag(path: &Path) -> io::Result<bool> {
+    let mut fsutil = std::process::Command::new("fsutil.exe");
+    let query = fsutil.args(["reparsepoint", "query"]).arg(path).output()?;
+    if !query.status.success() {
+        return Err(io::Error::other("fsutil cannot read the reparse tag"));
+    }
+    // The first line gives the tag; its words follow the system language, the hex number does not.
+    let text = String::from_utf8_lossy(&query.stdout);
+    Ok(text.lines().next().is_some_and(|line| line.contains("0x80000023")))
 }
 
 /// Lets only the owner reach the socket file at `path`: mode 0600.
@@ -255,6 +273,41 @@ mod tests {
         let _listener = UnixListener::bind(&socket)?;
         std::os::unix::fs::symlink(&socket, &link)?;
         assert!(!is_socket(&link)?);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_junction_is_not_a_socket() -> R {
+        let dir = TmpDir::new("channel", "junction")?;
+        let (target, junction) = (dir.join("target"), dir.join("junction"));
+        std::fs::create_dir(&target)?;
+        let mut mklink = std::process::Command::new("cmd.exe");
+        let made = mklink
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .output()?;
+        assert!(made.status.success());
+        assert!(!is_socket(&junction)?);
+        Ok(())
+    }
+
+    /// App execution aliases are empty reparse points that are not links, as sockets are. Only Windows creates them, so
+    /// this looks at those the current user has; a system without any leaves nothing to check.
+    #[cfg(windows)]
+    #[test]
+    fn an_app_execution_alias_is_not_a_socket() -> R {
+        let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
+        let apps = Path::new(&local).join("Microsoft").join("WindowsApps");
+        let entries = match std::fs::read_dir(apps) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let path = entry?.path();
+            assert!(!is_socket(&path)?, "{}", path.display());
+        }
         Ok(())
     }
 
