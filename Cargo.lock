@@ -223,6 +223,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-wire"
+version = "0.1.0"
+dependencies = [
+ "kapel-core",
+ "kapel-device",
+ "kapel-journal",
+ "kapel-merge",
+ "kapel-model",
+ "kapel-plan",
+ "kapel-word",
+ "serde_json",
+]
+
+[[package]]
 name = "kapel-word"
 version = "0.1.0"
 dependencies = [
