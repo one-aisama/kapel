@@ -2918,3 +2918,45 @@ files = ["crates/kapel-device/src/fit.rs"]
 size = 40
 check = "cargo test -p kapel-device"
 what = """Serves R-067. fit also keeps only devices that have all required programs (reason no_device_with_program). Tests: a missing program gives no_device_with_program; a device with all required programs is returned."""
+
+# ---------- cut of U-085 by the center: over size: 335 lines against 150 (Sonnet draft complete, builds and tests pass). U-085 dropped; its draft is on unit/U-085.
+
+[[unit]]
+id = "U-191"
+item = "P-013"
+title = "kapel-core: Unix socket server - serve, stop and the request helper"
+deps = ["U-188"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/server.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-101, R-116. Module server.rs, compiled only on unix (#[cfg(unix)]; the module doc says the Windows named pipe is a later unit). serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()> binds a UnixListener, restricts the socket file to the owner (mode 0o600), accepts clients on a non-blocking loop that checks stop at least every 50 ms, and serves each client sharing the Core behind a Mutex: read lines, run respond_line, write the answers, then write pending_events; read and write timeouts of a few seconds; a client that disconnects is dropped quietly. On stop the core appends core_stopped and the socket file is removed. A sync client helper request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<String>> sends hello then the line and returns the reply lines. Tests (unix only, every wait bounded by a few seconds): a server on a socket in a temp directory answers hello and state with the units of a prepared journal; stop ends the loop and removes the socket."""
+
+[[unit]]
+id = "U-192"
+item = "P-013"
+title = "kapel-core: Unix socket server - stale socket, subscribers and two clients"
+deps = ["U-191"]
+files = ["crates/kapel-core/src/server.rs"]
+size = 80
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-101. serve removes a stale socket file at start only when connecting to it fails; a live core is never replaced (then serve returns an AddrInUse error). Tests (unix only, bounded waits): a stale socket file is replaced and a live one gives AddrInUse; a command sent over the socket is acked and a subscriber on a second connection receives its event; two clients at once both get answers."""
+
+[[unit]]
+id = "U-193"
+item = "P-013"
+title = "kapel: command line parsing and default paths"
+deps = ["U-192"]
+files = ["crates/kapel/Cargo.toml", "crates/kapel/src/main.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """Serves R-099. Program kapel (crates/kapel/Cargo.toml adds the path dependency on kapel-core). A pure function parses std::env::args without a new dependency into an enum Command: kapel or kapel --version prints the version as before; kapel serve [--journal <path>] [--socket <path>]; kapel status [--socket <path>]; an unknown command gives usage text and exit code 2. default_paths(env: &dyn Fn(&str) -> Option<String>) gives the XDG-style defaults: data dir join kapel/journal.jsonl, runtime dir join kapel/core.sock; no user name or host name anywhere. Tests: serve with and without flags, status, unknown command; default_paths with fake environments."""
+
+[[unit]]
+id = "U-194"
+item = "P-013"
+title = "kapel: kapel serve and kapel status"
+deps = ["U-193"]
+files = ["crates/kapel/src/main.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Serves R-099, R-116. main.rs wires the commands: kapel serve opens the Core on the journal path and serves on the socket until the process is stopped (the stop flag is for tests); kapel status connects through request, sends hello and state and prints one line per unit '<id> <status or ->' with exit code 0; when no core answers it prints 'kapel core is not running' and exits with code 3. Tests: status against a running server in a temp directory prints the units; status with no core gives exit code 3 and the message."""
