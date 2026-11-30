@@ -1,8 +1,9 @@
-//! Check the form of a requirements document: headings, numbers, fields and origins (R-025).
+//! Check the form of a requirements document: headings, numbers, fields, origins and wording (R-025).
 
 use std::fmt;
 
 use crate::doc::{self, Block, Heading};
+use crate::wording;
 
 /// One of the four fields every requirement must fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,16 @@ pub enum Finding {
     UnknownOrigin {
         at: Heading,
     },
+    /// The block has a deferred phrasing or a vague word.
+    VagueWord {
+        at: Heading,
+        word: String,
+    },
+    /// A quoted span of What names code or a library.
+    SaysHow {
+        at: Heading,
+        word: &'static str,
+    },
 }
 
 impl fmt::Display for Finding {
@@ -42,7 +53,9 @@ impl fmt::Display for Finding {
         let (Self::MissingField { at, .. }
         | Self::MalformedHeading { at }
         | Self::NumberNotGrowing { at, .. }
-        | Self::UnknownOrigin { at }) = self;
+        | Self::UnknownOrigin { at }
+        | Self::VagueWord { at, .. }
+        | Self::SaysHow { at, .. }) = self;
         match at {
             Heading::Requirement { number, .. } => write!(out, "R-{number:03}")?,
             Heading::Malformed(title) => out.write_str(title)?,
@@ -58,6 +71,10 @@ impl fmt::Display for Finding {
             Self::UnknownOrigin { .. } => {
                 let origins = ORIGINS.join("', '");
                 write!(out, ": the origin does not start with one of '{origins}'")
+            }
+            Self::VagueWord { word, .. } => write!(out, ": vague word '{word}'"),
+            Self::SaysHow { word, .. } => {
+                write!(out, ": 'What' says how: '{word}' is quoted as code")
             }
         }
     }
@@ -86,8 +103,13 @@ impl fmt::Display for Report {
     }
 }
 
-/// Check the form of every block of the document.
+/// Check the form of every block of the document, with the default list of vague words.
 pub fn check(document: &str) -> Report {
+    check_with(document, wording::VAGUE)
+}
+
+/// As [`check`], with the caller's own list of vague words.
+pub fn check_with(document: &str, vague: &[&str]) -> Report {
     let mut report = Report {
         requirements: 0,
         findings: Vec::new(),
@@ -95,6 +117,7 @@ pub fn check(document: &str) -> Report {
     let mut previous = None;
     for block in doc::parse(document) {
         let at = block.heading.clone();
+        let named = matches!(at, Heading::Requirement { .. });
         if let Heading::Requirement { number, .. } = block.heading {
             report.requirements += 1;
             if let Some(after) = previous.replace(number)
@@ -107,6 +130,9 @@ pub fn check(document: &str) -> Report {
         }
         check_fields(&block, &mut report.findings);
         check_origin(&block, &mut report.findings);
+        if named {
+            wording::check(&block, vague, &mut report.findings);
+        }
     }
     report
 }
