@@ -1,6 +1,13 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
-use std::path::PathBuf;
+use kapel_core::core::Core;
+use kapel_core::protocol::Response;
+use kapel_core::server::{request, serve};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | status [--socket <path>]";
 
@@ -48,29 +55,76 @@ fn default_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathB
     Some((data.join("kapel/journal.jsonl"), runtime.join("kapel/core.sock")))
 }
 
+/// Opens the core on `journal` and serves it on `socket` until `stop` is set.
+fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>) -> Result<(), String> {
+    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let core = Core::open(journal).map_err(|e| e.to_string())?;
+    serve(core, socket, stop).map_err(|e| e.to_string())
+}
+
+/// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when no core answers.
+fn status(socket: &Path, out: &mut impl Write) -> i32 {
+    let state = request(socket, "{\"type\":\"state\"}", Duration::from_secs(5))
+        .ok()
+        .and_then(|lines| {
+            lines.iter().find_map(|l| match serde_json::from_str(l) {
+                Ok(Response::State { units, .. }) => Some(units),
+                _ => None,
+            })
+        });
+    let Some(units) = state else {
+        drop(writeln!(out, "kapel core is not running"));
+        return 3;
+    };
+    for unit in units {
+        let status = serde_json::to_value(unit.status).ok();
+        let _ = writeln!(
+            out,
+            "{} {}",
+            unit.id,
+            status.as_ref().and_then(|v| v.as_str()).unwrap_or("-")
+        );
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let command = parse(&args).unwrap_or_else(|usage| {
         eprintln!("{usage}");
         std::process::exit(2);
     });
-    let paths = default_paths(&|k| std::env::var(k).ok());
-    match command {
-        Command::Version => println!("kapel {}", env!("CARGO_PKG_VERSION")),
-        Command::Serve { journal, socket } => {
-            println!(
-                "serve: {:?} {:?} (the core runs in a later unit)",
-                journal.or(paths.clone().map(|p| p.0)),
-                socket.or(paths.map(|p| p.1))
-            );
+    let (default_journal, default_socket) = default_paths(&|k| std::env::var(k).ok()).unzip();
+    let code = match command {
+        Command::Version => {
+            println!("kapel {}", env!("CARGO_PKG_VERSION"));
+            0
         }
-        Command::Status { socket } => {
-            println!(
-                "status: {:?} (the core runs in a later unit)",
-                socket.or(paths.map(|p| p.1))
-            );
-        }
-    }
+        Command::Serve { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
+            (Some(journal), Some(socket)) => serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)))
+                .map_or_else(
+                    |e| {
+                        eprintln!("kapel serve: {e}");
+                        1
+                    },
+                    |()| 0,
+                ),
+            _ => {
+                eprintln!("kapel serve: no home directory; pass --journal and --socket");
+                2
+            }
+        },
+        Command::Status { socket } => match socket.or(default_socket) {
+            Some(socket) => status(&socket, &mut std::io::stdout()),
+            None => {
+                eprintln!("kapel status: no home directory; pass --socket");
+                2
+            }
+        },
+    };
+    std::process::exit(code);
 }
 
 #[cfg(test)]
@@ -136,5 +190,50 @@ mod tests {
             ))
         );
         assert_eq!(default_paths(&|_| None), None);
+    }
+
+    fn temp(name: &str) -> Result<PathBuf, std::io::Error> {
+        let dir = std::env::temp_dir().join(format!("kapel-main-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    #[test]
+    fn status_lists_the_units_of_a_running_core() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("live")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let mut core = Core::open(&journal)?;
+        let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
+            "unit": "U-1", "data": {"status": "running"}});
+        core.append(serde_json::from_value(unit)?)?;
+        drop(core);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag));
+        while !socket.exists() && !server.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut out = Vec::new();
+        let code = status(&socket, &mut out);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let served = server.join().map_err(|_| "server thread panicked")?;
+        std::fs::remove_dir_all(&dir)?;
+        served?;
+        assert_eq!((code, String::from_utf8(out)?), (0, "U-1 running\n".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn status_without_a_core_exits_with_code_3() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("none")?;
+        let mut out = Vec::new();
+        let code = status(&dir.join("none.sock"), &mut out);
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(
+            (code, String::from_utf8(out)?),
+            (3, "kapel core is not running\n".to_string())
+        );
+        Ok(())
     }
 }

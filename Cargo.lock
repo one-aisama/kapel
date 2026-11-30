@@ -105,6 +105,7 @@ name = "kapel"
 version = "0.1.0"
 dependencies = [
  "kapel-core",
+ "serde_json",
 ]
 
 [[package]]
