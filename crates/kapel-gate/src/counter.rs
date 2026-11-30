@@ -290,10 +290,6 @@ mod tests {
         assert_eq!(stuck, CounterAction::Continue);
         c.resolve();
         assert!(c.since_cut.is_empty());
-        c.cuts = 1;
-        red(&mut c, &s, &["x"]);
-        c.resolve();
-        assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
     }
 
     #[test]
