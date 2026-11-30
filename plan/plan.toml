@@ -5522,3 +5522,35 @@ files = ["crates/kapel-wire/src/pick.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-091, R-039: in pick.rs add pub struct LoopContext<'a> { pub plan: &'a PlanFile, pub project: &'a str, pub inputs: &'a GiveOutInputs, pub settings: &'a Settings, pub running_subcenters: &'a [String] } and pub struct Picked { pub unit: Option<String>, pub refused: Vec<(String, Vec<Refusal>)> }. pub fn give_out_ready(core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError>: enlist, then take kapel_plan::ready_units over the journal's statuses in plan order and try crate::giveout::give_out_next on each; the first success is Picked.unit (at most one unit per call; give_out_next moves it to running). A Refused result is collected and the next ready unit is tried, except a refusal of kind UsageThreshold, which ends the call at once (usage events written once). Other GiveOutError variants become the returned error. Nothing ready: unit None, refused empty. Tests with the module's plan fixture: first call gives U-1 (journal: running; U-2 in_list); second call gives none; at usage 99 nothing is given, exactly one usage_stop event. No unwrap, expect or panic in product code. No real agent session."""
+
+# ---------- units added by a sub-center for item P-009: SC-22: rules core limit of R-085, and apply_change agrees with create_element on empty text
+
+[[unit]]
+id = "U-432"
+item = "P-009"
+title = "kapel-env: apply_change refuses an empty new text"
+deps = []
+files = ["crates/kapel-env/src/change.rs"]
+size = 30
+check = "cargo test -p kapel-env"
+what = """Serves R-088 (change side). create_element refuses an empty text (CreateError::EmptyText) but apply_change accepts an empty new_text in Change::Edit and Change::Weaken. Make them agree: add the variant ChangeError::EmptyText (with a doc comment) and return it when the new_text of Edit or Weaken is empty, using the same rule as create_element (str::is_empty, nothing stricter). The existing refusals keep their precedence: TopicForcesSecurity, then OwnerWordRequired, then EmptyText. Keep the public API; only add. Tests: Edit and Weaken with an empty text are refused for the center on a quality element and for the owner's word on a security element; the center with an empty text on a security element still gets OwnerWordRequired; the input element is unchanged."""
+
+[[unit]]
+id = "U-433"
+item = "P-009"
+title = "kapel-env: a rules core longer than the limit makes the check red"
+deps = []
+files = ["crates/kapel-env/src/rulescore.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-env"
+what = """Serves R-085 (the limit is a setting per R-106). New module rulescore.rs (mod in lib.rs, run codemap). Pure logic, no file access: the caller gives the texts and the limit. The limit has NO default in this crate and the number 200 appears nowhere in the code or tests (R-106: the number lives only in the setting; tests use small limits). The rules core is one or several texts: `pub fn core_lines(parts: &[&str]) -> usize` sums the physical lines of every part as str::lines counts them (blank lines count: the limit is on the length of the text; a final newline adds no line; an empty part has 0). `pub fn check_core(parts: &[&str], limit: usize) -> CoreCheck` where `pub struct CoreCheck { pub lines: usize, pub limit: usize }` with `pub fn is_red(&self) -> bool`: red exactly when lines is above limit (not longer than the limit is green). Tests: line counting with blank lines, CRLF, with and without a final newline, an empty part and no parts; equal to the limit is green, one above is red; two parts that are each within the limit but together above it are red; the same core turns green under a larger limit."""
+
+[[unit]]
+id = "U-434"
+item = "P-009"
+title = "kapel-env: a no-exceptions rule in text form gets the warning to convert to a guard"
+deps = ["U-433"]
+files = ["crates/kapel-env/src/rulescore.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-env"
+what = """Serves R-085. In rulescore.rs add (and widen the module purpose line to cover where a rule is put; run codemap): `pub enum RuleForm { Guard, Check, Core, Skill, PathRule }` with `pub fn is_text(self) -> bool` true exactly for Core, Skill and PathRule (the three places R-085 gives to a rule that needs judgment); `pub struct PlacedRule { pub id: String, pub form: RuleForm, pub no_exceptions: bool }` (the mark is given by the caller, never guessed from the text); `pub const CONVERT_TO_GUARD: &str = "convert to a guard"`; `pub struct PlacementWarning { pub rule: String, pub warning: &'static str }`; `pub fn placement_warnings(rules: &[PlacedRule]) -> Vec<PlacementWarning>`: one warning, in the given order, for each rule that is marked no_exceptions and is in a text form. No other warning is invented: a rule without the mark, or one that is a guard or a check, gets none. Tests: each of the three text forms with the mark warns with that text; Guard and Check with the mark give none; every form without the mark gives none; order is kept and an empty list gives no warnings."""
