@@ -2,6 +2,7 @@
 
 pub mod change;
 pub mod class;
+pub mod counter;
 pub mod devicecheck;
 pub mod helpcount;
 pub mod package;
