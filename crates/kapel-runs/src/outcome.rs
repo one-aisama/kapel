@@ -50,14 +50,18 @@ impl RunList {
         Ok(Finished::Requeued)
     }
 
-    /// Every run on the lost device ends with no result; returns their ids for the journal.
-    pub fn device_lost(&mut self, device: &str) -> Vec<RunId> {
-        let hit: Vec<RunId> = self
-            .running
+    /// Ids of the started runs on `device`, in ascending order; changes nothing.
+    pub fn running_on(&self, device: &str) -> Vec<RunId> {
+        self.running
             .iter()
             .filter(|(_, (_, d))| d == device)
             .map(|(id, _)| *id)
-            .collect();
+            .collect()
+    }
+
+    /// Every run on the lost device ends with no result; returns their ids for the journal.
+    pub fn device_lost(&mut self, device: &str) -> Vec<RunId> {
+        let hit = self.running_on(device);
         for id in &hit {
             let _ = self.finish(*id, RunOutcome::NoResult);
         }
@@ -157,6 +161,21 @@ mod tests {
         );
         assert!(l.device_lost("zzz").is_empty());
         assert_eq!(DEVICE_LOST, "device_lost");
+    }
+
+    #[test]
+    fn running_on_lists_only_that_device_and_changes_nothing() {
+        let mut l = list_of(4);
+        for (id, d) in [(3, "a"), (2, "b"), (1, "a")] {
+            assert_eq!(l.start(RunId(id), d), Ok(()));
+        }
+        assert_eq!(l.running_on("b"), [RunId(2)]);
+        assert!(l.running_on("zzz").is_empty());
+        let first = l.running_on("a");
+        assert_eq!(first, [RunId(1), RunId(3)]);
+        assert_eq!(l.running_on("a"), first);
+        assert_eq!(l.runs().iter().map(|r| r.id).collect::<Vec<_>>(), [RunId(4)]);
+        assert_eq!(l.device_lost("a"), first);
     }
 
     #[test]
