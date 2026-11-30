@@ -1994,7 +1994,7 @@ deps = ["U-112"]
 files = ["crates/kapel-metrics/src/waiting.rs"]
 size = 60
 check = "cargo test -p kapel-metrics"
-what = """Serves R-105. Over &[EventView]: attempts_per_unit(events) -> BTreeMap<String, u32> counts events with an outcome whose RunOutcome::counts_as_attempt() is true (a no-result outcome does not count, R-064). rework_share(events) -> MetricValue: Share of units that returned to running after at_gate or in_merge_queue at least once, over units that ever ran; no running unit gives NoData. Tests with views built directly: no-result outcomes are not attempts; a unit going at_gate then running again counts as rework, a straight run to done does not; empty input gives an empty map and NoData."""
+what = """Serves R-105. Over &[EventView]: attempts_per_unit(events) -> BTreeMap<String, u32> counts events with an outcome whose RunOutcome::counts_as_attempt() is true (a no-result outcome does not count, R-064). rework_share(events) -> MetricValue: Share of units that returned to running after at_gate or in_merge_queue at least once, over units that ever ran; no running unit gives NoData. Tests with views built directly: no-result outcomes are not attempts; a unit going at_gate then running again counts as rework, a straight run to done does not; empty input gives an empty map and NoData. Also, from the U-112 review: the journal conversion test adds an event of another kind that carries data.status and asserts its view has status None; it also asserts that at_ms of each view equals at_ms() of the recorded event."""
 
 # ---------- cut of U-055 by the center: 170 code lines over the limit 150. U-055 dropped; its draft is on unit/U-055.
 
