@@ -58,7 +58,9 @@ pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
 pub use projshare::{finished_runs, project_share};
-pub use rules::{RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations, violated_rules};
+pub use rules::{
+    LoadedRules, RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations, violated_rules,
+};
 pub use settings::{Change, Settings, SettingsError};
 pub use shortrun::{RunTimes, is_short, run_times, short_run_waiting, wait_ms};
 pub use threshold::{
