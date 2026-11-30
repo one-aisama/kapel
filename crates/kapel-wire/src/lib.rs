@@ -18,6 +18,8 @@ pub mod run;
 pub mod session;
 pub mod status;
 pub mod subcenter;
+#[cfg(test)]
+mod testdir;
 pub mod usageguard;
 pub mod waker;
 pub mod wave;
