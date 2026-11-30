@@ -221,11 +221,16 @@ mod tests {
 
     #[test]
     fn changing_or_empty_failed_steps_are_movement() {
-        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        let s = CounterSettings::default();
+        let after_cut = || UnitCounter {
+            cuts: 1,
+            ..UnitCounter::default()
+        };
+        let mut c = after_cut();
         assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
         assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
         assert_eq!(red(&mut c, &s, &["y"]), CounterAction::CutFiner);
-        let mut c = UnitCounter::default();
+        let mut c = after_cut();
         let a = [red(&mut c, &s, &[]), red(&mut c, &s, &[]), red(&mut c, &s, &[])];
         assert_eq!(a[2], CounterAction::CutFiner);
     }
