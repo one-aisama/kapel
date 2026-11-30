@@ -105,7 +105,11 @@ pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<Ins
     if installed.is_some_and(|i| i.version > target.version) {
         return Err(InstallError::Downgrade);
     }
-    let old: BTreeMap<&String, &Element> = installed.into_iter().flat_map(|i| &i.elements).map(|e| (&e.id, e)).collect();
+    let old: BTreeMap<&String, &Element> = installed
+        .into_iter()
+        .flat_map(|i| &i.elements)
+        .map(|e| (&e.id, e))
+        .collect();
     let new: BTreeMap<&String, &Element> = target.elements.iter().map(|e| (&e.id, e)).collect();
     let ids = |f: &dyn Fn(&String) -> bool| -> Vec<String> {
         let all: BTreeSet<&String> = new.keys().chain(old.keys()).copied().collect();
@@ -210,8 +214,15 @@ mod tests {
 
     #[test]
     fn fresh_install_adds_all() {
-        let p = plan_install(&pkg(1, vec![el("b", Class::Quality, "x"), el("a", Class::Quality, "x")]), None).ok();
-        assert_eq!(p.as_ref().map(|p| p.add.clone()), Some(vec!["a".to_string(), "b".to_string()]));
+        let p = plan_install(
+            &pkg(1, vec![el("b", Class::Quality, "x"), el("a", Class::Quality, "x")]),
+            None,
+        )
+        .ok();
+        assert_eq!(
+            p.as_ref().map(|p| p.add.clone()),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
         assert_eq!(p.map(|p| (p.from, p.to)), Some((None, Version(1))));
     }
 
