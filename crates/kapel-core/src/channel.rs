@@ -32,6 +32,70 @@ pub fn owner_only(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
+/// Lets only the owner prove access to the socket at `socket`: a fresh key in a file that only they can read.
+#[cfg(windows)]
+pub fn owner_only(socket: &Path) -> io::Result<()> {
+    key::owner_only(socket)
+}
+
+/// The access key file next to the socket file. Windows does not enforce a socket file's access list on connect.
+#[cfg(windows)]
+mod key {
+    use super::remove_if_present;
+    use crate::channel_acl::restrict_to_user;
+    use std::fs::OpenOptions;
+    use std::io::{self, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    const SHARING_VIOLATION: i32 = 32;
+    const TRIES: u32 = 50;
+    const PAUSE: Duration = Duration::from_millis(20);
+
+    /// The socket path with `.key` appended.
+    pub fn path(socket: &Path) -> PathBuf {
+        let mut name = socket.as_os_str().to_owned();
+        name.push(".key");
+        name.into()
+    }
+
+    /// Runs `step` again, a bounded number of times, while another handle to the file blocks it.
+    fn retry<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        for _ in 1..TRIES {
+            match step() {
+                Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => std::thread::sleep(PAUSE),
+                done => return done,
+            }
+        }
+        step()
+    }
+
+    /// Replaces the key file with one that holds a fresh key; on failure no key file is left.
+    pub fn owner_only(socket: &Path) -> io::Result<()> {
+        let file = path(socket);
+        remove_if_present(&file)?;
+        let written = write_new(&file);
+        if written.is_err() {
+            // The first error is the one to report.
+            let _ = retry(|| remove_if_present(&file));
+        }
+        written
+    }
+
+    /// Writes 32 random bytes as 64 hex characters to a new file, restricted while it is still empty.
+    fn write_new(file: &Path) -> io::Result<()> {
+        let mut secret = [0u8; 32];
+        getrandom::fill(&mut secret).map_err(io::Error::other)?;
+        drop(OpenOptions::new().write(true).create_new(true).open(file)?);
+        restrict_to_user(file)?;
+        // No sharing: the open fails while anyone who opened the empty file can still read it, and bars new readers.
+        let mut handle = retry(|| OpenOptions::new().write(true).share_mode(0).open(file))?;
+        let hex: Vec<String> = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+        handle.write_all(hex.concat().as_bytes())
+    }
+}
+
 /// Opens a client connection to the socket at `socket`.
 pub fn connect(socket: &Path) -> io::Result<UnixStream> {
     UnixStream::connect(socket)
@@ -42,9 +106,15 @@ pub fn admit(_stream: &mut UnixStream, _socket: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes the socket file; a missing one is not an error.
+/// Removes the socket file and, on Windows, its key file; a missing one is not an error.
 pub fn remove(socket: &Path) -> io::Result<()> {
-    match std::fs::remove_file(socket) {
+    #[cfg(windows)]
+    remove_if_present(&key::path(socket))?;
+    remove_if_present(socket)
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -133,6 +203,57 @@ mod tests {
         server.set_read_timeout(WAIT)?;
         writeln!(client, "ping")?;
         assert_eq!(read_line(&server)?, "ping\n");
+        Ok(())
+    }
+
+    /// The security descriptor of the file as SDDL, read as channel_acl's tests do: `icacls /save` names accounts by
+    /// SID in a UTF-16 file, so the console code page does not matter.
+    #[cfg(windows)]
+    fn sddl(path: &Path) -> io::Result<String> {
+        let saved = path.with_extension("saved");
+        let mut icacls = std::process::Command::new("icacls.exe");
+        let run = icacls.arg(path).arg("/save").arg(&saved).output()?;
+        assert!(run.status.success());
+        let bytes = std::fs::read(&saved)?;
+        let pairs = bytes.as_chunks::<2>().0.iter();
+        let units: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
+        let text = String::from_utf16(&units).map_err(io::Error::other)?;
+        let line = text.lines().nth(1).ok_or_else(|| io::Error::other("no SDDL saved"))?;
+        Ok(line.to_owned())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_key_file_holds_a_key_only_the_current_user_can_read() -> R {
+        let dir = TmpDir::new("channel", "key")?;
+        let socket = dir.join("s.sock");
+        owner_only(&socket)?;
+        let file = dir.join("s.sock.key");
+        let key = std::fs::read_to_string(&file)?;
+        assert_eq!(key.len(), 64);
+        assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
+        // channel_acl's tests show that restrict_to_user leaves exactly the entry of the current user.
+        let reference = dir.join("reference");
+        std::fs::write(&reference, "")?;
+        crate::channel_acl::restrict_to_user(&reference)?;
+        let found = sddl(&file)?;
+        assert_eq!(found.matches('(').count(), 1, "{found}");
+        assert_eq!(found, sddl(&reference)?);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn each_call_gives_a_new_key_and_remove_takes_the_key_file() -> R {
+        let dir = TmpDir::new("channel", "rekey")?;
+        let socket = dir.join("s.sock");
+        drop(UnixListener::bind(&socket)?);
+        owner_only(&socket)?;
+        let first = std::fs::read_to_string(dir.join("s.sock.key"))?;
+        owner_only(&socket)?;
+        assert_ne!(std::fs::read_to_string(dir.join("s.sock.key"))?, first);
+        remove(&socket)?;
+        assert_eq!(std::fs::read_dir(&*dir)?.count(), 0);
         Ok(())
     }
 

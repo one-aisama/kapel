@@ -157,6 +157,7 @@ dependencies = [
 name = "kapel-core"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "kapel-journal",
  "kapel-model",
  "serde",
