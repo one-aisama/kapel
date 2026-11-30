@@ -174,6 +174,13 @@ mod tests {
     }
 
     #[test]
+    fn labels_are_distinct_and_non_empty() {
+        let labels: std::collections::HashSet<_> = WordKind::all().into_iter().map(WordKind::label).collect();
+        assert_eq!(labels.len(), 10);
+        assert!(labels.iter().all(|l| !l.is_empty()));
+    }
+
+    #[test]
     fn no_without_reason_ok_outside_version() {
         assert!(word(WordKind::Stack, "no", Some(Verdict::No), None).is_ok());
     }
