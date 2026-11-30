@@ -25,19 +25,19 @@ pub enum MoveError {
 
 // Legal moves (from -> to). None counts as InList, but its only move is to InList.
 //
-// | from         | to                                   |
-// |--------------|--------------------------------------|
-// | InList       | WaitsSlot, Running, Dropped          |
-// | WaitsSlot    | Running, InList, Dropped             |
-// | Running      | AtGate, WaitsAnswer, Stuck, Dropped  |
-// | WaitsAnswer  | Running, Dropped                     |
-// | AtGate       | InMergeQueue, Running, Stuck         |
-// | InMergeQueue | Merged, Running, Dropped             |
-// | Merged       | Done, RolledBack                     |
-// | Done         | RolledBack                           |
-// | RolledBack   | InList, Dropped                      |
-// | Stuck        | InList, Dropped                      |
-// | Dropped      | (final, R-044)                       |
+// | from         | to                                    |
+// |--------------|---------------------------------------|
+// | InList       | WaitsSlot, Running, Dropped           |
+// | WaitsSlot    | Running, InList, Dropped              |
+// | Running      | AtGate, WaitsAnswer, Stuck, Dropped   |
+// | WaitsAnswer  | Running, Dropped                      |
+// | AtGate       | InMergeQueue, Running, Stuck, Dropped |
+// | InMergeQueue | Merged, Running, Dropped              |
+// | Merged       | Done, RolledBack                      |
+// | Done         | RolledBack                            |
+// | RolledBack   | InList, Dropped                       |
+// | Stuck        | InList, Dropped                       |
+// | Dropped      | (final, R-044)                        |
 fn is_legal(from: Option<S>, to: S) -> bool {
     let Some(from) = from else {
         return to == S::InList;
@@ -48,7 +48,7 @@ fn is_legal(from: Option<S>, to: S) -> bool {
             | (S::WaitsSlot, S::Running | S::InList | S::Dropped)
             | (S::Running, S::AtGate | S::WaitsAnswer | S::Stuck | S::Dropped)
             | (S::WaitsAnswer, S::Running | S::Dropped)
-            | (S::AtGate, S::InMergeQueue | S::Running | S::Stuck)
+            | (S::AtGate, S::InMergeQueue | S::Running | S::Stuck | S::Dropped)
             | (S::InMergeQueue, S::Merged | S::Running | S::Dropped)
             | (S::Merged, S::Done | S::RolledBack)
             | (S::Done, S::RolledBack)
@@ -107,7 +107,7 @@ mod tests {
         (Some(S::WaitsSlot), &[S::Running, S::InList, S::Dropped]),
         (Some(S::Running), &[S::AtGate, S::WaitsAnswer, S::Stuck, S::Dropped]),
         (Some(S::WaitsAnswer), &[S::Running, S::Dropped]),
-        (Some(S::AtGate), &[S::InMergeQueue, S::Running, S::Stuck]),
+        (Some(S::AtGate), &[S::InMergeQueue, S::Running, S::Stuck, S::Dropped]),
         (Some(S::InMergeQueue), &[S::Merged, S::Running, S::Dropped]),
         (Some(S::Merged), &[S::Done, S::RolledBack]),
         (Some(S::Done), &[S::RolledBack]),

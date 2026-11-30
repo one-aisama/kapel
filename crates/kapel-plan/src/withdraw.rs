@@ -101,12 +101,11 @@ mod tests {
     }
 
     #[test]
-    fn unit_at_gate_is_refused_by_the_move_check() {
-        // AtGate has no move to Dropped in the table, so a withdrawal waits.
+    fn unit_at_gate_with_runs_and_branch_gets_a_plan_to_dropped() {
         let f = facts(UnitStatus::AtGate, &["r1"], false, true);
-        assert!(matches!(
-            plan_withdraw(&f, Role::Center, "late"),
-            Err(WithdrawError::Move(MoveError::IllegalMove { .. }))
-        ));
+        let plan = plan_withdraw(&f, Role::Center, "late").unwrap();
+        assert_eq!(plan.cancel_runs, vec!["r1"]);
+        assert!(plan.close_branch && !plan.leave_queue);
+        assert_eq!(plan.new_status, UnitStatus::Dropped);
     }
 }
