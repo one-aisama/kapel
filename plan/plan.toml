@@ -2842,3 +2842,35 @@ files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
 size = 95
 check = "cargo test -p kapel-core"
 what = """Serves R-099, R-101, R-116. Replace the subscribe arm of handler.rs: subscribe {from_seq} sets the session cursor and answers with all events whose seq is greater than from_seq (all when from_seq is 0; only future events when from_seq is absent, cursor = last seq now) as Response::event items in journal order. Core::events_after(seq) -> &[Recorded] serves this; a handler function pending_events(core, session) -> Vec<Response> returns the events the session has not yet been sent and advances the cursor (no event sent twice or skipped); a session that never subscribed gets nothing. Core::open appends core_started (from failures.rs) once at start (R-116: the gap between the last core_stopped and the next core_started is the time Kapel was down); Core::record(Event) is the one place that appends and applies the journal-fault rule. Tests: subscribe from 0 returns every event in order; subscribe without from_seq returns nothing at first and then exactly the events appended later, once each; pending_events after a command returns the command event; core_started exists after open and carries the torn_tail flag."""
+
+# ---------- cut of U-073 by the center: estimate 150 before work (task writer); the U-163 review note becomes its own small edit (R-051). U-073 dropped; its draft is on unit/U-073.
+
+[[unit]]
+id = "U-184"
+item = "P-011"
+title = "kapel-metrics: thresholds read from settings"
+deps = ["U-163"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/threshold.rs"]
+size = 100
+check = "cargo test -p kapel-metrics"
+what = """Serves R-105, R-106. Module threshold.rs (mod and re-export in lib.rs). Rule { metric: MetricId, setting: String, direction: Above | Below, action: String }: the threshold value is not stored in the rule but read by setting name from Settings, so the number lives only in settings. evaluate(rule, value: &MetricValue, settings: &Settings) -> Result<Option<Signal>, ThresholdError>: Number and Share values (via ratio, scaled to percent when the setting name ends with _percent; documented) are compared strictly; NotChecked and NoData give Ok(None); an unknown setting is an error. Signal { metric, setting, observed: f64, limit: u64, action: String } with Serialize. Tests: a value above the limit gives a signal with the rule's action; equal to the limit gives none; Below direction works; changing the setting through Settings::change changes the outcome of the same value; NotChecked gives no signal; an unknown setting is an error; the limit in the signal comes from the settings."""
+
+[[unit]]
+id = "U-185"
+item = "P-011"
+title = "kapel-metrics: signal event bodies and the journal write failure signal"
+deps = ["U-184"]
+files = ["crates/kapel-metrics/src/threshold.rs"]
+size = 35
+check = "cargo test -p kapel-metrics"
+what = """Serves R-103, R-105. signal_event_data(&Signal) -> serde_json::Value builds the data body of a recorded action (the crate never writes the journal itself); JOURNAL_WRITE_FAILURE: &str = "journal_write_failure" and journal_failure_signal(message: &str) -> serde_json::Value for the top-line signal of R-103 (data body with the kind constant and the message). Tests: the signal body carries its fields; the journal failure body carries the kind constant."""
+
+[[unit]]
+id = "U-186"
+item = "P-011"
+title = "kapel-metrics: plan volatility counts recognised changes"
+deps = ["U-185"]
+files = ["crates/kapel-metrics/src/plan.rs"]
+size = 15
+check = "cargo test -p kapel-metrics"
+what = """From the U-163 review, a small obvious edit (R-051): the volatility doc says it counts recognised plan_change events (an unreadable change is left out); one assertion that such an event leaves the share unchanged."""
