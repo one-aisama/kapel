@@ -1,8 +1,8 @@
 //! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
 use crate::kind::{
-    CHECK_MARKED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE, RELEASE,
-    RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED, STATUS,
+    CHECK_MARKED, CHECK_TRIGGERED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE,
+    RELEASE, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED, STATUS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,7 @@ metrics! {
     CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", [CODEMAP_BUILT, MERGE_FINISHED];
     OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", [OWNER_APPEAL];
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", [GUARD_TRIGGER];
-    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED];
+    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER];
     RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
@@ -137,7 +137,10 @@ mod tests {
             "{\"share\":{\"part\":1,\"whole\":2}}"
         );
         assert_eq!(MetricId::UnitWaiting.sources(), [STATUS]);
-        assert_eq!(MetricId::DidNotHelpShare.sources(), [CHECK_MARKED]);
+        assert_eq!(
+            MetricId::DidNotHelpShare.sources(),
+            [CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER]
+        );
         assert_eq!(MetricId::Repeats.sources(), [RUN_FINISHED]);
     }
 
@@ -151,6 +154,7 @@ mod tests {
         assert_eq!(crate::kind::MAIN_STATE, "main_state");
         assert_eq!(crate::kind::RELEASE, "release");
         assert_eq!(crate::kind::CHECK_MARKED, "check_marked");
+        assert_eq!(crate::kind::CHECK_TRIGGERED, "check_triggered");
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
         assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
         assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
