@@ -265,6 +265,8 @@ dependencies = [
  "kapel-gate",
  "kapel-journal",
  "kapel-merge",
+ "kapel-model",
+ "kapel-plan",
  "kapel-word",
  "serde_json",
 ]
