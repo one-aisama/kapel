@@ -10,10 +10,10 @@ pub enum Step {
     Principles,
     Requirements,
     ViewConfirmation,
+    BaseVersion,
     Stack,
     Structure,
     Skeleton,
-    BaseVersion,
     Plan,
 }
 
@@ -25,10 +25,10 @@ impl Step {
             Step::Principles,
             Step::Requirements,
             Step::ViewConfirmation,
+            Step::BaseVersion,
             Step::Stack,
             Step::Structure,
             Step::Skeleton,
-            Step::BaseVersion,
             Step::Plan,
         ]
     }
@@ -40,10 +40,10 @@ impl Step {
             Step::Principles => "Principles",
             Step::Requirements => "Requirements",
             Step::ViewConfirmation => "View confirmation",
+            Step::BaseVersion => "Base version",
             Step::Stack => "Stack",
             Step::Structure => "Structure",
             Step::Skeleton => "Skeleton",
-            Step::BaseVersion => "Base version",
             Step::Plan => "Plan",
         }
     }
@@ -55,10 +55,10 @@ impl Step {
             Step::Principles => "The principles on quality and checks are not empty.",
             Step::Requirements => "The requirements form check passed.",
             Step::ViewConfirmation => "The owner's word confirms the view.",
+            Step::BaseVersion => "The base version has a number and the project review passed.",
             Step::Stack => "The owner's word chose the stack.",
             Step::Structure => "Both structure diagrams are present.",
             Step::Skeleton => "The build, linter and tests run green.",
-            Step::BaseVersion => "The base version has a number and the project review passed.",
             Step::Plan => "The plan has at least one item.",
         }
     }
@@ -115,9 +115,18 @@ mod tests {
     }
 
     #[test]
-    fn stack_comes_after_requirements() {
+    fn stack_comes_after_the_baseline_version() {
         let position = |wanted| Step::all().iter().position(|step| *step == wanted);
-        assert!(position(Step::Stack) > position(Step::Requirements));
+        let order = [
+            Step::Requirements,
+            Step::ViewConfirmation,
+            Step::BaseVersion,
+            Step::Stack,
+            Step::Structure,
+            Step::Skeleton,
+            Step::Plan,
+        ];
+        assert!(order.map(position).is_sorted_by(|a, b| a < b));
     }
 
     #[test]
