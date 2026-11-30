@@ -42,7 +42,7 @@
 | `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
 | `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 19 metrics and the value type (R-105). |
 | `crates/kapel-metrics/src/settings.rs` | Settings with built-in defaults and a history of changes (R-106). |
-| `crates/kapel-metrics/src/waiting.rs` | Event view and waiting time per unit from status events (R-105). |
+| `crates/kapel-metrics/src/waiting.rs` | Event view, waiting time, attempts and rework share per unit (R-105). |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
 | `crates/kapel-model/src/role.rs` | Role of a step author (center, executor, reviewer, program, owner) and an environment value or explicit "no data" (R-131). |
