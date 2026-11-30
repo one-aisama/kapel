@@ -1918,7 +1918,7 @@ deps = ["U-105"]
 files = ["crates/kapel-sessions/Cargo.toml", "crates/kapel-sessions/src/decision.rs"]
 size = 45
 check = "cargo test -p kapel-sessions"
-what = """Serves R-006. Add kapel-claude as a path dependency. to_answer(&Decision) -> Option<Answer> (kapel_claude::session::Answer): Allow -> Some(Answer::Allow); Deny and DenyNoRule -> Some(Answer::Deny(msg)); AskOwner -> None (no answer until the owner's word; the session never answers itself). Pure route_question(asker) -> Route { Center, Owner }: executor -> center, center -> owner. Tests: to_answer for each branch; route_question for both askers."""
+what = """Serves R-006. Add kapel-claude as a path dependency. to_answer(&Decision) -> Option<Answer> (kapel_claude::session::Answer): Allow -> Some(Answer::Allow); Deny and DenyNoRule -> Some(Answer::Deny(msg)); AskOwner -> None (no answer until the owner's word; the session never answers itself). Pure route_question(asker) -> Route { Center, Owner }: executor -> center, center -> owner. Tests: to_answer for each branch; route_question for both askers. Also, from the U-105 review: one assertion pins the order of decide(): a security ask and a security deny on the same tool give Deny; the doc comment of SessionState::label() must not claim that locales/ has session states (it does not yet) - say the display label is English and translations come with the interface."""
 
 # ---------- cut of U-037 by the center: 160 code lines over the limit 150. U-037 dropped; its draft is on unit/U-037.
 
