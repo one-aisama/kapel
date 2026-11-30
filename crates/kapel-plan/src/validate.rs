@@ -121,6 +121,24 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_unit_ids_are_reported() {
+        let got = check(vec![unit("U-1", "P-1", &[]), unit("U-1", "P-1", &[])]);
+        assert_eq!(got, [PlanIssue::DuplicateId("U-1".into())]);
+    }
+
+    #[test]
+    fn item_parents_must_be_other_items() {
+        let ok = plan(vec![item("P-1", &["R-001"]), item("P-2", &["P-1"])], vec![]);
+        assert!(validate_plan(&ok, &["R-001".to_string()]).is_empty());
+        let bad = plan(vec![item("P-1", &["P-1"]), item("P-2", &["P-9"])], vec![]);
+        let want = [
+            PlanIssue::UnknownParent("P-1".into()),
+            PlanIssue::UnknownParent("P-2".into()),
+        ];
+        assert_eq!(validate_plan(&bad, &[]), want);
+    }
+
+    #[test]
     fn each_kind_is_reported() {
         let p = plan(
             vec![item("P-1", &[]), item("P-1", &["R-9"])],
