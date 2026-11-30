@@ -1144,7 +1144,7 @@ events; Broke gives allow_action false (the action is blocked, never let through
 blocked and the event "package_restore_failed" is emitted. The fix goes as a new, higher package version through install. Tests: broken
 guard blocks, version goes back by one, two events; passed guard changes nothing; broken guard on the first version blocks and
 reports restore failed; after restore a new higher install works and a lower one is refused; restore twice in a row walks back two
-steps."""
+steps. Also first, from the U-059 review: plan_install validates the target package first (a duplicated id is an error, so a changed Security copy cannot hide behind a later duplicate), with a test; a test where a switched-off Security element is switched on and its text changed in the same install needs the owner's word; gate_event matches on the reason exhaustively (no let-else), so a new block reason is a compile error."""
 
 [[unit]]
 id = "U-061"
