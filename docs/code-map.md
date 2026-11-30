@@ -32,6 +32,7 @@
 | `crates/kapel-env/src/rollback.rs` | Package history with restore, and the response to a broken guard: block and restore the previous version. |
 | `crates/kapel-gate/src/counter.rs` | Unit failure counter across all gates: the cut finer decision (R-048, R-059). |
 | `crates/kapel-gate/src/fixsize.rs` | Size verdict with the tolerance for the fix round after a failed review (R-035). |
+| `crates/kapel-gate/src/fmtoff.rs` | Refuses an edit that turns formatting off (R-035). |
 | `crates/kapel-gate/src/fork.rs` | Small and obvious edit fork: decided by numbers, not by the mark alone (R-051). |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
