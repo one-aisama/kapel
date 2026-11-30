@@ -5064,3 +5064,25 @@ files = ["crates/kapel-plan/src/validate.rs"]
 size = 40
 check = "cargo test -p kapel-plan"
 what = """R-032, R-033. A plan item parent may be a requirement, an owner's remark or a version, and the program checks that it exists. In validate.rs a parent that starts with 'remark:' or 'version:' (the written forms are 'remark:<id>' and 'version:<x.y.z>') is looked up in the list of known external parents given by the caller, the same list that holds the requirement numbers: rename the parameter known_requirements to known_parents and say so in the doc comments (also the one of PlanIssue or the Display if they speak of requirements only). It is known only when the whole string is in the list; every other parent that does not start with 'R-' is still the id of another item. No change of the signature types and no new PlanIssue variant. Tests: a listed remark parent and a listed version parent give no issue; an unlisted remark parent and an unlisted version parent give UnknownParent."""
+
+# ---------- units added by a sub-center for item P-020: SC-15b: center decisions on view confirmations and remark items
+
+[[unit]]
+id = "U-391"
+item = "P-020"
+title = "kapel-reqs: a view confirmation is tied to the record's text"
+deps = ["U-388"]
+files = ["crates/kapel-reqs/src/view.rs", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-026, center decision: a confirmation by the owner's word is tied to the text of the record, so a changed text needs a new confirmation; only 'owner's view' records need the word. In view.rs the target of the View word is no longer the bare requirement number: it is the number together with a stable fingerprint of the record's text (heading title, What and Check as parsed; the origin, source, number order and surrounding records do not matter), written as 'R-NNN@<hex fingerprint>', and one public function gives this target for a requirement. The fingerprint must be stable across builds and platforms (not std DefaultHasher). The list of numbers waiting for confirmation and the confirmed check use this target: a word given for an older text, or for the bare number, does not confirm. Tests: confirmed with the current text; a changed What, Check or title waits again; an unchanged record stays confirmed when another record changes; a bare-number target does not confirm."""
+
+[[unit]]
+id = "U-392"
+item = "P-020"
+title = "kapel-reqs: only the owner's word withdraws or defers a remark item"
+deps = ["U-391"]
+files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-033, R-045, center decision: only the owner's word may withdraw or defer a remark item; nothing else drops it. In remark.rs the check of a requested status takes the project name and an optional kapel_word OwnerWord. For a remark item, ItemStatus::Dropped passes only with a word of kind PlanItem with plan_change Withdraw, and ItemStatus::Postponed only with plan_change Defer; in both cases the word's subject has this project and the item id as target and its verdict is not No. Without such a word both are refused, whoever asks and whatever the item's view mark is. The rejection 'without a parent' stays refused for a remark item even with a word. Other statuses and other items pass as before. Tests: each pass and each refusal (no word, other kind, wrong change, other project, other target, verdict No)."""
