@@ -1,0 +1,71 @@
+//! Stand-in for claude in tests: prints an init line (session_id is its own pid), then echoes each input line.
+
+// Modes (the first argument):
+// "ctl": after the first input line, ask can_use_tool (q1). "hook": like "ctl", then also hook_callback (q2).
+// "args": after init, print a line with the own arguments (checks --resume).
+// "wrap": echo each input line inside {"type":"echo","line":<line>} (parsed as Other, so the whole line is compared).
+// "noise": a non-JSON line, an empty line, a valid line, stderr lines (one not UTF-8, then a good one), then bytes
+// that are not UTF-8. "exit": exit right after init. "hang": after input closes, stay alive (same pid).
+
+use std::io::{self, BufRead, Write};
+use std::time::Duration;
+
+const CAN_USE_TOOL: &str = r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
+const HOOK_CALLBACK: &str = r#"{"type":"control_request","request_id":"q2","request":{"subtype":"hook_callback","callback_id":"hook_0","input":{}}}"#;
+
+/// Write the bytes and a newline, then flush: the parent waits for every line.
+fn emit(mut to: impl Write, line: &[u8]) -> io::Result<()> {
+    to.write_all(line)?;
+    to.write_all(b"\n")?;
+    to.flush()
+}
+
+fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mode = args.first().map_or("", String::as_str);
+    let out = |line: &[u8]| emit(io::stdout().lock(), line);
+    let pid = std::process::id();
+    let init = format!(r#"{{"type":"system","subtype":"init","session_id":"{pid}","model":"fake","capabilities":[]}}"#);
+    out(init.as_bytes())?;
+    match mode {
+        "noise" => {
+            out(b"not json")?;
+            out(b"")?;
+            out(br#"{"type":"system","subtype":"after"}"#)?;
+            for line in [&b"boom"[..], b"\xff", b"after-bad"] {
+                emit(io::stderr().lock(), line)?;
+            }
+            return out(b"\xff");
+        }
+        "exit" => return Ok(()),
+        "args" => {
+            let joined = args.join(" ");
+            let line = format!(r#"{{"type":"system","subtype":"args","args":"{joined}"}}"#);
+            out(line.as_bytes())?;
+        }
+        _ => {}
+    }
+    let mut input = io::stdin().lock();
+    let mut line = Vec::new();
+    let mut sent = false;
+    // Like the shell's `read`, a last line without a newline is not echoed.
+    while input.read_until(b'\n', &mut line)? > 0 && line.pop() == Some(b'\n') {
+        if mode == "wrap" {
+            out(&[br#"{"type":"echo","line":"#, line.as_slice(), b"}"].concat())?;
+        } else {
+            out(&line)?;
+        }
+        if !sent && (mode == "ctl" || mode == "hook") {
+            sent = true;
+            out(CAN_USE_TOOL.as_bytes())?;
+            if mode == "hook" {
+                out(HOOK_CALLBACK.as_bytes())?;
+            }
+        }
+        line.clear();
+    }
+    if mode == "hang" {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+    Ok(())
+}
