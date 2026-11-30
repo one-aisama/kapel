@@ -1,4 +1,4 @@
-//! Required server side protection of the main branch, as data, and its weaknesses (R-077).
+//! Required server protection and agent sandbox rule of the main branch, as data, and their weaknesses (R-077).
 
 use crate::protect::{Writer, short_name};
 
@@ -9,6 +9,15 @@ pub struct BranchProtection {
     pub push_allowed: Vec<Writer>,
     pub force_push_allowed: bool,
     pub delete_allowed: bool,
+}
+
+/// What the agent sandbox lets an agent do to a branch; nothing here is applied to a sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxRule {
+    pub branch: String,
+    /// Local update of the branch ref.
+    pub agent_may_update_branch: bool,
+    pub agent_may_push_branch: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,17 +39,43 @@ pub fn required_protection(main_branch: &str) -> BranchProtection {
     }
 }
 
+/// The agent may neither update the main branch locally nor push it.
+pub fn required_sandbox(main_branch: &str) -> SandboxRule {
+    SandboxRule {
+        branch: main_branch.to_string(),
+        agent_may_update_branch: false,
+        agent_may_push_branch: false,
+    }
+}
+
 /// Every way the settings leave the main branch open; empty when there is none.
 pub fn protection_weaknesses(main_branch: &str, protection: &BranchProtection) -> Vec<Weakness> {
-    let wrong_branch = short_name(&protection.branch) != short_name(main_branch);
     let found = [
-        (wrong_branch, Weakness::WrongBranch),
+        (is_wrong_branch(main_branch, &protection.branch), Weakness::WrongBranch),
         (protection.push_allowed.contains(&Writer::Agent), Weakness::AgentMayPush),
         (protection.force_push_allowed, Weakness::ForceAllowed),
         (protection.delete_allowed, Weakness::DeleteAllowed),
     ];
-    let present = found.into_iter().filter(|(is_weak, _)| *is_weak);
-    present.map(|(_, weakness)| weakness).collect()
+    present(found)
+}
+
+/// Every way the sandbox leaves the main branch open to an agent; empty when there is none.
+pub fn sandbox_weaknesses(main_branch: &str, rule: &SandboxRule) -> Vec<Weakness> {
+    let found = [
+        (is_wrong_branch(main_branch, &rule.branch), Weakness::WrongBranch),
+        (rule.agent_may_update_branch, Weakness::AgentMayUpdate),
+        (rule.agent_may_push_branch, Weakness::AgentMayPush),
+    ];
+    present(found)
+}
+
+fn is_wrong_branch(main_branch: &str, branch: &str) -> bool {
+    short_name(branch) != short_name(main_branch)
+}
+
+fn present<const N: usize>(found: [(bool, Weakness); N]) -> Vec<Weakness> {
+    let weak = found.into_iter().filter(|(is_weak, _)| *is_weak);
+    weak.map(|(_, weakness)| weakness).collect()
 }
 
 #[cfg(test)]
@@ -48,6 +83,7 @@ mod tests {
     use super::*;
 
     type Spoil = fn(&mut BranchProtection);
+    type SpoilRule = fn(&mut SandboxRule);
 
     #[test]
     fn required_settings_have_no_weakness() {
@@ -71,6 +107,30 @@ mod tests {
             let mut protection = required_protection("main");
             spoil(&mut protection);
             assert_eq!(protection_weaknesses("main", &protection), vec![weakness]);
+        }
+    }
+
+    #[test]
+    fn required_sandbox_has_no_weakness() {
+        for main in ["main", "heads/main", "refs/heads/main"] {
+            for branch in ["main", "heads/main", "refs/heads/main"] {
+                let found = sandbox_weaknesses(main, &required_sandbox(branch));
+                assert_eq!(found, vec![], "{main} {branch}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_sandbox_weakness_is_listed_on_its_own() {
+        let cases: [(SpoilRule, Weakness); 3] = [
+            (|r| r.branch = "dev".to_string(), Weakness::WrongBranch),
+            (|r| r.agent_may_update_branch = true, Weakness::AgentMayUpdate),
+            (|r| r.agent_may_push_branch = true, Weakness::AgentMayPush),
+        ];
+        for (spoil, weakness) in cases {
+            let mut rule = required_sandbox("main");
+            spoil(&mut rule);
+            assert_eq!(sandbox_weaknesses("main", &rule), vec![weakness]);
         }
     }
 }
