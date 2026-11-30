@@ -66,8 +66,6 @@ pub fn required_for<'a>(devices: &'a [DeviceCaps], device: &str) -> Option<&'a D
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
-    use kapel_model::Role;
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -130,28 +128,13 @@ mod tests {
 
     #[test]
     fn rejected_event_carries_session_and_reason() {
-        let rec = SessionRecord {
-            number: "S-7".into(),
-            device: "device-a".into(),
-            folder: "f".into(),
-            role: Role::Executor,
-            model: "m".into(),
-            effort: Effort::Low,
-            permissions: Permissions::Default,
-            system: SystemRef {
-                name: "sys".into(),
-                package_version: "1.0".into(),
-            },
-            variant: RoleVariant::Executor,
-            resumes: None,
-        };
         let reason = RejectReason::MissingCapabilities(v(&["a"]));
-        let e = rejected_event(&rec, "proj", &reason);
+        let e = rejected_event(&crate::stream::tests::rec(), "proj", &reason);
         assert_eq!(
             (e.kind.as_str(), e.project.as_str()),
             ("session_start_rejected", "proj")
         );
-        assert_eq!(e.data["session"], "S-7");
+        assert_eq!(e.data["session"], "S-1");
         assert_eq!(e.data["reason"], "missing_capabilities");
         assert_eq!(e.data["missing"], json!(["a"]));
     }

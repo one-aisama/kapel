@@ -123,12 +123,12 @@ fn with_origin(mut data: Value, rec: &SessionRecord) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::params::{Effort, Permissions, RoleVariant, SystemRef};
     use kapel_model::Role;
 
-    fn rec() -> SessionRecord {
+    pub(crate) fn rec() -> SessionRecord {
         SessionRecord {
             number: "S-1".into(),
             device: "dev-a".into(),
