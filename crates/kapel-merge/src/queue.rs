@@ -19,11 +19,20 @@ pub enum AdmitError {
     NotPrefix,
     Stopped,
     Duplicate,
+    NotInStack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admitted {
     pub merged: Vec<Entry>,
+}
+
+/// Result of a red check: the removed entry and the rest that must be re-checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub removed: Entry,
+    pub recheck: Vec<Entry>,
+    pub counter_delta: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +69,7 @@ impl Queue {
         self.entries.iter().take(size).cloned().collect()
     }
 
-    /// Admit a checked stack; only a green check on the current head and an exact prefix merges.
-    pub fn admit(&mut self, check: &Check, green: bool) -> Result<Admitted, AdmitError> {
+    fn validate(&self, check: &Check) -> Result<(), AdmitError> {
         if self.stopped {
             return Err(AdmitError::Stopped);
         }
@@ -74,14 +82,39 @@ impl Queue {
         if !prefix {
             return Err(AdmitError::NotPrefix);
         }
+        Ok(())
+    }
+
+    /// Admit a checked stack; only a green check on the current head and an exact prefix merges.
+    pub fn admit(&mut self, check: &Check, green: bool) -> Result<Admitted, AdmitError> {
+        self.validate(check)?;
         if !green {
             return Ok(Admitted { merged: Vec::new() });
         }
-        let merged: Vec<Entry> = self.entries.drain(..n).collect();
+        let merged: Vec<Entry> = self.entries.drain(..check.stack.len()).collect();
         if let Some(last) = merged.last() {
             self.head = last.change.clone();
         }
         Ok(Admitted { merged })
+    }
+
+    /// Red check: remove the culprit, the rest keep their order and must be re-checked.
+    pub fn fail(&mut self, check: &Check, culprit: &str) -> Result<Failed, AdmitError> {
+        self.validate(check)?;
+        if !check.stack.iter().any(|c| c == culprit) {
+            return Err(AdmitError::NotInStack);
+        }
+        let pos = self
+            .entries
+            .iter()
+            .position(|e| e.change == culprit)
+            .ok_or(AdmitError::NotInStack)?;
+        let removed = self.entries.remove(pos);
+        Ok(Failed {
+            removed,
+            recheck: self.entries.clone(),
+            counter_delta: 1,
+        })
     }
 }
 
@@ -165,5 +198,48 @@ mod tests {
         let mut q = queue(2);
         assert_eq!(q.push(entry("U-9", "c1")), Err(AdmitError::Duplicate));
         assert_eq!(q.push(entry("U-1", "c9")), Err(AdmitError::Duplicate));
+    }
+
+    #[test]
+    fn red_second_is_removed_and_rest_rechecked() {
+        let mut q = queue(4);
+        let f = q.fail(&check("m0", &["c1", "c2"]), "c2");
+        let units: Vec<String> = f
+            .iter()
+            .flat_map(|f| f.recheck.iter().map(|e| e.unit.clone()))
+            .collect();
+        assert_eq!(units, ["U-1", "U-3", "U-4"]);
+        assert_eq!(f.as_ref().map(|f| f.removed.clone()), Ok(entry("U-2", "c2")));
+        assert_eq!(f.map(|f| f.counter_delta), Ok(1));
+        assert_eq!(q.entries.len(), 3);
+    }
+
+    #[test]
+    fn culprit_outside_stack_changes_nothing() {
+        let mut q = queue(3);
+        let before = q.clone();
+        assert_eq!(q.fail(&check("m0", &["c1"]), "c3"), Err(AdmitError::NotInStack));
+        assert_eq!(q.fail(&check("m0", &["c1"]), "zz"), Err(AdmitError::NotInStack));
+        assert_eq!(q, before);
+    }
+
+    #[test]
+    fn fail_applies_base_prefix_and_stop_rules() {
+        let mut q = queue(3);
+        let before = q.clone();
+        assert_eq!(q.fail(&check("other", &["c1"]), "c1"), Err(AdmitError::StaleBase));
+        assert_eq!(q.fail(&check("m0", &["c2"]), "c2"), Err(AdmitError::NotPrefix));
+        assert_eq!(q, before);
+        q.stopped = true;
+        assert_eq!(q.fail(&check("m0", &["c1"]), "c1"), Err(AdmitError::Stopped));
+    }
+
+    #[test]
+    fn stack_longer_than_queue_is_not_prefix() {
+        let mut q = queue(2);
+        let long = check("m0", &["c1", "c2", "c3"]);
+        assert_eq!(q.admit(&long, true), Err(AdmitError::NotPrefix));
+        assert_eq!(q.fail(&long, "c1"), Err(AdmitError::NotPrefix));
+        assert_eq!(q.entries.len(), 2);
     }
 }
