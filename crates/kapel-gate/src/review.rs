@@ -7,9 +7,7 @@ pub const REVIEW_QUESTION: &str = "Is it more complex than needed now?";
 
 /// Prompt for the reviewer of one unit.
 pub fn review_prompt(unit_title: &str) -> String {
-    format!(
-        "Review unit: {unit_title}\n{REVIEW_QUESTION}\nStyle is not assessed.\nYou have no write permission."
-    )
+    format!("Review unit: {unit_title}\n{REVIEW_QUESTION}\nStyle is not assessed.\nYou have no write permission.")
 }
 
 /// Why a reviewer is not fresh.
@@ -110,21 +108,40 @@ mod tests {
     #[test]
     fn not_fresh_reviewers_fail_in_order() {
         assert_eq!(check_fresh(&facts()), Ok(()));
-        let same = ReviewerFacts { reviewer_session: "e".into(), ..facts() };
+        let same = ReviewerFacts {
+            reviewer_session: "e".into(),
+            ..facts()
+        };
         assert_eq!(check_fresh(&same), Err(NotFresh::SameSession));
-        let early = ReviewerFacts { reviewer_started_at: 4, ..facts() };
+        let early = ReviewerFacts {
+            reviewer_started_at: 4,
+            ..facts()
+        };
         assert_eq!(check_fresh(&early), Err(NotFresh::StartedBeforeCommit));
-        let used = ReviewerFacts { history_items: 1, ..facts() };
+        let used = ReviewerFacts {
+            history_items: 1,
+            ..facts()
+        };
         assert_eq!(check_fresh(&used), Err(NotFresh::HasHistory));
-        let all = ReviewerFacts { history_items: 1, reviewer_started_at: 4, ..same };
+        let all = ReviewerFacts {
+            history_items: 1,
+            reviewer_started_at: 4,
+            ..same
+        };
         assert_eq!(check_fresh(&all), Err(NotFresh::SameSession));
     }
 
     #[test]
     fn verdict_needs_fresh_reviewer_and_goes_stale() {
         let fp = Fingerprint::of("abc", "1");
-        let used = ReviewerFacts { history_items: 2, ..facts() };
-        assert_eq!(Verdict::record(&used, fp.clone(), true, "ok"), Err(NotFresh::HasHistory));
+        let used = ReviewerFacts {
+            history_items: 2,
+            ..facts()
+        };
+        assert_eq!(
+            Verdict::record(&used, fp.clone(), true, "ok"),
+            Err(NotFresh::HasHistory)
+        );
         let v = Verdict::record(&facts(), fp.clone(), false, "too complex").unwrap();
         assert_eq!(v.fingerprint(), &fp);
         assert!(!v.accepted());

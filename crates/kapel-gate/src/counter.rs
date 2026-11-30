@@ -278,7 +278,13 @@ mod tests {
         let stuck = red(&mut c, &s, &["a"]);
         red(&mut c, &s, &["b"]);
         let a = red(&mut c, &s, &["c"]);
-        assert_eq!(a, CounterAction::Stuck { reason: StuckReason::TwoCutsFailed, analysis_required: true });
+        assert_eq!(
+            a,
+            CounterAction::Stuck {
+                reason: StuckReason::TwoCutsFailed,
+                analysis_required: true
+            }
+        );
         assert_eq!(c.record(&s, "g", Green, &[]), a);
         assert_eq!(red(&mut c, &s, &["d"]), a);
         assert_eq!(stuck, CounterAction::Continue);
