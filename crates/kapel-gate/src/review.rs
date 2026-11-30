@@ -33,7 +33,7 @@ pub fn check_fresh(facts: &ReviewerFacts) -> Result<(), NotFresh> {
     if facts.reviewer_session == facts.executor_session {
         return Err(NotFresh::SameSession);
     }
-    if facts.reviewer_started_at < facts.commit_at {
+    if facts.reviewer_started_at <= facts.commit_at {
         return Err(NotFresh::StartedBeforeCommit);
     }
     if facts.history_items > 0 {
@@ -118,6 +118,16 @@ mod tests {
             history_items: 1,
             ..facts()
         };
+        let same_early = ReviewerFacts {
+            reviewer_session: "e".into(),
+            ..early.clone()
+        };
+        assert_eq!(check_fresh(&same_early), Err(NotFresh::SameSession));
+        let equal = ReviewerFacts {
+            reviewer_started_at: 5,
+            ..facts()
+        };
+        assert_eq!(check_fresh(&equal), Err(NotFresh::StartedBeforeCommit));
         assert_eq!(check_fresh(&early), Err(NotFresh::StartedBeforeCommit));
         let used = ReviewerFacts {
             history_items: 1,
