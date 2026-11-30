@@ -51,6 +51,7 @@
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
+| `crates/kapel-runs/src/order.rs` | Pure ordering of waiting runs by kind, project share and aging (R-066). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-sessions/src/decision.rs` | Permission decision by rules and question routing (R-006). |
 | `crates/kapel-sessions/src/lib.rs` | Kapel sessions: session parameter types and the session record (R-004, R-013). |
