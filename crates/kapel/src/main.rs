@@ -1,5 +1,6 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
+use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::protocol::Response;
 use kapel_core::server::{request, serve};
@@ -45,8 +46,23 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     }
 }
 
-/// Journal and socket paths from the user data and runtime directories; `None` without a home directory.
+/// Journal and socket paths by the rules of this system; `None` without a home directory.
 fn default_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
+    if cfg!(windows) {
+        windows_paths(env)
+    } else {
+        unix_paths(env)
+    }
+}
+
+/// Windows rules: both files in the per-user local data directory.
+fn windows_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
+    let dir = PathBuf::from(env("LOCALAPPDATA")?).join("kapel");
+    Some((dir.join("journal.jsonl"), dir.join("core.sock")))
+}
+
+/// Unix rules: the user data and runtime directories.
+fn unix_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
     let data = env("XDG_DATA_HOME").map_or_else(
         || env("HOME").map(|h| PathBuf::from(h).join(".local/share")),
         |d| Some(d.into()),
@@ -60,7 +76,7 @@ fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>) -> Result<()
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+    if UnixStream::connect(socket).is_ok() {
         return Err(format!("a core is already running on {}", socket.display()));
     }
     let core = Core::open(journal).map_err(|e| e.to_string())?;
@@ -133,6 +149,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_core::channel::is_socket;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -174,25 +191,48 @@ mod tests {
     }
 
     #[test]
-    fn default_paths_follow_the_xdg_variables_then_home() {
+    fn unix_paths_follow_the_xdg_variables_then_home() {
         let xdg = |k: &str| {
             (k == "XDG_DATA_HOME")
                 .then(|| "/d".to_string())
                 .or((k == "XDG_RUNTIME_DIR").then(|| "/r".to_string()))
         };
         assert_eq!(
-            default_paths(&xdg),
+            unix_paths(&xdg),
             Some(("/d/kapel/journal.jsonl".into(), "/r/kapel/core.sock".into()))
         );
         let home = |k: &str| (k == "HOME").then(|| "/h".to_string());
         assert_eq!(
-            default_paths(&home),
+            unix_paths(&home),
             Some((
                 "/h/.local/share/kapel/journal.jsonl".into(),
                 "/h/.local/share/kapel/core.sock".into()
             ))
         );
-        assert_eq!(default_paths(&|_| None), None);
+        assert_eq!(unix_paths(&|_| None), None);
+    }
+
+    #[test]
+    fn windows_paths_are_in_the_local_app_data() {
+        let local = |k: &str| (k == "LOCALAPPDATA").then(|| "local".to_string());
+        let dir = PathBuf::from("local").join("kapel");
+        assert_eq!(
+            windows_paths(&local),
+            Some((dir.join("journal.jsonl"), dir.join("core.sock")))
+        );
+        let home = |k: &str| (k == "HOME").then(|| "/h".to_string());
+        assert_eq!(windows_paths(&home), None);
+    }
+
+    #[test]
+    fn default_paths_pick_the_rules_of_this_system() {
+        let all = |k: &str| Some(format!("/{k}"));
+        let expected = if cfg!(windows) {
+            windows_paths(&all)
+        } else {
+            unix_paths(&all)
+        };
+        assert_eq!(default_paths(&all), expected);
     }
 
     /// A test folder that is removed when it goes out of scope, also after a failed assert.
@@ -231,7 +271,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag));
-        while !socket.exists() && !server.is_finished() {
+        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut out = Vec::new();
@@ -250,7 +290,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag));
-        while !socket.exists() && !server.is_finished() {
+        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)));
