@@ -2,6 +2,8 @@
 
 pub mod params;
 pub mod record;
+pub mod state;
 
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
+pub use state::{SessionState, TransitionError, Trigger, next};
