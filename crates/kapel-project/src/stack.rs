@@ -1,5 +1,6 @@
-//! The stack choice record and its problems (R-029).
+//! The stack choice record, its problems and the chosen stack (R-029).
 
+use kapel_word::{OwnerWord, Verdict, WordKind};
 use serde::{Deserialize, Serialize};
 
 /// One stack the agent offers, with how it compares.
@@ -48,6 +49,26 @@ fn blank(text: &str) -> bool {
 }
 
 impl StackRecord {
+    /// The subject target under which the owner's word on the stack is recorded.
+    pub fn target() -> &'static str {
+        "stack"
+    }
+
+    /// The chosen option: the record is complete and the latest stack word is not a no; `words` are in journal order.
+    pub fn chosen(&self, project: &str, words: &[OwnerWord]) -> Option<&StackOption> {
+        if !self.problems().is_empty() {
+            return None;
+        }
+        let word = words.iter().rev().find(|word| {
+            word.kind == WordKind::Stack && word.subject.project == project && word.subject.target == Self::target()
+        })?;
+        if word.verdict == Some(Verdict::No) {
+            return None;
+        }
+        let (Decision::Owner { option } | Decision::PickItYourself { option }) = self.decision?;
+        self.options.get(option)
+    }
+
     /// All findings about the record.
     pub fn problems(&self) -> Vec<StackProblem> {
         let count = self.options.len();
@@ -83,6 +104,26 @@ impl StackRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_word::Subject;
+
+    fn word(kind: WordKind, project: &str, target: &str, verdict: Option<Verdict>) -> OwnerWord {
+        OwnerWord {
+            kind,
+            text: "so be it".into(),
+            subject: Subject {
+                project: project.into(),
+                target: target.into(),
+            },
+            at_ms: 1,
+            verdict,
+            reason: None,
+            plan_change: None,
+        }
+    }
+
+    fn stack_word(verdict: Option<Verdict>) -> OwnerWord {
+        word(WordKind::Stack, "p", "stack", verdict)
+    }
 
     fn option(name: &str, comparison: &str) -> StackOption {
         StackOption {
@@ -155,5 +196,56 @@ mod tests {
             assert_eq!(serde_json::from_str::<StackRecord>(&json)?, told);
         }
         Ok(())
+    }
+
+    #[test]
+    fn complete_record_with_a_word_is_chosen_in_both_decision_forms() {
+        assert_eq!(StackRecord::target(), "stack");
+        for (decision, name) in [
+            (Decision::Owner { option: 1 }, "Go"),
+            (Decision::PickItYourself { option: 0 }, "Rust"),
+        ] {
+            let told = StackRecord {
+                decision: Some(decision),
+                ..record()
+            };
+            for verdict in [Some(Verdict::Yes), None] {
+                let chosen = told.chosen("p", &[stack_word(verdict)]);
+                assert_eq!(chosen.map(|o| o.name.as_str()), Some(name));
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_word_or_after_a_later_no_it_is_not_chosen() {
+        let (yes, no) = (stack_word(Some(Verdict::Yes)), stack_word(Some(Verdict::No)));
+        assert_eq!(record().chosen("p", &[]), None);
+        assert_eq!(record().chosen("p", &[yes.clone(), no.clone()]), None);
+        assert!(record().chosen("p", &[no, yes]).is_some());
+    }
+
+    #[test]
+    fn a_word_of_another_kind_project_or_target_does_not_count() {
+        for verdict in [Verdict::Yes, Verdict::No] {
+            let others = [
+                word(WordKind::View, "p", "stack", Some(verdict)),
+                word(WordKind::Stack, "q", "stack", Some(verdict)),
+                word(WordKind::Stack, "p", "other", Some(verdict)),
+            ];
+            for other in others {
+                assert_eq!(record().chosen("p", std::slice::from_ref(&other)), None);
+                let words = [stack_word(Some(Verdict::Yes)), other];
+                assert!(record().chosen("p", &words).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_record_with_a_problem_is_not_chosen() {
+        let told = StackRecord {
+            consequences: " ".into(),
+            ..record()
+        };
+        assert_eq!(told.chosen("p", &[stack_word(Some(Verdict::Yes))]), None);
     }
 }
