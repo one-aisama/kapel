@@ -61,3 +61,19 @@ The requirements were written the way Kapel is meant to work (frame 7): an agent
 - **R-004 and TUI.** The system is not chosen when a session is created; it is taken from the project, as a role variant.
 
 The base version of the requirements is the tag `requirements-v1`.
+
+## Wave 3 build (2026-12-01, the center)
+
+- R-133 added (owner's decision): Kapel itself works on Linux and on Windows. Measured on main before the work: the binary did not build on Windows (a Unix-only socket); without it 24 of 787 tests failed (a shell stand-in of the harness, path rules of the write guard). The gate checks Windows as well once that work is merged.
+- Windows client channel (R-133): one local-socket layer, a Unix socket on Unix and its Windows counterpart, reachable only by the current user; no TCP port.
+- R-109: the template order puts the baseline version of the requirements (R-028) right after the confirmation of the owner's view, before the stack; so R-029 (the stack after the baseline) and R-030 (the diagrams tied to the baseline) agree with it.
+- R-035, unit size: only added lines of code and test files count; removed lines do not; blank lines and comment-only lines by the file's language do not (`//` and `/* */` for C-like languages, `#` for Python, shell, Ruby).
+- Journal first: an event is written before the in-memory state changes; when the write fails, nothing changes.
+- R-091: the build loop is a library in kapel-wire, above kapel-core; the binary calls it.
+- Metric events (R-105, R-131): `check_marked` {check, reason} is one "did not help" mark; new kind `check_triggered` {check}; a `guard_trigger` with `data.check` also counts as a trigger; the "did not help" share of a check is its marks over its triggers (R-089), a check with no triggers shows "no data". `rule_violated` {rule}; `rules_loaded` {rules}, the session from `who.session`; `session_started` {context_chars}, the role from `who.role`. `data.no_data` lists the fields the harness could not give, and the metric shows "no data", never zero; `who.env` names the harness wrapper. A session with no `rules_loaded` event at all shows "no data". `run_returned` closes the run's open span; producers write the run number in `data.run` as decimal text.
+- R-077: Kapel restricts agents and the queue; the owner may write the main branch.
+- R-011, R-012: a system with only rules and steps is valid; a guard or a check is not required.
+- R-026: only records of the owner's view need the owner's word; a confirmation is tied to the record's text, and a changed text needs a new confirmation.
+- R-033: only the owner's word may withdraw or defer a remark item.
+- R-025: the list of vague words is the one of `tools/req_check.py`, extensible by the caller.
+- R-108: the project card holds number, name, kind and environment package version; the caller supplies the package.
