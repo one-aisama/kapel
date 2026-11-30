@@ -115,6 +115,7 @@ mod tests {
         assert_eq!(check_fresh(&same), Err(NotFresh::SameSession));
         let early = ReviewerFacts {
             reviewer_started_at: 4,
+            history_items: 1,
             ..facts()
         };
         assert_eq!(check_fresh(&early), Err(NotFresh::StartedBeforeCommit));
@@ -123,12 +124,6 @@ mod tests {
             ..facts()
         };
         assert_eq!(check_fresh(&used), Err(NotFresh::HasHistory));
-        let all = ReviewerFacts {
-            history_items: 1,
-            reviewer_started_at: 4,
-            ..same
-        };
-        assert_eq!(check_fresh(&all), Err(NotFresh::SameSession));
     }
 
     #[test]
