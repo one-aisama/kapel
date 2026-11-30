@@ -7,6 +7,7 @@ pub mod form;
 pub mod freshness;
 mod impact;
 pub mod redirect;
+pub mod remark;
 pub mod view;
 pub mod wording;
 

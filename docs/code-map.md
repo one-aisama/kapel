@@ -139,6 +139,7 @@
 | `crates/kapel-reqs/src/impact.rs` | What a changed view of the owner affects, computed by the links of the plan (R-046). |
 | `crates/kapel-reqs/src/lib.rs` | Kapel requirements: reading, form and wording check of a project's requirements document (R-025). |
 | `crates/kapel-reqs/src/redirect.rs` | A new view of the owner: the record of the center, and its impact after the yes of the owner (R-046). |
+| `crates/kapel-reqs/src/remark.rs` | The parent of a plan item made from the owner's remark: the remark or a version (R-033). |
 | `crates/kapel-reqs/src/view.rs` | The owner confirms only the records of their view of the product (R-026). |
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
