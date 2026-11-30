@@ -54,8 +54,14 @@ mod tests {
     }
 
     fn data_of(core: &Core, kind: &str) -> Vec<(Option<String>, Value)> {
-        let found = core.events_after(0).iter().map(|r| r.event()).filter(|e| e.kind == kind);
-        found.map(|e| (e.unit.clone(), e.data.clone().unwrap_or(Value::Null))).collect()
+        let found = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .filter(|e| e.kind == kind);
+        found
+            .map(|e| (e.unit.clone(), e.data.clone().unwrap_or(Value::Null)))
+            .collect()
     }
 
     #[test]
@@ -74,8 +80,17 @@ mod tests {
         assert_eq!(got[0], (Some("U-9".to_string()), want_q));
         assert_eq!(got[1].0, None);
         assert_eq!(got[1].1["kind"], "plan_item_change");
-        assert_eq!((got[1].1["subject"].as_str(), got[1].1["recommended"].is_null()), (Some("PI-7"), true));
-        assert_eq!(core.events_after(0).iter().filter(|r| r.event().who.role == Role::Program).count(), 3);
+        assert_eq!(
+            (got[1].1["subject"].as_str(), got[1].1["recommended"].is_null()),
+            (Some("PI-7"), true)
+        );
+        assert_eq!(
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().who.role == Role::Program)
+                .count(),
+            3
+        );
         drop(std::fs::remove_file(path));
         Ok(())
     }
@@ -86,14 +101,28 @@ mod tests {
         let mut inbox = Inbox::default();
         let options = vec!["a".to_string(), "b".to_string()];
         let q = InboxItem::question("q", "p1", "Which?", "U-9", options, 0, Some("U-9".into()));
-        inbox.add(q.map_err(|e| format!("{e:?}"))?).map_err(|e| format!("{e:?}"))?;
+        inbox
+            .add(q.map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
         let origin = Origin::OwnerPanel { panel: "main".into() };
         let text = "the \"second\"\none".to_string();
-        let a = inbox.answer("q", origin, Some(1), text.clone(), 5, None, None, &mut WordRecorder::new());
+        let a = inbox.answer(
+            "q",
+            origin,
+            Some(1),
+            text.clone(),
+            5,
+            None,
+            None,
+            &mut WordRecorder::new(),
+        );
         let a = a.map_err(|e| format!("{e:?}"))?;
         record_answer(&mut core, &a).map_err(|e| e.to_string())?;
         let got = data_of(&core, "inbox_item_answered");
-        assert_eq!((got.len(), got[0].1["item_id"].as_str(), got[0].1["choice"].as_u64()), (1, Some("q"), Some(1)));
+        assert_eq!(
+            (got.len(), got[0].1["item_id"].as_str(), got[0].1["choice"].as_u64()),
+            (1, Some("q"), Some(1))
+        );
         assert_eq!(got[0].1["unit_to_release"].as_str(), Some("U-9"));
         assert_eq!(got[0].1["word"]["text"].as_str(), Some(text.as_str()));
         drop(std::fs::remove_file(path));
