@@ -4986,3 +4986,35 @@ files = ["crates/kapel-reqs/src/form.rs", "crates/kapel-reqs/src/lib.rs", "docs/
 size = 70
 check = "cargo test -p kapel-reqs"
 what = """R-025. Add to form.rs three findings: malformed heading; a number that does not grow after the previous well-formed one (a repeat counts); an Origin that does not start with one of 'owner's view', 'owner's decision', 'derived'. Document order is kept, one text line per finding starting with the number or heading. One test with every kind of finding comparing the report text and exit code."""
+
+# ---------- units added by a sub-center for item P-017: review notes of U-299, U-306, U-378
+
+[[unit]]
+id = "U-384"
+item = "P-017"
+title = "A write guard test that really checks that .. stops at the root"
+deps = []
+files = ["crates/kapel-sessions/src/writeguard.rs"]
+size = 20
+check = "cargo test -p kapel-sessions"
+what = """R-133, R-016. Review note of U-306: the test with leading `..` segments above the root is refused even if `..` climbed past the root, so it does not test the clamp. In the tests of crates/kapel-sessions/src/writeguard.rs add a test, on both systems, in which a path that starts at the filesystem root (drive root on Windows), goes up several times with `..` and then down into a worktree root passes check_write; it must fail if `..` could remove the root or drive. Tests only. Before finishing, from the worktree run `wincheck.sh test -p kapel-sessions` and `wincheck.sh clippy -p kapel-sessions --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-385"
+item = "P-017"
+title = "Windows is_socket does not take other kinds of reparse points for a socket"
+deps = ["U-380"]
+files = ["crates/kapel-core/src/channel.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """R-133. Review note of U-299: on Windows `channel::is_socket` is true for every reparse point that is not a link (for example cloud placeholders or app execution aliases), so the stale socket removal could remove such a file. Make it stricter with safe code only (unsafe is forbidden; for example a socket file has length 0 and further safe checks), with a Windows test using another reparse point that can be created without special rights (for example a directory junction) that must give false. If no safe way can tell a socket apart, change nothing and say so in the summary. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-386"
+item = "P-017"
+title = "Windows access list tests work with a non-ASCII user name"
+deps = ["U-378"]
+files = ["crates/kapel-core/src/channel_acl.rs"]
+size = 20
+check = "cargo test -p kapel-core"
+what = """R-133. Review note of U-378: the test helpers decode whoami and icacls output with from_utf8_lossy, so with a non-ASCII user name the comparison of the access entry could be wrong. Make the tests independent of the console code page (for example compare by what does not depend on the name, or by two outputs decoded the same way with the SID), keeping what they check: exactly one entry, of the current user. Tests only. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
