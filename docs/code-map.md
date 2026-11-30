@@ -120,6 +120,7 @@
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
+| `crates/kapel-wire/src/giveout.rs` | Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016). |
 | `crates/kapel-wire/src/inbox.rs` | Inbox items and their answers recorded in the journal. |
 | `crates/kapel-wire/src/lib.rs` | Wiring: connects the module libraries to the journal and to each other (R-099, R-100). |
 | `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
