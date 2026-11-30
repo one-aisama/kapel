@@ -33,7 +33,7 @@ pub enum StuckReason {
 pub enum CounterAction {
     Continue,
     CutFiner,
-    /// Produced by the stuck decision, not by `record` yet.
+    /// The center must analyse before going on.
     Stuck {
         reason: StuckReason,
         analysis_required: bool,
@@ -65,8 +65,21 @@ impl UnitCounter {
         steps.sort();
         self.failures += 1;
         self.since_cut.push(steps);
+        let n = settings.no_movement_threshold as usize;
+        let tail = self.since_cut.len().checked_sub(n).map(|i| &self.since_cut[i..]);
+        let still = n > 0 && tail.is_some_and(|t| !t[0].is_empty() && t.iter().all(|x| *x == t[0]));
+        let stuck = |reason| CounterAction::Stuck {
+            reason,
+            analysis_required: true,
+        };
+        if still {
+            return stuck(StuckReason::NoMovement);
+        }
         if self.failures < settings.threshold {
             return CounterAction::Continue;
+        }
+        if self.cuts >= settings.cuts_before_stuck {
+            return stuck(StuckReason::TwoCutsFailed);
         }
         self.cuts += 1;
         self.failures = 0;
@@ -87,7 +100,8 @@ mod tests {
 
     fn run(c: &mut UnitCounter, s: &CounterSettings, seq: &[(&str, RunOutcome)]) -> Vec<CounterAction> {
         seq.iter()
-            .map(|(g, o)| c.record(s, g, *o, &["x".to_string()]))
+            .enumerate()
+            .map(|(i, (g, o))| c.record(s, g, *o, &[i.to_string()]))
             .collect()
     }
 
@@ -127,5 +141,82 @@ mod tests {
         let mut c = UnitCounter::default();
         let a = run(&mut c, &s, &[("g", Red), ("g", Red)]);
         assert_eq!(a[1], CounterAction::CutFiner);
+    }
+
+    const STUCK_NO_MOVE: CounterAction = CounterAction::Stuck {
+        reason: StuckReason::NoMovement,
+        analysis_required: true,
+    };
+
+    fn red(c: &mut UnitCounter, s: &CounterSettings, steps: &[&str]) -> CounterAction {
+        let v: Vec<String> = steps.iter().map(|x| x.to_string()).collect();
+        c.record(s, "g", Red, &v)
+    }
+
+    #[test]
+    fn two_failed_cuts_are_stuck() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        for i in 0..6 {
+            red(&mut c, &s, &[&i.to_string()]);
+        }
+        assert_eq!(c.cuts, 2);
+        let a = run(&mut c, &s, &[("g", Red), ("g", Red), ("g", Red)]);
+        assert_eq!(
+            a[2],
+            CounterAction::Stuck {
+                reason: StuckReason::TwoCutsFailed,
+                analysis_required: true
+            }
+        );
+    }
+
+    #[test]
+    fn same_failed_steps_mean_no_movement() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        red(&mut c, &s, &["x", "y"]);
+        red(&mut c, &s, &["y", "x"]);
+        assert_eq!(red(&mut c, &s, &["x", "y"]), STUCK_NO_MOVE);
+    }
+
+    #[test]
+    fn changing_or_empty_failed_steps_are_movement() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
+        assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
+        assert_eq!(red(&mut c, &s, &["y"]), CounterAction::CutFiner);
+        let mut c = UnitCounter::default();
+        let a = [red(&mut c, &s, &[]), red(&mut c, &s, &[]), red(&mut c, &s, &[])];
+        assert_eq!(a[2], CounterAction::CutFiner);
+    }
+
+    #[test]
+    fn no_movement_is_checked_before_threshold() {
+        let s = CounterSettings {
+            threshold: 5,
+            no_movement_threshold: 2,
+            ..CounterSettings::default()
+        };
+        let mut c = UnitCounter::default();
+        red(&mut c, &s, &["x"]);
+        assert_eq!(red(&mut c, &s, &["x"]), STUCK_NO_MOVE);
+    }
+
+    #[test]
+    fn since_cut_holds_sorted_sets_and_clears_on_cut() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        red(&mut c, &s, &["b", "a"]);
+        red(&mut c, &s, &["c"]);
+        assert_eq!(c.since_cut, vec![vec!["a", "b"], vec!["c"]]);
+        red(&mut c, &s, &["d"]);
+        assert!(c.since_cut.is_empty());
+    }
+
+    #[test]
+    fn returns_left_never_goes_below_zero() {
+        let (mut c, mut s) = (UnitCounter::default(), CounterSettings::default());
+        red(&mut c, &s, &["a"]);
+        red(&mut c, &s, &["b"]);
+        s.threshold = 1;
+        assert_eq!(c.returns_left(&s), 0);
     }
 }
