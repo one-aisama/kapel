@@ -6,4 +6,4 @@ pub mod waiting;
 
 pub use catalogue::{MetricId, MetricValue};
 pub use settings::{Change, Settings, SettingsError};
-pub use waiting::{EventView, waiting_per_unit};
+pub use waiting::{EventView, attempts_per_unit, rework_share, waiting_per_unit};

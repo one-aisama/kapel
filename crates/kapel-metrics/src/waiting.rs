@@ -1,9 +1,10 @@
-//! Event view and waiting time per unit from status events (R-105).
+//! Event view, waiting time, attempts and rework share per unit (R-105).
 
+use crate::MetricValue;
 use kapel_journal::Recorded;
 use kapel_journal::state::STATUS_KIND;
 use kapel_model::{RunOutcome, UnitStatus};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A plain view of a journal event: metrics work over it, so tests give times explicitly.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +61,45 @@ pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<String, u
     total
 }
 
+/// Attempts per unit: events with an outcome that counts as an attempt (no result does not, R-064).
+pub fn attempts_per_unit(events: &[EventView]) -> BTreeMap<String, u32> {
+    let mut total = BTreeMap::new();
+    for e in events {
+        if let (Some(unit), Some(outcome)) = (&e.unit, e.outcome)
+            && outcome.counts_as_attempt()
+        {
+            *total.entry(unit.clone()).or_default() += 1;
+        }
+    }
+    total
+}
+
+/// Share of units that went back to running after at_gate or in_merge_queue, over units that ever ran.
+pub fn rework_share(events: &[EventView]) -> MetricValue {
+    let mut last: BTreeMap<&str, UnitStatus> = BTreeMap::new();
+    let (mut ran, mut reworked) = (BTreeSet::new(), BTreeSet::new());
+    for e in events {
+        let (Some(unit), Some(status)) = (e.unit.as_deref(), e.status) else {
+            continue;
+        };
+        let after_gate = matches!(last.get(unit), Some(UnitStatus::AtGate | UnitStatus::InMergeQueue));
+        if status == UnitStatus::Running {
+            ran.insert(unit);
+            if after_gate {
+                reworked.insert(unit);
+            }
+        }
+        last.insert(unit, status);
+    }
+    match ran.len() {
+        0 => MetricValue::NoData,
+        n => MetricValue::Share {
+            part: reworked.len() as u64,
+            whole: n as u64,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +150,50 @@ mod tests {
         assert_eq!(got.get("U-2"), Some(&35));
     }
 
+    fn run(unit: &str, outcome: RunOutcome) -> EventView {
+        EventView {
+            unit: Some(unit.to_string()),
+            kind: "run_finished".to_string(),
+            at_ms: 0,
+            status: None,
+            outcome: Some(outcome),
+        }
+    }
+
+    #[test]
+    fn no_result_is_not_an_attempt() {
+        let ev = [
+            run("U-1", RunOutcome::Red),
+            run("U-1", RunOutcome::NoResult),
+            run("U-1", RunOutcome::Green),
+            run("U-2", RunOutcome::NoResult),
+        ];
+        let got = attempts_per_unit(&ev);
+        assert_eq!(got.get("U-1"), Some(&2));
+        assert_eq!(got.get("U-2"), None);
+    }
+
+    #[test]
+    fn return_to_running_after_the_gate_is_rework() {
+        use UnitStatus::{AtGate, Done, Running};
+        let ev = [
+            st("U-1", Running, 0),
+            st("U-1", AtGate, 1),
+            st("U-1", Running, 2),
+            st("U-1", Done, 3),
+            st("U-2", Running, 4),
+            st("U-2", AtGate, 5),
+            st("U-2", Done, 6),
+        ];
+        assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 2 });
+    }
+
+    #[test]
+    fn empty_input_gives_empty_map_and_no_data() {
+        assert!(attempts_per_unit(&[]).is_empty());
+        assert_eq!(rework_share(&[]), MetricValue::NoData);
+    }
+
     #[test]
     fn view_reads_status_unit_and_kind_from_a_journal() {
         let dir = std::env::temp_dir().join(format!("kapel-waiting-{}", std::process::id()));
@@ -126,13 +210,26 @@ mod tests {
             .unwrap();
             journal.append(event).unwrap();
         }
-        let views: Vec<EventView> = read_all(&path).unwrap().events.iter().map(EventView::from).collect();
-        assert_eq!(views.len(), 2);
+        let other: Event = serde_json::from_value(serde_json::json!({
+            "seq": 3, "kind": "note", "project": "kapel",
+            "who": {"role": "program"}, "unit": "U-1",
+            "data": { "status": "done" },
+        }))
+        .unwrap();
+        journal.append(other).unwrap();
+        let recorded = read_all(&path).unwrap().events;
+        let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
+        assert_eq!(views.len(), 3);
+        assert_eq!(views[2].status, None);
+        for (v, r) in views.iter().zip(&recorded) {
+            assert_eq!(v.at_ms, r.at_ms());
+        }
         assert_eq!(views[0].status, Some(UnitStatus::WaitsSlot));
         assert_eq!(views[1].status, Some(UnitStatus::Running));
         assert!(
             views
                 .iter()
+                .take(2)
                 .all(|v| v.unit.as_deref() == Some("U-1") && v.kind == STATUS_KIND)
         );
     }
