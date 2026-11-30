@@ -1,4 +1,4 @@
-//! The gate counts the changed lines of a unified diff checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099).
+//! The gate counts the changed lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099).
 
 use crate::base::draft;
 use crate::reconcile::gate_facts;
@@ -10,7 +10,8 @@ use kapel_model::Role;
 use serde_json::json;
 
 /// Added and removed lines of a unified diff. The hunk header says how long a hunk is, so inside it
-/// every `+` or `-` line counts; the `--- ` / `+++ ` file headers are outside hunks.
+/// every `+` or `-` line counts unless it is blank or a `//` comment; the `--- ` / `+++ ` file
+/// headers are outside hunks.
 pub fn diff_lines(diff: &str) -> u32 {
     let (mut old, mut new, mut changed) = (0u32, 0u32, 0u32);
     for line in diff.lines() {
@@ -21,11 +22,11 @@ pub fn diff_lines(diff: &str) -> u32 {
         match line.bytes().next() {
             Some(b'+') => {
                 new = new.saturating_sub(1);
-                changed = changed.saturating_add(1);
+                changed = changed.saturating_add(u32::from(is_code(line)));
             }
             Some(b'-') => {
                 old = old.saturating_sub(1);
-                changed = changed.saturating_add(1);
+                changed = changed.saturating_add(u32::from(is_code(line)));
             }
             // "\ No newline at end of file" belongs to neither side.
             Some(b'\\') => {}
@@ -36,6 +37,12 @@ pub fn diff_lines(diff: &str) -> u32 {
         }
     }
     changed
+}
+
+/// True when a `+` or `-` line of a hunk is neither blank nor a `//` comment (R-035).
+fn is_code(line: &str) -> bool {
+    let content = line.get(1..).unwrap_or_default().trim();
+    !content.is_empty() && !content.starts_with("//")
 }
 
 /// Old and new line counts of an `@@ -a,b +c,d @@` header; an omitted count is 1.
@@ -203,6 +210,33 @@ new file mode 100644
     fn headers_are_not_counted_but_look_alikes_inside_hunks_are() {
         assert_eq!(diff_lines(SMALL), 6);
         assert_eq!(diff_lines("--- a/x\n+++ b/x\n"), 0);
+    }
+
+    #[test]
+    fn blank_and_comment_lines_are_not_counted_but_still_fill_the_hunk() {
+        // The second file's headers would be counted if a skipped line did not consume the hunk.
+        let diff = [
+            "--- a/x.rs",
+            "+++ b/x.rs",
+            "@@ -1,7 +1,7 @@",
+            " fn a() {",
+            "-",
+            "-    ",
+            "-// gone",
+            "-    // gone, indented",
+            "-    old();",
+            "+",
+            "+\t",
+            "+// new",
+            "+    /// new, indented",
+            "+    new(); // trailing comment",
+            " }",
+            "--- a/y.rs",
+            "+++ b/y.rs",
+            "@@ -0,0 +1 @@",
+            "+fn b() {}",
+        ];
+        assert_eq!(diff_lines(&diff.join("\n")), 3);
     }
 
     #[test]
