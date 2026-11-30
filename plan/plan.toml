@@ -4556,7 +4556,7 @@ what = """R-046. Module redirect.rs. The center records a new view: a record wit
 id = "U-344"
 item = "P-020"
 title = "kapel-reqs: the owner's remark becomes a plan item that is not discarded"
-deps = ["U-343"]
+deps = ["U-428"]
 files = ["crates/kapel-reqs/src/remark.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md", "crates/kapel-reqs/Cargo.toml", "Cargo.lock"]
 size = 95
 check = "cargo test -p kapel-reqs"
@@ -5466,3 +5466,25 @@ files = ["crates/kapel-gate/src/systems.rs"]
 size = 30
 check = "cargo test -p kapel-gate"
 what = """R-133. Tests only, in the tests module of crates/kapel-gate/src/systems.rs, no product code change. (1) With only linux required: linux green, then macos red and windows red recorded in that order, gives red with `red` = [Macos, Windows] (systems outside the required list are named in order of first appearance) and nothing not checked. (2) A red windows result made for another fingerprint is ignored: with linux and windows green for the judged commit the verdict is green with an empty red list. Reuse the existing helpers of the module."""
+
+# ---------- cut of U-343 by the center: 174 lines, over the size limit. U-343 dropped; its draft is on unit/U-343.
+
+[[unit]]
+id = "U-427"
+item = "P-020"
+title = "kapel-reqs: the center records a new view"
+deps = ["U-342"]
+files = ["crates/kapel-reqs/src/redirect.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-reqs"
+what = """R-046. Module redirect.rs. The center records a new view: ViewRecord with an id, the new view text, the retelling and the linked requirement numbers (all non-empty, each missing one its own refusal value); only kapel_model::Role::Center may make it; the fields are private with read access. Do not build the confirmation or the impact (next unit). Tests: every other role is refused; each empty field is refused. Take from the draft only these items and their tests, with only the refusal variants used here."""
+
+[[unit]]
+id = "U-428"
+item = "P-020"
+title = "kapel-reqs: impact of a new view only after the owner's yes on the retelling"
+deps = ["U-427"]
+files = ["crates/kapel-reqs/src/redirect.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-046. In redirect.rs: the impact (impact.rs) is given only for a confirmed record: an owner's word (kapel_word OwnerWord) of kind View with verdict Yes whose subject has this project and the record id as target; without it, with another kind, with No or no verdict, or with a word for another project or record, the result is a refusal (each its own value) and no impact. Return the record, the owner's word text and the impact together. The requirements and the baseline version are updated through baseline.rs by the caller after the requirements text changes; do not change them here. Tests for each refusal and the confirmed case."""
