@@ -11,7 +11,7 @@
 //! - `command {command, args}`: command envelope, recorded as an owner action; answered by
 //!   `ack {seq}` or by `error`.
 //!
-//! Responses (core to client): `hello {version, core}`, `state {units}`,
+//! Responses (core to client): `hello {version, core}`, `state {units, journal_fault?}`,
 //! `event {seq, at_ms, kind, unit}`, `ack {seq}`, `error {code, message}`.
 //! Error codes: `bad_request`, `unsupported_version`, `not_ready`, `journal_unwritable`,
 //! `unknown_command`. Unknown message types and unknown fields are rejected.
@@ -62,6 +62,9 @@ pub enum Response {
     },
     State {
         units: Vec<UnitView>,
+        /// Message of the journal write error while the gate signal is closed (R-118).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        journal_fault: Option<String>,
     },
     Event {
         seq: u64,
@@ -118,6 +121,11 @@ mod tests {
                     status: Some(UnitStatus::Running),
                     last_move_ms: 5,
                 }],
+                journal_fault: None,
+            },
+            Response::State {
+                units: vec![],
+                journal_fault: Some("disk full".into()),
             },
             Response::Event {
                 seq: 3,
@@ -135,6 +143,11 @@ mod tests {
             let line = serde_json::to_string(&r)?;
             assert_eq!(serde_json::from_str::<Response>(&line)?, r);
         }
+        let quiet = Response::State {
+            units: vec![],
+            journal_fault: None,
+        };
+        assert_eq!(serde_json::to_string(&quiet)?, r#"{"type":"state","units":[]}"#);
         Ok(())
     }
 
