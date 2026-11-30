@@ -825,6 +825,14 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 - Source: design notes, section 0 ("for another harness it may be a little different because of differences between harnesses"); memory note "Not only Claude Code"
 - Origin: owner's view
 
+## Operating systems
+
+### R-133 Kapel works on Linux and Windows
+- What: Kapel itself (core, client and the tools it ships) builds, passes its tests and works on Linux and on Windows; code written for one system has its counterpart for the other; the gate checks the same commit on both systems.
+- Check: test: the gate of one commit runs on a Linux device and on a Windows device and gives one outcome; a change that breaks the build or a test on Windows gives a red gate.
+- Source: the owner's answer "1 yes" to the question "should Kapel itself work on Windows" (2026-12-01; translation of the owner's word)
+- Origin: owner's decision
+
 ## Not in the first version
 
 - Cloud integration: Kapel does not start cloud devices itself; the owner connects them as ordinary ones (R-073). Decision 10.1: "like an ordinary device - can be done later - not urgent now"; automatic start later, if the journal shows regular queue waiting while the owner's own machines are busy.
