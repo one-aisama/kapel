@@ -115,7 +115,7 @@ mod tests {
             ..Requirements::default()
         };
         assert_eq!(fit(&need_mem, &d, 10), Fit::Busy);
-        assert_eq!(place(&need_mem, &[d.clone()], 10, &[]), Placement::WaitBusy);
+        assert_eq!(place(&need_mem, std::slice::from_ref(&d), 10, &[]), Placement::WaitBusy);
         let too_big = Requirements {
             min_memory_mb: 9000,
             ..Requirements::default()
