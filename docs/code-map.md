@@ -28,7 +28,7 @@
 | `crates/kapel-core/src/handler.rs` | Request handler: turns one client request into responses, without any transport. |
 | `crates/kapel-core/src/lib.rs` | Kapel core: the client protocol and, later, the core loop that serves it. |
 | `crates/kapel-core/src/protocol.rs` | Client protocol of the core: request and response messages. |
-| `crates/kapel-core/src/server.rs` | Unix socket server of the core and a sync client helper; the Windows named pipe is a later unit. |
+| `crates/kapel-core/src/server.rs` | Local socket server of the core and a sync client helper, on Linux and Windows. |
 | `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
 | `crates/kapel-device/src/confirm.rs` | Confirming a device card against what the device itself reported, with the Claude version pin (R-062). |
 | `crates/kapel-device/src/fit.rs` | Fit of a run to the devices of the pool: admission, OS, programs, free memory and cores (R-060, R-061, R-067). |
