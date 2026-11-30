@@ -5,7 +5,9 @@ pub mod baseline;
 pub mod doc;
 pub mod form;
 pub mod freshness;
-pub mod impact;
+mod impact;
 pub mod redirect;
 pub mod view;
 pub mod wording;
+
+pub use impact::Impact;
