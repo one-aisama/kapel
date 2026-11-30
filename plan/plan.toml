@@ -5628,3 +5628,25 @@ files = ["crates/kapel-gate/src/results.rs", "crates/kapel-gate/src/systemstore.
 size = 80
 check = "cargo test -p kapel-gate"
 what = """R-055, R-064, R-133; decision in docs/requirements-decisions.md ('R-055 with R-133'). Pure logic; no device is contacted and no run is started. English only. In results::ResultStore::record: a green and a red result on the same fingerprint give red (one tip, one outcome). When the stored mark is green and the new one is red, the stored mark is replaced by the red one; when the stored one is red, a later green does not replace it. In both orders return Recorded::Flaky { first, second } as now (first = the previously stored mark, second = the new one) and list the fingerprint once in flaky(). Fix the doc comments that say the first result is kept. In OsResultStore (systemstore.rs) add the accessor `flaky(system: Os) -> &[Fingerprint]`: the unstable fingerprints of that system, empty for a system with no results. The combined gate mark (OsResultStore::gate_mark) must follow: green then red on one system and fingerprint gives a red mark naming that system and its failed step, which does not let pass; use existing logic, do not add a second aggregation. Tests: green then red gives decide = Reuse(red) and unstable; red then green stays red and unstable; a third repeat does not list the fingerprint twice or turn it green; through OsResultStore: linux green, windows green, then windows red gives a red gate mark with failed_steps ["windows: test"] that does not let pass, flaky(Windows) holds the fingerprint and flaky(Linux) is empty; linux green and windows red is not unstable on either. Update the existing test that expects the green to be kept."""
+
+# ---------- units added by a sub-center for item P-024: center decision after SC-20: settings hold a list value with change history
+
+[[unit]]
+id = "U-442"
+item = "P-024"
+title = "Settings hold a list value with the same change history"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-metrics"
+what = """R-106, R-133. Pure logic; no device is contacted and no run is started. English only. Read settings.rs first. Keep every existing public item and its behaviour: add, do not rename or change signatures (crates/kapel-wire uses Settings; do not edit it). Add list settings: `pub const LIST_SETTINGS: &[&str] = &["required_systems"]`: known names with NO built-in default (the project's system sets the value). `Settings::get_list(name) -> Option<&[String]>`: None until set and for an unknown name. `Settings::change_list(name, new: &[String], who, why, at_ms) -> Result<(), SettingsError>` records `ListChange { name, was: Vec<String>, became: Vec<String>, who, why, at_ms }` (serde Serialize and Deserialize with deny_unknown_fields, like Change; `was` is empty for the first set). Refusals, leaving values and histories untouched: a name not in LIST_SETTINGS is UnknownName (a number setting name too, and change() of a list name stays UnknownName); blank who is EmptyWho; blank why is EmptyWhy; an empty new list is a new error EmptyList(name) (so an empty `was` always means 'not set before'); a blank item is a new error BlankItem(name); the same items in the same order is SameValue (order is part of the value). Whether items are valid system names or repeated is checked by the consumer of the list, not here. Accessors `list_history() -> &[ListChange]` and `list_history_of(name)` like history_of; history() keeps holding number changes only. Export ListChange and LIST_SETTINGS from lib.rs next to Settings. Tests: unset by default; first set records all six fields with empty was; second change records the previous list as was; reordering is a change; each refusal leaves value and history unchanged; ListChange JSON round trip and an unknown field refused."""
+
+[[unit]]
+id = "U-443"
+item = "P-024"
+title = "Rebuild list settings from their change history"
+deps = ["U-442"]
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 60
+check = "cargo test -p kapel-metrics"
+what = """R-106. Pure logic; no device is contacted and no run is started. English only. Add `Settings::replay_lists(self, changes: &[ListChange]) -> Result<Settings, SettingsError>`, so `Settings::replay(DEFAULTS, numbers)?.replay_lists(lists)` rebuilds the whole state; replay() keeps its signature and behaviour. Apply each change in order through change_list (do not duplicate its checks). Before applying: a name not in LIST_SETTINGS is UnknownName; a `was` that differs from the current list (empty when not set) is a new error ListWasMismatch { name, was: Vec<String>, current: Vec<String> }. On an error no Settings value is returned. Tests: a state with two list changes and a number change is rebuilt equal to the original, histories included; wrong was is refused (also a non-empty was on the first change); an unknown name is refused; an empty `became` is refused with EmptyList."""
