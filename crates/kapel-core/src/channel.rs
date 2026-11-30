@@ -32,6 +32,24 @@ pub fn owner_only(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
+/// Opens a client connection to the socket at `socket`.
+pub fn connect(socket: &Path) -> io::Result<UnixStream> {
+    UnixStream::connect(socket)
+}
+
+/// Checks an accepted client before anything else is read from it; for now every client passes.
+pub fn admit(_stream: &mut UnixStream, _socket: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Removes the socket file; a missing one is not an error.
+pub fn remove(socket: &Path) -> io::Result<()> {
+    match std::fs::remove_file(socket) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +119,30 @@ mod tests {
         owner_only(&socket)?;
         assert_eq!(std::fs::metadata(&socket)?.permissions().mode() & 0o777, 0o600);
         Ok(())
+    }
+
+    #[test]
+    fn connect_is_admitted_and_the_next_line_arrives_whole() -> R {
+        let dir = TmpDir::new("channel", "admit")?;
+        let socket = dir.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        let mut client = connect(&socket)?;
+        let (mut server, _) = listener.accept()?;
+        admit(&mut server, &socket)?;
+        client.set_write_timeout(WAIT)?;
+        server.set_read_timeout(WAIT)?;
+        writeln!(client, "ping")?;
+        assert_eq!(read_line(&server)?, "ping\n");
+        Ok(())
+    }
+
+    #[test]
+    fn remove_leaves_nothing_and_may_be_repeated() -> R {
+        let dir = TmpDir::new("channel", "remove")?;
+        let socket = dir.join("s.sock");
+        drop(UnixListener::bind(&socket)?);
+        remove(&socket)?;
+        assert_eq!(std::fs::read_dir(&*dir)?.count(), 0);
+        remove(&socket)
     }
 }
