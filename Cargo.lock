@@ -258,7 +258,9 @@ name = "kapel-reqs"
 version = "0.1.0"
 dependencies = [
  "kapel-gate",
+ "kapel-journal",
  "kapel-word",
+ "serde_json",
 ]
 
 [[package]]
