@@ -193,6 +193,7 @@
 | `crates/kapel-wire/src/linestart.rs` | Starting the line of a given-out unit: executor session and run events (R-091, R-016). |
 | `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
 | `crates/kapel-wire/src/mergeapply.rs` | A merge outcome moves the merged units to Merged and the failed one to RolledBack (R-041, R-075, R-099). |
+| `crates/kapel-wire/src/pick.rs` | Build loop: enters every plan unit in the list (R-091). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
 | `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal (R-013). |
