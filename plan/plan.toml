@@ -4618,7 +4618,7 @@ what = """R-091: the build loop is the program's, as a library above kapel-core 
 id = "U-350"
 item = "P-016"
 title = "Build loop: the step function with its first signal"
-deps = ["U-349"]
+deps = ["U-431"]
 files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -5500,3 +5500,25 @@ files = ["crates/kapel-system/src/system.rs", "docs/code-map.md"]
 size = 40
 check = "cargo test -p kapel-system"
 what = """First read crates/kapel-system/src/system.rs and crates/kapel-env/src/package.rs (do not change kapel-env). Center decision: a system with only rules and steps is valid (R-011), so System::validate must not refuse a system whose package has no guard or check. Today Package::validate returns PackageError::NoElements for an empty element list, and it returns that before it checks the docs. The doc checks (duplicate doc id, bad doc path) must still apply to a system with no elements: do not just ignore the NoElements error. One way inside system.rs: when the element list is empty, validate a clone of the package that holds one throwaway quality element (topic Other), never stored in the system. A system with elements is validated as before, and PackageError::NoElements is never returned for a system. Tests in system.rs: a system with only rules and steps (no elements, docs, hooks or utilities) is valid and SystemStore::create accepts it; keep the test name invalid_package_is_carried and make it assert that a system with no elements and a bad doc path (and one with a duplicate doc id) is refused with that package error. Fix any other test or comment of the crate that relied on the old refusal."""
+
+# ---------- cut of U-349 by the center: gate red only on unit size: 155 added .rs lines, limit 150. U-349 dropped; its draft is on unit/U-349.
+
+[[unit]]
+id = "U-430"
+item = "P-016"
+title = "Build loop: every plan unit is entered in the list"
+deps = ["U-348"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/lib.rs"]
+size = 65
+check = "cargo test -p kapel-wire"
+what = """R-091: the build loop is the program's, as a library above kapel-core in kapel-wire. New module pick.rs (pub in lib.rs) with a private helper statuses(core) giving the units' statuses from the journal (core.units(), units with a status) and pub fn enlist(core, plan: &PlanFile) -> Result<(), MoveRecordError>: every plan unit that has no status in the journal gets the move to in_list (crate::status::record_move, role Program), in plan order. Test with a plan from kapel_plan::parse_plan (U-1, and U-2 depending on U-1): enlisting records two moves, enlisting twice records nothing the second time. Tests run on a real journal in a temp folder with the guard crate::testdir::TestDir. No unwrap, expect or panic in product code."""
+
+[[unit]]
+id = "U-431"
+item = "P-016"
+title = "Build loop: give out the next ready unit from the journal"
+deps = ["U-430"]
+files = ["crates/kapel-wire/src/pick.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-091, R-039: in pick.rs add pub struct LoopContext<'a> { pub plan: &'a PlanFile, pub project: &'a str, pub inputs: &'a GiveOutInputs, pub settings: &'a Settings, pub running_subcenters: &'a [String] } and pub struct Picked { pub unit: Option<String>, pub refused: Vec<(String, Vec<Refusal>)> }. pub fn give_out_ready(core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError>: enlist, then take kapel_plan::ready_units over the journal's statuses in plan order and try crate::giveout::give_out_next on each; the first success is Picked.unit (at most one unit per call; give_out_next moves it to running). A Refused result is collected and the next ready unit is tried, except a refusal of kind UsageThreshold, which ends the call at once (usage events written once). Other GiveOutError variants become the returned error. Nothing ready: unit None, refused empty. Tests with the module's plan fixture: first call gives U-1 (journal: running; U-2 in_list); second call gives none; at usage 99 nothing is given, exactly one usage_stop event. No unwrap, expect or panic in product code. No real agent session."""
