@@ -9,6 +9,8 @@
 | `crates/kapel-claude/src/process.rs` | Run a Claude Code process: lines in, parsed output events on a channel. |
 | `crates/kapel-claude/src/session.rs` | Claude Code session: initialize with hooks, user message, interrupt, rule answers to requests. |
 | `crates/kapel-claude/src/turn.rs` | Parse turn messages: text, tools, subagents, compaction, limits. |
+| `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
+| `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and parsing of the local device config. |
 | `crates/kapel-env/src/class.rs` | Class of a guard or check and the mechanical security rule applied when one is created. |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |

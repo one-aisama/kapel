@@ -1,0 +1,16 @@
+[package]
+name = "kapel-device"
+version = "0.1.0"
+description = "Device card and reading of the local device config (R-060, R-061, R-073)"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+
+[lints]
+workspace = true
