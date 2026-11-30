@@ -7,7 +7,7 @@ use crate::list::Run;
 use crate::run::{ProjectId, RunId, RunKind};
 
 /// The ordering rule, passed as an argument so a change applies at once.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRule {
     /// Project share; a project that is missing has weight 1.
     pub weights: BTreeMap<ProjectId, u32>,
@@ -15,10 +15,28 @@ pub struct OrderRule {
     pub aging_threshold_secs: u64,
 }
 
+/// A project weight of 0 was given; weights are at least 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZeroWeight(pub ProjectId);
+
+impl OrderRule {
+    pub fn new(weights: BTreeMap<ProjectId, u32>, aging_threshold_secs: u64) -> Result<Self, ZeroWeight> {
+        match weights.iter().find(|(_, w)| **w == 0) {
+            Some((p, _)) => Err(ZeroWeight(p.clone())),
+            None => Ok(Self {
+                weights,
+                aging_threshold_secs,
+            }),
+        }
+    }
+}
+
 /// Order waiting runs: raised (aged) first, then by kind, projects by weighted turns.
 pub fn order(runs: &[Run], now: u64, rule: &OrderRule) -> Vec<RunId> {
     let wait = |r: &Run| now.saturating_sub(r.enqueued_at);
-    let (mut raised, rest): (Vec<&Run>, Vec<&Run>) = runs.iter().partition(|r| wait(r) > rule.aging_threshold_secs);
+    let (mut raised, mut rest): (Vec<&Run>, Vec<&Run>) = runs.iter().partition(|r| wait(r) > rule.aging_threshold_secs);
+    // Inside a project runs go by arrival time, then id, not by slice position.
+    rest.sort_by_key(|r| (r.enqueued_at, r.id));
     raised.sort_by_key(|r| (Reverse(wait(r)), r.id));
     let mut out: Vec<RunId> = raised.iter().map(|r| r.id).collect();
     for kind in [RunKind::HoldsOtherWork, RunKind::Short, RunKind::Long] {
@@ -109,5 +127,36 @@ mod tests {
             ..rule(1, 1)
         };
         assert_eq!(ids(order(&runs, 1001, &strict)), [2, 1]);
+    }
+
+    #[test]
+    fn kinds_in_order_raised_by_wait_then_id_and_requeued_run_keeps_its_place() {
+        let runs = [
+            run(1, "A", RunKind::Long, 0),
+            run(2, "A", RunKind::Short, 0),
+            run(3, "A", RunKind::HoldsOtherWork, 0),
+        ];
+        assert_eq!(ids(order(&runs, 1, &rule(1, 1))), [3, 2, 1]);
+        let raised = [
+            run(9, "A", RunKind::Short, 5),
+            run(8, "A", RunKind::Short, 5),
+            run(7, "B", RunKind::Long, 1),
+        ];
+        assert_eq!(ids(order(&raised, 2000, &rule(1, 1))), [7, 8, 9]);
+        let back = [run(2, "A", RunKind::Short, 50), run(1, "A", RunKind::Short, 10)];
+        assert_eq!(ids(order(&back, 60, &rule(1, 1))), [1, 2]);
+    }
+
+    #[test]
+    fn empty_weights_alternate_and_zero_weight_is_refused() {
+        let runs = [
+            run(1, "A", RunKind::Short, 0),
+            run(2, "A", RunKind::Short, 0),
+            run(3, "B", RunKind::Short, 0),
+        ];
+        let plain = OrderRule::new(BTreeMap::new(), 1000);
+        assert_eq!(plain.map(|r| ids(order(&runs, 1, &r))), Ok(vec![1, 3, 2]));
+        let zero = BTreeMap::from([(ProjectId("A".to_owned()), 0)]);
+        assert_eq!(OrderRule::new(zero, 1), Err(ZeroWeight(ProjectId("A".to_owned()))));
     }
 }
