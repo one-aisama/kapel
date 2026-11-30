@@ -1,6 +1,8 @@
 //! Did-not-help share of checks: the center's 'did not help' marks over a check's triggers (R-089, R-097, R-105).
 
 use crate::MetricValue;
+use crate::datafield::text_field;
+use crate::kind::{CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Recorded triggers and 'did not help' marks of checks.
@@ -10,6 +12,23 @@ pub struct CheckCounts {
     pub triggers: Vec<String>,
     /// One check name per mark.
     pub marks: Vec<String>,
+}
+
+/// Reads marks and triggers from journal events; an event with a missing or malformed field is skipped.
+/// A mark needs `check` and `reason`; a guard trigger counts for a check only when it names one.
+pub fn check_counts(events: &[kapel_journal::Recorded]) -> CheckCounts {
+    let mut counts = CheckCounts::default();
+    for event in events {
+        let Some(check) = text_field(event, "check") else {
+            continue;
+        };
+        match event.event().kind.as_str() {
+            CHECK_MARKED if text_field(event, "reason").is_some() => counts.marks.push(check.to_string()),
+            CHECK_TRIGGERED | GUARD_TRIGGER => counts.triggers.push(check.to_string()),
+            _ => {}
+        }
+    }
+    counts
 }
 
 /// Per check: its marks over its triggers, as recorded; a check with no triggers is `NoData`.
@@ -44,9 +63,52 @@ fn share(part: u64, whole: u64) -> MetricValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testjournal::appended;
+    use serde_json::{Value, json};
 
     fn names(check: &str, times: usize) -> Vec<String> {
         vec![check.to_string(); times]
+    }
+
+    fn counted(name: &str, events: &[(&str, Value)]) -> CheckCounts {
+        let envelopes = events
+            .iter()
+            .map(|(kind, data)| json!({"kind": kind, "project": "p", "who": {"role": "program"}, "data": data}));
+        check_counts(&appended(name, envelopes.collect()))
+    }
+
+    #[test]
+    fn journal_events_give_marks_and_triggers() {
+        let counts = counted(
+            "helpshare-read",
+            &[
+                (CHECK_MARKED, json!({"check": "lint", "reason": "noise"})),
+                (CHECK_TRIGGERED, json!({"check": "fmt"})),
+                (GUARD_TRIGGER, json!({"check": "lint"})),
+                (GUARD_TRIGGER, json!({})),
+                ("run_started", json!({"check": "lint", "reason": "noise"})),
+            ],
+        );
+        assert_eq!(counts.marks, names("lint", 1));
+        assert_eq!(counts.triggers, [names("fmt", 1), names("lint", 1)].concat());
+    }
+
+    #[test]
+    fn missing_or_malformed_fields_skip_the_event() {
+        let counts = counted(
+            "helpshare-skip",
+            &[
+                (CHECK_MARKED, json!({"check": "lint"})),
+                (CHECK_MARKED, json!({"check": "lint", "reason": "  "})),
+                (CHECK_MARKED, json!({"check": "lint", "reason": 7})),
+                (CHECK_MARKED, json!({"reason": "noise"})),
+                (CHECK_TRIGGERED, json!({"check": ""})),
+                (CHECK_TRIGGERED, json!({"check": ["lint"]})),
+                (CHECK_TRIGGERED, Value::Null),
+                (GUARD_TRIGGER, json!("lint")),
+            ],
+        );
+        assert_eq!(counts, CheckCounts::default());
     }
 
     #[test]
