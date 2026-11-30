@@ -80,9 +80,9 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec
 
 /// Ids of the units that are `Ready`, in plan order.
 pub fn ready_units<'a>(plan: &'a PlanFile, statuses: &HashMap<String, UnitStatus>) -> Vec<&'a str> {
-    let ready = |e: &TaskEntry| e.state == TaskState::Ready;
-    let ids: Vec<String> = task_list(plan, statuses).into_iter().filter(ready).map(|e| e.unit).collect();
-    plan.units.iter().map(|u| u.id.as_str()).filter(|id| ids.iter().any(|i| i == id)).collect()
+    let list = task_list(plan, statuses);
+    let ready = list.iter().zip(&plan.units).filter(|(e, _)| e.state == TaskState::Ready);
+    ready.map(|(_, u)| u.id.as_str()).collect()
 }
 
 #[cfg(test)]
@@ -106,15 +106,13 @@ mod tests {
         }
     }
 
+    fn plan_of(units: Vec<Unit>) -> PlanFile {
+        PlanFile { wave: 1, settings: Settings::default(), items: vec![], units }
+    }
+
     fn states(units: Vec<Unit>, st: &[(&str, UnitStatus)]) -> Vec<TaskState> {
-        let plan = PlanFile {
-            wave: 1,
-            settings: Settings::default(),
-            items: vec![],
-            units,
-        };
         let map = st.iter().map(|(k, v)| (k.to_string(), *v)).collect();
-        task_list(&plan, &map).into_iter().map(|e| e.state).collect()
+        task_list(&plan_of(units), &map).into_iter().map(|e| e.state).collect()
     }
 
     #[test]
@@ -168,12 +166,7 @@ mod tests {
             &[("U-1", UnitStatus::Stuck), ("U-77", UnitStatus::Running)],
         );
         assert_eq!(got, [TaskState::Active]);
-        let plan = PlanFile {
-            wave: 1,
-            settings: Settings::default(),
-            items: vec![],
-            units: vec![unit("U-1", &[], &[])],
-        };
+        let plan = plan_of(vec![unit("U-1", &[], &[])]);
         assert_eq!(ready_units(&plan, &HashMap::new()), ["U-1"]);
     }
 }
