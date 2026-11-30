@@ -30,7 +30,9 @@ pub fn failed_event(f: &Failed) -> Event {
 
 /// Appends the merged events; an empty admission records nothing.
 pub fn record_merge(core: &mut Core, adm: &Admitted) -> Result<(), CoreError> {
-    merged_events(adm).into_iter().try_for_each(|e| core.record(e).map(drop))
+    merged_events(adm)
+        .into_iter()
+        .try_for_each(|e| core.record(e).map(drop))
 }
 
 /// Appends the merge_failed event.
@@ -95,7 +97,10 @@ mod tests {
         let last = core.events_after(1).last().map(|r| r.event().clone());
         let _ = std::fs::remove_dir_all(dir);
         let event = last.ok_or(CoreError::SeqExhausted)?;
-        assert_eq!((event.kind.as_str(), event.unit.as_deref()), ("merge_failed", Some("U-2")));
+        assert_eq!(
+            (event.kind.as_str(), event.unit.as_deref()),
+            ("merge_failed", Some("U-2"))
+        );
         assert_eq!(event.data, Some(json!({"counter_delta": 1, "recheck": ["U-1", "U-3"]})));
         Ok(())
     }
