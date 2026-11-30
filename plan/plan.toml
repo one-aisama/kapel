@@ -1121,7 +1121,7 @@ EnvEvent> where EnvEvent { kind: String, device: String, package_version: Option
 journal event fields (kind "unit_withheld" with data.reason == "package version" for a block; None for Allowed); it does not
 depend on kapel-journal, the caller converts. Tests (the R-083 check): device one version lower is Blocked with reason string
 "package version" and an event; after the report shows the expected version it is Allowed and gives no event; unknown version is
-Blocked; higher is Blocked; event JSON contains no host names (device label is passed through unchanged)."""
+Blocked; higher is Blocked; event JSON contains no host names (device label is passed through unchanged). Also first, from the U-100 review (package.rs, security, R-088): the install plan must flag every change of a Security element that needs the owner's word, not only removal. Rename removes_security() to needs_owner_word() (keep the meaning for removal) and make it true also when a replaced element was Security in the installed package and the new one is switched off, has another text, or has class Quality; switching a Security element on is the only change that does not need the word (as in change.rs). Tests for each case. Also a test that a version bump with identical elements is not a noop."""
 
 [[unit]]
 id = "U-060"
