@@ -1,0 +1,111 @@
+//! Results per system: a result of one system is never reused for another (R-133).
+
+use crate::mark::{Fingerprint, GateMark};
+use crate::required::RequiredSystems;
+use crate::results::{Recorded, ResultStore, RunDecision};
+use crate::systems::{SystemResult, SystemsVerdict, judge};
+use kapel_device::card::Os;
+
+/// One result store per system, so the same commit is run once on each.
+#[derive(Debug, Default)]
+pub struct SystemStore {
+    stores: Vec<(Os, ResultStore)>,
+}
+
+impl SystemStore {
+    /// What to do for this input on this system.
+    pub fn decide(&self, system: Os, fp: &Fingerprint) -> RunDecision {
+        match self.stores.iter().find(|(os, _)| *os == system) {
+            Some((_, store)) => store.decide(fp),
+            None => RunDecision::Start,
+        }
+    }
+
+    /// Keep the mark of a run on this system; only results of one system can differ as flaky.
+    pub fn record(&mut self, system: Os, mark: GateMark) -> Recorded {
+        if let Some((_, store)) = self.stores.iter_mut().find(|(os, _)| *os == system) {
+            return store.record(mark);
+        }
+        let mut store = ResultStore::default();
+        let recorded = store.record(mark);
+        self.stores.push((system, store));
+        recorded
+    }
+
+    /// The stored result of each system for this input.
+    pub fn results(&self, fp: &Fingerprint) -> Vec<SystemResult> {
+        self.stores
+            .iter()
+            .filter_map(|&(system, _)| match self.decide(system, fp) {
+                RunDecision::Reuse(mark) => Some(SystemResult { system, mark }),
+                RunDecision::Start => None,
+            })
+            .collect()
+    }
+
+    /// The gate outcome of this input over the required systems.
+    pub fn verdict(&self, fp: &Fingerprint, required: &RequiredSystems) -> SystemsVerdict {
+        judge(fp, required, &self.results(fp))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::steps::{Gate, StepResult};
+    use Os::{Linux, Windows};
+    use kapel_model::RunOutcome;
+
+    fn fp() -> Fingerprint {
+        Fingerprint::of("abc", "1")
+    }
+
+    fn mark(exit: Option<i32>) -> GateMark {
+        let steps = vec![StepResult { name: "s".into(), exit }];
+        GateMark::from_gate(&Gate { steps }, fp())
+    }
+
+    fn verdict(store: &SystemStore) -> SystemsVerdict {
+        let required = RequiredSystems::new(vec![Linux, Windows]).unwrap();
+        store.verdict(&fp(), &required)
+    }
+
+    #[test]
+    fn linux_green_is_reused_for_linux_only() {
+        let mut store = SystemStore::default();
+        assert_eq!(store.record(Linux, mark(Some(0))), Recorded::Stored);
+        assert_eq!(store.decide(Windows, &fp()), RunDecision::Start);
+        assert_eq!(store.decide(Linux, &fp()), RunDecision::Reuse(mark(Some(0))));
+    }
+
+    #[test]
+    fn linux_green_then_windows_red_is_stored_twice_and_red() {
+        let mut store = SystemStore::default();
+        assert_eq!(store.record(Linux, mark(Some(0))), Recorded::Stored);
+        assert_eq!(store.record(Windows, mark(Some(1))), Recorded::Stored);
+        assert_eq!(verdict(&store).outcome(), RunOutcome::Red);
+        assert_eq!(verdict(&store).red(), [Windows]);
+    }
+
+    #[test]
+    fn both_green_is_green() {
+        let mut store = SystemStore::default();
+        store.record(Linux, mark(Some(0)));
+        store.record(Windows, mark(Some(0)));
+        assert_eq!(verdict(&store).outcome(), RunOutcome::Green);
+    }
+
+    #[test]
+    fn windows_no_result_is_not_stored_and_verdict_is_no_result() {
+        let mut store = SystemStore::default();
+        store.record(Linux, mark(Some(0)));
+        assert_eq!(store.record(Windows, mark(None)), Recorded::Ignored);
+        assert_eq!(store.decide(Windows, &fp()), RunDecision::Start);
+        let linux = SystemResult {
+            system: Linux,
+            mark: mark(Some(0)),
+        };
+        assert_eq!(store.results(&fp()), [linux]);
+        assert_eq!(verdict(&store).outcome(), RunOutcome::NoResult);
+    }
+}
