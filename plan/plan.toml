@@ -1276,7 +1276,7 @@ choice gives a call; each of the 4 reasons reachable; CenterAsks without a reaso
 id = "U-066"
 item = "P-010"
 title = "kapel-word: the inbox list, option questions and answers"
-deps = ["U-065"]
+deps = ["U-121"]
 files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/inbox.rs"]
 size = 140
 check = "cargo test -p kapel-word"
@@ -2061,3 +2061,25 @@ files = ["crates/kapel-sessions/src/stream.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
 what = """Serves R-007. map_incoming for Message: assistant_text (count of text blocks and total chars, never the text), tool_call (one per entry of tool_uses: name and id), subagent_message (parent_tool_use_id Some: carries that id); a user message from a session is mapped like an assistant one with the role in data. Tests: a turn with a tool call, a subagent message and a compaction gives one record of each kind with the session number (the R-007 check on data); the text content is not in any event."""
+
+# ---------- cut of U-065 by the center: 225 code lines over the limit 150. U-065 dropped; its draft is on unit/U-065.
+
+[[unit]]
+id = "U-120"
+item = "P-010"
+title = "kapel-word: protected actions need an explicit yes; a plan item word names its change"
+deps = ["U-104"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/word.rs", "crates/kapel-word/src/authority.rs"]
+size = 85
+check = "cargo test -p kapel-word"
+what = """Serves R-021 (center decisions after the U-104 review). authorize: a word with verdict None gives AuthError::NoVerdict, a No gives Refused (any kind). PlanChange { Withdraw, Override, Defer }; OwnerWord gets plan_change: Option<PlanChange>; OwnerWord::new (and WordRecorder::record) require it for a PlanItem word and refuse it for other kinds; authorize refuses a PlanItem word whose change differs from the action (a defer word does not allow a withdraw). lib.rs re-exports ProtectedAction, AuthError and authorize; the first line of authority.rs names protected actions too. Tests: a word without a verdict does not authorize a release; a defer word does not authorize a withdraw and does authorize a defer; a PlanItem word without a change and a Stack word with a change are refused by new."""
+
+[[unit]]
+id = "U-121"
+item = "P-010"
+title = "kapel-word: the four reasons to call the owner"
+deps = ["U-120"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/reason.rs"]
+size = 145
+check = "cargo test -p kapel-word"
+what = """Serves R-018. reason.rs: CallReason { ProductView, Money, DataOrSecurityRisk, ProductRelease }; Trigger as plain data: UnitStuck { unit }, UnclearView { unit }, StackChoice, MoneySpend, SecurityRisk { loosens_ban: bool }, DataRisk, VersionForUsers { version }, PlanItemWithOwnerView { item }, DeviceNeeded, RollbackNotice, PermissionSecurityAsk, CenterAsks { reason: Option<CallReason> }. classify(&Trigger) -> Option<CallReason>: UnitStuck -> None (the center sorts stuck work out itself); UnclearView, StackChoice, PlanItemWithOwnerView -> ProductView; MoneySpend -> Money; SecurityRisk, DataRisk, PermissionSecurityAsk -> DataOrSecurityRisk; VersionForUsers -> ProductRelease; CenterAsks with a reason -> that reason, without -> None; DeviceNeeded and RollbackNotice -> None, handled as plain notices by the inbox unit (doc comment). inbox_kind_for(&Trigger) -> Option<InboxKind> (UnclearView -> ViewQuestion, StackChoice -> StackChoice, VersionForUsers -> VersionRelease, SecurityRisk -> SecurityLoosening only when loosens_ban, PermissionSecurityAsk -> SecurityPermission, PlanItemWithOwnerView -> PlanItemChange, CenterAsks -> CenterQuestion, DeviceNeeded -> DeviceNeeded, RollbackNotice -> RollbackMessage, UnitStuck -> None). CallCounter with record, count(reason), total() (R-006). Tests: UnitStuck gives None for both functions; a security risk gives a call; a stack choice gives a call; each of the four reasons is reachable; CenterAsks without a reason is None; the counter counts per reason."""
