@@ -1,9 +1,11 @@
 //! The store rebuilt from its journal events, refusing any broken one (R-012, R-099).
 
+use kapel_env::change::Actor;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::record::{Author, AuthorError};
+use crate::replayguard::{Breach, recheck};
 use crate::store::{Revision, StoreError, SystemStore};
 use crate::system::{System, SystemError};
 
@@ -29,6 +31,8 @@ pub enum Fault {
     Renamed,
     /// The new version is not the stored one plus one.
     Version,
+    /// A guard or check changed against the class rules.
+    Guard(Breach),
 }
 
 /// Builds the store from the system events, in the given order; other kinds are skipped.
@@ -51,6 +55,15 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>) ->
 fn field<T: DeserializeOwned>(data: &Value, name: &'static str) -> Result<T, Fault> {
     let value = data.get(name).ok_or(Fault::Data(name))?;
     T::deserialize(value).map_err(|_| Fault::Data(name))
+}
+
+/// Without an "owner_word" key the center made the change.
+fn actor(data: &Value) -> Result<Actor, Fault> {
+    let Some(word) = data.get("owner_word") else {
+        return Ok(Actor::Center);
+    };
+    let actor = word.as_str().and_then(Actor::owner_word);
+    actor.ok_or(Fault::Data("owner_word"))
 }
 
 fn created(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
@@ -77,6 +90,7 @@ fn changed(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(),
     if entry.system.version().0.checked_add(1) != Some(became.version().0) {
         return Err(Fault::Version);
     }
+    recheck(&entry.system.package, &became.package, &actor(data)?).map_err(Fault::Guard)?;
     entry.history.push(Revision {
         system: became.clone(),
         // `Author::new` guarantees a session.
@@ -91,7 +105,7 @@ mod tests {
     use super::*;
     use crate::edit::Edit;
     use crate::store::tests::{author, system};
-    use kapel_env::change::{Actor, Change};
+    use kapel_env::change::Change;
     use kapel_journal::Event;
     use serde_json::json;
 
