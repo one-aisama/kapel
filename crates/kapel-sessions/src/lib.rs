@@ -12,6 +12,7 @@ pub mod state;
 pub mod stream;
 pub mod workerinput;
 pub mod workway;
+pub mod writeguard;
 
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
@@ -27,3 +28,4 @@ pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
 pub use workerinput::{InputError, WorkerInput, check_worker_input};
 pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
+pub use writeguard::{WriteRefused, check_write};
