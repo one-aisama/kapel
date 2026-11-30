@@ -128,6 +128,7 @@ mod tests {
         assert_eq!(classify(&risk), Some(CallReason::DataOrSecurityRisk));
         assert_eq!(inbox_kind_for(&risk), Some(InboxKind::SecurityLoosening));
         let plain = Trigger::SecurityRisk { loosens_ban: false };
+        assert_eq!(classify(&plain), Some(CallReason::DataOrSecurityRisk));
         assert_eq!(inbox_kind_for(&plain), Some(InboxKind::CenterQuestion));
         assert_eq!(classify(&Trigger::StackChoice), Some(CallReason::ProductView));
         assert_eq!(inbox_kind_for(&Trigger::StackChoice), Some(InboxKind::StackChoice));
@@ -167,11 +168,21 @@ mod tests {
     #[test]
     fn calls_without_own_kind_become_center_questions() {
         let plain = Trigger::SecurityRisk { loosens_ban: false };
-        for t in [Trigger::MoneySpend, Trigger::DataRisk, plain] {
-            let reason = classify(&t);
-            assert_eq!(inbox_entry_for(&t), Some((InboxKind::CenterQuestion, reason)));
+        let cases = [
+            (Trigger::MoneySpend, CallReason::Money),
+            (Trigger::DataRisk, CallReason::DataOrSecurityRisk),
+            (plain, CallReason::DataOrSecurityRisk),
+        ];
+        for (t, reason) in cases {
+            assert_eq!(inbox_entry_for(&t), Some((InboxKind::CenterQuestion, Some(reason))));
         }
         assert_eq!(inbox_entry_for(&Trigger::UnitStuck { unit: unit() }), None);
+        assert_eq!(
+            inbox_entry_for(&Trigger::DeviceNeeded),
+            Some((InboxKind::DeviceNeeded, None))
+        );
+        let no_reason = Trigger::CenterAsks { reason: None };
+        assert_eq!(inbox_entry_for(&no_reason), None);
     }
 
     #[test]
