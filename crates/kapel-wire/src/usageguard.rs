@@ -34,12 +34,12 @@ pub fn give_out(plan: &PlanFile, unit_id: &str, facts: &GiveOutFacts, stop: &Sto
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
-    fn open(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-usageguard-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        Core::open(&dir.join("journal.jsonl"))
+    fn open(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("usageguard", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn reading(percent: u32) -> UsageReading {
@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn below_threshold_records_nothing() -> Result<(), CoreError> {
-        let mut core = open("below")?;
+        let (_dir, mut core) = open("below")?;
         let base = core.events_after(0).len();
         let plan = check_usage(&mut core, reading(98), &Settings::default(), &["s1".into()])?;
         assert!(!plan.refuse_give_out);
@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn at_threshold_records_both_events_and_refuses() -> Result<(), CoreError> {
-        let mut core = open("at")?;
+        let (_dir, mut core) = open("at")?;
         let base = core.events_after(0).len();
         let plan = check_usage(
             &mut core,
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn changed_setting_moves_threshold() -> Result<(), CoreError> {
-        let mut core = open("moved")?;
+        let (_dir, mut core) = open("moved")?;
         let base = core.events_after(0).len();
         let mut settings = Settings::default();
         assert_eq!(settings.change("usage_stop_percent", 90, "center", "safer", 1), Ok(()));

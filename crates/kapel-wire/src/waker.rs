@@ -44,12 +44,12 @@ pub fn decide_for_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
-    fn open(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-waker-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        Core::open(&dir.join("journal.jsonl"))
+    fn open(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("waker", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn count(core: &Core) -> usize {
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn keep_waiting_records_nothing() -> Result<(), CoreError> {
-        let mut core = open("keep")?;
+        let (_dir, mut core) = open("keep")?;
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 0, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::KeepWaiting);
         assert_eq!(count(&core), 0);
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn wake_now_records_one_event() -> Result<(), CoreError> {
-        let mut core = open("wake")?;
+        let (_dir, mut core) = open("wake")?;
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 3500, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::WakeNow);
         assert_eq!(count(&core), 1);
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn end_and_start_fresh_records_one_event() -> Result<(), CoreError> {
-        let mut core = open("fresh")?;
+        let (_dir, mut core) = open("fresh")?;
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 0, 300, Some(3600), 1.0, 2.0)?;
         assert_eq!(d, WaitDecision::EndAndStartFresh);
         assert_eq!(count(&core), 1);
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn changed_margin_moves_the_boundary() -> Result<(), CoreError> {
-        let mut core = open("margin")?;
+        let (_dir, mut core) = open("margin")?;
         let small = Settings::with_defaults(&[("wake_margin_secs", 30)]);
         let d = decide_for_session(&mut core, &small, "s1", 3500, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::KeepWaiting);
