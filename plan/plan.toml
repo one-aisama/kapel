@@ -2302,7 +2302,7 @@ deps = ["U-140"]
 files = ["crates/kapel-device/src/confirm.rs"]
 size = 55
 check = "cargo test -p kapel-device"
-what = """Serves R-062. confirm() adds ClaudeMissing (no claude_version line) and ClaudeVersionNotPinned: the claude line matches the pin when one whitespace-separated word of it equals the pin (2.1.332 matches 2.1.332 (Claude Code), 2.1.330 does not). Tests: a wrong claude version is ClaudeVersionNotPinned; no claude line is ClaudeMissing; the pinned version is Confirmed; a test asserts journal_reason() of every variant."""
+what = """Serves R-062. confirm() adds ClaudeMissing (no claude_version line) and ClaudeVersionNotPinned: the claude line matches the pin when one whitespace-separated word of it equals the pin (2.1.332 matches 2.1.332 (Claude Code), 2.1.330 does not). Tests: a wrong claude version is ClaudeVersionNotPinned; no claude line is ClaudeMissing; the pinned version is Confirmed; a test asserts journal_reason() of every variant. Also, from the U-140 review: a test pins slug() (ProgramMissing for g++ gives program_missing_g__); the first line of confirm.rs names the claude pin only once it is checked here."""
 
 # ---------- cut of U-066 by the center: 293 code lines over the limit 150. U-066 dropped; its draft is on unit/U-066.
 
