@@ -19,15 +19,13 @@ pub fn gate_facts(core: &mut Core, unit: &str, read: ReadFacts, report: &AgentRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_model::RunOutcome;
 
-    fn core(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-reconcile-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        let core = Core::open(&dir.join("journal.jsonl"));
-        let _ = std::fs::remove_dir_all(dir);
-        core
+    fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("reconcile", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn read(outcome: RunOutcome) -> ReadFacts {
@@ -45,7 +43,7 @@ mod tests {
 
     #[test]
     fn matching_report_records_nothing() -> Result<(), CoreError> {
-        let mut core = core("match")?;
+        let (_dir, mut core) = core("match")?;
         let report = AgentReport {
             commit: Some("abc123".to_string()),
             size_lines: Some(40),
@@ -59,7 +57,7 @@ mod tests {
 
     #[test]
     fn invented_commit_records_one_mismatch_and_program_commit_wins() -> Result<(), CoreError> {
-        let mut core = core("commit")?;
+        let (_dir, mut core) = core("commit")?;
         let report = AgentReport {
             commit: Some("deadbeef".to_string()),
             ..AgentReport::default()
@@ -76,7 +74,7 @@ mod tests {
 
     #[test]
     fn green_report_on_red_outcome_records_outcome_mismatch() -> Result<(), CoreError> {
-        let mut core = core("outcome")?;
+        let (_dir, mut core) = core("outcome")?;
         let report = AgentReport {
             outcome: Some(RunOutcome::Green),
             ..AgentReport::default()

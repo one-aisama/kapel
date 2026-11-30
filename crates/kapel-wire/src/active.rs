@@ -112,12 +112,12 @@ pub fn active_now(events: &[Recorded]) -> Vec<Active> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
-    fn core(name: &str) -> Result<(Core, std::path::PathBuf), CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-active-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        Ok((Core::open(&dir.join("journal.jsonl"))?, dir))
+    fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("active", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn active(kind: ActiveKind, id: &str, unit: Option<&str>, by: &str) -> Active {
@@ -131,12 +131,11 @@ mod tests {
 
     #[test]
     fn lines_and_a_run_are_listed_with_their_starters() -> Result<(), CoreError> {
-        let (mut core, dir) = core("list")?;
+        let (_dir, mut core) = core("list")?;
         record_active_started(&mut core, ActiveKind::Line, "L1", Some("U-1"), "3")?;
         record_active_started(&mut core, ActiveKind::Line, "L2", Some("U-2"), "4")?;
         record_active_started(&mut core, ActiveKind::Run, "r1", None, "5")?;
         let got = active_now(core.events_after(1));
-        let _ = std::fs::remove_dir_all(dir);
         let want = vec![
             active(ActiveKind::Line, "L1", Some("U-1"), "3"),
             active(ActiveKind::Line, "L2", Some("U-2"), "4"),
@@ -148,22 +147,20 @@ mod tests {
 
     #[test]
     fn an_ended_line_is_dropped() -> Result<(), CoreError> {
-        let (mut core, dir) = core("ended")?;
+        let (_dir, mut core) = core("ended")?;
         record_active_started(&mut core, ActiveKind::Line, "L1", None, "3")?;
         record_active_started(&mut core, ActiveKind::Line, "L2", None, "4")?;
         record_active_ended(&mut core, ActiveKind::Line, "L1")?;
         let got = active_now(core.events_after(1));
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(got, vec![active(ActiveKind::Line, "L2", None, "4")]);
         Ok(())
     }
 
     #[test]
     fn an_empty_starter_is_refused() -> Result<(), CoreError> {
-        let (mut core, dir) = core("empty")?;
+        let (_dir, mut core) = core("empty")?;
         let refused = record_active_started(&mut core, ActiveKind::Merge, "m1", None, "");
         let listed = active_now(core.events_after(1));
-        let _ = std::fs::remove_dir_all(dir);
         assert!(refused.is_err());
         assert!(listed.is_empty());
         Ok(())
