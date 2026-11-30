@@ -174,10 +174,7 @@ mod tests {
             (plain, CallReason::DataOrSecurityRisk),
         ];
         for (t, reason) in cases {
-            assert_eq!(
-                inbox_entry_for(&t),
-                Some((InboxKind::CenterQuestion, Some(reason)))
-            );
+            assert_eq!(inbox_entry_for(&t), Some((InboxKind::CenterQuestion, Some(reason))));
         }
         assert_eq!(inbox_entry_for(&Trigger::UnitStuck { unit: unit() }), None);
         assert_eq!(
