@@ -161,6 +161,7 @@
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
 | `crates/kapel-system/src/edit.rs` | Edits of one system's parts: a pure change that returns a validated copy (R-012, R-084). |
 | `crates/kapel-system/src/guard.rs` | Changing and adding the guards and checks of one system under the class rules (R-012, R-088). |
+| `crates/kapel-system/src/history.rs` | The package history of one system listed for display, one row per saved version (R-084). |
 | `crates/kapel-system/src/lib.rs` | Kapel system: the harness-neutral parts a system consists of. |
 | `crates/kapel-system/src/record.rs` | Author and journal record of a system change: a session writes systems, not Kapel (R-011, R-012). |
 | `crates/kapel-system/src/replay.rs` | The store rebuilt from its journal events, refusing any broken one (R-012, R-099). |
