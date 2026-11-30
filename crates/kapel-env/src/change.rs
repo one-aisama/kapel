@@ -1,0 +1,138 @@
+//! Who may change a guard or check: the center, or the owner's word for security-class elements.
+
+use crate::class::{Class, Element};
+
+/// Who asks for a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    Center,
+    /// The owner's word with its journal reference.
+    OwnerWord {
+        reference: String,
+    },
+}
+
+impl Actor {
+    /// Builds the owner's word; an empty journal reference is refused.
+    pub fn owner_word(reference: &str) -> Option<Actor> {
+        (!reference.is_empty()).then(|| Actor::OwnerWord {
+            reference: reference.into(),
+        })
+    }
+}
+
+/// A requested change of an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Weaken { new_text: String },
+    SwitchOff,
+    SwitchOn,
+    SetClass(Class),
+    Edit { new_text: String },
+}
+
+/// Why a change was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeError {
+    /// Strength cannot be judged mechanically, so the owner's word is needed.
+    OwnerWordRequired,
+    /// The class is derived from the topic and cannot be lowered.
+    TopicForcesSecurity,
+}
+
+/// Returns the changed element without touching the input.
+pub fn apply_change(element: &Element, change: Change, actor: &Actor) -> Result<Element, ChangeError> {
+    if change == Change::SetClass(Class::Quality) && element.topic.forces_security() {
+        return Err(ChangeError::TopicForcesSecurity);
+    }
+    let by_owner = matches!(actor, Actor::OwnerWord { .. });
+    let free = by_owner
+        || element.class == Class::Quality
+        || matches!(change, Change::SwitchOn | Change::SetClass(Class::Security));
+    if !free {
+        return Err(ChangeError::OwnerWordRequired);
+    }
+    let mut next = element.clone();
+    match change {
+        Change::Weaken { new_text } | Change::Edit { new_text } => next.text = new_text,
+        Change::SwitchOff => next.enabled = false,
+        Change::SwitchOn => next.enabled = true,
+        Change::SetClass(class) => next.class = class,
+    }
+    Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::class::{ElementKind, Topic, create_element};
+
+    fn el(topic: Topic, class: Class) -> Element {
+        create_element("G-1", ElementKind::Guard, topic, Some(class), "rule").unwrap_or_else(|_| unreachable!())
+    }
+
+    fn owner() -> Actor {
+        Actor::owner_word("J-7").unwrap_or_else(|| unreachable!())
+    }
+
+    fn weaken() -> Change {
+        Change::Weaken {
+            new_text: "looser".into(),
+        }
+    }
+
+    #[test]
+    fn center_switches_off_quality() {
+        let e = el(Topic::Other, Class::Quality);
+        let r = apply_change(&e, Change::SwitchOff, &Actor::Center);
+        assert_eq!(r.map(|x| x.enabled), Ok(false));
+    }
+
+    #[test]
+    fn center_cannot_loosen_security() {
+        let e = el(Topic::Other, Class::Security);
+        for c in [Change::SwitchOff, weaken(), Change::SetClass(Class::Quality)] {
+            assert_eq!(apply_change(&e, c, &Actor::Center), Err(ChangeError::OwnerWordRequired));
+        }
+    }
+
+    #[test]
+    fn center_may_raise_and_switch_on() {
+        let q = el(Topic::Other, Class::Quality);
+        let r = apply_change(&q, Change::SetClass(Class::Security), &Actor::Center);
+        assert_eq!(r.map(|x| x.class), Ok(Class::Security));
+        let mut s = el(Topic::Other, Class::Security);
+        s.enabled = false;
+        let r = apply_change(&s, Change::SwitchOn, &Actor::Center);
+        assert_eq!(r.map(|x| x.enabled), Ok(true));
+    }
+
+    #[test]
+    fn owner_switches_off_and_weakens() {
+        let e = el(Topic::Other, Class::Security);
+        let off = apply_change(&e, Change::SwitchOff, &owner());
+        assert_eq!(off.map(|x| x.enabled), Ok(false));
+        let w = apply_change(&e, weaken(), &owner());
+        assert_eq!(w.map(|x| x.text), Ok("looser".to_string()));
+    }
+
+    #[test]
+    fn owner_cannot_lower_forcing_topic() {
+        let e = el(Topic::Secrets, Class::Security);
+        let r = apply_change(&e, Change::SetClass(Class::Quality), &owner());
+        assert_eq!(r, Err(ChangeError::TopicForcesSecurity));
+    }
+
+    #[test]
+    fn empty_reference_is_none() {
+        assert_eq!(Actor::owner_word(""), None);
+    }
+
+    #[test]
+    fn rejected_change_leaves_input_unchanged() {
+        let e = el(Topic::Other, Class::Security);
+        let before = e.clone();
+        assert!(apply_change(&e, Change::SwitchOff, &Actor::Center).is_err());
+        assert_eq!(e, before);
+    }
+}
