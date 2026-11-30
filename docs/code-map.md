@@ -17,6 +17,7 @@
 | `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
 | `crates/kapel-device/src/confirm.rs` | Confirming a device card against what the device itself reported, with the Claude version pin (R-062). |
 | `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and the device probe plan. |
+| `crates/kapel-device/src/pool.rs` | Device pool: states and the in-memory registry of devices (R-060, R-062). |
 | `crates/kapel-device/src/probe.rs` | Device probe plan (commands per OS as data) and parsing of what a device printed (R-062). |
 | `crates/kapel-env/src/change.rs` | Who may change a guard or check: the center, or the owner's word for security-class elements. |
 | `crates/kapel-env/src/class.rs` | Class of a guard or check and the mechanical security rule applied when one is created. |
