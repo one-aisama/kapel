@@ -18,7 +18,7 @@ pub enum RunDecision {
 pub enum Recorded {
     Stored,
     Same,
-    /// Same input, different outcome; the first result is kept.
+    /// Same input, different outcome: the input is unstable and the red result is kept.
     Flaky {
         first: GateMark,
         second: GateMark,
@@ -62,6 +62,9 @@ impl ResultStore {
             Some(first) if first.outcome() == mark.outcome() => Recorded::Same,
             Some(first) => {
                 let first = first.clone();
+                if mark.outcome() == RunOutcome::Red {
+                    self.results.insert(fp.clone(), mark.clone());
+                }
                 if !self.flaky.contains(&fp) {
                     self.flaky.push(fp);
                 }
@@ -118,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn repeat_is_same_and_changed_outcome_is_flaky() {
+    fn green_then_red_is_red_and_unstable() {
         let fp = Fingerprint::of("abc", "1");
         let mut store = ResultStore::default();
         let green = mark(&fp, Some(0));
@@ -131,11 +134,39 @@ mod tests {
             got,
             Recorded::Flaky {
                 first: green.clone(),
-                second: red
+                second: red.clone()
             }
         );
         assert_eq!(store.flaky(), std::slice::from_ref(&fp));
-        assert_eq!(store.decide(&fp), RunDecision::Reuse(green));
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(red.clone()));
+        assert_eq!(store.record(red.clone()), Recorded::Same);
+        assert_eq!(
+            store.record(green.clone()),
+            Recorded::Flaky {
+                first: red.clone(),
+                second: green
+            }
+        );
+        assert_eq!(store.flaky(), std::slice::from_ref(&fp));
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(red));
+    }
+
+    #[test]
+    fn red_then_green_stays_red_and_unstable() {
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = ResultStore::default();
+        let green = mark(&fp, Some(0));
+        let red = mark(&fp, Some(1));
+        store.record(red.clone());
+        assert_eq!(
+            store.record(green.clone()),
+            Recorded::Flaky {
+                first: red.clone(),
+                second: green
+            }
+        );
+        assert_eq!(store.flaky(), std::slice::from_ref(&fp));
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(red));
     }
 
     #[test]
