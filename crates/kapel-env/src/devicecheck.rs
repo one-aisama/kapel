@@ -99,9 +99,9 @@ mod tests {
     fn event_keeps_label_and_has_no_hosts() {
         let gate = check_device(Version(3), &report(None));
         let ev = gate_event(&gate, "dev-a");
-        let text = ev
-            .map(|e| format!("{}{}{}", e.device, e.data, e.kind))
-            .unwrap_or_default();
-        assert!(text.contains("dev-a") && !text.contains('@') && !text.contains("://"));
+        assert_eq!(ev.as_ref().map(|e| e.kind.as_str()), Some("unit_withheld"));
+        assert_eq!(ev.as_ref().map(|e| e.device.as_str()), Some("dev-a"));
+        let text = ev.map(|e| e.data.to_string()).unwrap_or_default();
+        assert!(!text.contains('@') && !text.contains("://"));
     }
 }

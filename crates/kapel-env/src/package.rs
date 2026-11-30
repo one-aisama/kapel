@@ -88,8 +88,7 @@ impl InstallPlan {
         self.from == Some(self.to) && self.add.is_empty() && self.replace.is_empty() && self.remove.is_empty()
     }
 
-    /// True when a Security element is removed, switched off, re-worded or lowered to
-    /// Quality; the caller needs the owner's word. Switching one on does not.
+    /// True when a Security element is removed or changed in any way but being switched on; the caller needs the owner's word. Switching one on does not.
     pub fn needs_owner_word(&self) -> bool {
         self.needs_word
     }
@@ -119,7 +118,13 @@ pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<Ins
     let remove = ids(&|k| !new.contains_key(k));
     let weakened = |k: &&String| match (old.get(*k), new.get(*k)) {
         (Some(a), Some(b)) => {
-            a.class == Class::Security && (!b.enabled || a.text != b.text || b.class == Class::Quality)
+            a.class == Class::Security
+                && a != b
+                && **b
+                    != Element {
+                        enabled: true,
+                        ..(*a).clone()
+                    }
         }
         _ => false,
     };
@@ -265,7 +270,14 @@ mod tests {
         assert!(needs_word(sec.clone(), off.clone()));
         assert!(needs_word(sec.clone(), el("s", Class::Security, "y")));
         assert!(needs_word(sec.clone(), lowered));
-        assert!(!needs_word(off, sec.clone()));
+        assert!(!needs_word(off.clone(), sec.clone()));
+        assert!(!needs_word(off.clone(), off));
+        let mut kind = sec.clone();
+        kind.kind = ElementKind::Check;
+        assert!(needs_word(sec.clone(), kind));
+        let mut topic = sec.clone();
+        topic.topic = Topic::Other;
+        assert!(needs_word(sec.clone(), topic));
         assert!(!needs_word(el("q", Class::Quality, "x"), el("q", Class::Quality, "y")));
     }
 
