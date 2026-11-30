@@ -402,3 +402,1275 @@ whose input.command matches the expected command of the turn, otherwise Deny. An
 session id", not a silent skip of the second session. Take the first session id (std::mem::take) before the second so the
 comparison is not empty. Look for the interrupt marker only in the user message; name the "marker arrived" field differently
 from the "send interrupt" parameter. After the fix - a live run by the center."""
+
+# ---------- wave 2 (center, 2026-11-30): near plan cut by one planner per part of the core; one line per crate,# lines run in parallel and touch only their own crate (kapel-core also owns crates/kapel).
+
+[[item]]
+id = "P-004"
+title = "kapel-plan: plan file, task list, give-out check, status moves, waves"
+parent = ["R-024", "R-031", "R-032", "R-035", "R-036", "R-037", "R-038", "R-040", "R-041", "R-043", "R-044", "R-045", "R-047", "R-048", "R-049"]
+wave = 2
+
+[[unit]]
+id = "U-027"
+item = "P-004"
+title = "kapel-plan: crate and plan file types"
+deps = []
+files = ["crates/kapel-plan/Cargo.toml", "crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/types.rs"]
+size = 110
+check = "cargo test -p kapel-plan"
+what = """Create crate kapel-plan (Cargo.toml with edition/authors/rust-version/license/publish from the workspace, [lints] workspace = true;
+dependencies: kapel-model by path, serde with derive, toml 0.8; src/lib.rs starts with `//! <purpose>`). In types.rs define the plan file
+types and parse them from TOML text (R-031 plan as a file): PlanFile { wave: u32, settings: Settings, items: Vec<Item>, units: Vec<Unit> }.
+Settings: unit_size_limit (default 100, R-035), no_movement_waves (default 2, R-043), small_obvious_lines (default 30), all with serde defaults.
+Item: id, title, parent: Vec<String>, wave: u32, unclear: bool (default false, R-024), view: bool (default false; the owner-view badge, R-045).
+Unit: id, item, title, deps: Vec<String> (default empty), files: Vec<String>, size: u32, check: String (default empty), what: String,
+cut: CutKind (enum Vertical | Horizontal | Chained, snake_case in TOML, default Vertical, R-036), contract: Option<String> (the named common
+contract or stub). TOML key names follow plan/plan.toml ([[item]], [[unit]], [settings]); unknown keys are ignored so the real
+plan/plan.toml parses. Function parse_plan(text: &str) -> Result<PlanFile, PlanError>; PlanError is a plain enum (no extra crates) with a Parse(String) variant.
+The types may later move to kapel-model; they stay here for now. Tests: a small plan with two items and three units round-trips field by
+field; defaults apply (cut = Vertical, unclear = false, size limit 100); a foreign cut value is an error; a text with a missing unit id is an error."""
+
+[[unit]]
+id = "U-028"
+item = "P-004"
+title = "kapel-plan: plan validation - parents, ids, dependency graph"
+deps = ["U-027"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/validate.rs"]
+size = 130
+check = "cargo test -p kapel-plan"
+what = """Function validate_plan(plan: &PlanFile, known_requirements: &[String]) -> Vec<PlanIssue>; it returns all findings, not only the first.
+PlanIssue is an enum, each variant carries the id involved: DuplicateId, ItemWithoutParent (R-032: parent list empty), UnknownParent
+(a parent that is not in known_requirements and is not an id of another item; parents of the form R-NNN are looked up in known_requirements),
+UnitWithoutItem (the unit's item id does not exist), UnknownDependency, DependencyCycle (report one id on the cycle; cycles of any length
+including a self-dependency). Implement the cycle search iteratively or with a depth bound so a long chain does not overflow the stack.
+Add a display string per issue (short English reason, used later as the journal reason). Also add fn topological_order(plan) -> Option<Vec<String>>
+returning unit ids so every unit comes after its dependencies, None on a cycle; ties keep the file order (stable). Serves R-031, R-032, R-034
+(a near-wave item must have units with deps filled in: a unit with an empty check is not an issue here, that is the give-out check).
+Tests: a valid plan gives no issues; each issue kind is produced by a minimal plan; two separate cycles give one DependencyCycle issue each; topological order of a diamond is stable; a 1000-unit chain does not overflow."""
+
+[[unit]]
+id = "U-029"
+item = "P-004"
+title = "kapel-plan: task list - ready units and waiting for a place"
+deps = ["U-028"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/tasks.rs"]
+size = 130
+check = "cargo test -p kapel-plan"
+what = """Build the task list from the plan and a status map (HashMap<String, kapel_model::UnitStatus>; a unit missing from the map is InList).
+Function task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>, limit: Option<usize>) -> Vec<TaskEntry>, in plan file order.
+TaskEntry { unit: String, state: TaskState }. TaskState: Ready (status InList, every dep Done, no file conflict), BlockedByDeps(Vec<String>)
+(the unfinished deps), WaitsForPlace { file: String, held_by: String } (R-038: a file from the unit's list is also in the file list of a unit
+whose status is Running, AtGate or InMergeQueue; the first conflicting file in list order is named), Active (the unit itself is past InList
+and not final), Final (Done or Dropped; Stuck and RolledBack are Active for display; document the choice). Two ready units that share a file
+must not both be Ready in the same pass: the one earlier in plan order is Ready, the later one is WaitsForPlace held by the earlier one.
+The optional limit is a cap on Ready entries (the capacity limit of R-039 is given by another part); extra Ready units become the variant
+TaskState::WaitsForCapacity (add it). Function ready_units(...) -> Vec<&str> is a thin helper.
+Serves R-038, R-039 (only the cap input). Tests: two independent units are both Ready; a dependent unit is BlockedByDeps, then Ready after the dep
+is Done; a unit sharing a file with a Running unit is WaitsForPlace and names file and holder; two ready units sharing a file give one Ready and one
+WaitsForPlace; limit 1 with two independent units gives one Ready and one WaitsForCapacity; an unknown unit id in the status map is ignored."""
+
+[[unit]]
+id = "U-030"
+item = "P-004"
+title = "kapel-plan: the give-out check, eight conditions"
+deps = ["U-029"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/giveout.rs"]
+size = 140
+check = "cargo test -p kapel-plan"
+what = """Function give_out_check(plan: &PlanFile, unit_id: &str, facts: &GiveOutFacts) -> Result<(), Vec<Refusal>>. GiveOutFacts holds what the plan
+cannot know: statuses: HashMap<String, UnitStatus>, base_tip: Option<String> (the tip of the main branch the unit starts from),
+env_version_checked: bool (the environment package version on the device was checked), known_requirements: Vec<String>.
+Condition enum Condition with exactly eight variants named after R-037 in order: Size (size > settings.unit_size_limit, R-035), FileList (files empty),
+OwnBase (base_tip is None, or some dependency is not Done), Check (check empty or only whitespace), RequirementLink (the unit's item has no parent
+that is in known_requirements), ContractOrStub (cut is Horizontal and contract is None or blank, R-036), Unclear (the unit's item has unclear = true, R-024),
+EnvVersion (env_version_checked is false). Refusal { condition: Condition, reason: String }; the reason is one English sentence naming the unit and the
+fact (for example the size and the limit, the first unfinished dependency). Condition has a stable snake_case name (as_str) for the journal. All
+violated conditions are returned, in the order above, so a refusal names each condition. An unknown unit id returns one Refusal with a UnknownUnit
+variant (add it to a separate enum RefusalKind { Condition(Condition), UnknownUnit } and make Refusal carry that kind). Pure function; it writes nothing.
+Serves R-024, R-035, R-036, R-037. Tests (the R-037 check): nine units built from a base valid unit; eight each break exactly one condition and
+are refused with exactly that one condition named (for OwnBase one case breaks a dependency, another a missing base_tip); the ninth is Ok; a unit
+breaking two conditions returns both in order; removing the unclear mark makes the unit pass (R-024); Chained and Vertical pass without a contract."""
+
+[[unit]]
+id = "U-031"
+item = "P-004"
+title = "kapel-plan: unit status moves, the program-only done, the failure counter"
+deps = ["U-030"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/moves.rs"]
+size = 140
+check = "cargo test -p kapel-plan"
+what = """Unit status moves as a pure function: fn check_move(from: Option<UnitStatus>, to: UnitStatus, who: kapel_model::Role, proof: &MoveProof) -> Result<(), MoveError>.
+None means the unit has no status yet (it counts as InList for the first move; the only legal first status is InList). Legal moves (document them in a
+table in the code): InList to WaitsSlot or Running or Dropped; WaitsSlot to Running or InList or Dropped; Running to AtGate, WaitsAnswer, Stuck, Dropped;
+WaitsAnswer to Running or Dropped; AtGate to InMergeQueue, Running (red gate: back to work), Stuck; InMergeQueue to Merged, Running, Dropped;
+Merged to Done or RolledBack; Done to RolledBack (R-041: a rollback removes done); RolledBack to InList (repair goes as a new unit, so only Dropped is
+also legal); Stuck to InList (after cutting) or Dropped; Dropped is final (R-044: never erased, no move out). Any other pair is MoveError::IllegalMove
+{from, to}. R-041: moving to Done needs who == Program and proof.merged && proof.full_run_green, otherwise MoveError::DoneNotAllowed with the missing reason
+(role, merge, full run named separately); an Executor or Reviewer role may never record Done, Merged, RolledBack or Stuck (program or center only for
+Stuck and Dropped; Dropped by the center or owner). MoveProof { merged: bool, full_run_green: bool }. Also the failure counter (R-048):
+fn after_failure(total_failures: u32, failed_cuts: u32, threshold: u32 /* default 3 */) -> FailureAction with variants Continue, CutFiner, Stuck:
+total_failures below the threshold is Continue; at the threshold and a multiple of it with failed_cuts below 2 is CutFiner; failed_cuts >= 2 is Stuck
+(mandatory analysis by the center, recorded elsewhere); threshold 0 is treated as 1. Tests: every legal move passes; a table of illegal moves is
+rejected; Done by an Executor is refused; Done without a green full run is refused and names it; Done by Program with both proofs passes; RolledBack
+after Done is legal; a move out of Dropped is refused; the counter gives Continue at 2, CutFiner at 3, Stuck after two failed cuts."""
+
+[[unit]]
+id = "U-032"
+item = "P-004"
+title = "kapel-plan: waves, end-of-wave outcomes, the owner's word"
+deps = ["U-031"]
+files = ["crates/kapel-plan/src/lib.rs", "crates/kapel-plan/src/wave.rs"]
+size = 140
+check = "cargo test -p kapel-plan"
+what = """Waves and the rebuild of the near plan, pure logic over data. (1) R-049: fn wave_started(wave_no: u32, near_plan_units: &[String]) -> Option<WaveEvent>
+(None when the near plan is empty) and fn wave_ended(units: &[(String, UnitStatus)], center_end_record: bool) -> bool: true when center_end_record is set,
+or when every unit is in a final status (Done, Dropped, Stuck, RolledBack); an empty unit list is not ended unless the center record exists. WaveEvent
+{ kind: Started | Ended, wave: u32 } with a snake_case name for the journal. (2) R-043: enum ItemOutcome { Continue, CutFiner, Override, Withdraw, Defer } with a
+snake_case name. fn check_outcome(item: &Item, outcome: ItemOutcome, who: Role, owner_word: bool, reason: &str) -> Result<(), OutcomeError>: R-045: an item
+with view = true (the badge) and outcome Override, Withdraw or Defer needs owner_word = true, else OutcomeError::OwnerWordRequired; Continue and CutFiner
+by Center pass without a word; a technical item (view = false) with Override, Withdraw or Defer by the Center needs a non-blank reason (R-043, R-045), else
+OutcomeError::ReasonRequired; an Executor or Reviewer may record no outcome (OutcomeError::RoleNotAllowed); R-044: nothing here deletes an item, so add
+fn outcome_status(outcome) -> Option<ItemStatus> mapping Withdraw to Dropped, Defer to Postponed, Continue to InProgress, CutFiner to Detailed and Override
+to None (the old wording stays in the history; the new item is a new record). (3) fn stalled_items(history: &HashMap<String, u32> /* item id -> consecutive
+waves without movement */, threshold: u32) -> Vec<String>: ids at or above the threshold, sorted, these get the mandatory analysis (threshold 0 is
+treated as 1). Tests: wave started with a number; ended when all units are final and not when one is Running; ended by the center record; each of the five
+outcomes is accepted for a technical item with a reason; Withdraw, Defer and Override on a badge item fail without the word and pass with it; CutFiner on a
+badge item passes without the word; blank reason refused; stalled_items at the default threshold 2 returns the item at 2 and not at 1."""
+
+[[item]]
+id = "P-005"
+title = "Gate: unit path, step exit codes, outcome aggregation, failure counter, results by commit, reviewer verdict, small-edit fork"
+parent = ["R-048", "R-050", "R-051", "R-053", "R-055", "R-057", "R-058", "R-059"]
+wave = 2
+
+[[unit]]
+id = "U-033"
+item = "P-005"
+title = "kapel-gate: crate and the fixed path of a unit"
+deps = []
+files = ["crates/kapel-gate/Cargo.toml", "crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/path.rs"]
+size = 80
+check = "cargo test -p kapel-gate"
+what = """New crate kapel-gate (Cargo.toml with edition, authors, rust-version, license, publish from the workspace, [lints] workspace = true;
+dependencies: serde with derive; dev-dependencies: serde_json). src/lib.rs starts with a //! purpose line and declares the module path.
+Serves R-050. In src/path.rs: enum AttemptStep with exactly five values in this order: Edit, FastChecks, Review, Gate, MergeQueue;
+enum PostMergeStep with two values: Merge, FullRun (full run on the snapshot of the main branch). Both serialize to snake_case and reject
+unknown values on reading (an error, not a panic). Each has label() (English) and index(). Constants ATTEMPT_PATH: [AttemptStep; 5] and
+POST_MERGE_PATH: [PostMergeStep; 2] hold the single order for all units, whatever their size. Method AttemptStep::next() returns the
+following step, None after MergeQueue. The release of a version is NOT a step of the unit (it belongs to the version): a test asserts
+that no step label mentions release. Tests: the order and the count (5 and 2); round trip of every value through JSON; a foreign value is
+an error; next() chain walks all five and ends; labels match the R-050 wording."""
+
+[[unit]]
+id = "U-034"
+item = "P-005"
+title = "kapel-gate: gate steps, exit codes and outcome aggregation"
+deps = ["U-033"]
+files = ["crates/kapel-gate/Cargo.toml", "crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/steps.rs"]
+size = 110
+check = "cargo test -p kapel-gate"
+what = """Serves R-058, R-053, R-064 (via kapel-model). Add kapel-model as a path dependency. In src/steps.rs: struct StepResult { name: String,
+exit: Option<i32> } where None means the step did not finish with a code (killed, timed out, not started, device lost). Function
+outcome_of(exit: Option<i32>) -> RunOutcome from kapel-model: Some(0) is Green, Some(other) is Red, None is NoResult. Function
+aggregate(steps: &[StepResult]) -> RunOutcome with the rule red > no result > green: any Red gives Red even if another step has no
+result; otherwise any NoResult gives NoResult; otherwise Green. An empty list is NoResult (nothing was checked, never Green). Struct
+Gate { steps: Vec<StepResult> } with outcome() and failed_steps() (names of the Red steps in order). A step list may be built from
+declared names: Gate::planned(names) yields all steps with exit None, so a gate where the way of checking from the Spec is a named step
+and fails is Red even if everything else is Green (R-053). The decision reads only exit codes, never any agent text: there is no
+constructor that takes a text claim (R-058); a test builds a gate whose step is named "all green" with exit Some(1) and asserts Red.
+Tests: all zero gives Green; one non-zero gives Red; Red plus None gives Red; None plus zero gives NoResult; empty gives NoResult;
+failed_steps order; planned gate is NoResult until filled."""
+
+[[unit]]
+id = "U-035"
+item = "P-005"
+title = "kapel-gate: gate mark with the tip fingerprint"
+deps = ["U-034"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/mark.rs"]
+size = 100
+check = "cargo test -p kapel-gate"
+what = """Serves R-058 (the gate mark contains the tip's fingerprint) and R-055 (results are stored by the fingerprint of the input). In
+src/mark.rs: struct Fingerprint(String) built by Fingerprint::of(commit: &str, env_version: &str) as a hex digest of a stable
+encoding of both parts (length-prefixed, so ("ab","c") differs from ("a","bc")); use a small hand-written hash such as 64-bit FNV-1a
+printed as 16 hex digits, no new dependency; document that it is a cache key, not a security feature. Struct GateMark { fingerprint,
+outcome: RunOutcome, failed_steps: Vec<String> } built only by GateMark::from_gate(&Gate, Fingerprint) (outcome comes from
+Gate::outcome, never from a parameter). Method GateMark::lets_pass(&self, current: &Fingerprint) -> bool is true only when the outcome is
+Green AND the fingerprint equals the current one (a mark for an older tip does not let anything pass). Serde round trip for the mark.
+Tests: same inputs give the same fingerprint; changed commit or changed env version gives a different one; the length-prefix case;
+Green mark with the current fingerprint passes; Green mark with a stale fingerprint does not; Red and NoResult never pass; JSON round
+trip."""
+
+[[unit]]
+id = "U-036"
+item = "P-005"
+title = "kapel-gate: results keyed by commit, no repeated run, flaky detection"
+deps = ["U-035"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/results.rs"]
+size = 140
+check = "cargo test -p kapel-gate"
+what = """Serves R-055 and the rule 'one commit, one outcome'. In src/results.rs: in-memory struct ResultStore (a BTreeMap from Fingerprint to
+the stored GateMark; the journal write is a later wiring, this is pure logic). Method decide(&self, fp: &Fingerprint) -> RunDecision
+where RunDecision is Reuse(GateMark) when a Green or Red result exists for that fingerprint, otherwise Start. A NoResult mark is never
+stored as a result and never reused: record() on a NoResult returns Recorded::Ignored and the next decide() is still Start (R-055, R-064).
+record(mark) returns Recorded::Stored when new; Recorded::Same when the same fingerprint arrives with the same outcome; and
+Recorded::Flaky { first, second } when the same fingerprint arrives with a different Green or Red outcome (same input, different result
+= flaky); the first stored result is kept and a flaky list flaky() names the fingerprints. Changing env_version changes the fingerprint
+so decide() gives Start. Method cancel_stale(&mut self, running: &[RunRef], current_tip: &str) -> Vec<RunRef> where RunRef { run_id:
+String, commit: String } returns the runs whose commit differs from the unit's new tip (the stale runs to cancel), leaving current ones.
+Tests: second decide with the same input is Reuse and creates no start; changed package version gives Start; NoResult is not cached;
+Green then Red on one fingerprint is Flaky and the first is kept; Same on a repeat; cancel_stale returns only old-tip runs, and with an
+empty list returns an empty list."""
+
+[[unit]]
+id = "U-037"
+item = "P-005"
+title = "kapel-gate: unit failure counter across gates and the cut finer or stuck decision"
+deps = ["U-036"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/counter.rs"]
+size = 130
+check = "cargo test -p kapel-gate"
+what = """Serves R-048 and R-059. In src/counter.rs: struct CounterSettings { threshold: u32 (default 3), cuts_before_stuck: u32 (default
+2), no_movement_threshold: u32 (default 3, the number of failed gate attempts after a cut with no change of the failed step set) }; the
+values come from the caller (settings, R-106), the defaults live only in Default. Struct UnitCounter { failures: u32, cuts: u32,
+since_cut: Vec<Vec<String>> } with one counter across all gates of one unit. Method record(&mut self, gate: &str, outcome: RunOutcome,
+failed_steps: &[String]) -> CounterAction: NoResult is ignored (counts_as_attempt from kapel-model is false) and returns Continue; Green
+returns Continue and does not reset the counter; Red adds one failure whatever the gate. CounterAction values: Continue; CutFiner (when
+failures reaches the threshold, then the counter for the new cut restarts at 0 and cuts grows by one); Stuck { reason } where reason is
+TwoCutsFailed (cuts would exceed cuts_before_stuck) or NoMovement (no_movement_threshold failed attempts in a row since the last cut
+with an identical failed step set). Stuck requires a mandatory analysis by the center: Stuck carries a flag analysis_required = true.
+Method returns_left(&self, settings) -> u32 gives the return attempts left from this counter and not from any environment limit (R-059):
+threshold minus failures, never below 0. Same type usable for the project's review loop (it takes any sequence of outcomes). Tests:
+red on three different gates sums to the threshold and gives CutFiner; NoResult never counts; Green does not reset; two unsuccessful cuts
+give Stuck(TwoCutsFailed); same failed steps repeated gives Stuck(NoMovement) while changing failed steps does not; returns_left follows
+the counter; a custom threshold of 2 changes the point of action."""
+
+[[unit]]
+id = "U-038"
+item = "P-005"
+title = "kapel-gate: fresh reviewer verdict and the small-obvious-edit fork"
+deps = ["U-037"]
+files = ["crates/kapel-gate/src/lib.rs", "crates/kapel-gate/src/review.rs", "crates/kapel-gate/src/fork.rs"]
+size = 145
+check = "cargo test -p kapel-gate"
+what = """Two small pure modules; the unit is the last of the chain. Serves R-057 and R-051.
+(1) src/review.rs. const REVIEW_QUESTION = "Is it more complex than needed now?" (style is not assessed; the text says so).
+fn review_prompt(unit_title: &str) -> String contains REVIEW_QUESTION and the statement that the reviewer has no write permission.
+struct ReviewerFacts { reviewer_session: String, executor_session: String, reviewer_started_at: u64, commit_at: u64, history_items:
+u32 } (times as program-set counters, journal order numbers). fn check_fresh(&ReviewerFacts) -> Result<(), NotFresh> where NotFresh
+is NoneSameSession, StartedBeforeCommit or HasHistory (checked in that order). struct Verdict { fingerprint: Fingerprint, accepted:
+bool, text: String }; Verdict::record(facts, fingerprint, accepted, text) is the only constructor and fails with NotFresh for a not
+fresh reviewer, so the verdict file is written by the program; fn is_current(&self, tip: &Fingerprint) -> bool is false after the tip
+changes (stale).
+(2) src/fork.rs. struct SmallEditLimits { max_lines: u32 (default 30), } from the settings. struct EditFacts { from_spec: bool,
+marked_small_obvious: bool, lines: u32, files_edited: u32, has_check: bool }. enum ForkDecision { RunningAtOnce, ToProject {
+reason: String }, NotApplicable }. fn small_fork(&EditFacts, &SmallEditLimits) -> ForkDecision: from_spec gives NotApplicable (a unit cut
+in the Spec and passed the give-out check does not use the fork); otherwise RunningAtOnce only when marked_small_obvious AND lines <=
+max_lines AND files_edited == 1 AND has_check; any other case gives ToProject with the first failed condition named (the program checks
+the numbers, the mark alone is not enough).
+Tests: prompt contains the question and the no-write statement; same session id fails; start before commit fails; history fails;
+fresh reviewer gives a verdict carrying the fingerprint; verdict is stale for a new tip; 30 lines one file with a check is
+RunningAtOnce; 31 lines, 2 files, no check and a missing mark each go to ToProject with their own reason; an 80 line two-file edit from
+the Spec is NotApplicable."""
+
+[[item]]
+id = "P-006"
+title = "Devices and the pool: cards, checks, pool states, admission, fit, vanished rule"
+parent = ["R-060", "R-061", "R-062", "R-063", "R-067", "R-073"]
+wave = 2
+
+[[unit]]
+id = "U-039"
+item = "P-006"
+title = "kapel-device: device card and local config reading"
+deps = []
+files = ["crates/kapel-device/Cargo.toml", "crates/kapel-device/src/lib.rs", "crates/kapel-device/src/card.rs"]
+size = 120
+check = "cargo test -p kapel-device"
+what = """New crate kapel-device (Cargo.toml with the workspace keys edition, authors, rust-version, license, publish, and [lints] workspace = true;
+dependencies serde and toml; src/lib.rs starts with a `//!` purpose line). Module card.rs: types DeviceId (newtype over String, non-empty),
+Os (closed list: linux, windows, macos; unknown value is an error, not a panic), Kind (own, cloud; R-073: a cloud device is an ordinary card
+marked cloud, there is no action that starts a cloud device) and DeviceCard with the seven fields of R-061: os and os version, memory in MiB,
+processor (cores count and model name), programs (name to version map), environment package version, admitted projects (list of project
+names), kind. Parsing: `parse_devices(toml_text) -> Result<Vec<DeviceCard>, CardError>` for the format of ~/.config/kapel/devices.toml
+(array of tables [[device]] with an id and the fields above); the function takes text, never a path, so the repository holds no device data.
+Errors (typed, with the device id where known): duplicate id, empty id, memory zero, unknown os or kind. Test data uses placeholders only
+(dev-a, dev-b, user@host), no real addresses or names. Tests: a Linux card and a Windows card parse with all 7 fields filled (R-061);
+a cloud card is marked cloud (R-073); duplicate id, unknown os and zero memory are errors. Serves R-060, R-061, R-073."""
+
+[[unit]]
+id = "U-040"
+item = "P-006"
+title = "kapel-device: probe plan and probe output parsing"
+deps = ["U-039"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/probe.rs"]
+size = 140
+check = "cargo test -p kapel-device"
+what = """Module probe.rs: the check plan as data and parsing of what a device printed; nothing is executed here (the transport belongs to another part).
+`probe_plan(os: Os, programs: &[String]) -> Vec<ProbeStep>` where ProbeStep has a key (os, memory, cpu, program:<name>, claude_version) and a
+command line as a plain string chosen per OS (Linux and Windows differ; programs are looked up by `<name> --version`; claude is always
+included). Unknown program names are passed through as data, never interpolated into a shell without a check: a name with characters
+outside [A-Za-z0-9._+-] is rejected with an error (injection guard). `parse_probe(output: &str) -> Result<Probed, ProbeError>` parses a
+stable line format `key=value` (one per line, blank lines and lines starting with # ignored) into Probed {os, os_version, memory_mib, cores,
+cpu_model, programs map, claude_version: Option<String>}. Errors: missing required key, non-numeric memory, repeated key, malformed line.
+Output with a trailing carriage return (Windows) parses the same. Tests: plan for Linux and for Windows has the expected keys; a bad program
+name is rejected; a full Linux output and a full Windows output (CRLF) parse; a missing memory key is an error; garbage is an error.
+Serves R-062 (the check is performed on the device itself; this unit makes it data)."""
+
+[[unit]]
+id = "U-041"
+item = "P-006"
+title = "kapel-device: confirming a card against a probe, claude version pin"
+deps = ["U-040"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/confirm.rs"]
+size = 120
+check = "cargo test -p kapel-device"
+what = """Module confirm.rs: `confirm(card: &DeviceCard, probed: &Probed, pin: &ClaudePin) -> Verdict`. Verdict is Confirmed or Rejected(Vec<Mismatch>);
+Mismatch is a closed enum with a stable machine name and a human message: OsDiffers, MemoryOverstated (card memory above probed memory;
+a card below probed is fine: the card may reserve memory), CoresOverstated, ProgramMissing(name), ProgramVersionDiffers(name), ClaudeMissing,
+ClaudeVersionNotPinned (probed version differs from the pinned one). ClaudePin is a type holding the pinned version string (R-062 area:
+version pin from the decision on the pinned Claude Code version); the pinned value comes from settings and is passed in, never hard coded.
+All mismatches are collected, not only the first. `Mismatch::journal_reason()` returns a short Latin snake_case string for the journal
+record (the journal write itself is the caller's job). Tests: the card with overstated memory is rejected with MemoryOverstated (R-062);
+an exact card is Confirmed; two problems at once give two mismatches; a wrong claude version is ClaudeVersionNotPinned; a card with less
+memory than probed is Confirmed. Serves R-062."""
+
+[[unit]]
+id = "U-042"
+item = "P-006"
+title = "kapel-device: pool states and transitions"
+deps = ["U-041"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/pool.rs"]
+size = 140
+check = "cargo test -p kapel-device"
+what = """Module pool.rs: PoolState closed list (in_pool, checking, vanished, retired; snake_case in JSON, unknown value rejected; label method)
+and `Pool`, a plain in-memory registry keyed by DeviceId holding card, state and the time of the last seen sign of life (time is passed in as
+a plain u64 of seconds by the caller, the module never reads a clock). Operations as pure methods returning Result with a typed error:
+`add(card)` puts a new device into state checking (R-062: it is not in the pool before the check); `apply_check(id, Verdict)` moves
+checking to in_pool on Confirmed, and on Rejected keeps it out (state stays checking-failed as `checking` with the stored reasons, readable
+via `last_rejection(id)`); `recheck(id)` moves in_pool to checking (R-062: in the pool the card is checked again); `retire(id)` moves any state
+to retired, final (a retired id cannot be re-added; a later connect of the same id is an error); illegal transitions (for example
+apply_check on an in_pool device) return a typed error and change nothing. `state(id)`, `in_pool_ids()` sorted by id for stable order.
+Tests: new device is checking and not listed in in_pool_ids; confirmed enters, rejected does not and keeps reasons (R-062); recheck moves back;
+retired is final; an illegal transition changes nothing; two projects and three devices are all in one registry (R-060).
+Serves R-060, R-062."""
+
+[[unit]]
+id = "U-043"
+item = "P-006"
+title = "kapel-device: vanished device rule"
+deps = ["U-042"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/vanish.rs"]
+size = 110
+check = "cargo test -p kapel-device"
+what = """Module vanish.rs: the rule of R-063 as a pure function over the Pool. `heartbeat(pool, id, now)` records a sign of life. `sweep(pool, now,
+threshold_secs) -> Vec<Vanished>` finds every in_pool or checking device whose last sign of life is older than the threshold (the threshold
+comes from the settings and is an argument, never a constant), moves it to vanished and returns Vanished {id, silent_for_secs, reason}
+where reason is a stable string for the journal record (R-063: a record of the reason is written; the caller writes it). A device exactly at
+the threshold is not vanished (strictly older only); retired and already vanished devices are skipped; the result is sorted by id.
+A vanished device that sends a sign of life again goes to checking (not straight to in_pool: it must pass the check again, R-062) via
+`heartbeat`. The caller uses the returned ids to return the runs of those devices to the common list with "no result"; that is another part
+and is not done here. Tests: silent past the threshold vanishes and appears in the result; at the threshold it does not; a vanished device
+is not in in_pool_ids; its return goes to checking; retired is never touched; two devices vanish in id order. Serves R-063."""
+
+[[unit]]
+id = "U-044"
+item = "P-006"
+title = "kapel-device: load, admission and fit of a run to a device"
+deps = ["U-043"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/fit.rs"]
+size = 140
+check = "cargo test -p kapel-device"
+what = """Module fit.rs: where a run may go (R-067) and which projects a device admits (R-061). Types: Load {used_memory_mib, busy_cores, sessions}
+(passed in by the caller, measured elsewhere) and Need {project, os: Option<Os>, programs: Vec<String>, memory_mib, cores}.
+`admits(card, project) -> bool` (R-061: a project not admitted to the device gets no runs on it; an empty admission list admits nothing).
+`fit(pool, loads, need) -> Result<Vec<DeviceId>, NoFit>` returns the devices that are in_pool, admit the project, have the required OS and
+all required programs, and have free memory (card memory minus used) and free cores at least as large as the need; sorted by free memory
+descending then id, so the order is stable. NoFit carries a closed reason list (no_device_with_os, no_device_with_program, not_admitted,
+not_enough_free_memory, not_enough_free_cores, none_in_pool): the reason of the last filter that emptied the set, so the caller can say why
+there is no suitable device (the waiting itself is another part). Devices that are checking, vanished or retired are never returned.
+Tests: a run requiring Windows with only Linux devices gives no_device_with_os; with a Windows device it returns it (R-067); a project not
+admitted gets nothing (R-061); full memory excludes the device; ordering is stable; a vanished device is never offered. Serves R-060, R-061, R-067."""
+
+[[item]]
+id = "P-007"
+title = "Common run list: requirements, ordering, matching, outcomes, parts, flakiness"
+parent = ["R-064", "R-065", "R-066", "R-067", "R-068", "R-069", "R-071"]
+wave = 2
+
+[[unit]]
+id = "U-045"
+item = "P-007"
+title = "kapel-runs: run record and requirements, unknown requirement refused"
+deps = []
+files = ["crates/kapel-runs/Cargo.toml", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/run.rs"]
+size = 120
+check = "cargo test -p kapel-runs"
+what = """New crate kapel-runs. Cargo.toml uses edition.workspace, authors.workspace, rust-version.workspace, license.workspace,
+publish.workspace, [lints] workspace = true; dependencies: serde (derive), kapel-model by path; dev-dependencies: serde_json.
+src/lib.rs starts with a `//!` purpose line and declares `pub mod run`. Types in run.rs (defined here for now, they may later
+move to kapel-model): `RunId(u64)`, `ProjectId(String)`, `RunKind` (closed list: holds_other_work, short, long; snake_case
+JSON, unknown value is an error), `Requirements { os: Option<Os>, programs: Vec<String>, min_memory_mb: u64, device: Option<String> }`
+where `Os` is linux, windows, macos, and `device` is a specific device named by the center only (R-065). `Run { id, project,
+kind, requirements, enqueued_at: u64 }` (time is a plain number of seconds passed in by the caller; the crate never reads a
+clock). `RunList` holds runs in arrival order: `enqueue(run)` and `runs()`. `Requirements::from_json(&str)` is strict: a field
+that is not one of the known kinds (serde deny_unknown_fields) returns `RequirementError::Unknown { field }` carrying the field
+name as the reason, and the run is NOT added to the list (R-069); a known but unsatisfiable requirement is not an error here.
+Programs are normalized to a sorted deduplicated list. Tests: three runs of different projects queued give 3 records with
+project, requirements and kind (R-065); an unknown requirement field is refused with the field name in the reason and the list
+stays empty (R-069); an unknown kind or os value is an error; JSON round-trip of Run. Serves R-065, R-069."""
+
+[[unit]]
+id = "U-046"
+item = "P-007"
+title = "kapel-runs: matching a run to a device that has everything"
+deps = ["U-045"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/device.rs"]
+size = 120
+check = "cargo test -p kapel-runs"
+what = """Add `pub mod device`. A plain-data view of a device, defined here because the real device card belongs to a later crate:
+`DeviceView { name: String, os: Os, programs: BTreeSet<String>, total_memory_mb: u64, free_memory_mb: u64, free_cpu_percent:
+u8 }`. `Fit` enum: `Fits`, `Busy` (everything present but not enough free memory or free processor right now), `Lacks`
+(the device never can satisfy: wrong OS, a missing program, total memory too small, or a named device that is another one).
+`fit(req, device, min_free_cpu_percent) -> Fit`: the free-processor threshold is a parameter (it comes from settings, R-106).
+`place(req, devices, min_free_cpu_percent) -> Placement` with variants `On(index)` (the first fitting device by name order, so
+the choice is deterministic), `WaitBusy` (some device could take it later), `NoSuitableDevice { need: Requirements }`
+(no device in the pool can ever fit; the caller turns this into an inbox item "Waiting for you" at queue time, R-068; this
+crate only returns the description of the needed device). An empty device list is `NoSuitableDevice`. `place` accepts an
+`exclude: &[String]` of device names so a retry avoids the device that was lost (used by unit 4). Tests: a run requiring Windows
+with only Linux devices gives NoSuitableDevice and starts when a Windows device is added (R-067); a missing program is Lacks; full
+memory is Busy not Lacks; a named device is honored and a different name is Lacks; ties are broken by name; exclude skips a device.
+Serves R-067, R-068."""
+
+[[unit]]
+id = "U-047"
+item = "P-007"
+title = "kapel-runs: order by kind, project share and aging"
+deps = ["U-046"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/order.rs"]
+size = 130
+check = "cargo test -p kapel-runs"
+what = """Add `pub mod order`. A pure function `order(runs: &[Run], now: u64, rule: &OrderRule) -> Vec<RunId>` that never mutates the
+list, so a changed rule applies to waiting runs at once without a restart (the rule is an argument, R-072 style). `OrderRule {
+weights: BTreeMap<ProjectId, u32>, aging_threshold_secs: u64 }`; a project missing from weights has weight 1 (equal by default).
+Algorithm: (1) a run waiting longer than aging_threshold_secs (now - enqueued_at) is raised: it goes before all non-raised runs,
+raised runs among themselves by longest wait then id; (2) the rest are ranked by kind: holds_other_work, then short, then long;
+(3) inside one kind, projects share turns by weight: weighted round robin by the smallest `taken / weight` (cross-multiplied
+integers, no floats), each project's own runs in arrival order; a project with no run in that kind gives its share to the
+others automatically (an unused share goes to the others). Ties by project name then run id so the result is deterministic.
+Tests: 1 long and 3 short runs of two projects, short ones first (R-066); project B empty means all of A goes in a row; weights
+2:1 give the pattern A,A,B,A,A,B; a long run waiting past the threshold jumps before short fresh runs; changing the rule
+changes the order of the same list. Serves R-066."""
+
+[[unit]]
+id = "U-048"
+item = "P-007"
+title = "kapel-runs: three outcomes, no result returns the run to the list"
+deps = ["U-047"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/outcome.rs"]
+size = 130
+check = "cargo test -p kapel-runs"
+what = """Add `pub mod outcome` using `kapel_model::RunOutcome` (green, red, no result) rather than a new type. Add to `RunList`:
+`start(run_id, device)` records which device a run is on (error if the run is unknown or already started);
+`finish(run_id, outcome: RunOutcome) -> Finished`. Behavior: green and red remove the run from the list and return
+`Finished::Done { counts_as_attempt }` (uses `RunOutcome::counts_as_attempt`; red counts, green counts as the attempt that
+passed); `NoResult` puts the run back as waiting with its original enqueued_at (so aging is kept), adds the device it ran on to
+the run's `excluded_devices` list, returns `Finished::Requeued` and does NOT count as an attempt and is never reported as red
+(R-064). `device_lost(device_name) -> Vec<RunId>` makes every run on that device finish with NoResult (R-063/R-064 hook; the
+journal write is the caller's job, this crate returns the list of affected run ids and a reason string "device_lost").
+`attempts(unit_run_key)` is not here: the unit counter belongs to the caller; this crate only reports `counts_as_attempt`.
+Tests: a run with a broken connection ends NoResult, the attempt flag is false, the run is waiting again and the retry avoids
+the lost device when passed to `place` with `exclude` (R-064); red and green leave the list; finishing an unknown run is an
+error; losing a device with 2 runs requeues both and keeps their wait time. Serves R-064."""
+
+[[unit]]
+id = "U-049"
+item = "P-007"
+title = "kapel-runs: splitting a long run into parts"
+deps = ["U-048"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/parts.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Add `pub mod parts`. Pure splitting of a long suite: `split(tests: &[TestCost], max_part_secs: u64) -> Vec<Part>` where
+`TestCost { name: String, est_secs: u64 }` and `Part { tests: Vec<String>, est_secs: u64 }`. The limit comes from settings
+(R-071) and is an argument. Greedy first-fit-decreasing by est_secs (ties by name) so the result is deterministic; no part
+exceeds max_part_secs unless a single test is longer than the limit, in which case it sits alone in its own part and the part
+is flagged `oversized: true` (it cannot be cut further here). Every test appears in exactly one part; empty input gives no parts;
+max_part_secs = 0 is an error. `RunList::split_run(run_id, parts_count)` is out of scope; the caller enqueues each part as its own
+Run of kind long or short by estimated length. Rule that a running part is never interrupted is kept by design: this module
+only splits, it has no cancel call; a test asserts that `split` takes no running-state argument and that splitting twice
+gives identical output. Tests: a suite longer than the limit gives parts each within the limit; every test exactly once; an
+oversized single test is alone and flagged; determinism. Serves R-071."""
+
+[[unit]]
+id = "U-050"
+item = "P-007"
+title = "kapel-runs: repeat the same input to detect a flaky run"
+deps = ["U-049"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/flaky.rs"]
+size = 110
+check = "cargo test -p kapel-runs"
+what = """Add `pub mod flaky`. `Fingerprint(String)` (code and environment package version, computed by the caller; R-055 owns the
+cache). `FlakyTracker` keeps, per fingerprint, the list of counted outcomes (green and red only; NoResult is ignored, never
+stored as red, R-064). `record(fp, outcome)` and `verdict(fp, min_runs: u32) -> Verdict` with `NotEnough`, `Stable(Green|Red)`
+(all counted outcomes equal and at least min_runs), `Flaky { greens, reds }` (both green and red seen for the same input).
+`needs_repeat(fp, min_runs) -> bool` is true while the count of counted outcomes is below min_runs, so the caller can enqueue
+the same input again. The repeat count comes from settings (argument). Tests: green, red on the same fingerprint is Flaky with
+counts; three greens with min_runs 3 is Stable(Green); NoResult entries never change the verdict or the count; different
+fingerprints do not mix; needs_repeat flips to false at min_runs. Flakiness is a derived verdict only; marking a unit or
+raising it to the owner is the caller's job. Serves R-064 (no result is not red); flakiness itself has no R id in the range
+given to this line."""
+
+[[item]]
+id = "P-008"
+title = "Merge queue, snapshots, bisection of red snapshots, versions and channels"
+parent = ["R-074", "R-075", "R-078", "R-079", "R-080", "R-081"]
+wave = 2
+
+[[unit]]
+id = "U-051"
+item = "P-008"
+title = "kapel-merge: new crate and the check window rule"
+deps = []
+files = ["crates/kapel-merge/Cargo.toml", "crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/window.rs"]
+size = 100
+check = "cargo test -p kapel-merge"
+what = """New crate kapel-merge. Cargo.toml: package name kapel-merge, version 0.1.0, edition.workspace = true, authors.workspace = true,
+rust-version.workspace = true, license.workspace = true, publish.workspace = true, [lints] workspace = true, dependencies by path:
+kapel-model (more path dependencies are added by later units only if needed). src/lib.rs starts with a `//! ...` line (purpose:
+merge queue, snapshots and versions) and declares `pub mod window;`. Serves R-074 (window part).
+window.rs: `WindowRule { on_failure: Shrink, on_success: Grow, min: u32, max_setting: Option<u32> }` with the default
+(halve on failure, +1 on success, min 1, no extra cap); enums `Shrink` (Halve, Set(u32)) and `Grow` (Add(u32), Keep). A struct
+`Window { size: u32, rule: WindowRule }` with `next_on_failure()`, `next_on_success(free_capacity: u32)` and `clamp(free_capacity)`:
+the result is never below `min` (but never above free capacity when free capacity >= min; when free capacity is 0 the window is `min`),
+and never above `max_setting`. `set_rule` replaces the rule and the next step follows the new rule. All arithmetic saturating, no panics.
+Tests: default window 4 + failure = 2; 4 + success = 3 (with enough capacity); 3 + success with free capacity 2 = 2; 1 + failure = 1;
+free capacity 0 gives min; a changed rule (Set(1) on failure, Add(2) on success) changes the next window; u32::MAX does not overflow."""
+
+[[unit]]
+id = "U-052"
+item = "P-008"
+title = "kapel-merge: queue admission and failed change removal"
+deps = ["U-051"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/queue.rs"]
+size = 140
+check = "cargo test -p kapel-merge"
+what = """Pure queue logic, no git. Serves R-074 (a change enters only if checked on top of the fresh main branch together with those ahead of it)
+and R-075 (failed change removed, others re-checked).
+queue.rs: `Entry { unit: String, change: String }` (change = an opaque id of the change, e.g. a commit id). `Check { base: String,
+stack: Vec<String> }` is the record of a joint check: the main branch head it ran on and the ordered change ids checked together.
+`Queue { entries: Vec<Entry>, head: String, stopped: bool }` with `new(head)`, `push(entry)` (rejects a duplicate unit or change with an error),
+`window(&self, size) -> Vec<Entry>` (the first `size` entries), and `admit(&mut self, check: &Check, green: bool) -> Result<Admitted, AdmitError>`.
+Rules: admit fails with `AdmitError::StaleBase` when check.base != head; with `AdmitError::NotPrefix` when check.stack is not exactly the first
+n entries of the queue by change id (a change checked without those ahead of it is refused); with `AdmitError::Stopped` when the queue is stopped.
+On green: the checked entries leave the queue, the head becomes the id of the last change (head = last change id), result `Admitted { merged: Vec<Entry> }`.
+On red: `fail(&mut self, check: &Check, culprit: &str) -> Result<Failed, AdmitError>`: the culprit entry is removed from the queue, the rest keep their
+order and must be re-checked (returned in `Failed { removed: Entry, recheck: Vec<Entry>, counter_delta: u32 }` with counter_delta = 1);
+a culprit not in the check stack is an error.
+Tests: queue of 4, the 2nd red: the 2nd removed, recheck is [1, 3, 4], counter_delta 1; a check with another base is StaleBase and nothing changes;
+a check skipping an entry ahead is NotPrefix; green merge advances head and empties the checked entries; stopped queue refuses; duplicate push is an error."""
+
+[[unit]]
+id = "U-053"
+item = "P-008"
+title = "kapel-merge: snapshots and one full run per snapshot"
+deps = ["U-052"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/snapshot.rs"]
+size = 130
+check = "cargo test -p kapel-merge"
+what = """Pure state machine for snapshots and full runs. Serves R-049 (snapshot rule) and R-078 (one full run per snapshot, green mark).
+snapshot.rs: `Snapshot { number: u32, head: String, merged_units: Vec<String>, state: SnapshotState }`, `SnapshotState` = Pending, Running, Green, Red
+(own enum, a type that may later move to kapel-model). `Tracker { snapshots: Vec<Snapshot>, accumulated: Vec<(String /*unit*/, String /*head after merge*/)>, running: Option<u32> }`.
+Methods: `record_merge(unit, head) -> Option<u32>`: adds to `accumulated`; if no full run is running, takes a snapshot at once (number = previous + 1,
+head = this head, merged_units = everything accumulated, state Pending, accumulated cleared) and returns its number; if a full run is running, only accumulates and returns None.
+`start_run(number) -> Result<(), RunError>`: only a Pending snapshot, only when nothing runs (otherwise RunError::Busy); state Running.
+`finish_run(number, green: bool) -> Result<Option<u32>, RunError>`: sets Green or Red, frees the run slot, and if merges accumulated meanwhile takes ONE snapshot
+with all of them and returns its number (never several). A snapshot never gets a second run (RunError::AlreadyRun). Unknown number is RunError::Unknown.
+`last_green()` returns the newest Green snapshot.
+Tests (the R-078 scenario): merge 1 -> snapshot 1, start run; merges 2, 3, 4 while running -> no snapshots; finish -> exactly one snapshot 2 containing units 2, 3, 4;
+start_run on a running tracker is Busy; a run cannot be started twice on the same snapshot; green sets the mark and last_green; red mark kept; unknown number is an error."""
+
+[[unit]]
+id = "U-054"
+item = "P-008"
+title = "kapel-merge: bisection of a red snapshot and rollback plan"
+deps = ["U-053"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/bisect.rs"]
+size = 130
+check = "cargo test -p kapel-merge"
+what = """Finding the guilty change and planning the rollback, pure logic. Serves R-079.
+bisect.rs: `find_guilty<F: FnMut(&[String]) -> Verdict>(merges: &[Merge], mut probe: F) -> Result<Guilty, BisectError>` where `Merge { unit, change }`
+is the ordered list of merges between the last green snapshot (excluded) and the red one (included), `Verdict` = Green, Red, NoResult.
+`probe` is given the prefix of change ids (the main branch state after the first k merges) and runs a check (a fake in tests; the caller wires the real run).
+Binary search for the first prefix that is Red: assumes the empty prefix is green (the last green snapshot) and the full list is red; if the full list probe returns Green
+the error is `NotReproducible`; a NoResult verdict stops with `Inconclusive` (no guess). Returns `Guilty { index, unit, change, probes: usize }`; probes <= ceil(log2(n)) + 1.
+Empty list is `BisectError::Empty`.
+`plan_rollback(guilty: &Guilty, was_done: bool, fix_id: &str) -> RollbackPlan { revert_change, unit_move: (from, to), fix_unit_id, remove_done_mark }`:
+the unit moves to status RolledBack (from Merged, or from Done with remove_done_mark = true), uses kapel_model::UnitStatus values; a new fix unit id is recorded
+(the plan edit itself is done by the caller; this crate only returns the data). A rollback goes through the queue: `rollback_entry(guilty) -> Entry` returns a queue Entry
+with unit = "<unit>-rollback" and change = "revert-<change>".
+Tests (R-079 scenario): 4 merges, the 3rd breaks: found with at most 3 probes; first merge guilty; last merge guilty; a single merge; Empty; NotReproducible; Inconclusive;
+plan for a Merged unit and for a Done unit (remove_done_mark true); the rollback entry names."""
+
+[[unit]]
+id = "U-055"
+item = "P-008"
+title = "kapel-merge: version numbers and channels, stable only by the owner's word"
+deps = ["U-054"]
+files = ["crates/kapel-merge/src/lib.rs", "crates/kapel-merge/src/version.rs"]
+size = 140
+check = "cargo test -p kapel-merge"
+what = """Versions and channels, pure logic. Serves R-080 (the part that is not unclear: an entry in the fast channel inside Kapel; what a "real installation" means is NOT built)
+and R-081 (stable only by the owner's word with the version number).
+version.rs: `Version { major, minor, patch }` (Ord, Display "0.4.2", FromStr rejecting anything but three numbers).
+`Channels { versions: Vec<VersionRecord>, fast: Vec<Version>, stable: Vec<Version>, corrections: Vec<Correction> }`, `VersionRecord { version, snapshot: u32 }`.
+`publish_green(snapshot: u32) -> Version`: each green snapshot gets the next patch number (strictly increasing, starts at 0.1.0 on an empty history), is added to `fast`;
+the same snapshot cannot be published twice (error `VersionError::AlreadyPublished`).
+`Word { version: Version, approved: bool, reason: Option<String> }` is the owner's recorded answer.
+`release(word: Option<&Word>, version: &Version) -> Result<ReleaseEvent, VersionError>`: refused with `NoWord` when word is None; with `WordMismatch` when the word's number differs
+from the version; with `UnknownVersion` when the version is not in fast. Approved: the version is added to `stable` and stays in fast too, returns
+`ReleaseEvent::Released { version }` (the caller writes it to the journal with the number). Not approved: the version stays only in fast, a `Correction { parent: version, reason }`
+is recorded (a "no" without a reason is `VersionError::ReasonRequired`), returns `ReleaseEvent::Declined { version, reason }`; the caller turns the correction into a plan item whose parent is the version.
+Stable cannot contain a version twice (`AlreadyStable`).
+Tests: two green snapshots get 0.1.0 and 0.1.1 and both are in fast; duplicate snapshot is an error; release without a word is NoWord and stable stays empty; mismatched word;
+approved word moves the version to stable; "no" with a reason keeps it out of stable and records a correction with that parent; "no" without a reason is an error; parse and order ("0.4.10" > "0.4.9")."""
+
+[[item]]
+id = "P-009"
+title = "Environment package: versioned guards and checks with security class, install plan, rollback"
+parent = ["R-083", "R-085", "R-086", "R-088", "R-089", "R-096", "R-097"]
+wave = 2
+
+[[unit]]
+id = "U-056"
+item = "P-009"
+title = "kapel-env: crate, class of a guard or check, mechanical security rule"
+deps = []
+files = ["crates/kapel-env/Cargo.toml", "crates/kapel-env/src/lib.rs", "crates/kapel-env/src/class.rs"]
+size = 110
+check = "cargo test -p kapel-env"
+what = """Serves R-088 (creation side). New crate kapel-env: Cargo.toml with edition/authors/rust-version/license/publish from the
+workspace, [lints] workspace = true, dependency serde (derive), dev-dependency serde_json; src/lib.rs starts with a //! line and
+declares the module class. In class.rs: enum Class { Security, Quality } (serde snake_case, unknown value is an error, not a panic);
+enum ElementKind { Guard, Check }; enum Topic { Secrets, DataDeletion, OutboundNetwork, AccessRights, Other } with a pure
+function Topic::forces_security() (true for the first four). struct Element { id: String, kind: ElementKind, class: Class,
+topic: Topic, enabled: bool, text: String } (text = the rule body). Builder function create_element(id, kind, topic, requested:
+Option<Class>, text) -> Result<Element, CreateError>: requested None is refused (CreateError::MissingClass); a forcing topic always
+yields Class::Security, and a request for Quality on such a topic is refused (CreateError::SecurityTopicNotQuality) instead of being
+silently changed; Other accepts either class; empty id or text is refused; new elements are enabled. Tests: no class refused; center
+sets Quality on Other accepted; each of the four forcing topics with None is refused, with Some(Security) gives Security, with
+Some(Quality) refused; JSON round trip; unknown class string is an error. Note: Class and Topic may later move to kapel-model."""
+
+[[unit]]
+id = "U-057"
+item = "P-009"
+title = "kapel-env: who may change a security element"
+deps = ["U-056"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/change.rs"]
+size = 120
+check = "cargo test -p kapel-env"
+what = """Serves R-088 (change side). In change.rs: enum Actor { Center, OwnerWord { reference: String } } (the owner's word carries a
+non-empty journal reference, R-021; an empty reference is refused at construction by Actor::owner_word(reference) -> Option);
+enum Change { Weaken { new_text: String }, SwitchOff, SwitchOn, SetClass(Class), Edit { new_text: String } }. Pure function
+apply_change(element: &Element, change: Change, actor: &Actor) -> Result<Element, ChangeError> returning a new element, never
+mutating. Rules: Center on a Quality element may Edit, SwitchOff, SwitchOn, SetClass(Quality), and SetClass(Security) (raising to
+Security is always allowed to the center); Center on a Security element may only SwitchOn; since strength cannot be judged
+mechanically, every Edit,
+Weaken, SwitchOff and SetClass(Quality) on a Security element by the Center is rejected with ChangeError::OwnerWordRequired; the same
+changes by OwnerWord pass. Exception that stays mechanical: SetClass(Quality) on an element whose topic forces security is rejected
+even for the owner (ChangeError::TopicForcesSecurity) because the class is derived by the program from the topic; the owner may
+change the topic only by a separate Edit of the whole element, out of scope here. Tests: center switches off a quality check ok;
+center switch-off, weaken, move-to-quality of a security element each rejected; owner word does the first two; owner move to
+quality on a forcing topic rejected; empty owner reference is None; the input element is unchanged after a rejected change.
+Note: Actor may later move to kapel-model."""
+
+[[unit]]
+id = "U-058"
+item = "P-009"
+title = "kapel-env: package manifest, version, install plan"
+deps = ["U-057"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/package.rs"]
+size = 130
+check = "cargo test -p kapel-env"
+what = """Serves R-083 (package and install plan). In package.rs: struct Version(u32) with Ord; struct Package { version: Version,
+elements: Vec<Element>, docs: Vec<DocEntry> } with DocEntry { id, path } (relative path strings; absolute paths and ".." are
+refused by Package::validate). Package::validate() -> Result<(), PackageError> checks: unique element ids, unique doc ids, every
+element passes the class rule of kapel-env-1 (an element with a forcing topic and Quality class is a validation error), at least
+one element. Function plan_install(target: &Package, installed: Option<&Package>) -> InstallPlan { add: Vec<id>, replace:
+Vec<id> (same id, different content), remove: Vec<id>, from: Option<Version>, to: Version }; deterministic order (sorted by id).
+Edge: installing the same version with identical content gives an empty plan (is_noop() true); installing a lower version than the
+installed one is refused (InstallError::Downgrade) except through the rollback unit; removal of a Security element by a plan is
+listed in plan.removes_security() so the caller can require the owner's word. Tests: fresh install adds all; one changed element is
+in replace; removed element in remove; identical is noop; downgrade refused; duplicate id fails validate; absolute doc path fails;
+removes_security true only when a security element is removed. Package JSON round trip."""
+
+[[unit]]
+id = "U-059"
+item = "P-009"
+title = "kapel-env: version check on a device before giving out work"
+deps = ["U-058"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/devicecheck.rs"]
+size = 100
+check = "cargo test -p kapel-env"
+what = """Serves R-083 (check before giving out work). In devicecheck.rs: struct DeviceReport { device: String, version:
+Option<Version> } (device id is an opaque label, no real addresses; None means unknown or not installed). enum Gate { Allowed,
+Blocked { reason: BlockReason } } with BlockReason::{PackageVersion { expected, found: Option<Version> }}; function
+check_device(expected: Version, report: &DeviceReport) -> Gate: equal is Allowed; lower, higher or unknown is Blocked (a higher
+version is also blocked: the device must match the project exactly). Function gate_event(gate: &Gate, device: &str) -> Option<
+EnvEvent> where EnvEvent { kind: String, device: String, package_version: Option<String>, data: serde_json::Value } mirrors the
+journal event fields (kind "unit_withheld" with data.reason == "package version" for a block; None for Allowed); it does not
+depend on kapel-journal, the caller converts. Tests (the R-083 check): device one version lower is Blocked with reason string
+"package version" and an event; after the report shows the expected version it is Allowed and gives no event; unknown version is
+Blocked; higher is Blocked; event JSON contains no host names (device label is passed through unchanged)."""
+
+[[unit]]
+id = "U-060"
+item = "P-009"
+title = "kapel-env: broken guard blocks and restores the previous version"
+deps = ["U-059"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/rollback.rs"]
+size = 130
+check = "cargo test -p kapel-env"
+what = """Serves R-096 and the restore part of R-083. In rollback.rs: struct PackageHistory { versions: Vec<Package>, current: usize }
+holding installed packages in order (history is kept, never dropped); methods current(), previous() -> Option<&Package>,
+install(package) -> Result<(), InstallError> (version must be strictly higher than the current one, package must validate),
+restore_previous() -> Result<RestorePlan, RestoreError> which moves current back one step, returns a RestorePlan built from
+plan_install semantics but allowed to go down (a new field allow_downgrade, set only here), and RestoreError::NoPrevious when
+there is none. enum GuardOutcome { Passed, Broke { guard_id: String, why: String } } (why is a short message; a guard that
+panics or errors is reported as Broke by the caller). Function on_guard_result(outcome, history: &mut PackageHistory) ->
+GuardResponse { allow_action: bool, restored: Option<RestorePlan>, events: Vec<EnvEvent> }: Passed gives allow_action true and no
+events; Broke gives allow_action false (the action is blocked, never let through), restores the previous version, and emits events
+"guard_broke" and "package_restored" with the guard id and both versions; when there is no previous version the action is still
+blocked and the event "package_restore_failed" is emitted. The fix goes as a new, higher package version through install. Tests: broken
+guard blocks, version goes back by one, two events; passed guard changes nothing; broken guard on the first version blocks and
+reports restore failed; after restore a new higher install works and a lower one is refused; restore twice in a row walks back two
+steps."""
+
+[[unit]]
+id = "U-061"
+item = "P-009"
+title = "kapel-env: did-not-help count for checks"
+deps = ["U-060"]
+files = ["crates/kapel-env/src/lib.rs", "crates/kapel-env/src/helpcount.rs"]
+size = 120
+check = "cargo test -p kapel-env"
+what = """Serves R-089 and R-097. In helpcount.rs: struct CheckStats { triggers: u32, not_helped: u32, marks: Vec<Mark> } with Mark
+{ reason: String } (reason must be non-empty, as the center sets the mark with a reason). record_trigger(), mark_not_helped(
+reason) -> Result<(), MarkError> (refuses empty reason and a mark count above triggers). Pure function evaluate(element:
+&Element, stats: &CheckStats, limit_percent: u32) -> Verdict where the limit comes from settings (default constant 10) and
+the rate is not_helped * 100 / triggers using integer math with a minimum of one trigger; the limit is exceeded only when
+strictly above it (10 of 100 is at the limit, 11 of 100 is above; zero triggers never exceeds). Verdict::{Fine, SwitchOff {
+record: EnvEvent }, SecurityProtected { event: EnvEvent }}: a Quality check above the limit gives SwitchOff with an event "check_switched_off" carrying
+check id, counts and the limit (the caller applies it through the class rules; switching off is the center acting on a quality
+element and is accepted by apply_change); a Security element above the limit never switches off, it gives SecurityProtected
+with an event "security_check_needs_fix" (the change itself still needs the owner's word, R-088). R-097: mark_not_helped never
+creates an inbox item; the function metrics_line(stats) -> String returns a stable text such as "not_helped=11 triggers=100" for
+the summary, and there is no API in this crate that produces an inbox entry (a test asserts evaluate returns only the three
+variants and that EnvEvent kinds contain no "inbox"). Tests: 11 of 100 on a quality check gives SwitchOff with record; 10 of 100
+gives Fine; 11 of 100 on a security check gives SecurityProtected; empty reason refused; marks above triggers refused; zero
+triggers is Fine; custom limit 20 respected."""
+
+[[item]]
+id = "P-010"
+title = "Owner's word and the inbox: kinds, reasons to call, recording, answers, question routing"
+parent = ["R-006", "R-017", "R-018", "R-019", "R-020", "R-021", "R-022"]
+wave = 2
+
+[[unit]]
+id = "U-062"
+item = "P-010"
+title = "kapel-word: crate and the closed list of inbox item kinds"
+deps = []
+files = ["crates/kapel-word/Cargo.toml", "crates/kapel-word/src/lib.rs", "crates/kapel-word/src/inbox_kind.rs"]
+size = 90
+check = "cargo test -p kapel-word"
+what = """Create the crate kapel-word: Cargo.toml with edition/authors/rust-version/license/publish from the workspace, [lints] workspace = true,
+dependencies serde (derive), kapel-model by path; dev-dependency serde_json. src/lib.rs starts with `//! <purpose>` and declares
+`pub mod inbox_kind;` and re-exports. inbox_kind.rs: `pub enum InboxKind` (serde snake_case, Debug, Clone, Copy, PartialEq, Eq, Hash),
+a closed list of exactly the 9 kinds of R-017: ViewQuestion (question on the owner's view, including an unclear view, R-019),
+VersionRelease (a version waits for "yes"), SecurityLoosening (loosening a security ban), SecurityPermission (permission request of
+class "security", R-006), PlanItemChange (withdraw, override or defer a plan item that carries the owner's view), StackChoice,
+CenterQuestion (R-006), DeviceNeeded, RollbackMessage. Methods: `all() -> [InboxKind; 9]`, `label()` (short English display name),
+`machine_name()` matching the serde name. Reading JSON with a value outside the list is an error, not a panic. Serves R-017.
+Tests: all() has 9 distinct values; every value round-trips through serde_json; a foreign value is an error; labels are unique and non-empty;
+machine_name equals the serialized string for each kind."""
+
+[[unit]]
+id = "U-063"
+item = "P-010"
+title = "kapel-word: the ten kinds of the owner's word and the word record"
+deps = ["U-062"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/word.rs"]
+size = 120
+check = "cargo test -p kapel-word"
+what = """word.rs: `pub enum WordKind`, the complete list of 10 (R-020, decision of the center "10 in all"): Version, View, PlanItem
+(withdraw, override, defer), Stack, SecurityBan (ban and its class, R-088), PermissionAnswer (class "security", R-006), CenterAnswer,
+ProjectWeight, DeviceAdmission (admission of projects to a device). serde snake_case, `all()`, `label()`.
+`pub enum Verdict { Yes, No }`. `pub struct Subject { pub project: String, pub target: String }` (what the word relates to, e.g. a
+unit, version or inbox item id). `pub struct OwnerWord { pub kind: WordKind, pub text: String, pub subject: Subject,
+pub at_ms: u64, pub verdict: Option<Verdict>, pub reason: Option<String> }`: the verbatim text, what it refers to, when (R-020).
+The time `at_ms` is a parameter given by the caller (the program clock), never read inside the constructor, so tests are deterministic.
+`OwnerWord::new(...) -> Result<OwnerWord, WordError>` (thiserror is NOT used; implement Display by hand or use a small enum with
+Debug) rejects: empty or whitespace-only text; empty project or target; a Version word with verdict No and no non-empty reason
+("a no on a version contains the reason", R-020). The text is stored byte-for-byte, no trimming or normalization of the stored text
+(verbatim). Serves R-020. Tests: one valid word of each of the 10 kinds builds and round-trips through serde_json with exactly the
+three required fields present (text, subject, at_ms); the stored text equals the input including leading/trailing spaces and
+newlines; empty text rejected; whitespace-only rejected; Version+No without reason rejected, with reason accepted; Version+Yes
+needs no reason; unknown kind JSON is an error."""
+
+[[unit]]
+id = "U-064"
+item = "P-010"
+title = "kapel-word: only the program records a word, only from an owner action"
+deps = ["U-063"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/authority.rs"]
+size = 130
+check = "cargo test -p kapel-word"
+what = """authority.rs (R-021). `pub enum Origin { OwnerPanel { panel: String }, Session { role: kapel_model::Role, session: String } }`:
+where a request to record a word comes from. `pub struct WordRecorder` (no public constructor of OwnerWord bypasses it: the
+crate keeps `OwnerWord::new` public for data, but the only path that yields a record meant for the journal is
+`WordRecorder::record(origin, kind, text, subject, at_ms, verdict, reason) -> Result<OwnerWord, RecordError>`).
+Rule: Origin::Session of ANY role (center, executor, reviewer, program) is rejected with RecordError::NotOwnerAction; only
+OwnerPanel with a non-empty panel name passes and then delegates to OwnerWord::new. The recorder remembers rejected attempts as
+plain data (`rejections() -> &[Rejection]` with origin, kind, subject), so the core can journal them; no word is created for them.
+`pub enum ProtectedAction { ReleaseVersion, WithdrawOwnerViewItem, OverrideOwnerViewItem, DeferOwnerViewItem, LoosenSecurityBan }`
+with `required_word_kind()` (ReleaseVersion -> Version; the three item changes -> PlanItem; LoosenSecurityBan -> SecurityBan).
+`authorize(action, subject: &Subject, word: Option<&OwnerWord>) -> Result<(), AuthError>`: no word -> Err(NoWord); word of another
+kind -> Err(WrongKind); word whose subject differs from the action's subject (project and target) -> Err(WrongSubject) so an "ok"
+said on another occasion cannot pass as consent; a Version word with verdict No -> Err(Refused); otherwise Ok. Serves R-021.
+Tests (the R-021 check): center session tries ReleaseVersion, WithdrawOwnerViewItem and LoosenSecurityBan: all three recording
+attempts are rejected, rejections() has 3 entries and no word exists, authorize with None fails; the same three through
+OwnerPanel record and authorize Ok; executor/reviewer/program origins rejected; empty panel name rejected; a word for subject A
+does not authorize an action on subject B; word of kind Stack does not authorize ReleaseVersion."""
+
+[[unit]]
+id = "U-065"
+item = "P-010"
+title = "kapel-word: the four reasons to call the owner"
+deps = ["U-064"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/reason.rs"]
+size = 110
+check = "cargo test -p kapel-word"
+what = """reason.rs (R-018). `pub enum CallReason { ProductView, Money, DataOrSecurityRisk, ProductRelease }`: exactly the four
+occasions (how the product is built incl. unclear view and stack choice; money; risk to data or security; release of a version to
+product users). `pub enum Trigger`: the events the center's analysis can raise, as plain data: UnitStuck { unit }, UnclearView
+{ unit }, StackChoice, MoneySpend, SecurityRisk, DataRisk, VersionForUsers { version }, PlanItemWithOwnerView { item },
+DeviceNeeded, RollbackNotice, PermissionSecurityAsk, CenterAsks { reason: Option<CallReason> }. `classify(&Trigger) ->
+Option<CallReason>`: UnitStuck -> None (stuck work is sorted out by the center itself, no inbox item), UnclearView, StackChoice,
+PlanItemWithOwnerView -> ProductView; MoneySpend -> Money; SecurityRisk, DataRisk, PermissionSecurityAsk -> DataOrSecurityRisk;
+VersionForUsers -> ProductRelease; CenterAsks with a reason -> that reason, without a reason -> None (a center's question outside
+the four occasions is not allowed through). DeviceNeeded and RollbackNotice: decide as DataOrSecurityRisk is wrong for them, so
+they classify to None here and are handled as plain notices by the inbox unit (note it in a doc comment; this is a stated
+assumption of the planner). `inbox_kind_for(&Trigger) -> Option<InboxKind>` gives the inbox kind a call produces (UnclearView ->
+ViewQuestion, StackChoice -> StackChoice, VersionForUsers -> VersionRelease, SecurityRisk -> SecurityLoosening only when the
+risk is a ban loosening, PermissionSecurityAsk -> SecurityPermission, PlanItemWithOwnerView -> PlanItemChange, CenterAsks ->
+CenterQuestion, DeviceNeeded -> DeviceNeeded, RollbackNotice -> RollbackMessage, UnitStuck -> None). A counter helper
+`CallCounter` counts calls per CallReason (R-006: the number of center's questions is counted by a metric) with `record`,
+`count(reason)`, `total()`. Serves R-018. Tests: UnitStuck gives None for both functions; security risk gives a call; stack
+choice gives a call; each of the 4 reasons reachable; CenterAsks without a reason is None; counter counts per reason."""
+
+[[unit]]
+id = "U-066"
+item = "P-010"
+title = "kapel-word: the inbox list, option questions and answers"
+deps = ["U-065"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/inbox.rs"]
+size = 140
+check = "cargo test -p kapel-word"
+what = """inbox.rs (R-017, R-019, R-022). `pub struct InboxItem { id, project, kind: InboxKind, title, options: Vec<String>,
+recommended: Option<usize>, state: ItemState }` with `enum ItemState { Open, Answered { word_target: String } }`. Constructor
+`InboxItem::question(...)` for a question on a view (R-019): 2 or 3 options and a recommendation index inside the options are
+required, else Err; other kinds may have no options. `pub struct Inbox` holds items across all projects: `add(item)` (duplicate
+id is Err), `open_items() -> Vec<&InboxItem>` in insertion order, each carrying its project name, `open_count()`,
+`header() -> String` exactly "Waiting for you: N" with N = number of open items (R-017), `by_project(name)`.
+Mapping `word_kind_for(InboxKind) -> WordKind`: ViewQuestion -> View, VersionRelease -> Version, SecurityLoosening -> SecurityBan,
+SecurityPermission -> PermissionAnswer, PlanItemChange -> PlanItem, StackChoice -> Stack, CenterQuestion -> CenterAnswer,
+DeviceNeeded -> DeviceAdmission, RollbackMessage -> Version (assumption of the planner: the owner's acknowledgement of a rollback is
+recorded as a version word; flag it in a doc comment). `Inbox::answer(item_id, origin: Origin, choice: Option<usize>, text, at_ms,
+verdict, reason, recorder: &mut WordRecorder) -> Result<Answer, AnswerError>`: goes through WordRecorder (so only an OwnerPanel
+origin works, R-021); a choice must be inside options when options exist; the recorded text is the owner's verbatim text; the item
+becomes Answered, leaves the open list and the header number drops by one; answering twice or an unknown id is Err; `Answer
+{ word: OwnerWord, item_id, choice, unit_to_release: Option<String> }` where the released unit is given when the item was created
+with `waits_unit` (R-019: the unit leaves "waits for answer"; other units are untouched, nothing here changes them). Tests: one
+item of each of the 9 kinds in two projects: 18 open, all listed with project name, header "Waiting for you: 18"; a question with
+1 or 4 options is rejected; answer option 2 records a View word and closes the item and returns the unit to release; answer from
+a Session origin fails and the item stays open; bad choice index fails; double answer fails; header drops after an answer."""
+
+[[unit]]
+id = "U-067"
+item = "P-010"
+title = "kapel-word: routing questions to the center or to the owner"
+deps = ["U-066"]
+files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/route.rs"]
+size = 120
+check = "cargo test -p kapel-word"
+what = """route.rs (the routing part of R-006). `pub struct Question { asker: kapel_model::Role, session: String, project, text,
+class: Option<RuleClass>, ask_rule: bool, call: Option<CallReason> }` and `pub enum RuleClass { Security, Quality }`.
+`pub enum Route { ToCenter, OwnerInbox(InboxKind), Refused(RouteRefusal) }` and `pub enum RouteRefusal { SelfAnswer,
+NotAllowedToAsk, OutsideFourOccasions }`. `route(&Question) -> Route`: asker Executor -> ToCenter (never an inbox item); asker
+Center with a call reason in the four occasions -> OwnerInbox(CenterQuestion); asker Center without a reason ->
+Refused(OutsideFourOccasions) (the rule says to ask only on the R-018 occasions); a permission request with class Security and
+ask_rule true -> OwnerInbox(SecurityPermission) whoever the asker; class Security with ask_rule false (a "forbid" rule) is not a
+question at all -> Refused(NotAllowedToAsk) (the program answers "no" by itself, outside this crate); class Quality or none ->
+ToCenter when asked by an executor and Refused(NotAllowedToAsk) when asked by the owner/program role (no such asker).
+`pub fn may_answer(request_session: &str, answering_session: &str) -> bool`: false when equal, so a session cannot answer its own
+request (R-006). `pub fn to_inbox_item(&Question, id) -> Option<InboxItem>` builds the inbox item for OwnerInbox routes (title from
+the text, project kept). Tests (the R-006 check): executor question -> ToCenter and no inbox item built; center question with a
+reason -> inbox item of kind CenterQuestion built and added to an Inbox; center question without a reason refused; security
+ask request -> SecurityPermission item; security forbid rule -> refused, no item; a session cannot answer its own request, a
+different session can; counter from unit 4 can be fed by the caller (not coupled here)."""
+
+[[item]]
+id = "P-011"
+title = "Metrics, signals and settings with history"
+parent = ["R-103", "R-104", "R-105", "R-106"]
+wave = 2
+
+[[unit]]
+id = "U-068"
+item = "P-011"
+title = "kapel-metrics: crate, metric catalogue and value type"
+deps = []
+files = ["crates/kapel-metrics/Cargo.toml", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 120
+check = "cargo test -p kapel-metrics"
+what = """Create crate kapel-metrics (Cargo.toml with the workspace keys and `[lints] workspace = true`; dependencies kapel-model, kapel-journal by path, serde with derive, serde_json, thiserror; src/lib.rs starts with `//! <purpose>`; modules declared there). Module catalogue.rs: enum `MetricId` with exactly the 19 metrics of R-105 in the requirement order (unit waiting, short-run waiting, green share of the main branch, repeats, failed release share, recovery time, rework share, device load, project share, plan volatility, items without a parent, plan growth, code map freshness, appeals to the owner, guard triggers, did-not-help share of checks, rule violations, loaded rules, agents' permanent context size). Each has `name()` (stable snake_case, serde the same), `definition()` (one non-empty English sentence) and `sources()` (a non-empty slice of journal event kind strings the metric is computed from). Also `MetricId::ALL` (array of 19). Enum `MetricValue`: `Number(f64)`, `Share { part: u64, whole: u64 }` (share computed on demand, whole 0 gives `None` from `ratio()`), `NotChecked` (the third state of R-105), `NoData`. Serde round trip. Serves R-105. Tests: ALL has 19 distinct names; every metric has a definition and at least one source; names round-trip through JSON and an unknown name is an error; Share with whole 0 has no ratio; Share 1 of 4 gives 0.25; NotChecked and NoData are different values."""
+
+[[unit]]
+id = "U-069"
+item = "P-011"
+title = "kapel-metrics: settings with defaults and history"
+deps = ["U-068"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/settings.rs"]
+size = 140
+check = "cargo test -p kapel-metrics"
+what = """Module settings.rs (R-106). Type `Settings`: a map from setting name to a non-negative integer value, built from a built-in table of defaults `DEFAULTS: &[(&str, u64)]` that holds at least: unit_size_limit 100, small_edit_lines 30, short_run_seconds 120, merge_window 4, stuck_red_attempts 3, plan_volatility_percent 50, owner_appeal_per_day 20 (placeholder defaults, each documented in a comment as refinable by metrics). Methods: `get(name) -> Option<u64>` (unknown name gives None), `default_of(name)`, `change(name, new, who, why, at_ms) -> Result<(), SettingsError>`: rejects an unknown name, an empty `who`, an empty or whitespace-only `why`, and a value equal to the current one; on success appends a `Change { name, was, became, who, why, at_ms }` (the 5 fields of R-106 plus the name) to the history; the time is a parameter given by the caller (the crate never reads the clock). `history() -> &[Change]`, `history_of(name)`. `Change` is Serialize + Deserialize (deny_unknown_fields). `Settings::replay(defaults, &[Change]) -> Result<Settings, SettingsError>` rebuilds the state from a history and rejects a change whose `was` does not match the replayed current value. Errors via thiserror. Serves R-106. Tests: defaults are readable; a change makes get return the new value and history hold one entry with all fields; empty who, empty why, unknown name and same value are each an error and leave the history unchanged; replay of a history gives the same settings; replay with a wrong `was` is an error; Change JSON round trip."""
+
+[[unit]]
+id = "U-070"
+item = "P-011"
+title = "kapel-metrics: waiting and attempt-flow metrics from status events"
+deps = ["U-069"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/waiting.rs"]
+size = 140
+check = "cargo test -p kapel-metrics"
+what = """Module waiting.rs (R-105: waiting per unit, repeats, rework). Pure functions over `&[kapel_journal::Recorded]` (build test events with `kapel_journal::Event` and a helper; Recorded cannot be built from JSON outside the journal crate, so tests write events into a temporary journal file via `kapel_journal::Journal` in a temp dir and read them back with `read_all`; if that is not possible without the clock, use only what the public API allows and say so in the test module comment). Status events are kind "status" with `data.status` per kapel-journal STATUS_KIND. `waiting_per_unit(events, now_ms) -> BTreeMap<String, u64>`: milliseconds each unit spent in waits_slot or waits_answer; an interval is closed by the next status event of the same unit, and an open last interval is closed at `now_ms` (never negative: if now_ms is before the last event the open interval counts 0). `attempts_per_unit(events) -> BTreeMap<String, u32>`: count of events with an outcome set whose `RunOutcome::counts_as_attempt()` is true (a no-result outcome does not count, R-064). `rework_share(events) -> MetricValue`: Share of units that returned to running after at_gate or in_merge_queue at least once, over units that ever ran; no running units gives NoData. Serves R-105. Tests: a unit waiting 3 intervals sums them; an open interval closes at now; events of two units do not mix; no-result outcomes are not attempts; a unit going at_gate then running again counts as rework, a straight run to done does not; empty input gives empty maps and NoData."""
+
+[[unit]]
+id = "U-071"
+item = "P-011"
+title = "kapel-metrics: main branch green share, failed releases, recovery time"
+deps = ["U-070"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/branch.rs"]
+size = 140
+check = "cargo test -p kapel-metrics"
+what = """Module branch.rs (R-105: share of green time of the main branch with the third state, failed releases, recovery time). Event kinds (constants in this module, documented as the contract with the producers): "main_state" with `data.state` one of "green", "red", "unknown" (unknown means not checked), and "release" with `data.result` one of "ok", "failed". Pure functions over `&[Recorded]`, ordered by journal order. `green_share(events, now_ms) -> MetricValue`: time-weighted over the span from the first main_state event to `now_ms`; if any time in the span was "unknown" the result is `NotChecked` unless the caller asks for known-only via a second function `green_share_known(events, now_ms) -> MetricValue` that returns Share over known time only (part = green ms, whole = green + red ms; whole 0 gives NoData); no main_state events gives NoData. `failed_release_share(events) -> MetricValue`: Share of release events with result failed; zero releases gives NoData; an unknown result value is skipped. `recovery_times(events) -> Vec<u64>`: for each red interval that is followed by a green state, the milliseconds from the red event to the next green event (an interval still red is not listed); `mean_recovery(events) -> MetricValue` gives Number(mean ms) or NoData. Serves R-105. Tests: green 60 s then red 40 s gives known share 0.6; an unknown interval makes `green_share` NotChecked while `green_share_known` ignores it; red then unknown then green counts recovery from red to green; two releases one failed gives 0.5; no events give NoData for all four; an unfinished red interval is not in recovery_times."""
+
+[[unit]]
+id = "U-072"
+item = "P-011"
+title = "kapel-metrics: plan and owner-appeal counters"
+deps = ["U-071"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs"]
+size = 130
+check = "cargo test -p kapel-metrics"
+what = """Module plan.rs (R-105: plan volatility, plan growth, items without a parent, appeals to the owner, guard triggers). Event kinds as documented constants: "plan_change" (data.change one of "added", "removed", "changed"; for "added" an optional `data.parent` string), "owner_appeal" (an event asking the owner; its `who.role` is not owner), "guard_trigger". Pure functions over `&[Recorded]`, plus a time window type `Window { from_ms, to_ms }` (half open; from >= to is empty) applied to `at_ms()`. `plan_volatility(events, window) -> MetricValue`: Share of plan_change events of kind removed or changed over all plan_change events in the window; none gives NoData. `plan_growth(events, window) -> i64`: added minus removed in the window. `items_without_parent(events) -> u64`: count of "added" events with no non-empty `data.parent`. `count_kind(events, kind, window) -> u64` used for owner appeals and guard triggers (`owner_appeals`, `guard_triggers` wrappers). Serves R-105. Tests: 2 changed of 4 events gives 0.5; the window excludes events at `to_ms` and includes `from_ms`; an empty window gives NoData and zero counts; growth can be negative; an added event with an empty parent string counts as without parent; appeals and guard triggers count only their own kind."""
+
+[[unit]]
+id = "U-073"
+item = "P-011"
+title = "kapel-metrics: thresholds with recorded actions"
+deps = ["U-072"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/threshold.rs"]
+size = 140
+check = "cargo test -p kapel-metrics"
+what = """Module threshold.rs (R-105 sharp rise is a signal; R-106 thresholds come from settings; R-103 write failure is a visible signal). Type `Rule { metric: MetricId, setting: String, direction: Above | Below, action: String }`: the threshold value is NOT stored in the rule but read by `setting` name from `Settings` (kapel-metrics-2), so the number lives only in settings. `evaluate(rule, value: &MetricValue, settings: &Settings) -> Result<Option<Signal>, ThresholdError>`: Number and Share values (via ratio, scaled to percent when the setting name ends with `_percent`; document this) are compared; NotChecked and NoData give Ok(None) (no signal from missing data); an unknown setting is an error. `Signal { metric, setting, observed: f64, limit: u64, action: String }` with Serialize so the caller can write it to the journal as a recorded action; `signal_event_data(&Signal) -> serde_json::Value` builds the `data` body (the crate never writes the journal itself). Also a fixed signal constant `JOURNAL_WRITE_FAILURE: &str = "journal_write_failure"` and `journal_failure_signal(message: &str) -> serde_json::Value` for the top-line signal of R-103 (data body with the kind constant and the message). Serves R-103, R-105, R-106. Tests: a value above the limit gives a signal with the rule's action; equal to the limit gives none (strictly above or below); Below direction works; changing the setting through `Settings::change` changes the outcome of the same value; NotChecked gives no signal; unknown setting is an error; the limit number appears in the signal only from the settings; the journal failure body carries the kind constant."""
+
+[[item]]
+id = "P-012"
+title = "Sessions: record, states, stream into journal, permission decision, capabilities"
+parent = ["R-002", "R-003", "R-004", "R-005", "R-006", "R-007", "R-008", "R-013"]
+wave = 2
+
+[[unit]]
+id = "U-074"
+item = "P-012"
+title = "kapel-sessions: session record and creation"
+deps = []
+files = ["crates/kapel-sessions/Cargo.toml", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/record.rs"]
+size = 120
+check = "cargo test -p kapel-sessions"
+what = """New crate kapel-sessions (edition/authors/rust-version/license/publish from the workspace, [lints] workspace = true; dependencies
+by path: kapel-model, kapel-journal, kapel-claude; serde with derive, serde_json, thiserror). lib.rs starts with a `//!` purpose line.
+record.rs: SessionRecord { number: String, device: String, folder: String, role: Role (kapel-model), model: String,
+effort: Effort, permissions: Permissions, system: SystemRef { name, package_version }, variant: RoleVariant, resumes: Option<String> }.
+Effort is a closed enum (low, medium, high, max) with snake_case serde; Permissions is a closed enum (default, accept_edits, plan, bypass)
+with snake_case serde. RoleVariant is a closed enum (orchestrator, executor, reviewer) and the function variant_for(Role) gives it
+(R-013: center -> orchestrator, executor -> executor, reviewer -> reviewer; program and owner have no variant -> error). Types Effort,
+Permissions, SystemRef and RoleVariant are local for now and may move to kapel-model later.
+SessionRecord::new(params: NewSession, system: SystemRef, number: String) validates (device, folder, model not empty after trim; role has a
+variant) and fills `variant`; the system is NOT a parameter of the owner but is passed from the project (R-004, R-013).
+SessionRecord::resume(closed: &SessionRecord, number) copies the parameters of a closed session, sets `resumes` to the old number (R-004
+continue by number). Unknown values in JSON are rejected. Tests: each parameter is kept; empty device/folder/model is an error; role
+program has no variant (error); center gets orchestrator and executor gets executor (R-013); resume keeps parameters and links the old number;
+JSON round trip; a foreign effort value is rejected. Serves R-004, R-013."""
+
+[[unit]]
+id = "U-075"
+item = "P-012"
+title = "kapel-sessions: session states and transitions"
+deps = ["U-074"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/state.rs"]
+size = 120
+check = "cargo test -p kapel-sessions"
+what = """state.rs: SessionState closed enum (working, waiting_answer, waiting_permission, finished, error, dropped), snake_case serde, label()
+method with English labels. Event enum Trigger (Started, TurnResult{is_error}, PermissionRequested, PermissionAnswered, QuestionAsked,
+QuestionAnswered, Failed, Dropped) and a pure function next(state, trigger) -> Result<SessionState, TransitionError>. Rules: Started ->
+working; working + TurnResult{false} -> finished; working + TurnResult{true} -> error; working + PermissionRequested -> waiting_permission;
+waiting_permission + PermissionAnswered -> working; working + QuestionAsked -> waiting_answer; waiting_answer + QuestionAnswered -> working;
+any non-terminal state + Failed -> error; any non-terminal state + Dropped -> dropped; finished, error and dropped are terminal: every
+trigger on a terminal state is an error (except none), and a trigger that does not fit the state (PermissionAnswered while working) is
+an error that names state and trigger. is_terminal() helper. Tests: the full table, including every invalid pair of a few chosen
+states, terminal states reject everything, labels match names. Serves R-004 (the Session page shows the state), R-006 (waiting states)."""
+
+[[unit]]
+id = "U-076"
+item = "P-012"
+title = "kapel-sessions: permission decision by rules"
+deps = ["U-075"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/decision.rs"]
+size = 140
+check = "cargo test -p kapel-sessions"
+what = """decision.rs: pure function decide(rules: &[PermRule], req: &PermRequest) -> Decision (R-006). PermRule { tool: Pattern, effect:
+Effect, class: Option<Class> } where Effect = allow | deny | ask and Class = security | other; Pattern is an exact tool name or a prefix
+ending in `*` (for example "Read" or "mcp__*"). PermRequest { tool_name, input: serde_json::Value, asker: Asker } with Asker = executor |
+center (the role of the asking session). Decision enum: Allow; Deny{reason}; DenyNoRule{tool} (no rule matched: answer no, journal record,
+signal to the center to add a rule); AskOwner{tool} (an ask rule of class security -> inbox item "permission request of class security"
+and wait). Matching order: collect matching rules; if any is deny -> Deny (deny wins over allow); else if any is ask with class security ->
+AskOwner; else if any is allow -> Allow; an ask rule with a class other than security is treated as no rule matched (it has no owner
+route). No match -> DenyNoRule. A deny rule of class security answers Deny by itself, never AskOwner. Empty rule list -> DenyNoRule. A
+function to_answer(&Decision) -> Option<kapel_claude::Answer> maps Allow -> Some(Answer::Allow), Deny and DenyNoRule -> Some(Answer::Deny(msg)),
+AskOwner -> None (no answer until the owner's word; the session never answers itself). Tests: one per branch, deny beats allow, prefix
+pattern, exact pattern does not match a longer name, security ask vs security deny, non-security ask falls to DenyNoRule, to_answer for
+each branch. Question routing (executor -> center, center -> owner) is a separate pure fn route_question(asker) -> Route {Center, Owner}
+with a test. Serves R-006."""
+
+[[unit]]
+id = "U-077"
+item = "P-012"
+title = "kapel-sessions: stream events into journal events"
+deps = ["U-076"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/stream.rs"]
+size = 140
+check = "cargo test -p kapel-sessions"
+what = """stream.rs: pure mapping map_incoming(rec: &SessionRecord, project: &str, incoming: &kapel_claude Incoming) -> Vec<NewEvent>, where NewEvent
+carries the kind (string), the who (role, session number, env package version, model from the record) and data (serde_json::Value); a
+helper NewEvent::into_event(seq) builds a kapel_journal Event (journal sets time; this crate never sets time). Every produced event has
+the session number and the device (R-007). Kinds: session_init (Init: model, capabilities), session_result (Result: subtype, is_error),
+permission_request (CanUseTool: tool name only, input is NOT copied wholesale: keep only the tool name and a `keys` list of top-level
+input keys, so no secret value reaches the journal), hook_callback (HookCallback: callback id), assistant_text (Message with text: count
+of text blocks and total chars, not the text), tool_call (one per entry of tool_uses: name and id), subagent_message (Message with
+parent_tool_use_id Some: carries that id), compaction (CompactBoundary), rate_limit (RateLimit: kind and status), and Incoming::Other
+produces nothing. A user message from a session is mapped like an assistant one with role in data. Tests: a turn with a tool call plus
+a subagent message plus a compaction gives a record of each kind with the session number (the R-007 check on data); text content is not in
+the events; CanUseTool input values never appear in the serialized event; Other produces no events; into_event keeps seq/project/who.
+Serves R-007."""
+
+[[unit]]
+id = "U-078"
+item = "P-012"
+title = "kapel-sessions: capabilities per device and start check"
+deps = ["U-077"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/capcheck.rs"]
+size = 110
+check = "cargo test -p kapel-sessions"
+what = """capcheck.rs: DeviceCaps { device: String, pinned_version: String, required: Vec<String> } (config data supplied by the caller; no machine
+addresses in code or tests, use placeholders such as "device-a"). A function check_start(caps: &DeviceCaps, seen_version: &str,
+have: &[String]) -> StartCheck: Ok when the seen version equals the pinned one and kapel_claude::capabilities::missing(required, have)
+is empty; Rejected{reason} otherwise. Reason is an enum: VersionMismatch{pinned, seen} or MissingCapabilities(Vec<String>) (version
+mismatch is reported first; if both fail, the version reason wins and the missing list is still included in the journal data). The
+function rejected_event(rec, reason) -> NewEvent (from unit 4) of kind session_start_rejected with the reason in data (R-008: the
+rejection is recorded). A registry fn required_for(devices: &[DeviceCaps], device: &str) -> Option<&DeviceCaps>. Tests: pinned version and
+all capabilities -> Ok; replaced version -> Rejected VersionMismatch; a capability missing -> MissingCapabilities lists exactly those in
+required order; unknown device -> None; the rejected event carries the session number and the reason. Serves R-008."""
+
+[[unit]]
+id = "U-079"
+item = "P-012"
+title = "kapel-sessions: registry of sessions from the journal"
+deps = ["U-078"]
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/registry.rs"]
+size = 140
+check = "cargo test -p kapel-sessions"
+what = """registry.rs: Registry built purely from journal events (Recorded from kapel-journal), so state survives a restart (R-010 spirit, R-003):
+Registry::from_events(&[Recorded]) folds session events of kinds session_created (data holds the SessionRecord), session_init,
+session_result, permission_request, permission_answered, session_dropped and session_start_rejected using next() from unit 2; unknown
+kinds are ignored; an event that is an invalid transition is kept in a list `anomalies` (session number, kind) and does not change the
+state. API: get(number) -> Option<&Entry> (record + state), list() sorted by number, by_project_role(role) listing, count_by_role(Role)
+so that a test can show 3 sessions of 2 devices in one project each with its own role and device and the same package_version (the R-003
+check on data), and next_number() giving the next free session number as a decimal string. A new-session helper created_event(rec) ->
+NewEvent of kind session_created. Tests: three sessions on two devices keep own role/device and one package version; state follows
+init -> permission request -> answer -> result; a closed session stays listed with its history so resume() can find it by number; unknown
+event kinds ignored; an invalid transition goes to anomalies; next_number skips used numbers. Serves R-003, R-004, R-006."""
+
+[[item]]
+id = "P-013"
+title = "Core as a service: journal-backed state, local client protocol, kapel serve and status"
+parent = ["R-099", "R-101", "R-115", "R-116", "R-117", "R-118", "R-119"]
+wave = 2
+
+[[unit]]
+id = "U-080"
+item = "P-013"
+title = "kapel-core: client protocol messages and line codec"
+deps = []
+files = ["crates/kapel-core/Cargo.toml", "crates/kapel-core/src/lib.rs", "crates/kapel-core/src/protocol.rs"]
+size = 120
+check = "cargo test -p kapel-core"
+what = """New crate kapel-core (manifest per workspace rules: edition/authors/rust-version/license/publish from the workspace, [lints] workspace = true;
+dependencies: kapel-model, kapel-journal by path, serde, serde_json, thiserror). src/lib.rs starts with a `//!` purpose line and
+declares `pub mod protocol`. The module protocol.rs defines the whole client protocol and documents it in one doc comment at the top of
+the module (the TUI and other clients are written against this text). Transport framing: one JSON object per line (UTF-8, '\n'
+terminated, no embedded newlines), one connection serves one client. Constant PROTOCOL_VERSION: u32 = 1.
+Requests (enum Request, serde tag "type", snake_case, deny_unknown_fields): `hello {version: u32}`; `state {}` (query units and
+statuses); `subscribe {from_seq: Option<u64>}` (stream journal events after the given seq, or only new ones when absent);
+`command {command: String, args: serde_json::Value}` (command envelope, recorded as an owner action, see kapel-core-4).
+Responses (enum Response, same tagging): `hello {version: u32, core: String}`; `state {units: Vec<UnitView>}` where UnitView is
+{id: String, status: Option<UnitStatus>, last_move_ms: u64} (UnitStatus from kapel-model; the type lives here for now);
+`event {seq: u64, at_ms: u64, kind: String, unit: Option<String>}` (a journal event pushed to a subscriber);
+`ack {seq: u64}` (command recorded at this journal seq); `error {code: ErrorCode, message: String}` with ErrorCode a closed enum:
+bad_request, unsupported_version, not_ready, journal_unwritable, unknown_command.
+Functions: `encode_line(&impl Serialize) -> Result<String, ProtocolError>` (returns the JSON plus the trailing newline, rejects nothing
+else) and `decode_request(line: &str) -> Result<Request, ProtocolError>` (trims the line end; an empty line, invalid JSON, an unknown
+type and an unknown field are each a ProtocolError, never a panic). ProtocolError is a thiserror enum.
+Tests: every request and every response round-trips through encode/decode; an unknown type, an unknown field, an empty line and a
+truncated JSON are errors; an encoded line contains exactly one '\n' at the end; an error code serializes as its snake_case name;
+PROTOCOL_VERSION is 1. Serves the client-link part of docs/structure.md."""
+
+[[unit]]
+id = "U-081"
+item = "P-013"
+title = "kapel-core: state rebuilt from the journal on start"
+deps = ["U-080"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs"]
+size = 140
+check = "cargo test -p kapel-core"
+what = """Module core.rs: struct Core owning the open `kapel_journal::Journal` (append handle), the path, and an in-memory copy of all
+recorded events (Vec<Recorded>) read at start. `Core::open(path) -> Result<Core, CoreError>`: creates the journal file if missing, reads
+every event with `kapel_journal::read_all` (a torn tail is tolerated and remembered as a flag `torn_tail()`; a corrupt line or a
+broken fingerprint chain is a CoreError that carries the journal error, so the core refuses to start on a tampered journal and the
+caller can show it), rebuilds `kapel_journal::State::from_events`, and opens the writer. Because kapel_journal::State has no way to list
+its units, Core derives the unit list itself: `units() -> Vec<UnitView>` sorted by id, built from the events by the same rule as
+State (last "status" event data.status wins, the last event of the unit sets last_move_ms; use `State::status` / `last_move_ms` for
+the values and collect the ids from the events' unit field). A test pins that `units()` agrees with State for every unit.
+`handle_state()` returns Response::state. Restart consistency (R-099, R-116): after appending status events, dropping the Core and
+opening again on the same file gives the same units() and the same seq counter (`next_seq()` is last seq + 1, 1 for an empty
+journal). Tests, all in a temp directory (std only, no extra dev-dependency: create a unique directory under the system temp dir and
+remove it at the end): empty journal gives no units; units and statuses survive a reopen; a torn last line is skipped and flagged
+and the next append still works; a changed line in the middle makes open fail; the unit with only non-status events has status None.
+Serves R-099, R-101 (last-move time kept per unit), R-116 (state restored from the journal after restart)."""
+
+[[unit]]
+id = "U-082"
+item = "P-013"
+title = "kapel-core: request handler with hello, state and version check"
+deps = ["U-081"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/handler.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """Module handler.rs: a pure, transport-free function `handle(core: &mut Core, session: &mut Session, request: Request) ->
+Vec<Response>`. Session is a small struct holding `greeted: bool` and the subscription cursor (Option<u64>, the last seq already
+sent). Rules: the first request on a connection must be `hello`; any other request before it gets error not_ready (message names the
+fix: send hello first). `hello` with version equal to PROTOCOL_VERSION answers hello {version, core: crate version string}; any other
+version answers error unsupported_version and leaves the session not greeted. `state` answers Response::state from Core::units().
+`subscribe` and `command` answer error bad_request with message "not available yet" in this unit; units 5 and 4 replace those arms (each edits only its own arm). Also a helper `respond_line(core, session, line: &str) -> Vec<String>` that
+decodes one line, runs handle and encodes every response; a decode failure yields one encoded error bad_request and never
+panics or closes the session. Tests (data only, no sockets): hello then state returns the units of a Core opened on a temp journal
+with two status events; state before hello is not_ready; hello with a wrong version is unsupported_version and state is still
+not_ready afterwards; garbage line gives bad_request and the next valid line still works; hello twice is allowed.
+Serves the client-link part of docs/structure.md."""
+
+[[unit]]
+id = "U-083"
+item = "P-013"
+title = "kapel-core: command envelope recorded as an owner action; journal failure closes the gate signal"
+deps = ["U-082"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
+size = 130
+check = "cargo test -p kapel-core"
+what = """The `command` request: `Core::record_owner_command(command: &str, args: &Value) -> Result<Recorded, CoreError>` appends one event
+with kind "owner_command", project "kapel", who.role = Role::Owner (no session, env and model fields), unit taken from args["unit"]
+when it is a string, and data {"command": <name>, "args": <args>}. The time is set by the journal, never by the client (the request
+has no time field). Secrets are masked by the journal writer as usual. The handler answers ack {seq} with the seq of the recorded
+event and pushes the new event into the in-memory event list so a later subscribe sees it. The command name must be a non-empty
+string of lowercase ASCII letters, digits and underscores, at most 64 chars; anything else is error unknown_command and nothing is
+written. Executing the command is out of scope here (later units of other parts register executors); this unit only records the
+owner's action (R-100 record of who did it). Journal failure (R-118): when the append fails, the response is error
+journal_unwritable and the Core sets a sticky flag `journal_fault: Option<String>` (the message of the I/O error); while the flag is
+set, `Core::gate_open()` returns false and every `command` is refused with journal_unwritable without trying to write; `state`
+still answers. `Core::retry_journal()` tries one real append of an event of kind "journal_recovered" and clears the flag on success.
+The flag is visible through a new Response field: add `journal_fault: Option<String>` (skipped when None) to Response::state in
+protocol.rs (this is the one allowed edit of unit 1's file; update its round-trip test). To make failure testable without
+platform tricks, Core holds its writer behind a small private trait `EventSink` (append(Event) -> Result<Recorded, JournalError>)
+implemented for kapel_journal::Journal; tests use a fake sink that fails on demand. Tests: a command is recorded with role owner
+and the right data and the ack seq matches; a bad command name writes nothing; a failing sink sets the fault, closes the gate, state
+shows the fault, a further command is refused; after the fake recovers retry_journal clears the flag and gate_open is true; seq is
+continuous across commands. Serves R-118, R-099 (nothing changed, only appended), R-100 (who)."""
+
+[[unit]]
+id = "U-084"
+item = "P-013"
+title = "kapel-core: journal event subscription and core self-failure events"
+deps = ["U-083"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/src/failures.rs"]
+size = 135
+check = "cargo test -p kapel-core"
+what = """Subscription: replace the `subscribe` arm of handler.rs. `subscribe {from_seq}` sets the session cursor and answers with all
+events whose seq is greater than from_seq (all events when from_seq is 0; only future events when from_seq is absent, cursor = last
+seq now) as Response::event items in journal order. A new function `Core::events_after(seq) -> &[Recorded]` serves this, and a
+handler function `pending_events(core, session) -> Vec<Response>` returns the events the session has not yet been sent and advances
+the cursor, so the transport loop can call it after every request and when the core signals a new event (no events are ever
+sent twice or skipped). A session that never subscribed gets nothing from pending_events.
+New module failures.rs, the core's own failure records (R-116, R-117, R-119), pure functions that build `Event` values and leave the
+writing to Core: `core_started(torn_tail: bool)` kind "core_started", role Program, data {"torn_tail": bool}; `core_stopped_cleanly()`
+kind "core_stopped"; `guard_crashed(guard: &str, exit: Option<i32>)` kind "guard_crashed", data {"guard", "exit"} (R-117: only the
+record of the crash of a guard process; the guard supervision itself belongs to another part); `stuck_analysis(unit: &str, cause:
+&str, cause_seq: Option<u64>)` kind "stuck_analysis", role Center, unit set, `cause` field = cause_seq, data {"analysis": cause} (R-119
+record shape). `Core::open` appends core_started once at start, which also lets a later reader find the gaps when no core was
+running (R-116: the time between the last core_stopped and the next core_started is the time Kapel was down). A method `Core::record(Event)`
+is the one place that appends and applies the journal-fault rule of unit 4. Tests: subscribe from 0 returns every event in order;
+subscribe without from_seq returns nothing at first and then exactly the events appended later, once each; pending_events after a
+command returns the command event; core_started exists after open and carries the torn_tail flag; the four builders produce the
+expected kind, role, unit and data; a stuck_analysis event written and read back through the journal keeps its cause seq.
+Serves R-099, R-101, R-116, R-117, R-119."""
+
+[[unit]]
+id = "U-085"
+item = "P-013"
+title = "kapel-core and kapel: Unix socket server, kapel serve and kapel status"
+deps = ["U-084"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/server.rs", "crates/kapel/Cargo.toml", "crates/kapel/src/main.rs"]
+size = 140
+check = "cargo test -p kapel-core -p kapel"
+what = """Module server.rs (compiled only on unix with #[cfg(unix)]; the Windows named pipe is a later unit, say so in the module doc
+comment): `serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>` binds a UnixListener, removes a stale socket
+file at start only when connecting to it fails (a live core is never replaced: then it returns an AddrInUse error), restricts
+the socket file to the owner (mode 0o600), accepts clients on a non-blocking loop that checks `stop` at least every 50 ms, and
+serves each client in turn or on a small thread per client sharing the Core behind a Mutex. Per client: read lines, run
+`respond_line`, write the answers, then write `pending_events`; read and write timeouts of a few seconds so no wait is unbounded; a client that
+disconnects is dropped quietly. On stop the core appends core_stopped (unit 5) and the socket file is removed. A sync client helper
+`request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<String>>` (sends hello then the line and returns the
+reply lines) serves `kapel status` and the tests. Program kapel (crates/kapel/Cargo.toml adds the path dependency on kapel-core;
+this unit owns the crate): main.rs parses std::env::args without a new dependency: `kapel` or `kapel --version` prints the version
+as before; `kapel serve [--journal <path>] [--socket <path>]` opens the Core and serves until SIGINT/SIGTERM is not required (stop
+is by the owner's process kill; the stop flag is for tests); `kapel status [--socket <path>]` connects, sends hello and state and
+prints one line per unit `<id> <status or ->` , exit code 0; when no core answers it prints `kapel core is not running` and exits
+with code 3. Default journal and socket paths come from the XDG-style user data and runtime directories (data dir join
+"kapel/journal.jsonl", runtime dir join "kapel/core.sock") through two small pure functions `default_paths(env: &dyn Fn(&str) ->
+Option<String>)` that are tested with fake environments; no user name or host name appears anywhere. Argument parsing is a pure
+function returning an enum Command, tested: serve with and without flags, status, unknown command gives usage text and exit code 2.
+Tests (kapel-core, unix only, all waits bounded by a timeout of a few seconds): a server on a socket in a temp directory answers hello
+and state with the units of a prepared journal; a command sent over the socket is acked and a subscriber on a second connection
+receives its event; a stale socket file is replaced, a live one gives AddrInUse; stop ends the loop and removes the socket;
+two clients at once both get answers. Serves R-099, R-101, R-116 (state back after restart, the gate is only for a running core)
+and the client-link part of docs/structure.md."""
