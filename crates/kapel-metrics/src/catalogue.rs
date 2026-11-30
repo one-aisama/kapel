@@ -144,6 +144,8 @@ mod tests {
     #[test]
     fn kind_names_are_the_contract_with_producers() {
         assert_eq!(crate::kind::STATUS, "status");
+        assert_eq!(crate::kind::RUN_QUEUED, "run_queued");
+        assert_eq!(crate::kind::RUN_STARTED, "run_started");
         assert_eq!(crate::kind::RUN_FINISHED, "run_finished");
         assert_eq!(crate::kind::MAIN_STATE, "main_state");
         assert_eq!(crate::kind::RELEASE, "release");
@@ -151,6 +153,7 @@ mod tests {
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
         assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
         assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
+        assert_eq!(crate::kind::TOKENS_USED, "tokens_used");
         assert_eq!(crate::kind::CODEMAP_BUILT, "codemap_built");
         assert_eq!(crate::kind::MERGE_FINISHED, "merge_finished");
     }
