@@ -38,13 +38,38 @@ pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<R
         }
         _ if !session.greeted => error(ErrorCode::NotReady, "send hello first"),
         Request::State {} => vec![core.handle_state()],
-        Request::Subscribe { .. } => error(ErrorCode::BadRequest, "not available yet"),
+        Request::Subscribe { from_seq } => {
+            let last = core.events_after(0).last().map_or(0, |r| r.event().seq);
+            session.cursor = Some(from_seq.unwrap_or(last));
+            pending_events(core, session)
+        }
         Request::Command { command, args } => match core.record_owner_command(&command, &args) {
             Ok(rec) => vec![Response::Ack { seq: rec.event().seq }],
             Err(e @ CoreError::UnknownCommand) => error(ErrorCode::UnknownCommand, &e.to_string()),
             Err(e) => error(ErrorCode::JournalUnwritable, &e.to_string()),
         },
     }
+}
+
+/// Events the session has not been sent yet, in journal order; advances its cursor past them.
+pub fn pending_events(core: &Core, session: &mut Session) -> Vec<Response> {
+    let Some(cursor) = session.cursor else {
+        return Vec::new();
+    };
+    let events = core.events_after(cursor);
+    let out = events
+        .iter()
+        .map(|r| Response::Event {
+            seq: r.event().seq,
+            at_ms: r.at_ms(),
+            kind: r.event().kind.clone(),
+            unit: r.event().unit.clone(),
+        })
+        .collect();
+    if let Some(last) = events.last() {
+        session.cursor = Some(last.event().seq);
+    }
+    out
 }
 
 /// Decodes one line, handles it and encodes every response. A bad line gives one `bad_request`.
@@ -223,6 +248,99 @@ mod tests {
         let out = respond_line(&mut core, &mut s, PAUSE);
         assert_eq!(code(&out)?, "journal_unwritable");
         assert!(core.journal_fault().is_some());
+        Ok(())
+    }
+
+    fn seqs(out: &[Response]) -> Vec<u64> {
+        out.iter()
+            .filter_map(|r| {
+                if let Response::Event { seq, .. } = r {
+                    Some(*seq)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn subscribe_from_zero_returns_every_event_in_order() -> R {
+        let (mut core, _dir) = core_with_units("sub0")?;
+        let mut s = Session {
+            greeted: true,
+            cursor: None,
+        };
+        let out = handle(&mut core, &mut s, Request::Subscribe { from_seq: Some(0) });
+        assert_eq!(seqs(&out), vec![1, 2]);
+        assert_eq!(
+            out[0],
+            Response::Event {
+                seq: 1,
+                at_ms: core.events_after(0)[0].at_ms(),
+                kind: "status".into(),
+                unit: Some("U-1".into()),
+            }
+        );
+        let mut fresh = Session {
+            greeted: true,
+            cursor: None,
+        };
+        let later = handle(&mut core, &mut fresh, Request::Subscribe { from_seq: Some(1) });
+        assert_eq!(seqs(&later), vec![2]);
+        Ok(())
+    }
+
+    #[test]
+    fn subscribe_without_from_seq_gets_only_later_events_once() -> R {
+        let (mut core, _dir) = core_with_units("subnew")?;
+        let mut s = Session {
+            greeted: true,
+            cursor: None,
+        };
+        let out = handle(&mut core, &mut s, Request::Subscribe { from_seq: None });
+        assert!(out.is_empty());
+        assert_eq!(s.cursor, Some(2));
+        core.record_owner_command("pause", &json!({}))?;
+        core.record_owner_command("pause", &json!({}))?;
+        assert_eq!(seqs(&pending_events(&core, &mut s)), vec![3, 4]);
+        assert!(pending_events(&core, &mut s).is_empty());
+        core.record_owner_command("pause", &json!({}))?;
+        assert_eq!(seqs(&pending_events(&core, &mut s)), vec![5]);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_events_after_command_returns_the_command_event_and_nothing_without_subscribe() -> R {
+        let (mut core, _dir) = core_with_units("pend")?;
+        let mut a = Session {
+            greeted: true,
+            cursor: None,
+        };
+        let mut b = Session {
+            greeted: true,
+            cursor: None,
+        };
+        handle(&mut core, &mut a, Request::Subscribe { from_seq: None });
+        let ack = handle(
+            &mut core,
+            &mut a,
+            Request::Command {
+                command: "pause".into(),
+                args: json!({}),
+            },
+        );
+        assert_eq!(ack, vec![Response::Ack { seq: 3 }]);
+        assert_eq!(
+            pending_events(&core, &mut a),
+            vec![Response::Event {
+                seq: 3,
+                at_ms: core.events_after(2)[0].at_ms(),
+                kind: "owner_command".into(),
+                unit: None,
+            }]
+        );
+        assert!(pending_events(&core, &mut b).is_empty());
+        assert_eq!(b.cursor, None);
         Ok(())
     }
 }

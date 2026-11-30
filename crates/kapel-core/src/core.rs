@@ -130,6 +130,12 @@ impl Core {
             .ok_or(CoreError::SeqExhausted)
     }
 
+    /// Events with seq greater than `seq`, in journal order.
+    pub fn events_after(&self, seq: u64) -> &[Recorded] {
+        let start = self.events.partition_point(|r| r.event().seq <= seq);
+        self.events.get(start..).unwrap_or_default()
+    }
+
     /// Appends an event to the journal and to the in-memory copy.
     /// While the fault is set nothing is written; `retry_journal` repairs the file first.
     pub fn append(&mut self, event: Event) -> Result<&Recorded, CoreError> {
