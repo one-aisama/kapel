@@ -3286,3 +3286,15 @@ files = ["crates/kapel-runs/src/flaky.rs"]
 size = 20
 check = "cargo test -p kapel-runs"
 what = """In flaky.rs `FlakyTracker::verdict` and `needs_repeat`: use `min_runs.max(1)` so min_runs 0 can no longer make needs_repeat false while the verdict is NotEnough. Tests: needs_repeat(fp, 0) is true for an unseen fingerprint; verdict(fp, 0) after one green is Stable(Green)."""
+
+# ---------- units added by a sub-center for item P-005: wave-2 non-blocking review notes (SC-4)
+
+[[unit]]
+id = "U-225"
+item = "P-005"
+title = "kapel-gate: drop the weak duplicate tail of the counter test"
+deps = []
+files = ["crates/kapel-gate/src/counter.rs"]
+size = 10
+check = "cargo test -p kapel-gate"
+what = """In counter.rs the test two_cuts_stuck_is_sticky_and_resolve_clears_since_cut ends with `c.resolve(); assert_eq!(red(&mut c,&s,&["x"]), Continue)` which resolve_clears_history_so_same_steps_are_not_stuck already covers. Remove that tail only if the first half still asserts the sticky stuck state and that resolve clears the since-cut count; if the tail is the only check of since_cut, replace it by an assertion on that field."""
