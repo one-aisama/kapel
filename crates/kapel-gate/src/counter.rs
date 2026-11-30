@@ -295,4 +295,14 @@ mod tests {
         c.resolve();
         assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
     }
+
+    #[test]
+    fn resolve_clears_history_so_same_steps_are_not_stuck() {
+        let (mut c, s) = (UnitCounter::default(), CounterSettings::default());
+        c.cuts = 1;
+        red(&mut c, &s, &["x"]);
+        red(&mut c, &s, &["x"]);
+        c.resolve();
+        assert_eq!(red(&mut c, &s, &["x"]), CounterAction::Continue);
+    }
 }
