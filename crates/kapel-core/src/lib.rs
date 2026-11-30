@@ -1,5 +1,6 @@
 //! Kapel core: the client protocol and, later, the core loop that serves it.
 pub mod channel;
+pub mod channel_acl;
 pub mod codec;
 pub mod core;
 pub mod failures;
