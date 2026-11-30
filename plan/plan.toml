@@ -1618,7 +1618,7 @@ platform tricks, Core holds its writer behind a small private trait `EventSink` 
 implemented for kapel_journal::Journal; tests use a fake sink that fails on demand. Tests: a command is recorded with role owner
 and the right data and the ack seq matches; a bad command name writes nothing; a failing sink sets the fault, closes the gate, state
 shows the fault, a further command is refused; after the fake recovers retry_journal clears the flag and gate_open is true; seq is
-continuous across commands. Serves R-118, R-099 (nothing changed, only appended), R-100 (who)."""
+continuous across commands. Serves R-118, R-099 (nothing changed, only appended), R-100 (who). Also, from the U-082 review: subscribe and command get separate match arms (each later unit replaces only its own); tests pin the not_ready message, exactly one response for a garbage line, and that a wrong-version hello on a greeted session makes it not greeted; the core and handler tests remove their temp folders when they end (a small guard type that deletes the folder on drop), since test runs left many kapel-* folders in the system temp folder."""
 
 [[unit]]
 id = "U-084"
