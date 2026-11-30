@@ -4,6 +4,7 @@ pub mod branch;
 pub mod catalogue;
 pub mod context;
 pub mod cost;
+mod datafield;
 pub mod freshness;
 pub mod helpshare;
 pub mod load;
@@ -49,7 +50,7 @@ pub use catalogue::{MetricId, MetricValue};
 pub use context::{ContextSize, context_size, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{CodemapTimes, Freshness, code_map_staleness, codemap_times, freshness};
-pub use helpshare::{CheckCounts, did_not_help_share, overall_did_not_help};
+pub use helpshare::{CheckCounts, check_counts, did_not_help_share, overall_did_not_help};
 pub use load::{RunSpan, device_load, run_spans};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
