@@ -2815,7 +2815,7 @@ what = """Serves R-060, R-061, R-067. Module fit.rs (mod line in lib.rs). Load {
 id = "U-181"
 item = "P-006"
 title = "kapel-device: fit of a run - free memory, free cores and order"
-deps = ["U-180"]
+deps = ["U-190"]
 files = ["crates/kapel-device/src/fit.rs"]
 size = 60
 check = "cargo test -p kapel-device"
@@ -2896,3 +2896,25 @@ files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
 size = 75
 check = "cargo test -p kapel-core"
 what = """Serves R-116. Core::open and open_with_secrets append core_started (from failures.rs) once at start (R-116: the gap between the last core_stopped and the next core_started is the time Kapel was down); Core::record(Event) is the one place that appends and applies the journal-fault rule (record_owner_command uses it); tests that do not want the start record use a test-only open_quiet. Test: core_started exists after open and carries the torn_tail flag."""
+
+# ---------- cut of U-180 by the center: over size: 151 lines against 150 after trimming (Haiku draft complete). U-180 dropped; its draft is on unit/U-180.
+
+[[unit]]
+id = "U-189"
+item = "P-006"
+title = "kapel-device: fit of a run - admission and OS"
+deps = ["U-043"]
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/fit.rs"]
+size = 75
+check = "cargo test -p kapel-device"
+what = """Serves R-060, R-061, R-067. Module fit.rs (mod line in lib.rs). Load {used_memory_mib, busy_cores, sessions} (passed in by the caller, measured elsewhere) and Need {project, os: Option<Os>, programs: Vec<String>, memory_mib, cores}. admits(card, project) -> bool (R-061: an empty admission list admits nothing). fit(pool, loads, need) -> Result<Vec<DeviceId>, NoFit> returns the devices that are in_pool, admit the project and have the required OS, sorted by id. NoFit carries a closed reason list with a label (no_device_with_os, no_device_with_program, not_admitted, not_enough_free_memory, not_enough_free_cores, none_in_pool): the reason of the last filter that emptied the set. Devices that are checking, vanished or retired are never returned. Tests: a run requiring Windows with only Linux devices gives no_device_with_os, with a Windows device it returns it (R-067); a project not admitted gets nothing (R-061); an empty pool gives none_in_pool."""
+
+[[unit]]
+id = "U-190"
+item = "P-006"
+title = "kapel-device: fit of a run - required programs"
+deps = ["U-189"]
+files = ["crates/kapel-device/src/fit.rs"]
+size = 40
+check = "cargo test -p kapel-device"
+what = """Serves R-067. fit also keeps only devices that have all required programs (reason no_device_with_program). Tests: a missing program gives no_device_with_program; a device with all required programs is returned."""
