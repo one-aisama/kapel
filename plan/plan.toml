@@ -4343,3 +4343,112 @@ files = ["crates/kapel-wire/src/diffcheck.rs"]
 size = 85
 check = "cargo test -p kapel-wire"
 what = """R-035, center's decision: in diffcheck.rs diff_lines counts the ADDED lines of code and test files only: removed lines do not count; blank and comment-only lines by the file's language do not count (use crate::linecount::{lang_of, LineCounter}). The file of a hunk is named by the last '+++ ' header outside hunks: strip the prefix 'b/' and anything from a tab; '+++ /dev/null' and a hunk without a header count nothing; a file whose lang_of is None counts nothing. A new LineCounter starts for every hunk; context lines and added lines are both fed to it (they are the new side), removed lines are not, and only added lines add to the count. The hunk length bookkeeping stays as it is (it keeps look-alike '+++' lines inside hunks from being read as headers). Update the doc comment and the module tests: the SMALL fixture uses a code file extension, expectations follow the new rule (a_small_diff report numbers too). Tests: removed lines count 0; a .md file counts 0; a .py file skips # lines; a context line opening a /* block makes a following added line inside it not count; a rename or deletion counts nothing."""
+
+# Item added by a sub-center for the center: SC-14: projects in Kapel (crate kapel-project)
+[[item]]
+id = "P-019"
+title = "Projects: registration, template, description, stack, structure, skeleton"
+parent = ["R-108", "R-109", "R-023", "R-029", "R-030", "R-110"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-019: SC-14: projects in Kapel (crate kapel-project)
+
+[[unit]]
+id = "U-325"
+item = "P-019"
+title = "kapel-project: project card and default package at registration"
+deps = []
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/card.rs", "docs/code-map.md", "crates/kapel-project/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """New crate kapel-project (workspace member by the crates/* glob; lints from the workspace; dependencies by path: kapel-env, and serde with derive; serde_json as needed). Module card (R-108). enum ProjectKind {New, Existing} (serde snake_case). struct ProjectCard {number: u32, name: String, kind: ProjectKind, package: kapel_env::package::Version}. struct Registration {card: ProjectCard, package: kapel_env::package::Package}, serializable. fn register(number, name, kind, default: &Package) -> Result<Registration, RegisterError>: the default environment package is given by the caller (its content is not defined here), is validated with Package::validate and copied into the registration; the card's package is its version. Errors: EmptyName (empty or blank name), ZeroNumber, BadPackage(PackageError). Tests: a new and an existing project register with a card and a package with a version number; each error."""
+
+[[unit]]
+id = "U-326"
+item = "P-019"
+title = "kapel-project: the 'project registered' event and the project registry"
+deps = ["U-325"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/registry.rs", "docs/code-map.md", "crates/kapel-project/Cargo.toml", "Cargo.lock", "crates/kapel-project/src/card.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Module registry (R-108). Add dependencies kapel-journal and kapel-model by path. fn registration_event(reg: &Registration, who: kapel_journal::Who) -> Result<kapel_journal::Event, serde_json::Error>: kind "project_registered", seq 0 (the writer sets it), project = card name, package_version = the package version number as text, data = the whole Registration as JSON (it holds the project number, the card and the default package); all other optional fields None. fn registry(events: &[Recorded]) -> Vec<Registration>: folded from the journal in order; other kinds and unparsable data are skipped; a repeated name or number keeps the first. fn register_next(existing: &[Registration], name, kind, default) -> Result<Registration, RegisterError>: number is the highest existing number plus 1 (first is 1); a name already registered is refused with a new error DuplicateName. Test (the R-108 check): register two projects, append the events to a real kapel_journal::Journal in a temp folder, read_all, the journal has the event project_registered with the project number, and registry() shows each card and its package with a version number."""
+
+[[unit]]
+id = "U-327"
+item = "P-019"
+title = "kapel-project: the new-project template as ordered steps"
+deps = ["U-326"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/template.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Module template (R-109). enum Step with exactly 9 values in this order: Description, Principles, Requirements, ViewConfirmation, Stack, Structure, Skeleton, BaseVersion, Plan (serde snake_case). fn Step::all() -> [Step; 9]; fn label() -> short English name; fn check_text() -> one English sentence naming the check of the step: description has its four parts and no unclear mark without a question; principles on quality and checks are not empty; the requirements form check passed; the owner's word confirms the view; the owner's word chose the stack; both structure diagrams are present; build, linter and tests run green; the base version has a number and the project review passed; the plan has at least one item. struct Progress {done: usize} (Default): fn next() -> Option<Step>; fn complete(step) -> Result<(), OrderError>: only the next step is accepted; errors Skipped {expected: Step}, AlreadyDone, with nothing changed. Tests: the nine steps in order succeed; stack comes after requirements; skipping any step is rejected; repeating a done step is rejected."""
+
+[[unit]]
+id = "U-328"
+item = "P-019"
+title = "kapel-project: project description with its four parts and unclear marks"
+deps = ["U-327"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/description.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Module description (R-023). Serializable structs: Description {task: String, goal: String, in_scope: Vec<String>, out_of_scope: Vec<String>, scenarios: Vec<Scenario>, constraints: Vec<String>, unclear: Vec<Unclear>}; Scenario {text: String, check: String}; Unclear {mark: String, question: String, options: Vec<String>}. fn Description::problems(&self) -> Vec<Problem>: all findings, not only the first. Four parts: MissingTask (blank task); MissingGoal (blank goal); MissingBoundaries (in_scope or out_of_scope has no non-blank entry); MissingScenarios (no scenario); MissingConstraints (no non-blank constraint). ScenarioWithoutCheck(index) for a blank check or blank text. UnclearWithoutQuestion(index) for a blank mark or blank question; UnclearOptionCount(index) unless there are 2 or 3 non-blank options. A valid description may keep unclear marks that have their questions (the unclear is marked, not guessed). Tests: a complete sample has no problems; each problem; two problems reported together; JSON round trip."""
+
+[[unit]]
+id = "U-329"
+item = "P-019"
+title = "kapel-project: the retelling is confirmed by the owner's word"
+deps = ["U-328"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/retelling.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """Module retelling (R-023). Add dependency kapel-word by path. struct Retelling {number: u32, text: String} (serializable); fn target(&self) -> String is "retelling-<number>". fn confirmed(project: &str, retelling: &Retelling, words: &[kapel_word::OwnerWord]) -> bool: the latest word (last in the slice) of kind WordKind::View whose subject has this project and this retelling target has verdict Yes. A retelling with blank text is never confirmed. Tests: no word - not confirmed; a Yes view word confirms; a later No takes it back; a word of another kind, another project or an older retelling number does not confirm. The words come from the journal; who may record them is already enforced by kapel-word (R-021)."""
+
+[[unit]]
+id = "U-330"
+item = "P-019"
+title = "kapel-project: the stack choice record"
+deps = ["U-329"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/stack.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Module stack (R-029). Add dependency kapel-word by path if not there. Serializable: StackOption {name: String, comparison: String}; StackRecord {context: String, options: Vec<StackOption>, recommended: usize, consequences: String, decision: Option<Decision>}; Decision enum {Owner {option: usize}, PickItYourself {option: usize}} (the owner chose, or the owner said 'pick it yourself' and the agent picked option). fn problems(&self) -> Vec<StackProblem>: MissingContext; OptionCount unless 2 or 3 options; BlankOption(index) for a blank name or comparison; RecommendationOutside; MissingDecision; DecisionOutside; MissingConsequences. fn target() -> &str = "stack". fn chosen(&self, project, words: &[OwnerWord]) -> Option<&StackOption>: Some only when problems() is empty and the latest WordKind::Stack word for (project, "stack") exists and its verdict is not No. Without a record of the owner's word the stack is not considered chosen. Tests: complete record with a word - chosen; without a word - not chosen; both decision forms; a word of another kind or project does not count; each problem."""
+
+[[unit]]
+id = "U-331"
+item = "P-019"
+title = "kapel-project: the two structure diagrams"
+deps = ["U-330"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/structure.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """Module structure (R-030). Serializable Structure {system_in_environment: Option<Diagram>, major_parts: Option<Diagram>}; Diagram {text: String, baseline: Option<u32>} (baseline = requirements baseline version the diagram is tied to; it is set later, when the base version step is reached). fn missing(&self) -> Vec<DiagramKind>: DiagramKind {SystemInEnvironment, MajorParts}; a diagram is missing if absent or its text is blank. fn tie(&mut self, baseline: u32): sets the baseline on both present diagrams. fn tied_to(&self, baseline: u32) -> bool: both present and both tied to exactly this number. The rule about the meaning of the word 'device' is judged by inspection and is not coded. Tests: both present; each one missing or blank; tie then tied_to; another number is not tied."""
+
+[[unit]]
+id = "U-332"
+item = "P-019"
+title = "kapel-project: the skeleton check before the first unit"
+deps = ["U-331"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/skeleton.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """Module skeleton (R-110). Add dependency kapel-model by path if not there. enum Part {Build, Linter, Tests} with all(). struct PartRun {command: String, outcome: Option<kapel_model::outcome::RunOutcome>} (check the real module path of RunOutcome); struct Skeleton {build: Option<PartRun>, linter: Option<PartRun>, tests: Option<PartRun>} (serializable). fn problems(&self) -> Vec<SkeletonProblem>: for each part in order: Missing(part) (absent or blank command), NoOutcome(part) (never run, or outcome NoResult), Red(part). fn ready(&self) -> bool: no problems; only a ready skeleton lets the first unit go (an empty unit passes the gate only when build, linter and tests run green). Tests: all green - ready; each part missing, not run, no result and red."""
+
+[[unit]]
+id = "U-333"
+item = "P-019"
+title = "kapel-project: each template step is passed only by its check"
+deps = ["U-332"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/stepcheck.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Module stepcheck (R-109). enum Evidence<'a> with one variant per template Step: Description(&Description), Principles(&[String]), Requirements {form_check: RunOutcome} (outcome of the requirements form check, R-025), ViewConfirmation {project: &str, retelling: &Retelling, words: &[OwnerWord]}, Stack {project: &str, record: &StackRecord, words: &[OwnerWord]}, Structure(&Structure), Skeleton(&Skeleton), BaseVersion {number: u32, review_passed: bool}, Plan {items: usize}. fn step(&self) -> Step. fn passes(&self) -> bool: Description - problems() empty; Principles - at least one non-blank; Requirements - Green; ViewConfirmation - retelling::confirmed; Stack - chosen() is some; Structure - missing() empty; Skeleton - ready(); BaseVersion - number above 0 and review_passed; Plan - items above 0. fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, StepError>: first the order (Progress::complete rules), then the check; errors Order(OrderError), CheckFailed(Step); progress changes only on success. Tests: a sample new project passes all nine in order; a failed check keeps progress; a later step with good evidence is rejected as skipping. Keep tests compact."""
+
+[[unit]]
+id = "U-334"
+item = "P-019"
+title = "kapel-project: template steps in the journal"
+deps = ["U-333"]
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/steplog.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Module steplog (R-109). fn step_event(project: &str, step: Step, who: kapel_journal::Who) -> kapel_journal::Event: kind "project_step_done", seq 0, project = the name, data {"step": step}, other optional fields None. fn progress(project: &str, events: &[Recorded]) -> Progress: folds this project's project_step_done events in order through Progress::complete, starting only after this project's project_registered event; events before registration, out of order, repeated, unparsable or of other projects are ignored. fn record(project, events: &[Recorded], who, evidence: &Evidence) -> Result<Event, RecordStepError>: NotRegistered, ExistingProject (the template is for new projects only; read the kind with registry()), Step(StepError); on success returns the event for the caller to append. Test (the R-109 check): register a new project, record nine steps through a real Journal in a temp folder, the journal has 9 step events in the template order with stack after requirements; a skipping step is rejected."""
