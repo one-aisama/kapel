@@ -156,28 +156,11 @@ mod tests {
     }
 
     #[test]
+    #[rustfmt::skip]
     fn names_are_pinned() {
-        let names = [
-            Condition::Size,
-            Condition::FileList,
-            Condition::OwnBase,
-            Condition::Check,
-            Condition::RequirementLink,
-            Condition::ContractOrStub,
-            Condition::Unclear,
-            Condition::EnvVersion,
-        ]
-        .map(Condition::as_str);
-        let want = [
-            "size",
-            "file_list",
-            "own_base",
-            "check",
-            "requirement_link",
-            "contract_or_stub",
-            "unclear",
-            "env_version",
-        ];
-        assert_eq!(names, want);
+        let all = [Condition::Size, Condition::FileList, Condition::OwnBase, Condition::Check,
+            Condition::RequirementLink, Condition::ContractOrStub, Condition::Unclear, Condition::EnvVersion];
+        let want = ["size", "file_list", "own_base", "check", "requirement_link", "contract_or_stub", "unclear", "env_version"];
+        assert_eq!(all.map(Condition::as_str), want);
     }
 }
