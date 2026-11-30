@@ -16,6 +16,7 @@
 | `crates/kapel-code/src/mapfs.rs` | Stale code map check and rebuild on disk (R-092). |
 | `crates/kapel-code/src/mask.rs` | Blanks comments and literals of Rust source, so later scans see only code (R-054). |
 | `crates/kapel-code/src/mutants.rs` | Selects mutants only on changed lines covered by tests, at most one per line (R-056). |
+| `crates/kapel-code/src/ruleskeeper.rs` | Which code rules the rules keeper accepts: errors found twice and a mechanical check (R-094). |
 | `crates/kapel-code/src/testchange.rs` | The weakened tests of a change, from its touched files before and after (R-054). |
 | `crates/kapel-code/src/testsigns.rs` | Recorded signs of the tests in Rust source: checks and lower thresholds per test, skipped tests (R-054). |
 | `crates/kapel-code/src/types.rs` | Weakened types in a diff, found by recorded signs (R-052). |
