@@ -321,7 +321,12 @@ mod tests {
         let states: Vec<_> = views.iter().map(|v| v.main_state).collect();
         assert_eq!(
             states,
-            [Some(MainState::Green), Some(MainState::Red), Some(MainState::Unknown), None]
+            [
+                Some(MainState::Green),
+                Some(MainState::Red),
+                Some(MainState::Unknown),
+                None
+            ]
         );
         let now = views[3].at_ms + 1;
         assert_eq!(crate::green_share(&views, now), MetricValue::NotChecked);
