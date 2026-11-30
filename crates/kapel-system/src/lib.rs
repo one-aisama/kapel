@@ -8,3 +8,4 @@ pub mod record;
 pub mod replay;
 pub mod store;
 pub mod system;
+pub mod view;
