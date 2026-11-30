@@ -247,6 +247,7 @@ dependencies = [
  "kapel-env",
  "kapel-journal",
  "kapel-model",
+ "kapel-word",
  "serde",
  "serde_json",
 ]
