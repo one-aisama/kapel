@@ -2,6 +2,7 @@
 
 pub mod change;
 pub mod class;
+pub mod codeprompt;
 pub mod coderules;
 pub mod counter;
 pub mod countersignal;
