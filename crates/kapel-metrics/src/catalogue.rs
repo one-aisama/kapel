@@ -59,7 +59,10 @@ metrics! {
 pub enum MetricValue {
     Number(f64),
     /// A share kept as parts so it is computed on demand.
-    Share { part: u64, whole: u64 },
+    Share {
+        part: u64,
+        whole: u64,
+    },
     NotChecked,
     NoData,
 }
@@ -104,7 +107,9 @@ mod tests {
         assert_eq!(MetricValue::Share { part: 1, whole: 4 }.ratio(), Some(0.25));
         assert_ne!(MetricValue::NotChecked, MetricValue::NoData);
         let v = MetricValue::Share { part: 2, whole: 3 };
-        let back = serde_json::to_string(&v).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let back = serde_json::to_string(&v)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
         assert_eq!(back, Some(v));
     }
 }
