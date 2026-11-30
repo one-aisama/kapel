@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// Cache key of a run input: the tip commit plus the environment version.
 /// It is a cache key only, not a security feature (64-bit FNV-1a, no collision resistance).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Fingerprint(String);
 
 impl Fingerprint {
@@ -32,9 +32,9 @@ impl Fingerprint {
 /// The stored result of a gate run for one tip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateMark {
-    pub fingerprint: Fingerprint,
-    pub outcome: RunOutcome,
-    pub failed_steps: Vec<String>,
+    fingerprint: Fingerprint,
+    outcome: RunOutcome,
+    failed_steps: Vec<String>,
 }
 
 impl GateMark {
@@ -45,6 +45,21 @@ impl GateMark {
             outcome: gate.outcome(),
             failed_steps: gate.failed_steps().into_iter().map(String::from).collect(),
         }
+    }
+
+    /// The fingerprint this mark was made for.
+    pub fn fingerprint(&self) -> &Fingerprint {
+        &self.fingerprint
+    }
+
+    /// The outcome of the run.
+    pub fn outcome(&self) -> RunOutcome {
+        self.outcome
+    }
+
+    /// Names of the failed steps, in order.
+    pub fn failed_steps(&self) -> &[String] {
+        &self.failed_steps
     }
 
     /// True only for a green mark made for the current tip; a stale mark lets nothing pass.
@@ -105,7 +120,7 @@ mod tests {
     fn red_and_no_result_never_pass() {
         let fp = Fingerprint::of("abc", "1");
         let red = mark(&[Some(0), Some(1)], &fp);
-        assert_eq!(red.failed_steps, vec!["s1"]);
+        assert_eq!(red.failed_steps(), vec!["s1"]);
         assert!(!red.lets_pass(&fp));
         assert!(!mark(&[None], &fp).lets_pass(&fp));
     }

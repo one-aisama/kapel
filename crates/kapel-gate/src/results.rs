@@ -1,0 +1,151 @@
+//! Results keyed by commit fingerprint: no repeated run, flaky detection (R-055, R-064).
+
+use crate::mark::{Fingerprint, GateMark};
+use kapel_model::RunOutcome;
+use std::collections::BTreeMap;
+
+/// What to do for a given input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunDecision {
+    /// A Green or Red result already exists; do not run again.
+    Reuse(GateMark),
+    /// No usable result; start a run.
+    Start,
+}
+
+/// What `record` did with a mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recorded {
+    Stored,
+    Same,
+    /// Same input, different outcome; the first result is kept.
+    Flaky {
+        first: GateMark,
+        second: GateMark,
+    },
+    /// A NoResult mark is never stored.
+    Ignored,
+}
+
+/// A run in progress for some commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRef {
+    pub run_id: String,
+    pub commit: String,
+}
+
+/// One result per fingerprint: one commit, one outcome.
+#[derive(Debug, Default)]
+pub struct ResultStore {
+    results: BTreeMap<Fingerprint, GateMark>,
+    flaky: Vec<Fingerprint>,
+}
+
+impl ResultStore {
+    pub fn decide(&self, fp: &Fingerprint) -> RunDecision {
+        match self.results.get(fp) {
+            Some(mark) => RunDecision::Reuse(mark.clone()),
+            None => RunDecision::Start,
+        }
+    }
+
+    pub fn record(&mut self, mark: GateMark) -> Recorded {
+        if mark.outcome() == RunOutcome::NoResult {
+            return Recorded::Ignored;
+        }
+        let fp = mark.fingerprint().clone();
+        match self.results.get(&fp) {
+            None => {
+                self.results.insert(fp, mark);
+                Recorded::Stored
+            }
+            Some(first) if first.outcome() == mark.outcome() => Recorded::Same,
+            Some(first) => {
+                let first = first.clone();
+                if !self.flaky.contains(&fp) {
+                    self.flaky.push(fp);
+                }
+                Recorded::Flaky { first, second: mark }
+            }
+        }
+    }
+
+    /// Fingerprints that produced different outcomes for the same input.
+    pub fn flaky(&self) -> &[Fingerprint] {
+        &self.flaky
+    }
+
+    /// Runs whose commit differs from the new tip: these are stale and must be cancelled.
+    pub fn cancel_stale(&mut self, running: &[RunRef], current_tip: &str) -> Vec<RunRef> {
+        running.iter().filter(|r| r.commit != current_tip).cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::steps::{Gate, StepResult};
+
+    fn mark(fp: &Fingerprint, exit: Option<i32>) -> GateMark {
+        let steps = vec![StepResult { name: "s".into(), exit }];
+        GateMark::from_gate(&Gate { steps }, fp.clone())
+    }
+
+    fn run(id: &str, commit: &str) -> RunRef {
+        RunRef {
+            run_id: id.into(),
+            commit: commit.into(),
+        }
+    }
+
+    #[test]
+    fn second_decide_reuses_and_new_env_starts() {
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = ResultStore::default();
+        assert_eq!(store.decide(&fp), RunDecision::Start);
+        let green = mark(&fp, Some(0));
+        assert_eq!(store.record(green.clone()), Recorded::Stored);
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(green));
+        assert_eq!(store.decide(&Fingerprint::of("abc", "2")), RunDecision::Start);
+    }
+
+    #[test]
+    fn no_result_is_not_cached() {
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = ResultStore::default();
+        assert_eq!(store.record(mark(&fp, None)), Recorded::Ignored);
+        assert_eq!(store.decide(&fp), RunDecision::Start);
+    }
+
+    #[test]
+    fn repeat_is_same_and_changed_outcome_is_flaky() {
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = ResultStore::default();
+        let green = mark(&fp, Some(0));
+        let red = mark(&fp, Some(1));
+        store.record(green.clone());
+        assert_eq!(store.record(green.clone()), Recorded::Same);
+        assert!(store.flaky().is_empty());
+        let got = store.record(red.clone());
+        assert_eq!(
+            got,
+            Recorded::Flaky {
+                first: green.clone(),
+                second: red
+            }
+        );
+        assert_eq!(store.flaky(), std::slice::from_ref(&fp));
+        assert_eq!(store.decide(&fp), RunDecision::Reuse(green));
+    }
+
+    #[test]
+    fn cancel_stale_returns_only_old_tip_runs() {
+        let mut store = ResultStore::default();
+        let running = [run("r1", "old"), run("r2", "new"), run("r3", "old")];
+        assert_eq!(
+            store.cancel_stale(&running, "new"),
+            vec![run("r1", "old"), run("r3", "old")]
+        );
+        assert!(store.cancel_stale(&[], "new").is_empty());
+    }
+}
