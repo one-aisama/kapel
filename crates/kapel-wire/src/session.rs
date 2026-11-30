@@ -43,6 +43,7 @@ pub fn registry_of(core: &Core) -> Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_model::Role;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionState, SystemRef};
     use serde_json::json;
@@ -74,9 +75,7 @@ mod tests {
 
     #[test]
     fn created_and_stream_events_give_the_implied_state() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-session-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("session", "created")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let rec = rec();
         record_created(&mut core, &rec, "p")?;
@@ -104,28 +103,22 @@ mod tests {
         assert_eq!(entry.project, "p");
         assert_eq!(entry.state, Some(SessionState::WaitingPermission));
         assert_eq!(registry.list().len(), 1);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
     #[test]
     fn other_incoming_records_nothing() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-session-other-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("session", "other")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let out = record_incoming(&mut core, &rec(), "p", &Incoming::Other(json!({"x": 1})))?;
         assert!(out.is_empty());
         assert_eq!(core.events_after(0).len(), 1);
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
     #[test]
     fn permission_answer_moves_the_state_and_the_registry_survives_a_restart() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-session-restart-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("session", "restart")?;
         let path = dir.join("j.jsonl");
         let mut core = Core::open(&path)?;
         let rec = rec();
@@ -153,7 +146,6 @@ mod tests {
         drop(core);
         let reopened = registry_of(&Core::open(&path)?);
         assert_eq!(before.list(), reopened.list());
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

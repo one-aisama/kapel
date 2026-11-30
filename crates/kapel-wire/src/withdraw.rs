@@ -101,6 +101,7 @@ pub fn apply_withdraw_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_merge::queue::Entry;
     use kapel_plan::MoveError;
     use kapel_runs::list::Run;
@@ -119,21 +120,9 @@ mod tests {
         }
     }
 
-    /// Removes the temp folder when the test ends, also when it fails.
-    struct TempDir(std::path::PathBuf);
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn setup(name: &str) -> Result<(TempDir, Core, RunList, Queue), WithdrawApplyError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-withdraw-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        let dir = TempDir(dir);
-        let core = Core::open(&dir.0.join("journal.jsonl"))?;
+    fn setup(name: &str) -> Result<(TestDir, Core, RunList, Queue), WithdrawApplyError> {
+        let dir = TestDir::new("withdraw", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
         let mut list = RunList::default();
         for id in 1..=3 {
             list.enqueue(Run {
