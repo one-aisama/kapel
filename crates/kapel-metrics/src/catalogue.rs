@@ -54,7 +54,7 @@ metrics! {
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", [GUARD_TRIGGER];
     DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER];
     RuleViolations, "rule_violations", "Number of rule violations found.", [RULE_VIOLATED];
-    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", [RULES_LOADED];
+    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", [RULES_LOADED, SESSION_STARTED];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", [SESSION_STARTED];
     UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, sub-center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
 }

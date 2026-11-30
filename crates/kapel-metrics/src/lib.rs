@@ -48,7 +48,8 @@ pub mod kind {
     pub const RULE_VIOLATED: &str = "rule_violated";
     /// Data field `rules`, a list of rule names; the session is `who.session`. When the harness cannot give a field,
     /// data `no_data` lists the names of those fields (here `["rules"]`). The harness wrapper is named by `who.env`,
-    /// so there is no data field for it.
+    /// so there is no data field for it. A session with a session_started event and no usable rules_loaded event counts
+    /// as 'no data' too.
     pub const RULES_LOADED: &str = "rules_loaded";
     /// Data field `context_chars` is the size of the agent's permanent context in characters (unsigned integer); the
     /// role is the event's `who.role`. Data `no_data` listing "context_chars" means the harness could not give it (the
