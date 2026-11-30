@@ -17,3 +17,4 @@ path = "src/main.rs"
 
 [dependencies]
 kapel-core = { path = "../kapel-core" }
+serde_json = "1"
