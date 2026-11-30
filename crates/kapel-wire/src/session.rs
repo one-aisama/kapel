@@ -3,7 +3,7 @@
 use kapel_claude::Incoming;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
-use kapel_sessions::{SessionRecord, created_event, map_incoming};
+use kapel_sessions::{Registry, SessionRecord, created_event, map_incoming};
 
 /// Records the creation of a session; the session record is the event's data.
 pub fn record_created(core: &mut Core, rec: &SessionRecord, project: &str) -> Result<Recorded, CoreError> {
@@ -26,11 +26,25 @@ pub fn record_incoming(
     Ok(out)
 }
 
+/// Records that the permission request of the session was answered; the data holds no answer text.
+pub fn record_permission_answered(core: &mut Core, rec: &SessionRecord, project: &str) -> Result<Recorded, CoreError> {
+    let mut new = created_event(rec, project);
+    new.kind = "permission_answered".into();
+    new.data = serde_json::json!({"session": rec.number, "device": rec.device});
+    let event = new.into_event(core.next_seq()?);
+    core.append(event).cloned()
+}
+
+/// The session registry as the journal of the core implies it.
+pub fn registry_of(core: &Core) -> Registry {
+    Registry::from_events(core.events_after(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use kapel_model::Role;
-    use kapel_sessions::{Effort, Permissions, Registry, RoleVariant, SessionState, SystemRef};
+    use kapel_sessions::{Effort, Permissions, RoleVariant, SessionState, SystemRef};
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -102,6 +116,42 @@ mod tests {
         let out = record_incoming(&mut core, &rec(), "p", &Incoming::Other(json!({"x": 1})))?;
         assert!(out.is_empty());
         assert_eq!(core.events_after(0).len(), 1);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn permission_answer_moves_the_state_and_the_registry_survives_a_restart() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-wire-session-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        let rec = rec();
+        record_created(&mut core, &rec, "p")?;
+        let init = json!({"type": "system", "subtype": "init", "model": "m", "capabilities": ["a"]});
+        record_incoming(&mut core, &rec, "p", &incoming(init))?;
+        let ask = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {}}});
+        record_incoming(&mut core, &rec, "p", &incoming(ask))?;
+        assert_eq!(
+            registry_of(&core).get("S-1").ok_or("missing")?.state,
+            Some(SessionState::WaitingPermission)
+        );
+        record_permission_answered(&mut core, &rec, "p")?;
+        let before = registry_of(&core);
+        let entry = before.get("S-1").ok_or("missing")?;
+        assert_eq!(entry.state, Some(SessionState::Working));
+        assert_eq!(
+            entry.history,
+            [
+                SessionState::Working,
+                SessionState::WaitingPermission,
+                SessionState::Working
+            ]
+        );
+        drop(core);
+        let reopened = registry_of(&Core::open(&path)?);
+        assert_eq!(before.list(), reopened.list());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
