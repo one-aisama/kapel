@@ -23,6 +23,8 @@ pub mod kind {
     pub const RUN_QUEUED: &str = "run_queued";
     pub const RUN_STARTED: &str = "run_started";
     pub const RUN_FINISHED: &str = "run_finished";
+    /// Data field `run` is the run number (unsigned integer).
+    pub const RUN_RETURNED: &str = "run_returned";
     /// Data field `state`: green, red or unknown (unknown means not checked).
     pub const MAIN_STATE: &str = "main_state";
     /// Data field `result`: ok or failed; another value is skipped.
