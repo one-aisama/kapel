@@ -2963,3 +2963,15 @@ files = ["crates/kapel/src/main.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """Serves R-099, R-116. main.rs wires the commands: kapel serve opens the Core on the journal path and serves on the socket until the process is stopped (the stop flag is for tests); kapel status connects through request, sends hello and state and prints one line per unit '<id> <status or ->' with exit code 0; when no core answers it prints 'kapel core is not running' and exits with code 3. Tests: status against a running server in a temp directory prints the units; status with no core gives exit code 3 and the message."""
+
+# ---------- units added by a sub-center for item P-002: test temp folders are removed by a drop guard
+
+[[unit]]
+id = "U-195"
+item = "P-002"
+title = "kapel-journal tests: remove the temp folders they create"
+deps = []
+files = ["crates/kapel-journal/src/lib.rs", "crates/kapel-journal/src/testdir.rs", "crates/kapel-journal/src/read.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/state.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """Tests in read.rs (helper file()), write.rs (helper tmp()) and state.rs (helper file()) create folders in the system temp folder and never remove them. Add a cfg(test) module testdir.rs with the guard and use it in all three helpers (helpers return the guard or a pair with the file path so the guard lives to the end of each test). Test-only guard: a small struct under cfg(test) that holds the temp folder path, derefs to Path, and deletes the folder in Drop (ignoring errors), as TmpDir does in crates/kapel-core/src/core.rs. The folder is emptied first on creation. Tests must keep the guard alive for the whole test and keep checking the same behaviour; change only how the folder is made and removed. No new dependency."""
