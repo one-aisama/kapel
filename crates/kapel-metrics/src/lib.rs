@@ -5,6 +5,7 @@ pub mod catalogue;
 pub mod cost;
 pub mod plan;
 pub mod settings;
+pub mod shortrun;
 pub mod threshold;
 pub mod waiting;
 
@@ -33,6 +34,7 @@ pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
 pub use settings::{Change, Settings, SettingsError};
+pub use shortrun::{RunTimes, is_short, short_run_waiting, wait_ms};
 pub use threshold::{
     Direction, JOURNAL_WRITE_FAILURE, Rule, Signal, ThresholdError, evaluate, journal_failure_signal, signal_event_data,
 };
