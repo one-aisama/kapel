@@ -51,6 +51,25 @@ pub fn small_fork(facts: &EditFacts, limits: &SmallEditLimits) -> ForkDecision {
     }
 }
 
+/// A non-blocking finding of a review is its own edit and is never appended to the task of
+/// another unit; it never comes from the Spec, so the result is never `NotApplicable`.
+pub fn finding_fork(
+    lines: u32,
+    files_edited: u32,
+    has_check: bool,
+    marked_small_obvious: bool,
+    limits: &SmallEditLimits,
+) -> ForkDecision {
+    let facts = EditFacts {
+        from_spec: false,
+        marked_small_obvious,
+        lines,
+        files_edited,
+        has_check,
+    };
+    small_fork(&facts, limits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +147,33 @@ mod tests {
             ..small()
         };
         assert_eq!(small_fork(&f, &SmallEditLimits::default()), ForkDecision::NotApplicable);
+    }
+
+    #[test]
+    fn marked_small_finding_with_check_runs_at_once() {
+        let l = SmallEditLimits::default();
+        assert_eq!(finding_fork(30, 1, true, true, &l), ForkDecision::RunningAtOnce);
+    }
+
+    #[test]
+    fn failed_finding_goes_to_project_and_is_never_not_applicable() {
+        let l = SmallEditLimits::default();
+        for (lines, files, check, mark) in [
+            (31, 1, true, true),
+            (30, 2, true, true),
+            (30, 1, false, true),
+            (30, 1, true, false),
+        ] {
+            match finding_fork(lines, files, check, mark, &l) {
+                ForkDecision::ToProject { reason } => assert!(!reason.is_empty()),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        for lines in [0, 30, 500] {
+            for files in [0, 1, 3] {
+                let d = finding_fork(lines, files, true, true, &l);
+                assert_ne!(d, ForkDecision::NotApplicable);
+            }
+        }
     }
 }
