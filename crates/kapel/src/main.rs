@@ -195,11 +195,28 @@ mod tests {
         assert_eq!(default_paths(&|_| None), None);
     }
 
-    fn temp(name: &str) -> Result<PathBuf, std::io::Error> {
+    /// A test folder that is removed when it goes out of scope, also after a failed assert.
+    struct TmpDir(PathBuf);
+
+    impl std::ops::Deref for TmpDir {
+        type Target = std::path::Path;
+
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn temp(name: &str) -> Result<TmpDir, std::io::Error> {
         let dir = std::env::temp_dir().join(format!("kapel-main-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        Ok(dir)
+        Ok(TmpDir(dir))
     }
 
     #[test]
@@ -221,7 +238,6 @@ mod tests {
         let code = status(&socket, &mut out);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let served = server.join().map_err(|_| "server thread panicked")?;
-        std::fs::remove_dir_all(&dir)?;
         served?;
         assert_eq!((code, String::from_utf8(out)?), (0, "U-1 running\n".to_string()));
         Ok(())
@@ -244,7 +260,6 @@ mod tests {
         assert!(second.is_err_and(|e| e.contains("already running")));
         let core = Core::open(&journal)?;
         let seqs: Vec<u64> = core.events_after(0).iter().map(|r| r.event().seq).collect();
-        std::fs::remove_dir_all(&dir)?;
         assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
         assert!(seqs.len() >= 3);
         Ok(())
@@ -255,7 +270,6 @@ mod tests {
         let dir = temp("none")?;
         let mut out = Vec::new();
         let code = status(&dir.join("none.sock"), &mut out);
-        std::fs::remove_dir_all(&dir)?;
         assert_eq!(
             (code, String::from_utf8(out)?),
             (3, "kapel core is not running\n".to_string())
