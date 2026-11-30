@@ -1,0 +1,176 @@
+//! The system store: saves several systems by name, with every version and its writing session (R-011, R-012).
+
+use std::collections::BTreeMap;
+
+use crate::record::{self, Author, SystemEvent};
+use crate::system::{System, SystemError};
+
+/// One saved version of a system and the session that wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    pub system: System,
+    pub session: String,
+}
+
+/// A stored system: the current version and all saved versions, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    system: System,
+    history: Vec<Revision>,
+}
+
+impl Entry {
+    pub fn system(&self) -> &System {
+        &self.system
+    }
+
+    pub fn history(&self) -> &[Revision] {
+        &self.history
+    }
+}
+
+/// Why the store refused a system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    Invalid(SystemError),
+    /// The name has surrounding whitespace.
+    InvalidName(String),
+    Duplicate(String),
+    /// The journal record could not be built.
+    Record(String),
+}
+
+/// All saved systems, each set up separately.
+#[derive(Debug, Default)]
+pub struct SystemStore {
+    entries: BTreeMap<String, Entry>,
+}
+
+impl SystemStore {
+    /// Saves a new system and returns its journal record; on error the store is unchanged.
+    pub fn create(&mut self, system: System, author: &Author) -> Result<SystemEvent, StoreError> {
+        system.validate().map_err(StoreError::Invalid)?;
+        if system.name.trim() != system.name {
+            return Err(StoreError::InvalidName(system.name));
+        }
+        if self.entries.contains_key(&system.name) {
+            return Err(StoreError::Duplicate(system.name));
+        }
+        let event = record::created(&system, author).map_err(|e| StoreError::Record(e.to_string()))?;
+        let revision = Revision {
+            system: system.clone(),
+            // `Author::new` guarantees a session.
+            session: author.who().session.clone().unwrap_or_default(),
+        };
+        let history = vec![revision];
+        self.entries.insert(system.name.clone(), Entry { system, history });
+        Ok(event)
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Entry> {
+        self.entries.get(name)
+    }
+
+    /// The names of all saved systems, sorted.
+    pub fn names(&self) -> Vec<&str> {
+        self.entries.keys().map(String::as_str).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::Part;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
+    use kapel_model::{EnvValue, Role};
+
+    fn author() -> Author {
+        Author::new(Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: Some(EnvValue::Value("stand-in".into())),
+            model: None,
+        })
+        .unwrap()
+    }
+
+    fn part(id: &str) -> Part {
+        Part {
+            id: id.into(),
+            description: "d".into(),
+            location: "l".into(),
+            body: "b".into(),
+        }
+    }
+
+    fn system(name: &str) -> System {
+        System {
+            name: name.into(),
+            logic: "build in steps".into(),
+            steps: vec![part("plan"), part("build")],
+            rules: vec![part("english")],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![Element {
+                    id: "secrets".into(),
+                    kind: ElementKind::Guard,
+                    class: Class::Security,
+                    topic: Topic::Secrets,
+                    enabled: true,
+                    text: "no secrets".into(),
+                }],
+                docs: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn created_system_appears_with_the_session_as_author() {
+        let mut store = SystemStore::default();
+        let event = store.create(system("web"), &author()).unwrap();
+        assert_eq!(&event.who, author().who());
+        assert_eq!(event.data["system"], "web");
+        let entry = store.get("web").unwrap();
+        assert_eq!(entry.system(), &system("web"));
+        let revision = Revision {
+            system: system("web"),
+            session: "s7".into(),
+        };
+        assert_eq!(entry.history(), [revision]);
+    }
+
+    #[test]
+    fn two_systems_are_both_visible() {
+        let mut store = SystemStore::default();
+        store.create(system("web"), &author()).unwrap();
+        store.create(system("docs"), &author()).unwrap();
+        assert_eq!(store.names(), ["docs", "web"]);
+        assert!(store.get("web").is_some() && store.get("docs").is_some());
+    }
+
+    #[test]
+    fn refused_systems_leave_the_store_unchanged() {
+        let mut store = SystemStore::default();
+        store.create(system("web"), &author()).unwrap();
+        let before = store.get("web").cloned();
+        let mut duplicate = system("web");
+        duplicate.logic = "other".into();
+        let cases = [
+            (duplicate, StoreError::Duplicate("web".into())),
+            (system(" "), StoreError::Invalid(SystemError::BlankName)),
+            (system("web "), StoreError::InvalidName("web ".into())),
+        ];
+        for (refused, error) in cases {
+            assert_eq!(store.create(refused, &author()), Err(error));
+            assert_eq!(store.names(), ["web"]);
+            assert_eq!(store.get("web"), before.as_ref());
+        }
+    }
+}

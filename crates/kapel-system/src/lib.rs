@@ -2,4 +2,5 @@
 
 pub mod content;
 pub mod record;
+pub mod store;
 pub mod system;
