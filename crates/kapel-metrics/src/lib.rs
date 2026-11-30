@@ -15,10 +15,11 @@ pub mod kind {
     /// Data field `result`: ok or failed; another value is skipped.
     pub const RELEASE: &str = "release";
     pub const CHECK_MARKED: &str = "check_marked";
-    /// Data field `change`: added, removed or changed; for added, an optional string `parent`.
+    /// Data field `change`: added, removed or changed; for added, an optional `parent`, a string or a list of strings.
     pub const PLAN_CHANGE: &str = "plan_change";
     /// An event asking the owner; its `who.role` is not owner.
     pub const OWNER_APPEAL: &str = "owner_appeal";
+    /// A guard refused an action.
     pub const GUARD_TRIGGER: &str = "guard_trigger";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
