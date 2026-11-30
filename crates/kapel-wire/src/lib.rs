@@ -13,5 +13,6 @@ pub mod session;
 pub mod status;
 pub mod subcenter;
 pub mod usageguard;
+pub mod waker;
 pub mod wave;
 pub mod word;
