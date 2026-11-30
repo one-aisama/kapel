@@ -887,7 +887,7 @@ error; losing a device with 2 runs requeues both and keeps their wait time. Serv
 id = "U-049"
 item = "P-007"
 title = "kapel-runs: splitting a long run into parts"
-deps = ["U-048"]
+deps = ["U-124"]
 files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/parts.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -2083,3 +2083,35 @@ files = ["crates/kapel-word/src/lib.rs", "crates/kapel-word/src/reason.rs"]
 size = 145
 check = "cargo test -p kapel-word"
 what = """Serves R-018. reason.rs: CallReason { ProductView, Money, DataOrSecurityRisk, ProductRelease }; Trigger as plain data: UnitStuck { unit }, UnclearView { unit }, StackChoice, MoneySpend, SecurityRisk { loosens_ban: bool }, DataRisk, VersionForUsers { version }, PlanItemWithOwnerView { item }, DeviceNeeded, RollbackNotice, PermissionSecurityAsk, CenterAsks { reason: Option<CallReason> }. classify(&Trigger) -> Option<CallReason>: UnitStuck -> None (the center sorts stuck work out itself); UnclearView, StackChoice, PlanItemWithOwnerView -> ProductView; MoneySpend -> Money; SecurityRisk, DataRisk, PermissionSecurityAsk -> DataOrSecurityRisk; VersionForUsers -> ProductRelease; CenterAsks with a reason -> that reason, without -> None; DeviceNeeded and RollbackNotice -> None, handled as plain notices by the inbox unit (doc comment). inbox_kind_for(&Trigger) -> Option<InboxKind> (UnclearView -> ViewQuestion, StackChoice -> StackChoice, VersionForUsers -> VersionRelease, SecurityRisk -> SecurityLoosening only when loosens_ban, PermissionSecurityAsk -> SecurityPermission, PlanItemWithOwnerView -> PlanItemChange, CenterAsks -> CenterQuestion, DeviceNeeded -> DeviceNeeded, RollbackNotice -> RollbackMessage, UnitStuck -> None). CallCounter with record, count(reason), total() (R-006). Tests: UnitStuck gives None for both functions; a security risk gives a call; a stack choice gives a call; each of the four reasons is reachable; CenterAsks without a reason is None; the counter counts per reason."""
+
+# ---------- cut of U-048 by the center: 202 code lines over the limit 150. U-048 dropped; its draft is on unit/U-048.
+
+[[unit]]
+id = "U-122"
+item = "P-007"
+title = "kapel-runs: order by arrival time, no zero weights; a lost device makes the retry wait"
+deps = ["U-047"]
+files = ["crates/kapel-runs/src/order.rs", "crates/kapel-runs/src/device.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """Center decisions after the U-046 and U-047 reviews (R-066, R-067, R-064). order.rs: inside a project runs go by enqueued_at then id (not by slice position), so a run returned with its original enqueued_at gets its place back; OrderRule has no Default derive; OrderRule::new refuses a weight of 0 (ZeroWeight). device.rs: when a device in exclude would fit or is busy, place() returns WaitBusy (a lost device may come back); NoSuitableDevice only when no device in the pool can ever fit. Tests: holds_other_work before short before long; several raised runs by longest wait then id (two with equal wait); an empty weights map gives plain alternation; weight 0 refused; the only fitting device excluded gives WaitBusy."""
+
+[[unit]]
+id = "U-123"
+item = "P-007"
+title = "kapel-runs: start and finish a run; no result returns it to the list"
+deps = ["U-122"]
+files = ["crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/outcome.rs", "crates/kapel-runs/src/list.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Serves R-064. pub mod outcome, using kapel_model::RunOutcome. RunList::start(run_id, device) moves a waiting run to running on that device (error if unknown or already started); finish(run_id, outcome) -> Result<Finished, RunError>: Green and Red remove the run and return Finished::Done { counts_as_attempt } (RunOutcome::counts_as_attempt); NoResult puts the run back as waiting with its original enqueued_at, adds the device to the run's excluded devices (kept in a RunList map, excluded_devices(id)), returns Finished::Requeued, never counts as an attempt and is never reported as red. Tests: a run with a broken connection ends NoResult, the attempt flag is false, the run waits again and place() with its excluded devices avoids the lost device; green and red leave the list; finishing an unknown run is an error."""
+
+[[unit]]
+id = "U-124"
+item = "P-007"
+title = "kapel-runs: a lost device returns all its runs to the list"
+deps = ["U-123"]
+files = ["crates/kapel-runs/src/outcome.rs"]
+size = 45
+check = "cargo test -p kapel-runs"
+what = """Serves R-063, R-064. RunList::device_lost(device) -> Vec<RunId>: every run running on that device finishes with NoResult (requeued with its wait time kept and the device excluded); returns the affected run ids; the reason string DEVICE_LOST = "device_lost" is a constant for the caller's journal record. Tests: losing a device with two runs requeues both and keeps their enqueued_at; a run on another device is untouched; an unknown device gives an empty list."""
