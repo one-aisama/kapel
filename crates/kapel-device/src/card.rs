@@ -183,5 +183,7 @@ mod tests {
         assert_eq!(DeviceId::new("   "), Err(CardError::EmptyId));
         assert_eq!(DeviceId::new("dev-a").unwrap().as_str(), "dev-a");
         assert_eq!(parse_devices(&card("  ", "linux", 1, "own")), Err(CardError::EmptyId));
+        assert!(toml::from_str::<File<DeviceCard>>(&card("  ", "linux", 1, "own")).is_err());
+        assert!(toml::from_str::<File<DeviceCard>>(&card("", "linux", 1, "own")).is_err());
     }
 }
