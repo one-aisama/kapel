@@ -44,6 +44,8 @@ pub mod kind {
     pub const TOKENS_USED: &str = "tokens_used";
     pub const CODEMAP_BUILT: &str = "codemap_built";
     pub const MERGE_FINISHED: &str = "merge_finished";
+    /// Data field `rule`, the rule name.
+    pub const RULE_VIOLATED: &str = "rule_violated";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
@@ -56,7 +58,7 @@ pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
 pub use projshare::{finished_runs, project_share};
-pub use rules::{RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations};
+pub use rules::{RulesLoaded, loaded_rules, never_loaded, rule_violations, total_violations, violated_rules};
 pub use settings::{Change, Settings, SettingsError};
 pub use shortrun::{RunTimes, is_short, run_times, short_run_waiting, wait_ms};
 pub use threshold::{
