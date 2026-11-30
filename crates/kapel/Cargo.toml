@@ -14,3 +14,6 @@ workspace = true
 [[bin]]
 name = "kapel"
 path = "src/main.rs"
+
+[dependencies]
+kapel-core = { path = "../kapel-core" }
