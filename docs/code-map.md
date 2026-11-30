@@ -50,6 +50,7 @@
 | `crates/kapel-model/src/outcome.rs` | Run outcome: green, red or no result (R-064), and whether it counts as an attempt. |
 | `crates/kapel-model/src/role.rs` | Role of a step author (center, executor, reviewer, program, owner) and an environment value or explicit "no data" (R-131). |
 | `crates/kapel-model/src/status.rs` | Unit and plan item statuses: the closed lists of R-040 with machine names and English labels. |
+| `crates/kapel-plan/src/giveout.rs` | Give-out check: the conditions a unit must meet before it is given out (R-037). |
 | `crates/kapel-plan/src/lib.rs` | Kapel plan as a file: types for items and units, and parsing from TOML text. |
 | `crates/kapel-plan/src/tasks.rs` | Task list: which plan units are ready, blocked, waiting for a place or active (R-038). |
 | `crates/kapel-plan/src/types.rs` | Plan file types (settings, items, units) and `parse_plan` from TOML text. |
