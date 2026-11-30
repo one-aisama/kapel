@@ -1551,7 +1551,7 @@ PROTOCOL_VERSION is 1. Serves the client-link part of docs/structure.md."""
 id = "U-081"
 item = "P-013"
 title = "kapel-core: state rebuilt from the journal on start"
-deps = ["U-080"]
+deps = ["U-089"]
 files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs"]
 size = 140
 check = "cargo test -p kapel-core"
@@ -1708,3 +1708,25 @@ parameter of the owner but comes from the project (R-004, R-013). SessionRecord:
 a closed session and sets resumes to the old number (R-004). Unknown JSON fields are rejected. Tests: each parameter is kept;
 empty device, folder or model is an error; role program has no variant; resume keeps parameters and links the old number; JSON
 round trip. Serves R-004, R-013. A draft exists from the dropped unit U-074 (kept outside the repository); take only this part."""
+
+# ---------- cut of U-080 by the center: 192 added .rs lines over the limit 150. U-080 dropped; its draft is on unit/U-080.
+
+[[unit]]
+id = "U-088"
+item = "P-013"
+title = "kapel-core: crate and client protocol messages"
+deps = []
+files = ["crates/kapel-core/Cargo.toml", "crates/kapel-core/src/lib.rs", "crates/kapel-core/src/protocol.rs"]
+size = 110
+check = "cargo test -p kapel-core"
+what = """New crate kapel-core (workspace keys, [lints] workspace = true; dependencies kapel-model, kapel-journal by path, serde, serde_json, thiserror). protocol.rs: the module doc comment documents the whole client protocol (one JSON object per line, UTF-8, newline terminated; one connection serves one client); PROTOCOL_VERSION: u32 = 1; enum Request (serde tag type, snake_case, deny_unknown_fields): hello {version}, state {}, subscribe {from_seq: Option<u64>}, command {command, args: serde_json::Value}; enum Response: hello {version, core}, state {units: Vec<UnitView>} with UnitView {id, status: Option<UnitStatus>, last_move_ms}, event {seq, at_ms, kind, unit: Option<String>}, ack {seq}, error {code: ErrorCode, message}; ErrorCode closed enum bad_request, unsupported_version, not_ready, journal_unwritable, unknown_command. Tests: every request and response round-trips through serde_json; an error code serializes as its snake_case name; PROTOCOL_VERSION is 1."""
+
+[[unit]]
+id = "U-089"
+item = "P-013"
+title = "kapel-core: line codec of the client protocol"
+deps = ["U-088"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/codec.rs"]
+size = 80
+check = "cargo test -p kapel-core"
+what = """codec.rs: encode_line(&impl Serialize) -> Result<String, ProtocolError> returns the JSON plus exactly one trailing newline; decode_request(line) -> Result<Request, ProtocolError> trims the line end; an empty line, invalid JSON, an unknown type and an unknown field are each a ProtocolError (thiserror), never a panic. Tests: encode then decode for each request; an unknown type, an unknown field, an empty line and a truncated JSON are errors; an encoded line has exactly one newline, at the end."""
