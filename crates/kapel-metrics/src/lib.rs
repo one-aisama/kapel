@@ -1,4 +1,4 @@
-//! Metrics computed from the journal: the catalogue of 19 metrics and the value type (R-105).
+//! Metrics computed from the journal: the catalogue of 20 metrics and the value type (R-105).
 
 pub mod branch;
 pub mod catalogue;
