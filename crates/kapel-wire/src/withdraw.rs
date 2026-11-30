@@ -1,10 +1,12 @@
-//! Applies a withdraw plan: cancels the runs and takes the unit out of the merge queue (R-047, R-099).
+//! Withdraws a unit: cancels its runs, leaves the merge queue, records the branch close and the move to Dropped (R-047, R-044, R-099).
 
 use crate::base::draft;
+use crate::status::{MoveRecordError, record_move, status_event};
 use kapel_core::core::{Core, CoreError};
+use kapel_journal::State;
 use kapel_merge::queue::Queue;
-use kapel_model::Role;
-use kapel_plan::WithdrawPlan;
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{MoveProof, WithdrawError, WithdrawFacts, WithdrawPlan, plan_withdraw};
 use kapel_runs::list::RunList;
 use kapel_runs::run::RunId;
 use serde_json::json;
@@ -15,12 +17,57 @@ pub enum WithdrawApplyError {
     /// A run id that is not the text of a u64.
     BadRunId(String),
     Core(CoreError),
+    /// The withdrawal was refused by the plan rules.
+    Plan(WithdrawError),
+    /// The move to Dropped was refused or not recorded.
+    Move(MoveRecordError),
 }
 
 impl From<CoreError> for WithdrawApplyError {
     fn from(e: CoreError) -> Self {
         Self::Core(e)
     }
+}
+
+impl From<WithdrawError> for WithdrawApplyError {
+    fn from(e: WithdrawError) -> Self {
+        Self::Plan(e)
+    }
+}
+
+impl From<MoveRecordError> for WithdrawApplyError {
+    fn from(e: MoveRecordError) -> Self {
+        Self::Move(e)
+    }
+}
+
+/// Withdraws the unit; a refusal comes before anything is changed or recorded.
+/// `branch_closed` only records the decision: closing the git branch is the caller's job.
+pub fn apply_withdraw(
+    core: &mut Core,
+    list: &mut RunList,
+    queue: &mut Queue,
+    facts: &WithdrawFacts,
+    who: Role,
+    reason: &str,
+) -> Result<WithdrawPlan, WithdrawApplyError> {
+    let plan = plan_withdraw(facts, who, reason)?;
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    // The plan trusts the facts; the journal's status must allow the move too.
+    let current = State::from_events(core.events_after(0)).status(&plan.unit);
+    status_event(&plan.unit, current, UnitStatus::Dropped, who, &proof).map_err(MoveRecordError::from)?;
+    apply_withdraw_effects(core, list, queue, &plan)?;
+    let unit = Some(plan.unit.as_str());
+    if plan.close_branch {
+        core.record(draft("branch_closed", Role::Program, unit, json!({})))?;
+    }
+    let data = json!({"record": plan.record});
+    core.record(draft("unit_withdrawn", who, unit, data))?;
+    record_move(core, &plan.unit, UnitStatus::Dropped, who, &proof)?;
+    Ok(plan)
 }
 
 /// Cancels each run of the plan (one `run_cancelled` event each) and, when planned, removes the unit from the queue (`queue_left`).
@@ -55,7 +102,7 @@ pub fn apply_withdraw_effects(
 mod tests {
     use super::*;
     use kapel_merge::queue::Entry;
-    use kapel_model::UnitStatus;
+    use kapel_plan::MoveError;
     use kapel_runs::list::Run;
     use kapel_runs::run::{ProjectId, Requirements, RunKind};
 
@@ -155,5 +202,115 @@ mod tests {
         assert_eq!(queue.entries.len(), 3);
         assert!(kinds(&core).is_empty());
         Ok(())
+    }
+
+    fn move_to(core: &mut Core, path: &[UnitStatus]) -> R {
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for &to in path {
+            record_move(core, "U-2", to, Role::Center, &proof)?;
+        }
+        Ok(())
+    }
+
+    const TO_GATE: [UnitStatus; 3] = [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate];
+
+    fn facts(status: UnitStatus) -> WithdrawFacts {
+        WithdrawFacts {
+            unit: "U-2".into(),
+            status: Some(status),
+            run_ids: vec!["2".into()],
+            in_merge_queue: true,
+            branch_open: true,
+        }
+    }
+
+    #[test]
+    fn a_unit_at_gate_ends_dropped_with_every_step_in_the_journal() -> R {
+        let (_dir, mut core, mut list, mut queue) = setup("whole")?;
+        move_to(&mut core, &TO_GATE)?;
+        let before = kinds(&core).len();
+        let at_gate = facts(UnitStatus::AtGate);
+        let done = apply_withdraw(&mut core, &mut list, &mut queue, &at_gate, Role::Center, "late")?;
+        let left: Vec<u64> = list.runs().iter().map(|r| r.id.0).collect();
+        assert_eq!(left, vec![1, 3]);
+        assert_eq!(queued(&queue), vec!["U-1", "U-3"]);
+        assert_eq!(
+            kinds(&core)[before..],
+            [
+                "run_cancelled",
+                "queue_left",
+                "branch_closed",
+                "unit_withdrawn",
+                kapel_journal::state::STATUS_KIND,
+            ]
+        );
+        let events = core.events_after(1);
+        let added = &events[before..];
+        assert!(added.iter().all(|r| r.event().unit.as_deref() == Some("U-2")));
+        assert_eq!(added[3].event().data, Some(json!({"record": done.record})));
+        assert_eq!(added[3].event().who.role, Role::Center);
+        assert_eq!(added[4].event().who.role, Role::Center);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status("U-2"), Some(UnitStatus::Dropped));
+        Ok(())
+    }
+
+    /// Runs a withdrawal that must be refused and checks that nothing changed.
+    fn refused(name: &str, path: &[UnitStatus], seen: UnitStatus, who: Role, reason: &str) -> R {
+        let (_dir, mut core, mut list, mut queue) = setup(name)?;
+        move_to(&mut core, path)?;
+        let before = kinds(&core);
+        let r = apply_withdraw(&mut core, &mut list, &mut queue, &facts(seen), who, reason);
+        assert_eq!(kinds(&core), before);
+        assert_eq!(list.runs().len(), 3);
+        assert_eq!(queue.entries.len(), 3);
+        r.map(|_| ())
+    }
+
+    #[test]
+    fn a_dropped_unit_is_refused_and_nothing_is_recorded() {
+        let path = [UnitStatus::InList, UnitStatus::Dropped];
+        let r = refused("dropped", &path, UnitStatus::Dropped, Role::Center, "again");
+        assert!(matches!(
+            r,
+            Err(WithdrawApplyError::Plan(WithdrawError::Move(
+                MoveError::IllegalMove { .. }
+            )))
+        ));
+    }
+
+    #[test]
+    fn a_blank_reason_is_refused_and_nothing_is_recorded() {
+        let r = refused("blank", &TO_GATE, UnitStatus::AtGate, Role::Center, "  ");
+        assert!(matches!(
+            r,
+            Err(WithdrawApplyError::Plan(WithdrawError::ReasonRequired))
+        ));
+    }
+
+    #[test]
+    fn the_program_may_not_withdraw() {
+        let r = refused("program", &TO_GATE, UnitStatus::AtGate, Role::Program, "late");
+        assert!(matches!(
+            r,
+            Err(WithdrawApplyError::Plan(WithdrawError::Move(
+                MoveError::RoleNotAllowed { .. }
+            )))
+        ));
+    }
+
+    #[test]
+    fn stale_facts_are_refused_by_the_journal_status() {
+        let path = [UnitStatus::InList, UnitStatus::Dropped];
+        let r = refused("stale", &path, UnitStatus::AtGate, Role::Center, "late");
+        assert!(matches!(
+            r,
+            Err(WithdrawApplyError::Move(MoveRecordError::Move(
+                MoveError::IllegalMove { .. }
+            )))
+        ));
     }
 }
