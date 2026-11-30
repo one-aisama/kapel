@@ -4952,3 +4952,15 @@ files = ["crates/kapel-core/src/server.rs"]
 size = 40
 check = "cargo test -p kapel-core"
 what = """R-133. crates/kapel-core/src/server.rs (still cfg(unix) until the next unit) uses the channel layer: serve_client calls channel::admit first thing (in the client's own thread, so a slow client does not block accept; a refused client is just dropped and gets nothing), request() connects with channel::connect, the removal of a stale socket and the removal after stop use channel::remove. The liveness probe for AddrInUse may stay a plain connect. Linux behaviour and tests stay exactly the same."""
+
+# ---------- units added by a sub-center for item P-022: SC-18: review note of U-371, short ref form of the main branch
+
+[[unit]]
+id = "U-381"
+item = "P-022"
+title = "kapel-merge: the heads/ short form of the main branch is also protected"
+deps = ["U-371"]
+files = ["crates/kapel-merge/src/protect.rs"]
+size = 25
+check = "cargo test -p kapel-merge"
+what = """R-077, R-051 (review note of U-371). In protect.rs only the full refs/heads/ prefix is stripped, but git also accepts the form heads/<branch> for a branch, so check_update does not refuse an agent that names the main branch that way. Make heads/<main branch> match the main branch too, on both sides (reference and configured main branch name). Branches that only contain it (feature/heads/main, heads/main-2) and refs/tags/main still do not match. Tests: an Agent update of heads/main is refused for every kind; the non-matching forms stay unrestricted."""
