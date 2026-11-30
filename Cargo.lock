@@ -232,6 +232,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-project"
+version = "0.1.0"
+dependencies = [
+ "kapel-env",
+ "serde",
+]
+
+[[package]]
 name = "kapel-runs"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,16 @@
+[package]
+name = "kapel-project"
+version = "0.1.0"
+description = "Projects of Kapel: the project card and registration"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kapel-env = { path = "../kapel-env" }
+serde = { version = "1", features = ["derive"] }

@@ -95,6 +95,8 @@
 | `crates/kapel-plan/src/validate.rs` | Plan validation: ids, parents, items and dependencies of units. |
 | `crates/kapel-plan/src/wave.rs` | Wave start and end events and stalled-item detection (R-049). |
 | `crates/kapel-plan/src/withdraw.rs` | Plan for withdrawing a unit: what to cancel, leave and close (R-047, R-044). |
+| `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
+| `crates/kapel-project/src/lib.rs` | Kapel projects: the project card and registration. |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
