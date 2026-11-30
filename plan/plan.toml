@@ -536,7 +536,7 @@ to None (the old wording stays in the history; the new item is a new record). (3
 waves without movement */, threshold: u32) -> Vec<String>: ids at or above the threshold, sorted, these get the mandatory analysis (threshold 0 is
 treated as 1). Tests: wave started with a number; ended when all units are final and not when one is Running; ended by the center record; each of the five
 outcomes is accepted for a technical item with a reason; Withdraw, Defer and Override on a badge item fail without the word and pass with it; CutFiner on a
-badge item passes without the word; blank reason refused; stalled_items at the default threshold 2 returns the item at 2 and not at 1."""
+badge item passes without the word; blank reason refused; stalled_items at the default threshold 2 returns the item at 2 and not at 1. Also first, center decision after the U-164 review (moves.rs, R-041: an agent does not write statuses): check_move refuses every move recorded by an Executor or Reviewer role, not only Done, Merged, RolledBack and Stuck (the program writes statuses; Dropped stays with the center or owner); a test over all moves for both roles."""
 
 [[item]]
 id = "P-005"
