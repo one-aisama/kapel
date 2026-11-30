@@ -21,11 +21,18 @@ pub enum CoreError {
 /// Where the core appends events; the real one is the journal, tests use a fake.
 trait EventSink: std::fmt::Debug {
     fn append(&mut self, event: Event) -> Result<Recorded, JournalError>;
+    /// Opens a fresh writer on the file: repairs a torn tail, takes the chain head from the file.
+    fn reopen(&mut self, path: &Path) -> Result<(), JournalError>;
 }
 
 impl EventSink for Journal {
     fn append(&mut self, event: Event) -> Result<Recorded, JournalError> {
         Journal::append(self, event)
+    }
+
+    fn reopen(&mut self, path: &Path) -> Result<(), JournalError> {
+        *self = Journal::open(path)?;
+        Ok(())
     }
 }
 
@@ -89,7 +96,15 @@ impl Core {
     }
 
     /// Appends an event to the journal and to the in-memory copy.
+    /// While the fault is set nothing is written; `retry_journal` repairs the file first.
     pub fn append(&mut self, event: Event) -> Result<&Recorded, CoreError> {
+        if let Some(fault) = &self.journal_fault {
+            return Err(JournalError::from(std::io::Error::other(fault.clone())).into());
+        }
+        self.write(event)
+    }
+
+    fn write(&mut self, event: Event) -> Result<&Recorded, CoreError> {
         let rec = self
             .journal
             .append(event)
@@ -108,8 +123,14 @@ impl Core {
         self.journal_fault.is_none()
     }
 
-    /// Tries one real append of a `journal_recovered` event; success clears the fault.
+    /// With a fault set: reopens the writer (cuts a torn fragment), re-reads the file, then appends
+    /// one `journal_recovered` event; success clears the fault. Without a fault it does nothing.
     pub fn retry_journal(&mut self) -> Result<(), CoreError> {
+        if self.journal_fault.is_none() {
+            return Ok(());
+        }
+        self.journal.reopen(&self.path)?;
+        self.events = read_all(&self.path)?.events;
         let event = Event {
             seq: self.next_seq()?,
             kind: "journal_recovered".to_string(),
@@ -130,7 +151,7 @@ impl Core {
             cause: None,
             data: Some(json!({})),
         };
-        self.append(event)?;
+        self.write(event)?;
         self.journal_fault = None;
         Ok(())
     }
@@ -186,44 +207,74 @@ mod tests {
         Ok(dir)
     }
 
-    /// Journal that fails on demand while the flag is set.
+    /// What a failed append leaves in the file.
+    #[derive(Debug, Clone, Copy)]
+    enum Leave {
+        Nothing,
+        Partial,
+        Complete,
+    }
+
+    /// Journal that fails on demand while the flag is set, after leaving `Leave` in the file.
     #[derive(Debug)]
-    struct Flaky(Journal, Arc<AtomicBool>);
+    struct Flaky(Journal, Arc<AtomicBool>, PathBuf, Leave);
 
     impl EventSink for Flaky {
         fn append(&mut self, event: Event) -> Result<Recorded, JournalError> {
             if self.1.load(Ordering::SeqCst) {
+                match self.3 {
+                    Leave::Nothing => {}
+                    Leave::Partial => std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&self.2)?
+                        .write_all(b"{\"seq\":1,\"ki")?,
+                    Leave::Complete => drop(self.0.append(event)?),
+                }
                 return Err(std::io::Error::other("disk full").into());
             }
             self.0.append(event)
+        }
+
+        fn reopen(&mut self, path: &Path) -> Result<(), JournalError> {
+            if self.1.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("disk full").into());
+            }
+            self.0 = Journal::open(path)?;
+            Ok(())
         }
     }
 
     #[test]
     fn failed_append_closes_gate_until_retry_succeeds() -> R {
-        let dir = tmp("fault")?;
-        let path = dir.join("j.jsonl");
-        let fail = Arc::new(AtomicBool::new(false));
-        let f = fail.clone();
-        let mut core = Core::open_with_sink(&path, move |p| Ok(Box::new(Flaky(Journal::open(p)?, f))))?;
-        assert!(core.gate_open());
-        fail.store(true, Ordering::SeqCst);
-        assert!(matches!(core.append(ev(1)?), Err(CoreError::Write(_))));
-        assert!(!core.gate_open());
-        assert!(core.journal_fault().is_some_and(|m| m.contains("disk full")));
-        assert!(matches!(core.retry_journal(), Err(CoreError::Write(_))));
-        assert!(!core.gate_open());
-        assert!(matches!(
-            core.handle_state(),
-            Response::State { journal_fault: Some(m), .. } if m.contains("disk full")
-        ));
-        fail.store(false, Ordering::SeqCst);
-        core.retry_journal()?;
-        assert!(core.gate_open());
-        assert_eq!(core.journal_fault(), None);
-        let kinds: Vec<String> = read_all(&path)?.events.iter().map(|r| r.event().kind.clone()).collect();
-        assert_eq!(kinds, ["journal_recovered"]);
-        std::fs::remove_dir_all(dir)?;
+        for leave in [Leave::Nothing, Leave::Partial, Leave::Complete] {
+            let dir = tmp("fault")?;
+            let path = dir.join("j.jsonl");
+            let fail = Arc::new(AtomicBool::new(false));
+            let (f, p) = (fail.clone(), path.clone());
+            let mut core = Core::open_with_sink(&path, move |q| Ok(Box::new(Flaky(Journal::open(q)?, f, p, leave))))?;
+            assert!(core.gate_open());
+            assert!(core.retry_journal().is_ok() && read_all(&path)?.events.is_empty());
+            fail.store(true, Ordering::SeqCst);
+            assert!(matches!(core.append(ev(1)?), Err(CoreError::Write(_))));
+            assert!(!core.gate_open());
+            assert!(core.journal_fault().is_some_and(|m| m.contains("disk full")));
+            assert!(matches!(core.append(ev(1)?), Err(CoreError::Write(_))));
+            assert!(matches!(core.retry_journal(), Err(CoreError::Write(_))));
+            assert!(!core.gate_open());
+            assert!(matches!(
+                core.handle_state(),
+                Response::State { journal_fault: Some(m), .. } if m.contains("disk full")
+            ));
+            fail.store(false, Ordering::SeqCst);
+            core.retry_journal()?;
+            assert!(core.gate_open());
+            assert_eq!(core.journal_fault(), None);
+            let seqs: Vec<u64> = read_all(&path)?.events.iter().map(|r| r.event().seq).collect();
+            assert_eq!(seqs.last(), Some(&(seqs.len() as u64)));
+            assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
+            assert_eq!(Core::open(&path)?.next_seq()?, core.next_seq()?);
+            std::fs::remove_dir_all(dir)?;
+        }
         Ok(())
     }
 

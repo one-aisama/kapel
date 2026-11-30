@@ -143,6 +143,11 @@ mod tests {
             let line = serde_json::to_string(&r)?;
             assert_eq!(serde_json::from_str::<Response>(&line)?, r);
         }
+        let quiet = Response::State {
+            units: vec![],
+            journal_fault: None,
+        };
+        assert_eq!(serde_json::to_string(&quiet)?, r#"{"type":"state","units":[]}"#);
         Ok(())
     }
 
