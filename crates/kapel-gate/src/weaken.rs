@@ -58,6 +58,32 @@ pub fn detect_weakening(old: &TestSigns, new: &TestSigns) -> Vec<Weakening> {
     out
 }
 
+/// Whether weakening edits may pass the gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WeakenGate {
+    Open,
+    /// Closed: names of the weakened tests, in order of the findings.
+    Closed(Vec<String>),
+}
+
+impl WeakenGate {
+    /// Exit code for a gate step: open is green, closed is a red check.
+    pub fn step_exit(&self) -> Option<i32> {
+        match self {
+            WeakenGate::Open => Some(0),
+            WeakenGate::Closed(_) => Some(1),
+        }
+    }
+}
+
+/// Weakening edits pass only with a separate review mark; no findings always pass.
+pub fn weaken_gate(found: &[Weakening], review_marked: bool) -> WeakenGate {
+    if found.is_empty() || review_marked {
+        return WeakenGate::Open;
+    }
+    WeakenGate::Closed(found.iter().map(|w| w.test().to_string()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +141,41 @@ mod tests {
                 Weakening::Skipped("b".into()),
             ]
         );
+    }
+
+    fn found() -> Vec<Weakening> {
+        vec![
+            Weakening::Deleted("a".into()),
+            Weakening::LowerThreshold {
+                test: "b".into(),
+                from: 90,
+                to: 80,
+            },
+        ]
+    }
+
+    #[test]
+    fn unmarked_weakening_closes_gate_naming_tests() {
+        assert_eq!(
+            weaken_gate(&found(), false),
+            WeakenGate::Closed(vec!["a".into(), "b".into()])
+        );
+    }
+
+    #[test]
+    fn marked_weakening_is_open() {
+        assert_eq!(weaken_gate(&found(), true), WeakenGate::Open);
+    }
+
+    #[test]
+    fn no_findings_is_open_regardless_of_mark() {
+        assert_eq!(weaken_gate(&[], false), WeakenGate::Open);
+        assert_eq!(weaken_gate(&[], true), WeakenGate::Open);
+    }
+
+    #[test]
+    fn step_exit_values() {
+        assert_eq!(WeakenGate::Open.step_exit(), Some(0));
+        assert_eq!(WeakenGate::Closed(vec!["a".into()]).step_exit(), Some(1));
     }
 }
