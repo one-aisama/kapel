@@ -5140,3 +5140,35 @@ files = ["crates/kapel-core/src/channel.rs"]
 size = 95
 check = "cargo test -p kapel-core"
 what = """R-133. On Windows only: `channel::connect(socket)` connects, reads the key file made by owner_only and sends its 64 characters before anything else; because a client can come between bind and owner_only (or meet a stale key file) the read is retried for a short bounded time (about 1 s) while the file is missing or incomplete or held by the writer; without a readable key connect fails. `channel::admit(stream, socket)` reads exactly 64 bytes (never more: the protocol follows on the same stream; sets the stream blocking and bounds the whole read by a timeout of about 2 s) and compares them in constant time with the key; mismatch, short input or timeout is PermissionDenied. Unix connect and admit stay as they are. Windows tests: a raw UnixStream::connect that sends nothing (closed or left open) or a wrong key is refused by admit; after denying the current user read access on the key file (by SID, not by name), connect fails with PermissionDenied (reset the access list before asserting). The test of connect then admit that runs on both systems must call owner_only first and pass. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+# ---------- units added by a sub-center for item P-015: SC-17b: center's decision, journal first in run.rs and device.rs with a read-only accessor in kapel-runs
+
+[[unit]]
+id = "U-398"
+item = "P-015"
+title = "Read-only list of the runs started on a device"
+deps = []
+files = ["crates/kapel-runs/src/outcome.rs"]
+size = 30
+check = "cargo test -p kapel-runs"
+what = """R-064, R-099, center's decision 'journal first': the journal wiring must know which runs a lost device holds before it changes the run list. In crates/kapel-runs add the read-only accessor RunList::running_on(&self, device: &str) -> Vec<RunId> (next to device_lost in outcome.rs, or in list.rs): the ids of the started runs on this device, in ascending id order, the same ids in the same order that device_lost returns. It changes nothing. Make device_lost use it, so the two cannot differ. Tests: runs on two devices give only the asked device's ids; an unknown device gives none; the list is unchanged after the call (the same call gives the same answer and a following device_lost returns exactly these ids)."""
+
+[[unit]]
+id = "U-399"
+item = "P-015"
+title = "Returning lost runs writes the journal before it changes the run list"
+deps = ["U-398", "U-322"]
+files = ["crates/kapel-wire/src/run.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-064, R-099, center's decision 'journal first': in crates/kapel-wire/src/run.rs return_lost_runs first writes every run_returned event and changes the run list (list.device_lost) only after all writes succeeded; when any write fails, the function returns the error and the list is exactly as before (no run moved to waiting, no excluded device). Use RunList::running_on to know the runs before changing. Split it into a private step that only reads the list and records (giving the ids in order and the device ids to commit) and the commit that calls device_lost. A device named twice in the lost list is recorded once. Signature, event order and fields, and the skipping of an invalid device id stay as now. The doc comment says: the journal is append-only, so events written before the failing one stay. Tests force a failure on the n-th write like this: core.append(event) with a draft event (crate::base::draft) whose seq is u64::MAX - n; then exactly n further records succeed and the next one fails. With two runs on the lost device: for n = 0 and 1 the call is an error and the list still has all 3 runs started (running_on gives them, runs() is empty, no excluded devices); with n = 2 it succeeds. A device named twice gives two events. Existing tests keep passing."""
+
+[[unit]]
+id = "U-400"
+item = "P-015"
+title = "The device sweep leaves pool and runs unchanged when a journal write fails"
+deps = ["U-399"]
+files = ["crates/kapel-wire/src/device.rs", "crates/kapel-wire/src/run.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-063, R-064, R-099, center's decision 'journal first': when a journal write fails in sweep_and_record (crates/kapel-wire/src/device.rs) or in sweep_and_return (run.rs), nothing in memory changes: the pool is as before and the run list is as before. kapel_device::Pool cannot be cloned and crates/kapel-device must not be changed; use its public methods: before kapel_device::vanish::sweep take pool.in_pool_ids(); when a write fails, put every device that the sweep returned back with pool.restore(id, previous state, pool.last_seen(id)), the previous state being InPool when the id was in that list and Checking otherwise (sweep changes only devices in these two states and does not change last_seen). sweep_and_return must not commit a partial result: it records all device_vanished events, then all run_returned events (use the record-only step of return_lost_runs), and only when every write succeeded keeps the swept pool and changes the list; on any failure the pool is restored and the list untouched. Put the sweep-with-rollback in device.rs so both functions share it (pub(crate)). Public signatures and event order stay. Doc comments say: the journal is append-only, so events written before the failing one stay. Tests force a failure on the n-th write with a draft event whose seq is u64::MAX - n given to core.append: sweep_and_record with two silent devices failing on the second write leaves both devices in their previous state (one InPool, one still Checking) and a following successful sweep reports both; sweep_and_return failing on a run_returned write leaves device a InPool and all runs started. Existing tests keep passing."""
