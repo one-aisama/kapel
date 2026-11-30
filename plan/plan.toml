@@ -1577,7 +1577,7 @@ Serves R-099, R-101 (last-move time kept per unit), R-116 (state restored from t
 id = "U-082"
 item = "P-013"
 title = "kapel-core: request handler with hello, state and version check"
-deps = ["U-081"]
+deps = ["U-111"]
 files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/handler.rs"]
 size = 100
 check = "cargo test -p kapel-core"
@@ -1941,3 +1941,35 @@ files = ["crates/kapel-gate/src/counter.rs"]
 size = 70
 check = "cargo test -p kapel-gate"
 what = """Serves R-048. UnitCounter::record returns Stuck { reason, analysis_required: true } (the center must analyse) when: TwoCutsFailed - a CutFiner would make cuts exceed cuts_before_stuck; NoMovement - no_movement_threshold failed attempts in a row since the last cut with an identical failed step set (sets compared sorted; an empty set never counts as no movement). NoMovement is checked before the threshold. Tests: two unsuccessful cuts give Stuck(TwoCutsFailed); the same failed steps repeated give Stuck(NoMovement), changing failed steps does not; analysis_required is always true."""
+
+# ---------- cut of U-081 by the center: 164 code lines over the limit 150, and the review found that the journal itself must repair a torn tail. U-081 dropped; its draft is on unit/U-081.
+
+[[unit]]
+id = "U-109"
+item = "P-013"
+title = "kapel-journal: opening the journal repairs its tail before any append"
+deps = ["U-089"]
+files = ["crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/read.rs"]
+size = 60
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-116 (found by the U-081 review: an append after a tolerated torn tail glued the new line onto the fragment, and every later start was refused as Corrupt). Journal::open / open_with_secrets: when the file is non-empty and does not end with a newline, look at the text after the last newline. If it is a complete record that read_all would count (same parse rule as read_all; share one function), write the missing newline and take prev from that record. Otherwise it is a torn fragment: cut the file back to the end of the last complete line (File::set_len) and take prev from that line. A file that ends with a newline or is empty is not touched. Tests, in a temp directory: torn fragment, open, append, then read_all is Ok without torn_tail, has the old events plus the new one, and the chain verifies; a complete last record without its newline, open, append, read_all has both records and the chain verifies; a file ending with a newline is byte-for-byte unchanged by open."""
+
+[[unit]]
+id = "U-110"
+item = "P-013"
+title = "kapel-core: the core opens the journal and refuses a tampered one"
+deps = ["U-109"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-116. core.rs: struct Core owning the open kapel_journal::Journal, the path and an in-memory copy of all recorded events read at start. Core::open(path) -> Result<Core, CoreError>: creates the file if missing, reads every event with kapel_journal::read_all (a torn tail is tolerated and remembered as torn_tail(); the journal open repairs it before any append, so Core does not cut the file itself), a corrupt line or a broken chain is a CoreError carrying the journal error, so the core refuses to start on a tampered journal; then opens the writer. append(event) appends and keeps the copy; next_seq() is last seq + 1, 1 for an empty journal; path(). Tests in a temp directory (std only, a unique directory under the system temp dir removed at the end): empty journal gives next_seq 1; a torn last line is skipped and flagged, an append works, and after dropping the Core and opening again open is Ok, torn_tail() is false, next_seq() is 3 and both events are read; a changed line in the middle makes open fail."""
+
+[[unit]]
+id = "U-111"
+item = "P-013"
+title = "kapel-core: unit list and state answer rebuilt from the journal"
+deps = ["U-110"]
+files = ["crates/kapel-core/src/core.rs"]
+size = 70
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-101 (last-move time per unit), R-116. Because kapel_journal::State cannot list its units, Core::units() -> Vec<UnitView> sorted by id collects the ids from the events' unit field and takes the values from State::status and State::last_move_ms (last status event data.status wins; the last event of the unit sets last_move_ms). handle_state() returns Response::State. Tests: empty journal gives no units; units and statuses survive a reopen with the same next_seq; units() agrees with State for every unit; a unit with only non-status events has status None."""
