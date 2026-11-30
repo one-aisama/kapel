@@ -49,7 +49,7 @@
 | `crates/kapel-metrics/src/branch.rs` | Share of green time of the main branch, with the not-checked state (R-105). |
 | `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
 | `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 19 metrics and the value type (R-105). |
-| `crates/kapel-metrics/src/plan.rs` | The plan change read from the data of a plan_change event (R-105). |
+| `crates/kapel-metrics/src/plan.rs` | Plan change reading, plan volatility, plan growth, items without a parent, owner appeals and guard triggers (R-105). |
 | `crates/kapel-metrics/src/settings.rs` | Settings with built-in defaults and a history of changes (R-106). |
 | `crates/kapel-metrics/src/waiting.rs` | Event view, waiting time, attempts and rework share per unit (R-105). |
 | `crates/kapel-model/src/lib.rs` | Kapel data model: closed lists of values. |
