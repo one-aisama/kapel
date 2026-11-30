@@ -63,6 +63,7 @@
 | `crates/kapel-metrics/src/branch.rs` | Share of green time of the main branch, with the not-checked state (R-105). |
 | `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
 | `crates/kapel-metrics/src/cost.rs` | Cost of a merged unit in tokens by role, and the share of runs that did not end in a merge (R-105). |
+| `crates/kapel-metrics/src/freshness.rs` | Code map freshness: merges and time since the latest code map build (R-105). |
 | `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 20 metrics and the value type (R-105). |
 | `crates/kapel-metrics/src/load.rs` | Device load: the share of a time window each device spent running agents (R-105). |
 | `crates/kapel-metrics/src/plan.rs` | Plan change reading, plan volatility, plan growth, items without a parent, owner appeals and guard triggers (R-105). |
