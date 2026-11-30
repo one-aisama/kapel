@@ -2374,7 +2374,7 @@ what = """Serves R-118, R-099, R-100. Core::record_owner_command(command, args) 
 id = "U-148"
 item = "P-013"
 title = "kapel-core: test temp folders removed; handler message and session tests"
-deps = ["U-147"]
+deps = ["U-154"]
 files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
 size = 70
 check = "cargo test -p kapel-core"
@@ -2423,3 +2423,25 @@ files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/plan.rs"]
 size = 105
 check = "cargo test -p kapel-metrics"
 what = """Serves R-105. plan.rs over &[EventView]: Window { from_ms, to_ms } (half open; from >= to is empty) applied to the event time. plan_volatility(events, window) -> MetricValue: Share of plan_change events of kind removed or changed over all plan_change events in the window; none gives NoData. plan_growth(events, window) -> i64: added minus removed in the window. items_without_parent(events) -> u64: added events with no non-empty data.parent. count_kind(events, kind, window) -> u64 with owner_appeals and guard_triggers wrappers. Tests: 2 changed of 4 events gives 0.5; the window excludes events at to_ms and includes from_ms; an empty window gives NoData and zero counts; growth can be negative; an added event with an empty parent string counts as without parent; appeals and guard triggers count only their own kind."""
+
+# ---------- cut of U-147 by the center: 237 code lines over the limit 150. U-147 dropped; its draft is on unit/U-147.
+
+[[unit]]
+id = "U-153"
+item = "P-013"
+title = "kapel-core: journal failure closes the gate signal; writing through an event sink"
+deps = ["U-082"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/protocol.rs"]
+size = 85
+check = "cargo test -p kapel-core"
+what = """Serves R-118, R-099. Core writes through a private trait EventSink (append(Event) -> Result<Recorded, JournalError>) implemented for kapel_journal::Journal, with open_with_sink for tests; tests use a fake sink that fails on demand. A failed append sets the sticky journal_fault: Option<String> (the I/O error message); while set, gate_open() is false; state still answers and carries journal_fault (a new Response::State field, skipped when None; update the protocol round-trip test). retry_journal() appends one journal_recovered event and clears the flag on success. Tests: a failing sink sets the fault and closes the gate; state shows the fault; after the fake recovers retry_journal clears it and gate_open is true."""
+
+[[unit]]
+id = "U-154"
+item = "P-013"
+title = "kapel-core: command recorded as an owner action"
+deps = ["U-153"]
+files = ["crates/kapel-core/src/lib.rs", "crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
+size = 70
+check = "cargo test -p kapel-core"
+what = """Serves R-100, R-118. Core::record_owner_command(command, args) appends one event of kind owner_command, project kapel, who.role Owner (no session, env or model), unit from args.unit when it is a string, data {command, args}; the time is set by the journal; the handler answers ack {seq} and the new event joins the in-memory list. The command name is non-empty lowercase ASCII letters, digits and underscores, at most 64 chars, else error unknown_command and nothing is written. While journal_fault is set every command is refused with journal_unwritable without writing; a failed append answers journal_unwritable. subscribe and command have separate match arms. Tests: a command is recorded with role owner and the right data and the ack seq matches; a bad name writes nothing; a command is refused while the fault is set; seq is continuous across commands."""
