@@ -4,7 +4,7 @@ use crate::record::SessionRecord;
 use crate::state::{SessionState, TransitionError, Trigger, next};
 use crate::stream::NewEvent;
 use kapel_journal::{Recorded, Who};
-use kapel_model::EnvValue;
+use kapel_model::{EnvValue, Role};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub record: SessionRecord,
+    /// Project of the session_created event.
+    pub project: String,
     pub state: Option<SessionState>,
 }
 
@@ -46,7 +48,11 @@ impl Registry {
                     continue;
                 };
                 let number = record.number.clone();
-                entries.entry(number).or_insert(Entry { record, state: None });
+                entries.entry(number).or_insert(Entry {
+                    record,
+                    project: event.project.clone(),
+                    state: None,
+                });
                 continue;
             }
             let Some(number) = event.who.session.as_deref() else {
@@ -79,6 +85,30 @@ impl Registry {
         let mut entries: Vec<&Entry> = self.entries.values().collect();
         entries.sort_by_key(|e| (e.record.number.parse::<u64>().ok(), e.record.number.clone()));
         entries
+    }
+
+    /// The sessions of one project in one role, in list order.
+    pub fn by_project_role(&self, project: &str, role: Role) -> Vec<&Entry> {
+        self.list()
+            .into_iter()
+            .filter(|e| e.project == project && e.record.role == role)
+            .collect()
+    }
+
+    /// How many sessions have this role, across all projects.
+    pub fn count_by_role(&self, role: Role) -> usize {
+        self.entries.values().filter(|e| e.record.role == role).count()
+    }
+
+    /// The next free session number: the highest numeric number plus one, or "1" when there is none.
+    pub fn next_number(&self) -> String {
+        let highest = self
+            .entries
+            .keys()
+            .filter_map(|n| n.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        highest.saturating_add(1).to_string()
     }
 
     /// Rejected state transitions, in journal order.
@@ -308,5 +338,40 @@ mod tests {
             ]
         );
         assert!(reg.get("9").is_none());
+    }
+
+    #[test]
+    fn queries_by_project_role_and_count_by_role() {
+        let a = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let b = rec("2", "dev-b", Role::Executor, RoleVariant::Executor);
+        let c = rec("3", "dev-a", Role::Reviewer, RoleVariant::Reviewer);
+        let events = journal_events(
+            "queries",
+            vec![created_event(&a, "p"), created_event(&b, "q"), created_event(&c, "p")],
+        );
+        let reg = Registry::from_events(&events);
+        let pe = reg.by_project_role("p", Role::Executor);
+        assert_eq!(pe.iter().map(|e| e.record.number.as_str()).collect::<Vec<_>>(), ["1"]);
+        let qe = reg.by_project_role("q", Role::Executor);
+        assert_eq!(qe.iter().map(|e| e.record.number.as_str()).collect::<Vec<_>>(), ["2"]);
+        let pr = reg.by_project_role("p", Role::Reviewer);
+        assert_eq!(pr.iter().map(|e| e.record.number.as_str()).collect::<Vec<_>>(), ["3"]);
+        assert!(reg.by_project_role("q", Role::Reviewer).is_empty());
+        assert!(reg.by_project_role("zz", Role::Executor).is_empty());
+        assert_eq!(reg.count_by_role(Role::Executor), 2);
+        assert_eq!(reg.count_by_role(Role::Reviewer), 1);
+        assert_eq!(reg.count_by_role(Role::Center), 0);
+        assert_eq!(reg.get("2").map(|e| e.project.as_str()), Some("q"));
+    }
+
+    #[test]
+    fn next_number_is_highest_plus_one_and_skips_non_numeric() {
+        assert_eq!(Registry::from_events(&[]).next_number(), "1");
+        let used = [1, 2, 5].map(|n| rec(&n.to_string(), "dev-a", Role::Executor, RoleVariant::Executor));
+        let events = journal_events("next2", used.iter().map(|r| created_event(r, "p")).collect());
+        assert_eq!(Registry::from_events(&events).next_number(), "6");
+        let mixed = ["9", "10", "x"].map(|n| rec(n, "dev-a", Role::Executor, RoleVariant::Executor));
+        let events = journal_events("next3", mixed.iter().map(|r| created_event(r, "p")).collect());
+        assert_eq!(Registry::from_events(&events).next_number(), "11");
     }
 }
