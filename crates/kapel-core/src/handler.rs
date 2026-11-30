@@ -93,7 +93,7 @@ mod tests {
         assert!(s.greeted);
         let out = handle(&mut core, &mut s, Request::State {});
         assert_eq!(out, vec![core.handle_state()]);
-        assert!(matches!(&out[0], Response::State { units } if units.len() == 2));
+        assert!(matches!(&out[0], Response::State { units, .. } if units.len() == 2));
         assert_eq!(respond_line(&mut core, &mut s, HELLO), expected);
         assert!(s.greeted);
         assert!(respond_line(&mut core, &mut s, STATE)[0].contains("\"type\":\"state\""));
