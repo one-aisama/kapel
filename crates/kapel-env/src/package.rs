@@ -124,7 +124,7 @@ pub fn plan_install(target: &Package, installed: Option<&Package>) -> Result<Ins
         _ => false,
     };
     Ok(InstallPlan {
-        needs_word: remove.iter().any(|k| old[k].class == Class::Security) || new.keys().any(|k| weakened(k)),
+        needs_word: remove.iter().any(|k| old[k].class == Class::Security) || new.keys().any(weakened),
         add: ids(&|k| !old.contains_key(k)),
         replace: ids(&|k| matches!((old.get(k), new.get(k)), (Some(a), Some(b)) if a != b)),
         remove,
