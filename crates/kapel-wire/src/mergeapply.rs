@@ -76,15 +76,14 @@ pub fn finish_and_give_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Running};
     use kapel_merge::queue::{Check, Entry, Queue};
 
     type R = Result<(), MoveRecordError>;
 
-    fn setup(name: &str, steps: &[UnitStatus]) -> Result<(Core, Queue, Check, std::path::PathBuf), MoveRecordError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-mergeapply-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| kapel_core::core::CoreError::JournalFault(e.to_string()))?;
+    fn setup(name: &str, steps: &[UnitStatus]) -> Result<(TestDir, Core, Queue, Check), MoveRecordError> {
+        let dir = TestDir::new("mergeapply", name).map_err(|e| kapel_core::core::CoreError::JournalFault(e.to_string()))?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let mut q = Queue::new("m0");
         for i in 1..=2 {
@@ -102,12 +101,12 @@ mod tests {
             base: "m0".into(),
             stack: vec!["c1".into(), "c2".into()],
         };
-        Ok((core, q, check, dir))
+        Ok((dir, core, q, check))
     }
 
     #[test]
     fn admitted_units_show_merged_and_events_keep_merge_order() -> R {
-        let (mut core, mut q, check, dir) = setup("ok", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("ok", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = q
             .admit(&check, true)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
@@ -119,7 +118,6 @@ mod tests {
             .filter(|r| r.event().kind == "merged")
             .map(|r| r.event().unit.clone())
             .collect();
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(statuses, vec![Some(UnitStatus::Merged); 2]);
         assert_eq!(merged, vec![Some("U-1".to_string()), Some("U-2".to_string())]);
         Ok(())
@@ -127,7 +125,7 @@ mod tests {
 
     #[test]
     fn failure_rolls_back_the_removed_unit_and_records_merge_failed() -> R {
-        let (mut core, mut q, check, dir) = setup("fail", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("fail", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = q
             .admit(&check, true)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
@@ -144,7 +142,6 @@ mod tests {
             .iter()
             .filter(|r| r.event().kind == "merge_failed")
             .count();
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(statuses, vec![Some(UnitStatus::Merged), Some(UnitStatus::RolledBack)]);
         assert_eq!(failed, 1);
         Ok(())
@@ -152,7 +149,7 @@ mod tests {
 
     #[test]
     fn failure_of_a_queued_unit_keeps_it_queued_without_error() -> R {
-        let (mut core, mut q, check, dir) = setup("queued", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("queued", &[InList, Running, AtGate, InMergeQueue])?;
         let f = q
             .fail(&check, "c2")
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
@@ -163,7 +160,6 @@ mod tests {
             .iter()
             .any(|r| r.event().data.as_ref().is_some_and(|d| d["status"] == "rolled_back"));
         let status = core.units().iter().map(|u| u.status).next_back();
-        let _ = std::fs::remove_dir_all(dir);
         result?;
         assert_eq!(failed, 1);
         assert!(!rolled);
@@ -182,7 +178,7 @@ mod tests {
     );
 
     fn finish(name: &str, green: bool, percent: u32) -> Result<Outcome, MoveRecordError> {
-        let (mut core, _, _, dir) = setup(name, &[InList])?;
+        let (_dir, mut core, _, _) = setup(name, &[InList])?;
         for s in [Running, AtGate, InMergeQueue, UnitStatus::Merged] {
             record_move(&mut core, "U-1", s, Role::Program, &PROOF)?;
         }
@@ -210,7 +206,6 @@ mod tests {
             .iter()
             .filter(|r| r.event().kind == "usage_stop")
             .count();
-        let _ = std::fs::remove_dir_all(dir);
         Ok((done, statuses, stops))
     }
 
