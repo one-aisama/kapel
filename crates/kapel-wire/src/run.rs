@@ -10,19 +10,39 @@ use kapel_runs::run::RunId;
 use serde_json::json;
 
 /// R-063, R-064, R-099: returns the runs of every lost device to waiting and records one `run_returned` event for each.
+/// Journal first: the list changes only after every event is written, so on an error it stays as before.
+/// The journal is append-only, so events written before the failing one stay.
 pub fn return_lost_runs(core: &mut Core, list: &mut RunList, lost: &[Vanished]) -> Result<Vec<RunId>, CoreError> {
+    let (returned, devices) = record_lost_runs(core, list, lost)?;
+    for device in devices {
+        list.device_lost(device);
+    }
+    Ok(returned)
+}
+
+/// Records the returns without changing the list; gives the run ids in event order and the devices to commit.
+fn record_lost_runs<'a>(
+    core: &mut Core,
+    list: &RunList,
+    lost: &'a [Vanished],
+) -> Result<(Vec<RunId>, Vec<&'a str>), CoreError> {
     let mut returned = Vec::new();
+    let mut devices = Vec::new();
     for v in lost {
         let Ok(id) = DeviceId::new(&v.id) else {
             continue;
         };
-        for run in list.device_lost(&v.id) {
+        if devices.contains(&v.id.as_str()) {
+            continue;
+        }
+        devices.push(v.id.as_str());
+        for run in list.running_on(&v.id) {
             let data = json!({"run": run.0, "cause": DEVICE_LOST});
             core.record(device_event("run_returned", &id, data))?;
             returned.push(run);
         }
     }
-    Ok(returned)
+    Ok((returned, devices))
 }
 
 /// R-063, R-064, R-099: sweeps the pool for silent devices, then returns their runs to waiting; gives both results.
@@ -41,8 +61,10 @@ pub fn sweep_and_return(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::testdir::TestDir;
     use kapel_device::{Verdict, parse_devices};
+    use kapel_model::Role;
     use kapel_runs::list::Run;
     use kapel_runs::run::{ProjectId, Requirements, RunKind};
 
@@ -92,6 +114,39 @@ mod tests {
         assert_eq!(waiting, [RunId(1), RunId(2)]);
         assert_eq!(list.excluded_devices(RunId(1)), ["a".to_owned()]);
         assert!(list.excluded_devices(RunId(3)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_list_as_before() -> R {
+        for (name, n) in [("fail0", 0), ("fail1", 1), ("fail2", 2)] {
+            let (_dir, mut core, mut list) = setup(name)?;
+            let mut last = draft("note", Role::Program, None, json!({}));
+            last.seq = u64::MAX - n;
+            core.append(last)?;
+            let result = return_lost_runs(&mut core, &mut list, &[lost("a")]);
+            if n == 2 {
+                assert_eq!(result?, [RunId(1), RunId(2)]);
+                continue;
+            }
+            assert!(result.is_err());
+            assert_eq!(list.running_on("a"), [RunId(1), RunId(2)]);
+            assert_eq!(list.running_on("b"), [RunId(3)]);
+            assert!(list.runs().is_empty());
+            for id in [1, 2, 3] {
+                assert!(list.excluded_devices(RunId(id)).is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_named_twice_is_recorded_once() -> R {
+        let (_dir, mut core, mut list) = setup("twice")?;
+        let before = core.events_after(0).len() as u64;
+        let returned = return_lost_runs(&mut core, &mut list, &[lost("a"), lost("a")])?;
+        assert_eq!(returned, [RunId(1), RunId(2)]);
+        assert_eq!(core.events_after(before).len(), 2);
         Ok(())
     }
 
