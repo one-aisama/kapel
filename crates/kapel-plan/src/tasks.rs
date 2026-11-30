@@ -166,7 +166,7 @@ mod tests {
             &[("U-1", UnitStatus::Stuck), ("U-77", UnitStatus::Running)],
         );
         assert_eq!(got, [TaskState::Active]);
-        let plan = plan_of(vec![unit("U-1", &[], &[])]);
+        let plan = plan_of(vec![unit("U-1", &[], &[]), unit("U-2", &["U-1"], &[])]);
         assert_eq!(ready_units(&plan, &HashMap::new()), ["U-1"]);
     }
 }
