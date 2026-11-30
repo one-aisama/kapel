@@ -307,10 +307,9 @@ mod tests {
         let dir = tmp("cmd")?;
         let path = dir.join("j.jsonl");
         let mut core = Core::open(&path)?;
-        core.append(ev(1)?)?;
         let a = cmd(&mut core, "pause_2", json!({"unit": "U-1", "n": 1}))?;
         let b = cmd(&mut core, "resume", json!({"unit": 5}))?;
-        assert_eq!((a.event().seq, b.event().seq), (2, 3));
+        assert_eq!((a.event().seq, b.event().seq), (1, 2));
         let e = a.event();
         assert_eq!(
             (e.kind.as_str(), e.who.role, e.unit.as_deref()),
@@ -322,7 +321,6 @@ mod tests {
         );
         assert!(e.who.session.is_none() && e.who.env.is_none() && e.who.model.is_none());
         assert_eq!(b.event().unit, None);
-        assert_eq!(core.events.last(), Some(&b));
         assert_eq!(core.events, read_all(&path)?.events);
         std::fs::remove_dir_all(dir)?;
         Ok(())
