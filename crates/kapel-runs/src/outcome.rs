@@ -125,7 +125,11 @@ mod tests {
             }
         }
         assert_eq!(l.excluded_devices(RunId(2)), ["a".to_owned(), "b".to_owned()]);
+        let pool = [dev("a"), dev("b")];
+        let req = l.runs().iter().find(|r| r.id == RunId(1)).unwrap().requirements.clone();
+        assert_eq!(place(&req, &pool, 10, l.excluded_devices(RunId(1))), Placement::On(1));
         l.device_back("a");
+        assert_eq!(place(&req, &pool, 10, l.excluded_devices(RunId(1))), Placement::On(0));
         assert!(l.excluded_devices(RunId(1)).is_empty());
         assert_eq!(l.excluded_devices(RunId(2)), ["b".to_owned()]);
         assert_eq!(l.start(RunId(2), "b"), Ok(()));
@@ -145,6 +149,12 @@ mod tests {
         assert_eq!(waiting, [(1, 10), (2, 20)]);
         assert_eq!(l.excluded_devices(RunId(2)), ["a".to_owned()]);
         assert!(l.excluded_devices(RunId(3)).is_empty());
+        assert_eq!(
+            l.finish(RunId(3), RunOutcome::Green),
+            Ok(Finished::Done {
+                counts_as_attempt: true
+            })
+        );
         assert!(l.device_lost("zzz").is_empty());
         assert_eq!(DEVICE_LOST, "device_lost");
     }
