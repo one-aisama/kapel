@@ -5380,3 +5380,55 @@ files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/sample.rs"
 size = 100
 check = "cargo test -p kapel-project"
 what = """Test support module sample (R-109), declared in lib.rs as #[cfg(test)] mod sample: pub(crate) values of a sound sample project "p" (a description without problems, a retelling, owner words with a yes View word for the retelling and a yes Stack word, a stack record, a structure with both diagrams, a green skeleton), held in one struct with a method that returns the nine Evidence values in template order, so a later journal test can reuse it. Test (in sample.rs): all nine advance a fresh Progress in order and Progress::next() is then None. Hard limit 150 added lines of .rs after rustfmt."""
+
+# ---------- units added by a sub-center for item P-018: non-blocking review findings of P-018 units, R-051
+
+[[unit]]
+id = "U-419"
+item = "P-018"
+title = "kapel-code: raw identifier test names are recorded whole"
+deps = []
+files = ["crates/kapel-code/src/testsigns.rs"]
+size = 25
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review note on U-311). In testsigns.rs a test declared as `fn r#match` is recorded under the key `<path>::r`, so two raw-named tests share one key. Record the whole name `r#match`. Test: two raw-named tests get two keys with their own check counts."""
+
+[[unit]]
+id = "U-420"
+item = "P-018"
+title = "kapel-code: a negated number is not a lower bound"
+deps = ["U-419"]
+files = ["crates/kapel-code/src/testsigns.rs"]
+size = 20
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review note on U-312). lower_bounds in testsigns.rs counts `-5 < x` as the bound 5. A number preceded by `-` in the `N < x` and `N <= x` forms must not be recorded (as `x > -5` already is not). Test: `-5 < x` and `-3 <= y` record no threshold; `3 < x` still records 3."""
+
+[[unit]]
+id = "U-421"
+item = "P-018"
+title = "kapel-code: an empty type sign matches nothing"
+deps = ["U-420"]
+files = ["crates/kapel-code/src/types.rs"]
+size = 15
+check = "cargo test -p kapel-code"
+what = """R-052, R-051 (review note on U-313). In types.rs a caller's sign with an empty pattern matches at every character position. An empty pattern must match nothing. Test: a diff with added lines and a sign with an empty pattern gives no findings."""
+
+[[unit]]
+id = "U-422"
+item = "P-018"
+title = "kapel-code: a code map with CRLF line ends is not stale"
+deps = ["U-421"]
+files = ["crates/kapel-code/src/mapfs.rs"]
+size = 20
+check = "cargo test -p kapel-code"
+what = """R-092, R-051 (review note on U-308). check_map in mapfs.rs reports a map checked out with CRLF line ends as Stale. Compare after reading each CRLF of the map on disk as LF; any other difference stays Stale. Test: the built map rewritten with CRLF is Fresh; a manual edit in a CRLF map is Stale."""
+
+[[unit]]
+id = "U-423"
+item = "P-018"
+title = "kapel-code: quoted git paths in a diff are decoded"
+deps = ["U-422"]
+files = ["crates/kapel-code/src/diff.rs"]
+size = 60
+check = "cargo test -p kapel-code"
+what = """R-052, R-056, R-051 (review note on U-309). git prints a path with special or non-ASCII characters in double quotes with C-style escapes (setting core.quotePath), for example a quoted b/ path in which the letter é is written as two three-digit octal byte escapes (303 and 251). diff.rs keeps the quotes and escapes and does not strip the a/ or b/ prefix. In `path`: when the header is quoted, remove the quotes, decode the escapes (an escaped backslash, an escaped quote, the letter escapes for tab, newline and carriage return, and three-digit octal bytes; the bytes are read as UTF-8, lossily if invalid), then strip the prefix; unknown or cut-off escapes are kept as written; no panics. Tests: an octal UTF-8 path and a path with an escaped quote decode, with the prefix stripped."""
