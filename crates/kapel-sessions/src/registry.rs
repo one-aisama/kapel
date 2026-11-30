@@ -189,10 +189,34 @@ mod tests {
         }
     }
 
+    /// A temp folder that is emptied on creation and deleted on drop.
+    struct TmpDir(std::path::PathBuf);
+
+    impl TmpDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("kapel-registry-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl std::ops::Deref for TmpDir {
+        type Target = std::path::Path;
+
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
     fn journal_events(name: &str, items: Vec<NewEvent>) -> Vec<Recorded> {
-        let dir = std::env::temp_dir().join(format!("kapel-registry-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TmpDir::new(name);
         let mut journal = kapel_journal::Journal::open(&dir.join("journal.jsonl")).unwrap();
         items
             .into_iter()
