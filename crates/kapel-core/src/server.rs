@@ -6,7 +6,7 @@ use crate::failures::core_stopped_cleanly;
 use crate::handler::{Session, pending_events, respond_line};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,7 +63,17 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
 }
 
 /// Serves the core on a Unix socket until `stop` is set, then records `core_stopped` and removes the socket.
+/// A stale socket file is replaced; one a live core answers on is `AddrInUse`.
 pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
+    if socket.exists() {
+        if !std::fs::symlink_metadata(socket)?.file_type().is_socket() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file"));
+        }
+        if UnixStream::connect(socket).is_ok() {
+            return Err(io::ErrorKind::AddrInUse.into());
+        }
+        std::fs::remove_file(socket)?;
+    }
     let listener = UnixListener::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
@@ -106,13 +116,18 @@ pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<S
 mod tests {
     use super::*;
     use crate::core::TmpDir;
+    use std::thread::JoinHandle;
+    use std::time::Instant;
 
     type R = Result<(), Box<dyn std::error::Error>>;
+    const STATE: &str = "{\"type\":\"state\"}";
     const WAIT: Duration = Duration::from_secs(3);
 
-    #[test]
-    fn answers_hello_and_state_then_stop_removes_the_socket() -> R {
-        let dir = TmpDir::new("server", "state")?;
+    struct Live(TmpDir, std::path::PathBuf, Arc<AtomicBool>, JoinHandle<io::Result<()>>);
+
+    /// Starts a server on a journal that holds unit U-1.
+    fn start(name: &str) -> Result<Live, Box<dyn std::error::Error>> {
+        let dir = TmpDir::new("server", name)?;
         let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
         let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
             "unit": "U-1", "data": {"status": "running"}});
@@ -120,21 +135,101 @@ mod tests {
         let (socket, stop) = (dir.join("s.sock"), Arc::new(AtomicBool::new(false)));
         let (s, t) = (socket.clone(), stop.clone());
         let handle = std::thread::spawn(move || serve(core, &s, t));
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         while !socket.exists() && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let lines = request(&socket, "{\"type\":\"state\"}", WAIT)?;
-        assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
-        assert_eq!(std::fs::metadata(&socket)?.permissions().mode() & 0o777, 0o600);
-        stop.store(true, Ordering::Relaxed);
-        let started = std::time::Instant::now();
-        while !handle.is_finished() && started.elapsed() < WAIT {
+        Ok(Live(dir, socket, stop, handle))
+    }
+
+    fn finish(live: Live) -> R {
+        live.2.store(true, Ordering::Relaxed);
+        let started = Instant::now();
+        while !live.3.is_finished() && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(handle.is_finished(), "stop did not end the server");
-        handle.join().map_err(|_| "server panicked")??;
-        assert!(!socket.exists());
+        assert!(live.3.is_finished(), "stop did not end the server");
+        live.3.join().map_err(|_| "server panicked")??;
+        assert!(!live.1.exists());
+        drop(live.0);
         Ok(())
+    }
+
+    #[test]
+    fn answers_hello_and_state_and_stops_cleanly() -> R {
+        let live = start("state")?;
+        let lines = request(&live.1, STATE, WAIT)?;
+        assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
+        assert_eq!(std::fs::metadata(&live.1)?.permissions().mode() & 0o777, 0o600);
+        finish(live)
+    }
+
+    #[test]
+    fn command_is_acked_and_reaches_a_subscriber() -> R {
+        let live = start("command")?;
+        let mut sub = UnixStream::connect(&live.1)?;
+        sub.set_read_timeout(Some(WAIT))?;
+        writeln!(sub, "{{\"type\":\"hello\",\"version\":1}}\n{{\"type\":\"subscribe\"}}")?;
+        let mut reader = BufReader::new(sub);
+        let mut first = String::new();
+        reader.read_line(&mut first)?;
+        let sent = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+        assert!(request(&live.1, sent, WAIT)?[1].contains("\"ack\""));
+        let mut event = String::new();
+        let started = Instant::now();
+        while !event.contains("owner_command") {
+            event.clear();
+            assert!(
+                reader.read_line(&mut event)? > 0 && started.elapsed() < WAIT,
+                "no event"
+            );
+        }
+        finish(live)
+    }
+
+    #[test]
+    fn stale_socket_is_replaced_and_live_one_is_kept() -> R {
+        let dir = TmpDir::new("server", "stale")?;
+        let socket = dir.join("s.sock");
+        drop(UnixListener::bind(&socket)?);
+        let stop = Arc::new(AtomicBool::new(true));
+        serve(Core::open(&dir.join("a.jsonl"))?, &socket, stop.clone())?;
+        let live = start("live")?;
+        let err = serve(Core::open(&dir.join("b.jsonl"))?, &live.1, stop)
+            .err()
+            .map(|e| e.kind());
+        assert_eq!(err, Some(io::ErrorKind::AddrInUse));
+        finish(live)
+    }
+
+    #[test]
+    fn a_regular_file_is_never_removed() -> R {
+        let dir = TmpDir::new("server", "file")?;
+        let file = dir.join("j.jsonl");
+        std::fs::write(&file, "data")?;
+        assert!(
+            serve(
+                Core::open(&dir.join("a.jsonl"))?,
+                &file,
+                Arc::new(AtomicBool::new(true))
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&file)?, "data");
+        Ok(())
+    }
+
+    #[test]
+    fn two_clients_at_once_both_get_answers() -> R {
+        let live = start("two")?;
+        let a = UnixStream::connect(&live.1)?;
+        let other = std::thread::spawn({
+            let socket = live.1.clone();
+            move || request(&socket, STATE, WAIT)
+        });
+        assert_eq!(request(&live.1, STATE, WAIT)?.len(), 2);
+        assert_eq!(other.join().map_err(|_| "client panicked")??.len(), 2);
+        drop(a);
+        finish(live)
     }
 }
