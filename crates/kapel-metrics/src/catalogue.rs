@@ -1,4 +1,4 @@
-//! Catalogue of the 19 metrics of R-105 (name, definition, source event kinds) and the metric value type.
+//! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
 use crate::kind::{CHECK_MARKED, GUARD_TRIGGER, MAIN_STATE, OWNER_APPEAL, PLAN_CHANGE, RELEASE, RUN_FINISHED, STATUS};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ macro_rules! metrics {
 
         impl MetricId {
             /// All metrics in the order of the requirement.
-            pub const ALL: [MetricId; 19] = [$(MetricId::$variant),+];
+            pub const ALL: [MetricId; 20] = [$(MetricId::$variant),+];
 
             /// Stable snake_case name, the same as in serde.
             pub fn name(self) -> &'static str {
@@ -53,6 +53,7 @@ metrics! {
     RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
+    UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
 }
 
 /// A computed metric value; the third state of R-105 is `NotChecked`.
@@ -86,7 +87,7 @@ mod tests {
     #[test]
     fn all_distinct_with_definition_and_sources() {
         let names: std::collections::HashSet<_> = MetricId::ALL.iter().map(|m| m.name()).collect();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 20);
         for m in MetricId::ALL {
             assert!(!m.definition().is_empty());
             assert!(!m.sources().is_empty());
@@ -101,6 +102,13 @@ mod tests {
             assert_eq!(serde_json::from_str::<MetricId>(&json).ok(), Some(m));
         }
         assert!(serde_json::from_str::<MetricId>("\"nope\"").is_err());
+    }
+
+    #[test]
+    fn unit_cost_serde_name() {
+        let json = serde_json::to_string(&MetricId::UnitCost).unwrap_or_default();
+        assert_eq!(json, "\"unit_cost\"");
+        assert_eq!(serde_json::from_str::<MetricId>(&json).ok(), Some(MetricId::UnitCost));
     }
 
     #[test]
