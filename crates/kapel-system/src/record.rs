@@ -35,6 +35,36 @@ impl Author {
     }
 }
 
+/// The author of a copy or an archive: a writing session or the owner (R-136).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LifeAuthor(Who);
+
+impl LifeAuthor {
+    /// Accepts the owner, with no session needed; anyone else as `Author::new` does.
+    pub fn new(who: Who) -> Result<Self, AuthorError> {
+        if who.role == Role::Owner {
+            return Ok(Self(who));
+        }
+        Author::new(who).map(|author| Self(author.0))
+    }
+
+    pub fn who(&self) -> &Who {
+        &self.0
+    }
+}
+
+impl From<&Author> for LifeAuthor {
+    fn from(author: &Author) -> Self {
+        Self(author.0.clone())
+    }
+}
+
+impl From<&LifeAuthor> for LifeAuthor {
+    fn from(author: &LifeAuthor) -> Self {
+        author.clone()
+    }
+}
+
 /// A journal event draft; the wiring adds the number, time and project later.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SystemEvent {
@@ -67,9 +97,14 @@ impl SystemEvent {
 
 /// The record of a newly created system, carrying its whole content.
 pub fn created(system: &System, author: &Author) -> Result<SystemEvent, serde_json::Error> {
+    created_by(system, author.who())
+}
+
+/// `created` for a writer the caller has already checked.
+pub(crate) fn created_by(system: &System, who: &Who) -> Result<SystemEvent, serde_json::Error> {
     Ok(SystemEvent {
         kind: "system_created".into(),
-        who: author.who().clone(),
+        who: who.clone(),
         package_version: system.version().0.to_string(),
         data: json!({"system": system.name, "content": serde_json::to_value(system)?}),
     })
@@ -126,6 +161,16 @@ mod tests {
         for role in [Role::Program, Role::Owner] {
             assert_eq!(Author::new(who(role, Some("s7"))), Err(AuthorError::Role(role)));
         }
+    }
+
+    #[test]
+    fn a_copy_or_archive_author_is_the_owner_or_a_session_never_the_program() {
+        let owner = who(Role::Owner, None);
+        assert_eq!(LifeAuthor::new(owner.clone()).unwrap().who(), &owner);
+        let program = LifeAuthor::new(who(Role::Program, Some("s7")));
+        assert_eq!(program, Err(AuthorError::Role(Role::Program)));
+        let blank = LifeAuthor::new(who(Role::Center, None));
+        assert_eq!(blank, Err(AuthorError::NoSession));
     }
 
     #[test]

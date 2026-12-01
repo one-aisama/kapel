@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::record::{Author, SystemEvent};
+use crate::record::{LifeAuthor, SystemEvent};
 use crate::store::SystemStore;
 
 /// Why archiving a system is refused.
@@ -20,7 +20,12 @@ pub enum ArchiveError {
 impl SystemStore {
     /// Archives the named system and returns the journal record; on error the store is unchanged.
     /// `users` are the projects outside the archive that are built by it, as the journal tells.
-    pub fn archive(&mut self, name: &str, users: &[String], author: &Author) -> Result<SystemEvent, ArchiveError> {
+    pub fn archive(
+        &mut self,
+        name: &str,
+        users: &[String],
+        author: impl Into<LifeAuthor>,
+    ) -> Result<SystemEvent, ArchiveError> {
         let entry = self.entries.get_mut(name);
         let entry = entry.ok_or_else(|| ArchiveError::UnknownName(name.into()))?;
         if entry.archived {
@@ -32,7 +37,7 @@ impl SystemStore {
         entry.archived = true;
         Ok(SystemEvent {
             kind: "system_archived".into(),
-            who: author.who().clone(),
+            who: author.into().who().clone(),
             package_version: entry.system.version().0.to_string(),
             data: json!({"system": name}),
         })
