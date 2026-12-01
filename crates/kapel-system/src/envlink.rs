@@ -1,0 +1,149 @@
+//! Connected environments and their history, folded from the journal (R-138).
+
+use std::collections::BTreeSet;
+
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
+
+/// Journal event kind: an environment was connected.
+pub const ENVIRONMENT_CONNECTED: &str = "environment_connected";
+/// Journal event kind: an environment was disconnected.
+pub const ENVIRONMENT_DISCONNECTED: &str = "environment_disconnected";
+
+/// What happened to the link of an environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    Connected,
+    Disconnected,
+}
+
+/// The journal event of a connect or disconnect by the owner; the writer sets `seq`.
+pub fn link_event(kind: LinkKind, environment: &str) -> Event {
+    let kind = match kind {
+        LinkKind::Connected => ENVIRONMENT_CONNECTED,
+        LinkKind::Disconnected => ENVIRONMENT_DISCONNECTED,
+    };
+    Event {
+        seq: 0,
+        kind: kind.to_string(),
+        project: "kapel".to_string(),
+        who: Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: None,
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(serde_json::json!({ "environment": environment })),
+    }
+}
+
+/// One accepted connect or disconnect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkEntry {
+    pub environment: String,
+    pub kind: LinkKind,
+    pub at_ms: u64,
+}
+
+/// Which environments are connected, and every accepted link change in journal order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environments {
+    connected: BTreeSet<String>,
+    history: Vec<LinkEntry>,
+}
+
+impl Environments {
+    /// Folds the journal; unnamed events and changes that change nothing are skipped.
+    pub fn from_events(events: &[Recorded]) -> Self {
+        let mut folded = Self::default();
+        for recorded in events {
+            let event = recorded.event();
+            let kind = match event.kind.as_str() {
+                ENVIRONMENT_CONNECTED => LinkKind::Connected,
+                ENVIRONMENT_DISCONNECTED => LinkKind::Disconnected,
+                _ => continue,
+            };
+            let name = event.data.as_ref().and_then(|data| data["environment"].as_str());
+            let Some(name) = name.filter(|name| !name.trim().is_empty()) else {
+                continue;
+            };
+            let changed = match kind {
+                LinkKind::Connected => folded.connected.insert(name.to_string()),
+                LinkKind::Disconnected => folded.connected.remove(name),
+            };
+            if changed {
+                folded.history.push(LinkEntry {
+                    environment: name.to_string(),
+                    kind,
+                    at_ms: recorded.at_ms(),
+                });
+            }
+        }
+        folded
+    }
+
+    pub fn is_connected(&self, name: &str) -> bool {
+        self.connected.contains(name)
+    }
+
+    /// Names of the connected environments, sorted.
+    pub fn connected(&self) -> Vec<&str> {
+        self.connected.iter().map(String::as_str).collect()
+    }
+
+    /// The link changes of one environment in journal order.
+    pub fn history_of(&self, name: &str) -> Vec<&LinkEntry> {
+        self.history.iter().filter(|entry| entry.environment == name).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use LinkKind::{Connected, Disconnected};
+
+    /// Writes the events to a journal in a temporary folder and returns what it recorded.
+    fn recorded(test: &str, events: Vec<Event>) -> Vec<Recorded> {
+        let dir = std::env::temp_dir().join(format!("kapel-envlink-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut journal = kapel_journal::Journal::open(&dir.join("journal.jsonl")).unwrap();
+        let written = events.into_iter().map(|event| journal.append(event).unwrap()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        written
+    }
+
+    #[test]
+    fn reconnect_keeps_history_and_skips_what_changes_nothing() {
+        let mut unnamed = link_event(Connected, "x");
+        unnamed.data = None;
+        let links = [
+            (Disconnected, "x"),
+            (Connected, "x"),
+            (Connected, "x"),
+            (Connected, " "),
+            (Disconnected, "x"),
+            (Connected, "x"),
+            (Connected, "a"),
+        ];
+        let mut events: Vec<Event> = links.iter().map(|&(kind, name)| link_event(kind, name)).collect();
+        events.push(unnamed);
+        let events = recorded("reconnect", events);
+        let folded = Environments::from_events(&events);
+        assert!(folded.is_connected("x"));
+        assert_eq!(folded.connected(), ["a", "x"]);
+        let history = folded.history_of("x");
+        let kinds: Vec<LinkKind> = history.iter().map(|entry| entry.kind).collect();
+        assert_eq!(kinds, [Connected, Disconnected, Connected]);
+        let times: Vec<u64> = history.iter().map(|entry| entry.at_ms).collect();
+        assert_eq!(times, [1, 4, 5].map(|i: usize| events[i].at_ms()));
+        assert!(folded.history_of(" ").is_empty());
+    }
+}
