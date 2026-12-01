@@ -3,32 +3,50 @@
 use crate::archive::archived;
 use crate::projectsystem::current_system;
 use crate::registry::registry;
-use kapel_journal::{Recorded, state::STATUS_KIND};
-use kapel_model::UnitStatus;
-use serde::Deserialize;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
+use serde_json::{Value, json};
 
-/// The system the project had at the unit's latest give-out: its last move to running that came
-/// from in_list, directly or through a waits_slot entered from in_list.
-/// `None` when the unit was never given out or the project had no system then.
+/// The kind of the record of a give-out, with data `{system}`.
+const GIVEN_OUT: &str = "unit_given_out";
+
+/// The event of a give-out with `seq` 0, for the caller to append at each give-out of the unit.
+/// `None` when the project has no system.
+pub fn given_out_event(project: &str, unit: &str, events: &[Recorded]) -> Option<Event> {
+    let system = current_system(project, events)?;
+    Some(Event {
+        seq: 0,
+        kind: GIVEN_OUT.to_string(),
+        project: project.to_string(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: Some(unit.to_string()),
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(json!({"system": system})),
+    })
+}
+
+/// The system the project had at the unit's latest give-out, as the program recorded it.
+/// `None` when no give-out of the unit was recorded.
 pub fn system_of_unit(project: &str, unit: &str, events: &[Recorded]) -> Option<String> {
-    // True while the unit is on its way out of the list: in_list, or waiting for a place since then.
-    let mut from_list = false;
-    let mut given_out = None;
-    for (index, event) in events.iter().map(Recorded::event).enumerate() {
-        if event.kind != STATUS_KIND || event.project != project || event.unit.as_deref() != Some(unit) {
-            continue;
-        }
-        let raw = event.data.as_ref().and_then(|data| data.get("status"));
-        // A status no one knows is passed over, as the unit state fold does.
-        let Some(Ok(status)) = raw.map(UnitStatus::deserialize) else {
-            continue;
-        };
-        if from_list && status == UnitStatus::Running {
-            given_out = Some(index);
-        }
-        from_list = status == UnitStatus::InList || (from_list && status == UnitStatus::WaitsSlot);
-    }
-    current_system(project, events.get(..given_out?)?)
+    events
+        .iter()
+        .map(Recorded::event)
+        .filter(|event| event.kind == GIVEN_OUT && event.who.role == Role::Program)
+        .filter(|event| event.project == project && event.unit.as_deref() == Some(unit))
+        .filter_map(|event| event.data.as_ref()?.get("system").and_then(Value::as_str))
+        .rfind(|name| !name.trim().is_empty())
+        .map(str::to_string)
 }
 
 /// The registered projects, not archived, whose current system is this one, in registry order.
@@ -50,13 +68,11 @@ mod tests {
     use crate::registry::registration_event;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
-    use kapel_journal::{Event, Journal, Who, read_all};
-    use kapel_model::Role;
+    use kapel_journal::{Journal, read_all};
     use kapel_system::archive::ArchiveError;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use kapel_system::system::System;
-    use serde_json::json;
 
     #[test]
     fn a_switch_is_followed_from_the_next_give_out() -> Result<(), Box<dyn std::error::Error>> {
@@ -110,58 +126,55 @@ mod tests {
             let reg = register(number, name, ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
             events = append(registration_event(&reg, who(Role::Owner))?)?;
         }
-        let base = events.first().ok_or("empty journal")?.event().clone();
         let switch = |project: &str, events: &[Recorded], system: &str| {
             switch_system(project, events, who(Role::Owner), system, &store).map_err(|e| format!("{e:?}"))
         };
-        let status = |unit: &str, status: &str| Event {
-            kind: STATUS_KIND.into(),
-            project: "p".into(),
-            unit: Some(unit.into()),
-            data: Some(json!({"status": status})),
-            ..base.clone()
-        };
+        let given = |unit: &str, events: &[Recorded]| given_out_event("p", unit, events).ok_or("no record");
         let of = |unit: &str, events: &[Recorded]| system_of_unit("p", unit, events);
 
         // Given out while the project has no system.
-        for step in ["in_list", "running"] {
-            events = append(status("U-0", step))?;
-        }
-        assert_eq!(of("U-0", &events), None);
+        assert_eq!(given_out_event("p", "U-0", &events), None);
         events = append(switch("p", &events, "web")?)?;
-        for step in ["in_list", "running"] {
-            events = append(status("U-1", step))?;
-        }
-        append(switch("p", &events, "docs")?)?;
-        // Rework after the switch stays within the same give-out.
-        for step in ["at_gate", "running"] {
-            append(status("U-1", step))?;
-        }
-        events = append(status("U-2", "in_list"))?;
-        assert_eq!(of("U-2", &events), None);
-        events = append(status("U-2", "running"))?;
+        let record = given("U-1", &events)?;
+        assert_eq!((record.seq, record.kind.as_str()), (0, "unit_given_out"));
+        assert_eq!((record.project.as_str(), record.unit.as_deref()), ("p", Some("U-1")));
+        assert_eq!(record.who.role, Role::Program);
+        assert_eq!(record.data, Some(json!({"system": "web"})));
+        events = append(record.clone())?;
+        // A switch after the give-out keeps the old system; the next give-out gets the new one.
+        events = append(switch("p", &events, "docs")?)?;
+        assert_eq!(of("U-1", &events).as_deref(), Some("web"));
+        events = append(given("U-2", &events)?)?;
         assert_eq!(of("U-1", &events).as_deref(), Some("web"));
         assert_eq!(of("U-2", &events).as_deref(), Some("docs"));
-        assert_eq!(system_of_unit("q", "U-1", &events), None);
-        // Dropped to the list and given out anew.
-        for step in ["in_list", "running"] {
-            events = append(status("U-1", step))?;
+        assert_eq!(of("U-0", &events), None);
+        // Another project, another role, another kind and a blank name are ignored.
+        let forged = Event {
+            data: Some(json!({"system": "forged"})),
+            ..record
+        };
+        append(Event {
+            project: "q".into(),
+            ..forged.clone()
+        })?;
+        for role in [Role::Owner, Role::Center, Role::Executor] {
+            append(Event {
+                who: who(role),
+                ..forged.clone()
+            })?;
         }
+        append(Event {
+            kind: "other".into(),
+            ..forged.clone()
+        })?;
+        events = append(Event {
+            data: Some(json!({"system": " "})),
+            ..forged
+        })?;
+        assert_eq!(of("U-1", &events).as_deref(), Some("web"));
+        // Given out anew.
+        events = append(given("U-1", &events)?)?;
         assert_eq!(of("U-1", &events).as_deref(), Some("docs"));
-        // A give-out that waits for a place: the switch made while it waits is followed.
-        for step in ["in_list", "waits_slot"] {
-            events = append(status("U-3", step))?;
-        }
-        append(switch("p", &events, "web")?)?;
-        assert_eq!(of("U-3", &append(status("U-3", "waits_slot"))?), None);
-        events = append(status("U-3", "running"))?;
-        assert_eq!(of("U-3", &events).as_deref(), Some("web"));
-        // A wait entered from another state is not a new give-out.
-        for step in ["waits_slot", "running"] {
-            events = append(status("U-1", step))?;
-        }
-        assert_eq!(of("U-1", &events).as_deref(), Some("docs"));
-        events = append(switch("p", &events, "docs")?)?;
 
         for (project, system) in [("gone", "web"), ("moved", "web"), ("q", "web")] {
             events = append(switch(project, &events, system)?)?;
