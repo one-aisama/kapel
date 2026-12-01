@@ -11017,7 +11017,7 @@ what = """Module draw/modal.rs: struct Extra {sel, search (query, typing), msg (
 id = "U-926"
 item = "P-038"
 title = "TUI window body: scrolling list, panel and marks"
-deps = ["U-925"]
+deps = ["U-1088"]
 files = ["crates/kapel-tui/src/draw/body.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -12718,3 +12718,25 @@ files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.r
 size = 60
 check = "cargo test -p kapel-wire"
 what = """In centerwithdraw.rs a unit of a plan item with view true is allowed when the journal holds an owner word that passes kapel_word::authorize(ProtectedAction::WithdrawOwnerViewItem, &Subject{project, target: item id}, Some(word)); the words are crate::word::words_from_events plus the `word` object in the data of each inbox_item_answered event (serde into kapel_word::OwnerWord); without one it stays Refused as now (R-045). Tests: with an owner word of verdict yes (as an owner_word event, and as the word inside an inbox_item_answered event) it passes; a word of verdict no or for another item is refused and nothing is recorded. Keep tests compact (shared helpers); the limit of 150 added lines counts tests too."""
+
+# ---------- cut of U-925 by the center: over the size limit: 188 lines. U-925 dropped; its draft is on unit/U-925.
+
+[[unit]]
+id = "U-1087"
+item = "P-038"
+title = "TUI window with the tab row and key hints"
+deps = ["U-924"]
+files = ["crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/draw/body.rs", "crates/kapel-tui/src/draw/mod.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/modal.rs: struct Extra {sel, search (query, typing), msg (text, style), edit (label, text)}, struct Marks {win, state: Vec<(row, x)>, content, hints_y, home_box, home_keys}; render(buf, screen, title, view, extra, hits, marks) draws the frame, the tab row that keeps the active tab visible (with Tab hits) and the key hints centred at the bottom, and calls a body function that this unit leaves empty in draw/body.rs. The search row and the message line come in the next unit (their Extra fields exist already). Tests: hints are centred; the active tab stays visible in a narrow window; the window rectangle is the same with and without tabs. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1088"
+item = "P-038"
+title = "TUI window search row and message line"
+deps = ["U-1087"]
+files = ["crates/kapel-tui/src/draw/modal.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In render of draw/modal.rs: the search row (typed query with a cursor, else the hint of key common.search_hint) with the filter on the right and a rule under it, and above the hints the message line (centred) or the text-entry line with its label and cursor. Tests with a ratatui Buffer. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
