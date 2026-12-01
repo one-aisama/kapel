@@ -6537,3 +6537,15 @@ files = ["crates/kapel-wire/src/merge.rs", "crates/kapel-wire/src/mergeapply.rs"
 size = 55
 check = "cargo test -p kapel-wire"
 what = """R-076. In the test modules of crates/kapel-wire/src/merge.rs and mergeapply.rs no code may call `Queue::admit` directly any more: replace every `.admit(&check, green)` with `kapel_merge::mapqueue::admit_fresh_map(&mut queue, &check, green, &tree)` where tree is a small test fake implementing FreshTree whose committed map equals its rebuild (put one shared fake in a `#[cfg(test)]` module mergetestmap.rs declared in lib.rs, so it is not duplicated). All existing assertions stay unchanged; no test is removed or weakened. After the change `grep -rnF '.admit(' crates/kapel-wire/src` finds nothing. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+# ---------- units added by a sub-center for item P-019: SC-31 (center request): the owner's yes to a project retelling is tied to its text (R-023)
+
+[[unit]]
+id = "U-526"
+item = "P-019"
+title = "kapel-project: the owner's yes to a retelling is tied to its text"
+deps = ["U-513"]
+files = ["crates/kapel-project/src/retelling.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-023, docs/requirements-decisions.md (line on R-046 U-514: the same text rule applies to the retelling of a project description): the owner's yes is tied to the retelling's text, not to its number alone. In module retelling, Retelling::target() becomes "retelling-<number>@<lowercase hex SHA-256 of the retelling text, its bytes as stored>", the same shape as kapel_reqs ViewRecord::target() in crates/kapel-reqs/src/redirect.rs (do not depend on kapel-reqs; add sha2 = "0.10" to this crate's Cargo.toml, Cargo.lock updated). No trimming or normalizing: a changed text, whitespace included, has another target and needs a new yes. confirmed() keeps judging from the latest View word on the current target in journal order (a later no wins) and keeps refusing a blank text. Update the doc comments and the existing tests (their hard-coded "retelling-2" target must come from the current target() where a confirming word is meant). Tests: the exact target for one fixed text, written as a literal expected hex digest computed outside the code under test; a yes on the bare "retelling-<number>" is refused; a yes given on an older text of the same number is refused, including a whitespace-only change; the same text under another number needs its own yes; a later no on the current target wins; a later word on an older target changes nothing. sample.rs already takes its word target from target(); check that the whole crate stays green."""
