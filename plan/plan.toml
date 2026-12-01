@@ -10035,3 +10035,15 @@ files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/withdrawnsweep.r
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-063, R-064, R-137, R-099. New module withdrawnsweep.rs in kapel-wire: `sweep_withdrawn_and_return(core: &mut Core, pool: &Pool, list: &mut RunList, now: u64, threshold_secs: u64) -> Result<(Vec<Vanished>, Vec<RunId>), CoreError>`: with_going_runs = the retired ids whose list.running_on is not empty; lost = silent::silent_withdrawn; record one device_vanished per lost device (device::record_vanished, pub(crate)), then run::return_lost_runs (records run_returned and returns the runs to waiting), then withdrawnruns::unpin_withdrawn so a returned or waiting run does not keep a pin to the withdrawn device. Gives the lost devices and the returned run ids. The device stays Retired, also after device::rebuild_pool of the journal. A second call records nothing. Tests: withdrawn device with a going pinned run goes silent: events device_vanished, run_returned, run_unpinned in that order, the run waits without a pin and place-able elsewhere, pool and rebuilt pool say Retired, second call writes nothing; a fresh one records nothing. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+# ---------- units added by a sub-center for item P-029: SC-66 non-blocking review notes on the native question answer (R-051)
+
+[[unit]]
+id = "U-835"
+item = "P-029"
+title = "kapel-sessions: repeated question texts and repeated labels are refused"
+deps = []
+files = ["crates/kapel-sessions/src/openrequest.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """R-139. Non-blocking review notes on the native question answer (R-051). 1) Two questions with the same text in one request would silently share one answer, because the answers object is keyed by the question text: such a request is BadQuestion, for OwnerReply::Text and OwnerReply::Answers alike (with Text the check comes before SeveralQuestions). 2) In OwnerReply::Answers the same value given twice for one question is AnswersDoNotFit. 3) The table test does not check that OwnerReply::Answers on a request that is not CanUseTool gives NoOpenRequest: add it. Test each refusal; change nothing else."""
