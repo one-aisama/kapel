@@ -33,6 +33,17 @@ pub struct ContextUse {
     pub available: u64,
 }
 
+/// The details of a session, from its record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionDetails {
+    pub device: String,
+    pub folder: String,
+    pub model: String,
+    pub effort: String,
+    pub parent: Option<String>,
+}
+
 /// An active session with its sub-sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +56,7 @@ pub struct SessionNode {
     pub age_ms: u64,
     pub notification: Option<String>,
     pub children: Vec<SessionNode>,
+    pub details: SessionDetails,
 }
 
 /// One entry of the journal of finished sessions.
@@ -54,6 +66,9 @@ pub struct FinishedSession {
     pub number: String,
     pub name: String,
     pub at_ms: u64,
+    pub details: SessionDetails,
+    /// How the session ended: finished, error or dropped.
+    pub ended: String,
 }
 
 /// The sessions of one project.
@@ -121,7 +136,7 @@ pub struct ProjectInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelTokens, ProjectState, SessionNode, SessionState, StatusCount};
+    use super::{ModelTokens, ProjectState, SessionDetails, SessionNode, SessionState, StatusCount};
 
     #[test]
     fn a_project_state_with_a_session_tree_round_trips_through_one_json_line() -> Result<(), serde_json::Error> {
@@ -133,6 +148,13 @@ mod tests {
             age_ms: 5,
             notification: Some("a\nb".to_string()),
             children,
+            details: SessionDetails {
+                device: "d".to_string(),
+                folder: "f".to_string(),
+                model: "m".to_string(),
+                effort: "e".to_string(),
+                parent: None,
+            },
         };
         let state = ProjectState {
             sessions: vec![node("1", vec![node("1.1", Vec::new())])],
