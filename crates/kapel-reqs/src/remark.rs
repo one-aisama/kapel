@@ -47,11 +47,16 @@ fn blank(value: &str) -> bool {
     value.trim().is_empty()
 }
 
+/// Whether the value has leading or trailing whitespace.
+fn spaced(value: &str) -> bool {
+    value.trim() != value
+}
+
 /// The parent as written in `Item::parent`, for a remark or a version that exists.
 pub fn written_parent(parent: Parent<'_>, remarks: &[Remark], channels: &Channels) -> Result<String, Refusal> {
     match parent {
         Parent::Remark(id) => {
-            let recorded = |r: &Remark| r.id == id && !blank(&r.id) && !blank(&r.text);
+            let recorded = |r: &Remark| r.id == id && !spaced(id) && !blank(&r.id) && !blank(&r.text);
             if !remarks.iter().any(recorded) {
                 return Err(Refusal::UnknownRemark);
             }
@@ -71,7 +76,7 @@ pub fn place_item(role: Role, placing: Placing<'_>, remarks: &[Remark], channels
     if role != Role::Center {
         return Err(Refusal::NotCenter);
     }
-    if blank(placing.id) {
+    if blank(placing.id) || spaced(placing.id) {
         return Err(Refusal::EmptyId);
     }
     if blank(placing.title) {
@@ -80,7 +85,7 @@ pub fn place_item(role: Role, placing: Placing<'_>, remarks: &[Remark], channels
     let parent = written_parent(placing.parent, remarks, channels)?;
     Ok(Item {
         id: placing.id.to_string(),
-        title: placing.title.to_string(),
+        title: placing.title.trim().to_string(),
         parent: vec![parent],
         wave: placing.wave,
         unclear: false,
@@ -139,12 +144,17 @@ mod tests {
 
     use super::*;
 
-    fn records() -> ([Remark; 3], Channels) {
+    fn records() -> ([Remark; 4], Channels) {
         let remark = |id: &str, text: &str| Remark {
             id: id.into(),
             text: text.into(),
         };
-        let remarks = [remark("7", "broke"), remark("8", " "), remark(" ", "not like that")];
+        let remarks = [
+            remark("7", "broke"),
+            remark("8", " "),
+            remark(" ", "not like that"),
+            remark(" 7", "broke"),
+        ];
         let mut channels = Channels::default();
         let published: Result<Version, VersionError> = channels.publish_green(1);
         assert!(published.is_ok());
@@ -236,6 +246,29 @@ mod tests {
             let no_title = placed(Role::Center, "P-2", empty, Parent::Remark("7"));
             assert_eq!(no_title, Err(Refusal::EmptyTitle), "{empty:?}");
         }
+    }
+
+    #[test]
+    fn a_spaced_item_id_is_refused() {
+        for id in [" P-2", "P-2 ", "\tP-2\n"] {
+            let refused = placed(Role::Center, id, "fix", Parent::Remark("7"));
+            assert_eq!(refused, Err(Refusal::EmptyId), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_spaced_remark_id_is_refused_even_when_recorded() {
+        for id in [" 7", "7 "] {
+            assert_eq!(written(Parent::Remark(id)), Err(Refusal::UnknownRemark), "{id:?}");
+            let refused = placed(Role::Center, "P-2", "fix", Parent::Remark(id));
+            assert_eq!(refused, Err(Refusal::UnknownRemark), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_title_is_stored_trimmed() {
+        let stored = placed(Role::Center, "P-2", " fix it\n", Parent::Remark("7"));
+        assert_eq!(stored.map(|item| item.title), Ok("fix it".into()));
     }
 
     #[test]
