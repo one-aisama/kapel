@@ -1,0 +1,115 @@
+//! Built-in permission rules of executor and reviewer sessions (R-006, R-057, R-088).
+
+use crate::decision::{Class, Effect, PermRule};
+
+/// Network tools, denied until the owner's word.
+const NETWORK: [&str; 2] = ["WebFetch", "WebSearch"];
+
+/// Allows `allowed` and denies the network tools; any other tool stays without a rule.
+fn worker_rules(allowed: &[&str]) -> Vec<PermRule> {
+    let rule = |tool: &&str, effect, class| PermRule {
+        tool: (*tool).to_owned(),
+        effect,
+        class,
+    };
+    let allow = allowed.iter().map(|t| rule(t, Effect::Allow, None));
+    let deny = NETWORK.iter().map(|t| rule(t, Effect::Deny, Some(Class::Security)));
+    allow.chain(deny).collect()
+}
+
+/// Rules of an executor session. Writes and Bash stay behind the write guard hook
+/// and the sandbox, which these rules do not replace.
+pub fn executor_rules() -> Vec<PermRule> {
+    worker_rules(&["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "Bash"])
+}
+
+/// Rules of a reviewer session: no file writing tool (R-057).
+pub fn reviewer_rules() -> Vec<PermRule> {
+    worker_rules(&["Read", "Glob", "Grep", "Bash"])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use kapel_device::card::Os;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::decision::{Asker, Decision, PermRequest, decide};
+    use crate::guarded::decide_guarded;
+
+    fn request(tool: &str, input: Value) -> PermRequest {
+        PermRequest {
+            tool_name: tool.into(),
+            input,
+            asker: Asker::Executor,
+        }
+    }
+
+    fn run(rules: &[PermRule], tool: &str) -> Decision {
+        decide(rules, &request(tool, Value::Null))
+    }
+
+    fn no_rule(tool: &str) -> Decision {
+        Decision::DenyNoRule { tool: tool.into() }
+    }
+
+    #[test]
+    fn executor_allows_its_tools() {
+        for tool in ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "Bash"] {
+            assert_eq!(run(&executor_rules(), tool), Decision::Allow, "{tool}");
+        }
+    }
+
+    #[test]
+    fn reviewer_allows_its_tools() {
+        for tool in ["Read", "Glob", "Grep", "Bash"] {
+            assert_eq!(run(&reviewer_rules(), tool), Decision::Allow, "{tool}");
+        }
+    }
+
+    #[test]
+    fn network_tools_are_denied_with_class_security() {
+        for rules in [executor_rules(), reviewer_rules()] {
+            for tool in ["WebFetch", "WebSearch"] {
+                assert!(matches!(run(&rules, tool), Decision::Deny { .. }), "{tool}");
+                let classes: Vec<_> = rules.iter().filter(|r| r.tool == tool).map(|r| r.class).collect();
+                assert_eq!(classes, [Some(Class::Security)], "{tool}");
+            }
+        }
+    }
+
+    #[test]
+    fn unlisted_tool_has_no_rule() {
+        for rules in [executor_rules(), reviewer_rules()] {
+            for tool in ["NotebookEdit", "Task", "mcp__x__y", "ReadAll"] {
+                assert_eq!(run(&rules, tool), no_rule(tool));
+            }
+        }
+    }
+
+    #[test]
+    fn reviewer_has_no_rule_for_file_writes() {
+        for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+            assert_eq!(run(&reviewer_rules(), tool), no_rule(tool));
+        }
+    }
+
+    #[test]
+    fn guard_still_denies_writes_outside_the_roots() {
+        let roots = [PathBuf::from("/repo/wt/U-1")];
+        let inside = request("Write", json!({ "file_path": "/repo/wt/U-1/a.rs" }));
+        let outside = request("Write", json!({ "file_path": "/repo/a.rs" }));
+        let guarded = |rules: &[PermRule], req, roots: &[PathBuf]| decide_guarded(rules, req, Some(roots), Os::Linux);
+        assert_eq!(guarded(&executor_rules(), &inside, &roots), Decision::Allow);
+        assert!(matches!(
+            guarded(&executor_rules(), &outside, &roots),
+            Decision::Deny { reason } if reason.starts_with("write guard: ")
+        ));
+        assert!(matches!(
+            guarded(&reviewer_rules(), &inside, &[]),
+            Decision::Deny { reason } if reason.starts_with("write guard: ")
+        ));
+    }
+}
