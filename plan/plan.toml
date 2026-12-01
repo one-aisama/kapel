@@ -8759,8 +8759,30 @@ what = """R-005, R-010. Add to crates/kapel/Cargo.toml all the dependencies the 
 id = "U-722"
 item = "P-026"
 title = "kapel: the session host thread"
-deps = ["U-721"]
+deps = ["U-724"]
 files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-005, R-010. New module host.rs takes the rest of the draft's host.rs: Order, Host (new, launch, send, close, drain) and serve, using the types and run() of sessiontask.rs; host.rs re-exports Tag, Launching, Seen and HostEvent with `pub use`. The build loop is synchronous under the core lock and the session is async, so one thread owns a current-thread runtime and every session (say so in the module or a doc comment). Test (cfg(unix)): the draft's flow through Host with the pub(crate) helper `launching` of sessiontask's tests: launch Ok, events polled with a deadline of 10 s give Init and Result, send gives a second Result, close gives Closed(None), a program that does not exist gives Err; Host is Send + Sync. End-to-end run on one local Linux device. Tests that start processes are #[cfg(unix)]. No real agent session and no model call in any test."""
+
+# ---------- cut of U-721 by the center: SC-58: 165 lines, over the size limit. U-721 dropped; its draft is on unit/U-721.
+
+[[unit]]
+id = "U-723"
+item = "P-026"
+title = "kapel: the start of one hosted session"
+deps = []
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-010. From the draft: crates/kapel/Cargo.toml dependencies and Cargo.lock; new module sessiontask.rs with the types Tag, Launching, Seen, HostEvent, Reply and `pub(crate) async fn start(l: Launching) -> Result<Session, String>` (Session::start, then send_user_message of the prompt). NOT Command and NOT run(): the next unit adds them. A dead_code allow with a reason is fine for what the next unit uses. Tests (cfg(all(test, unix)), module pub(crate)): the stand-in script and the pub(crate) helper launching(program) from the draft; one test: on a current-thread tokio runtime start(launching("sh")) is Ok and session.next() gives an Init line and then a Result with text 'done'; one test: start of a program that does not exist is Err. Tests that start processes are #[cfg(unix)]. No real agent session and no model call in any test. Do not add other tests."""
+
+[[unit]]
+id = "U-724"
+item = "P-026"
+title = "kapel: a hosted session takes commands and reports what it shows"
+deps = ["U-723"]
+files = ["crates/kapel/src/sessiontask.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-010. In sessiontask.rs add from the draft the enum Command and `pub(crate) async fn run(..)` (it uses start()), with the comment about commands only between turns, and the draft's run tests (the Hosted test helper, the flow test: reply Ok, Init and Result, Send gives a second turn, Close gives Closed(None); a missing program gives an Err reply and no event). A dead_code allow with a reason is fine until the host thread of a later unit uses run. Tests that start processes are #[cfg(unix)]. No real agent session and no model call in any test. Do not add other tests."""
