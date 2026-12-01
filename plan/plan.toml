@@ -12426,3 +12426,25 @@ files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/lib.rs",
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In centerapply.rs add `pub fn apply_rework(core: &mut Core, project: &str, session: &str, case: &Case, note: &str) -> Result<Vec<crate::buildloop::Signal>, ApplyError>` (R-043, R-048), all in one core.batch: refused when the journal already holds CounterSettings::default().threshold (kapel_gate::counter) center_decision events of this project and unit with data.outcome `rework` (the reason says to cut finer, withdraw or ask); records the decision {outcome: rework, note} with record_decision; then by the unit's status before the call: Stuck or RolledBack: move to InList (crate::status::record_move as Role::Program, MoveProof all false), no signal (the loop gives it out again); AtGate, InMergeQueue or WaitsAnswer: move to Running and return [Signal::Rework{unit}]; Running: [Signal::Rework{unit}]; any other status: Refused (the batch records nothing). Tests on a real journal: one table over the source statuses; the limit refuses the next rework and records nothing. Keep tests compact: table-driven, shared helpers, no more tests than named; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: the local run - pin from the local config; first connections recorded at start
+
+[[unit]]
+id = "U-1060"
+item = "P-026"
+title = "the pinned Claude Code version and required capabilities come from the local config"
+deps = ["U-1055"]
+files = ["crates/kapel/src/localconfig.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/devcheck.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-008, R-106. Rule: the local config of the machine may set claude_version = "<version>" (the pin of this device) and required_capabilities = [..] (default empty). localconfig.rs parses both keys (other keys ignored, a wrong type is an error); build_driver gives HarnessParts the pin made of them (None when both are absent). Without a claude_version in the config, serve --project pins the version the device check read from `claude --version` at start: check_local_device returns that version, and local_driver adds it to the pin, so a Claude Code replaced while Kapel runs is refused; a configured claude_version always wins. Do not add a field to ServeOptions if it can be avoided (other tests construct it). Tests: parsing; the configured version wins over the probed one; with neither there is no pin."""
+
+[[unit]]
+id = "U-1061"
+item = "P-026"
+title = "the first connections of environments are recorded at start"
+deps = ["U-1060"]
+files = ["crates/kapel/src/serve.rs", "docs/code-map.md"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-138. build_driver calls kapel_wire::envlife::record_first_connections(core) once, so that a later disconnect is not refused as NotConnected; it records nothing for an environment that has any link history. Test: building the driver twice records the connected event once."""
