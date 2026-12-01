@@ -10659,7 +10659,7 @@ what = """R-061, R-064. New module kapel-device sshrun.rs. run(target: &SshTarge
 id = "U-892"
 item = "P-036"
 title = "probe a device over ssh"
-deps = ["U-891"]
+deps = ["U-1035"]
 files = ["crates/kapel-device/src/sshprobe.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-device"
@@ -12140,3 +12140,25 @@ files = ["crates/kapel-project/src/newproject.rs"]
 size = 70
 check = "cargo test -p kapel-project"
 what = """R-142. In newproject.rs: set_folder(choice): refused before the Device step is answered; the path non-blank and absolute (starts with `/`). When the device changes (by hand or by a new primary default), the folder answer is removed. Tests: the steps come in this order up to MoreConnections; refusals; a changed device removes the folder. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- cut of U-891 by the center: over size: 186 lines. U-891 dropped; its draft is on unit/U-891.
+
+[[unit]]
+id = "U-1034"
+item = "P-036"
+title = "run a child process with a time limit"
+deps = ["U-890"]
+files = ["crates/kapel-device/src/sshchild.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-device"
+what = """R-061, R-064. New module kapel-device sshchild.rs, from the draft crates/kapel-device/src/sshrun.rs: the public error SshRunError (Start, TimedOut, Unreachable) and run_bounded(command: std::process::Command, input: &[u8], limit: Duration) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SshRunError>: pipes stdin, stdout and stderr; writes input from its own thread; reads both outputs on threads; polls the child and kills and reaps it at the limit; the wait for the pipes is bounded (PIPE_WAIT 5 s). Keep drain, collect and wait_within of the draft. Tests (unix, plain sh -c commands, no stand-in file): a missing program is Start; input and a few hundred KiB go both ways; a sleeping command is TimedOut quickly. No ssh knowledge in this module apart from the error type."""
+
+[[unit]]
+id = "U-1035"
+item = "P-036"
+title = "run one command over ssh"
+deps = ["U-1034"]
+files = ["crates/kapel-device/src/sshrun.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-device"
+what = """R-061, R-064. New module kapel-device sshrun.rs on top of sshchild::run_bounded, from the draft of the same file: SshOutput { code, stdout, stderr (lossy, trimmed, at most the last 2000 characters) } and run(target, command, input, limit): spawns target.program() with target.args(command); a signal or exit code 255 is Unreachable (255: the first line of stderr); anything else is SshOutput. Nothing here reads the key file or prints input. Tests with the stand-in ssh of the draft (written by a child sh, removed on drop): round trip of stdout, stderr, exit code and stdin; 255 is Unreachable with the first line; stderr cut to the last 2000 characters. Do not repeat the tests of sshchild."""
