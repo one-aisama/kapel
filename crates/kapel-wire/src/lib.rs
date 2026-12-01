@@ -10,6 +10,7 @@ pub mod counter;
 pub mod device;
 pub mod devicewithdraw;
 pub mod diffcheck;
+pub mod envjournal;
 pub mod envlife;
 pub mod envsessions;
 pub mod failure;
