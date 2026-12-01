@@ -8950,3 +8950,22 @@ files = ["crates/kapel-runs/src/local.rs"]
 size = 60
 check = "cargo test -p kapel-runs"
 what = """Test only (R-077, review notes on U-728 and U-730). Add real-bwrap tests: with a limiter whose prefix appends a line to a trace file, a gate of one light step and a prepare leaves no trace (prepare never goes through the limiter); a light step does not see a variable of the test process (use one that cargo sets for tests, such as CARGO_MANIFEST_DIR) either in its environment or in any readable /proc/*/environ. Also verify once by hand, not as a committed test (this one needs network): run_gate_in on a clone of this repository with a fresh empty temp folder as host.cargo_home (real RUSTUP_HOME, PATH starting with the bin folder of 'rustc --print sysroot') and one step 'cargo build -p kapel-journal' is green, which proves that registry dependencies fetched by the prepare step build without network; say in your summary exactly what you ran and the result. If it is not green, report it and do not change other files."""
+
+# Item added by a sub-center for the center: SC-63 reset time of a rate limit
+[[item]]
+id = "P-027"
+title = "The reset time of a rate limit"
+parent = ["R-039"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-027: SC-63 reset time of a rate limit
+
+[[unit]]
+id = "U-740"
+item = "P-027"
+title = "kapel-claude: the reset time of a rate limit and whether a rejection is still in force"
+deps = []
+files = ["crates/kapel-claude/src/limit.rs", "crates/kapel-claude/src/lib.rs", "docs/code-map.md"]
+size = 55
+check = "cargo test -p kapel-claude"
+what = """R-039 (design notes: the reset time of a rate limit is read from the stream so a rejection clears at the reset). New module limit.rs in kapel-claude, listed in lib.rs. pub fn reset_time(info: &serde_json::Value) -> Option<u64>: info is the rate_limit_info object of a rate_limit_event line; the key resetsAt is a whole number of SECONDS since the Unix epoch; absent, null, a string, a negative or fractional number give None (unknown). pub fn rejection_in_force(status: &str, resets_at: Option<u64>, now_secs: u64) -> bool: true only when status is exactly "rejected" and either resets_at is None (unknown: stays in force) or now_secs < resets_at; at the reset second and later it is false. Pure, no clock is read. Say the unit of time in the doc comments. Tests use recorded stream lines of Claude Code, given here, parsed with serde_json and read through /rate_limit_info; line A: {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796504400,"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.11,"resetsAt":1796504400,"status":"allowed"}}}} gives Some(1796504400) and no rejection in force (overageStatus is not the status); line B: {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.11,"resetsAt":1796504400}}}} gives None (only the top-level resetsAt counts). Further tests: the bad value forms give None; rejection_in_force before, at and after the reset, with None, and for allowed and allowed_warning."""
