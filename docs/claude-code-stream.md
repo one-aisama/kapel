@@ -43,6 +43,12 @@ A hook registered in `initialize` arrives as a `control_request` with `subtype: 
 
 Live check (2026-12-01, Claude Code 2.1.332, model haiku, `--permission-prompt-tool stdio`, `--setting-sources=`): a `PreToolUse` hook registered for `Write|Edit|Bash` and answered with `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` stopped the call before any permission request, and no file appeared: a Write call, a Bash `echo > file` call, and a Write call under `--permission-mode acceptEdits` (a pre-approved write). The control case (the hook answered `{"continue":true}`, the permission request answered allow) created the file. So a hook deny is a hard stop that also covers shell commands and pre-approved writes.
 
+The hook input of a `PreToolUse` callback (live, 2026-12-01) has the keys `cwd`, `effort`, `hook_event_name`, `permission_mode`, `prompt_id`, `session_id`, `tool_input`, `tool_name`, `tool_use_id`, `transcript_path`; for Write, `tool_input` has `file_path` and `content`.
+
+## Bash sandbox
+
+Live check (2026-12-01, Claude Code 2.1.332, Linux, bubblewrap 0.9.0, socat 1.8.0): with `--settings '{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true}}'` a Bash command writing to the home folder failed with "Read-only file system" while a write in the working directory succeeded. Without `socat` the session refused to start ("sandbox required but unavailable … socat not installed"). By the Claude Code settings reference, sandboxed commands may write only to the working directory, the per-user temp directory and added directories; the sandbox exists on Linux, macOS and WSL2, not on native Windows. `--settings` applies even with `--setting-sources=`.
+
 ## Interrupt
 
 The program sends a `control_request` with `subtype: interrupt`. Claude Code answers with a `control_response` (`{"still_queued":[]}`), the running tool result says the user did not proceed, the stream contains the marker "Request interrupted by user for tool use", a `system/task_notification` with status `stopped` follows, and the turn ends with a `result` (`stop_reason: tool_use`). The session stays alive: the next user message got a normal answer. The long-running command was gone from the process list on both devices afterwards.
