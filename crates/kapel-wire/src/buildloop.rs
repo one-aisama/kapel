@@ -1,6 +1,7 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
 use crate::active::{ActiveKind, record_active_ended};
+use crate::gatepath::GatePathError;
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
@@ -10,13 +11,14 @@ use crate::pick::{LoopContext, enlist, give_out_ready};
 use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
 use crate::status::{MoveRecordError, record_move};
 use crate::subcenterstart::start_subcenter_step;
+use crate::systemgate::SystemLogError;
 use crate::usageguard::check_usage;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
-use kapel_model::{Role, UnitStatus};
+use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_runs::run::RunId;
 use std::collections::HashMap;
@@ -144,6 +146,20 @@ pub enum LoopError {
     NotMerged(String),
     /// A hand-in from a session that this project did not give a unit.
     UnknownSession(String),
+    SystemLog(SystemLogError),
+    GatePath(GatePathError),
+}
+
+impl From<SystemLogError> for LoopError {
+    fn from(e: SystemLogError) -> Self {
+        Self::SystemLog(e)
+    }
+}
+
+impl From<GatePathError> for LoopError {
+    fn from(e: GatePathError) -> Self {
+        Self::GatePath(e)
+    }
 }
 
 impl From<MoveRecordError> for LoopError {
@@ -250,23 +266,34 @@ fn worked(
     verdict: &Verdict,
     tip: &Fingerprint,
 ) -> Result<StepOutcome, LoopError> {
-    let events = core.events_after(0);
-    let Some((run, device)) = open_run(events, &unit).filter(|_| is_running(events, &unit)) else {
-        return Err(LoopError::NotRunning(unit));
-    };
-    record_run_finished(core, project, run, &unit, Some(&device), mark.outcome())?;
-    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
-    let proof = MoveProof {
-        merged: false,
-        full_run_green: false,
-    };
-    record_move(core, &unit, UnitStatus::AtGate, Role::Program, &proof)?;
+    end_run_at_gate(core, project, &unit, mark.outcome())?;
     let settled = settle_at_gate(core, &unit, mark, verdict, tip)?;
     Ok(if settled == UnitStatus::InMergeQueue {
         StepOutcome::Queued { unit }
     } else {
         StepOutcome::NeedsCenter { unit }
     })
+}
+
+/// Finishes the open run of a running unit with this outcome, ends its line and moves it to the gate.
+pub(crate) fn end_run_at_gate(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    outcome: RunOutcome,
+) -> Result<(), LoopError> {
+    let events = core.events_after(0);
+    let Some((run, device)) = open_run(events, unit).filter(|_| is_running(events, unit)) else {
+        return Err(LoopError::NotRunning(unit.to_string()));
+    };
+    record_run_finished(core, project, run, unit, Some(&device), outcome)?;
+    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    record_move(core, unit, UnitStatus::AtGate, Role::Program, &proof)?;
+    Ok(())
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
