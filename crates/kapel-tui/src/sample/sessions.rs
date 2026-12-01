@@ -52,6 +52,16 @@ impl Default for State {
     }
 }
 
+impl State {
+    /// Removes the answered question of a session and makes the session active.
+    pub fn close_question(&mut self, id: &str) {
+        self.questions.remove(id);
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
+            session.state = SessionState::Active;
+        }
+    }
+}
+
 /// The session of a row; what the row does not tell follows from its parent, place and id.
 fn session((id, parent_id, place, name, age, used): Row, parent: Option<&SessionInfo>) -> SessionInfo {
     let project = match (parent, id) {
