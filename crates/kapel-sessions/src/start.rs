@@ -53,6 +53,10 @@ pub enum StartError {
     Task(TaskRefusal),
     #[error(transparent)]
     Cap(CapReached),
+    #[error("unit {0} or its item is not in the plan")]
+    UnknownUnit(String),
+    #[error("the parent texts do not match the parents of the plan item")]
+    ParentTexts,
 }
 
 /// A refused start and its journal event; no event only when the record itself is invalid.
@@ -156,7 +160,7 @@ pub(crate) fn refused(record: &SessionRecord, project: &str, unit_id: Option<&st
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::params::Effort;
     use kapel_env::coderules::{CodeRule, RuleScope};
@@ -241,7 +245,7 @@ unit = [
         assert_eq!(cap.start_line(), Ok(1));
     }
 
-    fn request() -> WorkerRequest {
+    pub(crate) fn request() -> WorkerRequest {
         WorkerRequest {
             session: NewSession {
                 device: "dev-a".into(),
