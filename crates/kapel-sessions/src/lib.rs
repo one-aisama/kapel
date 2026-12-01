@@ -18,7 +18,7 @@ pub mod workerinput;
 pub mod workway;
 pub mod writeguard;
 
-pub use assigned::{TaskRefusal, given_out};
+pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
