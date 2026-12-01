@@ -61,6 +61,13 @@ impl fmt::Display for MergeRunError {
 
 impl Error for MergeRunError {}
 
+/// Refuses a name that is empty or that git would read as an option.
+fn refuse_bad_names(names: &[&str]) -> Result<(), MergeRunError> {
+    let bad = |name: &&&str| name.is_empty() || name.starts_with('-');
+    let refuse = |name: &&str| Err(MergeRunError::BadName(name.to_string()));
+    names.iter().find(bad).map_or(Ok(()), refuse)
+}
+
 /// Merges the branch of `unit` into the tip of `main_branch` in a new detached worktree at
 /// `merge_folder`, which agents must not be able to write. The main branch is never moved.
 /// The folder stays after any outcome that got as far as making it.
@@ -70,11 +77,7 @@ pub fn prepare_merge(
     main_branch: &str,
     unit: &str,
 ) -> Result<Prepared, MergeRunError> {
-    for name in [main_branch, unit] {
-        if name.is_empty() || name.starts_with('-') {
-            return Err(MergeRunError::BadName(name.to_string()));
-        }
-    }
+    refuse_bad_names(&[main_branch, unit])?;
     // Git would read a relative folder from `repo`, not from where this program checks it.
     let folder = path::absolute(merge_folder).map_err(MergeRunError::Io)?;
     if folder.symlink_metadata().is_ok() {
@@ -147,6 +150,7 @@ pub fn admit_and_move(
 /// Moves `main_branch` from `old` to `new` only if it still is at `old`. A worktree that has the
 /// branch checked out must be clean, and follows the move; otherwise the branch stays at `old`.
 pub fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(), MergeRunError> {
+    refuse_bad_names(&[main_branch, old, new])?;
     let main_ref = format!("refs/heads/{main_branch}");
     let checkout = checkout_of(repo, &main_ref)?;
     if let Some(folder) = &checkout {
@@ -156,10 +160,14 @@ pub fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result
         }
     }
     let forward = ["-c", NO_HOOKS, "update-ref", &main_ref, new, old];
-    git(repo, &forward).map_err(|error| match error {
-        MergeRunError::Git { .. } => MergeRunError::MainMoved,
-        other => other,
-    })?;
+    if let Err(error) = git(repo, &forward) {
+        // Git also refuses for other reasons, such as a leftover lock file: then main is at `old`.
+        return Err(match git(repo, &["rev-parse", "--verify", &main_ref]) {
+            Ok(tip) if tip == old => error,
+            Ok(_) | Err(MergeRunError::Git { .. }) => MergeRunError::MainMoved,
+            Err(other) => other,
+        });
+    }
     if let Some(folder) = &checkout {
         let follow = ["-c", NO_HOOKS, "read-tree", "-m", "-u", old, new];
         if git(folder, &follow).is_err() {
@@ -404,6 +412,31 @@ mod tests {
         assert!(matches!(moved, Err(MergeRunError::MainMoved)));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
         assert_eq!(git(&repo, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn bad_names_do_not_move_main() -> Outcome {
+        let (repo, main) = forked("move-bad-names", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        for bad in ["", "-d"] {
+            for [branch, old, to] in [[bad, &main, &new], ["main", bad, &new], ["main", &main, bad]] {
+                let refused = move_main(&repo, branch, old, to);
+                assert!(matches!(refused, Err(MergeRunError::BadName(name)) if name == bad));
+                assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn leftover_lock_file_is_a_git_error() -> Outcome {
+        let (repo, main) = forked("move-locked", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        fs::write(repo.join(".git/refs/heads/main.lock"), "")?;
+        let moved = move_main(&repo, "main", &main, &new);
+        assert!(matches!(moved, Err(MergeRunError::Git { stderr, .. }) if stderr.contains("main.lock")));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
         Ok(())
     }
 
