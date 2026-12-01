@@ -52,6 +52,7 @@ pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
 mod subcenterstart;
+pub mod systemchecks;
 pub mod systemgate;
 pub mod systemlife;
 pub mod systemword;
