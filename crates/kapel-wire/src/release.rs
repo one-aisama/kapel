@@ -5,6 +5,8 @@ use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_merge::version::{Channels, ReleaseEvent, Version, VersionError, Word};
 use kapel_model::Role;
+use kapel_reqs::releaselog::latest_version_word;
+use kapel_word::Verdict;
 use serde_json::{Value, json};
 
 const RELEASED: &str = "version_released";
@@ -15,6 +17,10 @@ const DECLINED: &str = "version_declined";
 pub enum ReleaseError {
     Refused(VersionError),
     Core(CoreError),
+    /// The owner's latest word on the version says neither yes nor no.
+    NoVerdict,
+    /// Every word on the version stands before a release or a decline of it.
+    WordUsed,
 }
 
 impl From<VersionError> for ReleaseError {
@@ -39,7 +45,31 @@ pub enum ReplayError {
     Refused { seq: u64, cause: VersionError },
 }
 
-/// Applies the owner's word to a copy of the channels and appends `version_released` or
+/// The owner's word on the version that no release record of it has used yet.
+fn unused_word(events: &[Recorded], project: &str, version: Version) -> Result<Word, ReleaseError> {
+    let target = version.to_string();
+    let after_last_use = events.iter().rposition(|r| {
+        let e = r.event();
+        let recorded = e.data.as_ref().and_then(|data| data.get("version"));
+        (e.kind == RELEASED || e.kind == DECLINED)
+            && e.project == project
+            && recorded.and_then(Value::as_str) == Some(&target)
+    });
+    let (used, unused) = events.split_at(after_last_use.map_or(0, |at| at + 1));
+    let Some(said) = latest_version_word(unused, project, version) else {
+        return Err(match latest_version_word(used, project, version) {
+            Some(_) => ReleaseError::WordUsed,
+            None => VersionError::NoWord.into(),
+        });
+    };
+    Ok(Word {
+        version,
+        approved: said.verdict.ok_or(ReleaseError::NoVerdict)? == Verdict::Yes,
+        reason: said.reason,
+    })
+}
+
+/// Applies the owner's word in the journal to a copy of the channels and appends `version_released` or
 /// `version_declined` (R-042, R-099).
 /// Journal first: the channels change only after the write succeeded.
 /// A refusal changes and records nothing.
@@ -47,11 +77,11 @@ pub fn release_version(
     core: &mut Core,
     project: &str,
     channels: &mut Channels,
-    word: Option<&Word>,
     version: &Version,
 ) -> Result<ReleaseEvent, ReleaseError> {
     let mut next = channels.clone();
-    let outcome = next.release(word, version)?;
+    let word = unused_word(core.events_after(0), project, *version)?;
+    let outcome = next.release(Some(&word), version)?;
     let (kind, data) = match &outcome {
         ReleaseEvent::Released { version } => (RELEASED, json!({"project": project, "version": version.to_string()})),
         ReleaseEvent::Declined { version, reason } => (
@@ -104,6 +134,8 @@ pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorde
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use crate::word::record_word;
+    use kapel_word::{OwnerWord, Subject, WordKind};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -116,20 +148,29 @@ mod tests {
         Ok((dir, core, channels, version))
     }
 
-    fn word(version: Version, approved: bool, reason: Option<&str>) -> Word {
-        Word {
-            version,
-            approved,
+    /// Writes the owner's word on a version to the journal.
+    fn say(core: &mut Core, project: &str, v: Version, verdict: Option<Verdict>, reason: Option<&str>) -> R {
+        let word = OwnerWord {
+            kind: WordKind::Version,
+            text: "the owner's answer".to_string(),
+            subject: Subject {
+                project: project.to_string(),
+                target: v.to_string(),
+            },
+            at_ms: 7,
+            verdict,
             reason: reason.map(String::from),
-        }
+            plan_change: None,
+        };
+        Ok(record_word(core, &word)?)
     }
 
     #[test]
     fn a_released_version_is_read_back_after_reopen() -> R {
         let (dir, mut core, mut channels, v) = setup("released")?;
+        say(&mut core, "p", v, Some(Verdict::Yes), None)?;
         let before = core.events_after(0).len() as u64;
-        let yes = word(v, true, None);
-        let outcome = release_version(&mut core, "p", &mut channels, Some(&yes), &v);
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
         assert!(matches!(outcome, Ok(ReleaseEvent::Released { version }) if version == v));
         assert_eq!(channels.stable, [v]);
         drop(core);
@@ -151,9 +192,28 @@ mod tests {
     #[test]
     fn without_a_word_nothing_changes_and_nothing_is_recorded() -> R {
         let (_dir, mut core, mut channels, v) = setup("refused")?;
+        say(&mut core, "q", v, Some(Verdict::Yes), None)?;
+        let later = Version {
+            patch: v.patch + 1,
+            ..v
+        };
+        say(&mut core, "p", later, Some(Verdict::Yes), None)?;
         let (before, events) = (channels.clone(), core.events_after(0).len());
-        let outcome = release_version(&mut core, "p", &mut channels, None, &v);
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
         assert!(matches!(outcome, Err(ReleaseError::Refused(VersionError::NoWord))));
+        assert_eq!(channels, before);
+        assert_eq!(core.events_after(0).len(), events);
+        Ok(())
+    }
+
+    #[test]
+    fn a_word_without_a_verdict_releases_and_records_nothing() -> R {
+        let (_dir, mut core, mut channels, v) = setup("no-verdict")?;
+        say(&mut core, "p", v, Some(Verdict::Yes), None)?;
+        say(&mut core, "p", v, None, None)?;
+        let (before, events) = (channels.clone(), core.events_after(0).len());
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
+        assert!(matches!(outcome, Err(ReleaseError::NoVerdict)));
         assert_eq!(channels, before);
         assert_eq!(core.events_after(0).len(), events);
         Ok(())
@@ -162,9 +222,9 @@ mod tests {
     #[test]
     fn a_declined_answer_keeps_the_correction_and_records_it() -> R {
         let (_dir, mut core, mut channels, v) = setup("declined")?;
+        say(&mut core, "p", v, Some(Verdict::No), Some("broken"))?;
         let events = core.events_after(0).len();
-        let no = word(v, false, Some("broken"));
-        let outcome = release_version(&mut core, "p", &mut channels, Some(&no), &v);
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
         assert!(matches!(outcome, Ok(ReleaseEvent::Declined { .. })));
         assert_eq!(channels.corrections.len(), 1);
         assert!(channels.stable.is_empty());
@@ -175,6 +235,14 @@ mod tests {
         assert_eq!(e.who.role, Role::Program);
         let data = json!({"project": "p", "version": "0.1.0", "reason": "broken"});
         assert_eq!(e.data, Some(data));
+        let again = release_version(&mut core, "p", &mut channels, &v);
+        assert!(matches!(again, Err(ReleaseError::WordUsed)));
+        assert_eq!(channels.corrections.len(), 1);
+        assert_eq!(core.events_after(0).len(), events + 1);
+        say(&mut core, "p", v, Some(Verdict::Yes), None)?;
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
+        assert!(matches!(outcome, Ok(ReleaseEvent::Released { .. })));
+        assert_eq!(channels.stable, [v]);
         Ok(())
     }
 
@@ -184,11 +252,13 @@ mod tests {
         let second = live.publish_green(2).map_err(|e| format!("{e:?}"))?;
         let published = live.clone();
         let mut other = published.clone();
-        let (yes, no) = (word(first, true, None), word(second, false, Some("broken")));
+        say(&mut core, "q", first, Some(Verdict::Yes), None)?;
+        say(&mut core, "p", first, Some(Verdict::Yes), None)?;
+        say(&mut core, "p", second, Some(Verdict::No), Some("broken"))?;
         let done = [
-            release_version(&mut core, "q", &mut other, Some(&yes), &first),
-            release_version(&mut core, "p", &mut live, Some(&yes), &first),
-            release_version(&mut core, "p", &mut live, Some(&no), &second),
+            release_version(&mut core, "q", &mut other, &first),
+            release_version(&mut core, "p", &mut live, &first),
+            release_version(&mut core, "p", &mut live, &second),
         ];
         assert!(done.iter().all(Result::is_ok), "{done:?}");
         drop(core);
@@ -213,8 +283,8 @@ mod tests {
         for (i, (kind, data, cause)) in cases.into_iter().enumerate() {
             let (_dir, mut core, mut channels, v) = setup(&format!("bad-{i}"))?;
             let published = channels.clone();
-            let yes = word(v, true, None);
-            let good = release_version(&mut core, "p", &mut channels, Some(&yes), &v);
+            say(&mut core, "p", v, Some(Verdict::Yes), None)?;
+            let good = release_version(&mut core, "p", &mut channels, &v);
             assert!(good.is_ok(), "{good:?}");
             let mut bad = draft(kind, Role::Program, None, data);
             bad.project = "p".to_string();
@@ -233,12 +303,12 @@ mod tests {
     #[test]
     fn a_failed_write_leaves_the_channels_as_before() -> R {
         let (_dir, mut core, mut channels, v) = setup("fail")?;
+        say(&mut core, "p", v, Some(Verdict::Yes), None)?;
         let mut last = draft("note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let (before, events) = (channels.clone(), core.events_after(0).len());
-        let yes = word(v, true, None);
-        let outcome = release_version(&mut core, "p", &mut channels, Some(&yes), &v);
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
         assert!(matches!(outcome, Err(ReleaseError::Core(_))));
         assert_eq!(channels, before);
         assert_eq!(core.events_after(0).len(), events);
@@ -248,12 +318,12 @@ mod tests {
     #[test]
     fn a_failed_write_of_a_decline_adds_no_correction() -> R {
         let (_dir, mut core, mut channels, v) = setup("fail-decline")?;
+        say(&mut core, "p", v, Some(Verdict::No), Some("broken"))?;
         let mut last = draft("note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let (before, events) = (channels.clone(), core.events_after(0).len());
-        let no = word(v, false, Some("broken"));
-        let outcome = release_version(&mut core, "p", &mut channels, Some(&no), &v);
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
         assert!(matches!(outcome, Err(ReleaseError::Core(_))));
         assert!(channels.corrections.is_empty());
         assert_eq!(channels, before);
