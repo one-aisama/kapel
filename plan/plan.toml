@@ -8039,3 +8039,15 @@ files = ["crates/kapel-gate/src/reviewtask.rs"]
 size = 80
 check = "cargo test -p kapel-gate"
 what = """R-057, R-058. In reviewtask.rs add two pure functions and keep build_review_task unchanged (the caller switches in a later unit). (1) `answer_section(base: &str, commit: &str) -> String`: text appended to a review task: it names the range `<base>..<commit>` as the change under review and asks for an answer whose first line is exactly `VERDICT: pass` or `VERDICT: fail`, followed by the reasons. (2) `parse_verdict(text: &str) -> Option<(bool, String)>`: the first line must be exactly `VERDICT: pass` (true) or `VERDICT: fail` (false), only trailing whitespace (a CR included) ignored; the string is the rest, trimmed (may be empty). Anything else is None: empty text, other case, extra words on the first line, a blank or other line before it, leading whitespace or markdown around it. An unreadable verdict is no verdict, never a pass. Tests for each of these."""
+
+# ---------- units added by a sub-center for item P-012: SC-50: end-to-end run, group S
+
+[[unit]]
+id = "U-659"
+item = "P-012"
+title = "Built-in permission rules of executor and reviewer sessions"
+deps = []
+files = ["crates/kapel-sessions/src/workrules.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """R-006, R-057, R-088: without rules `decide` answers no to every tool of a worker. New module workrules.rs with `executor_rules() -> Vec<PermRule>` and `reviewer_rules() -> Vec<PermRule>`, exported from lib.rs. Executor allows exactly Read, Glob, Grep, Write, Edit, MultiEdit, Bash (writes and Bash stay behind the write guard hook and the sandbox, which these rules do not replace); reviewer allows exactly Read, Glob, Grep, Bash. Both deny the network tools WebFetch and WebSearch with class Security (denied until the owner's word). Any other tool stays without a rule. Tests through `decide` and `decide_guarded`: each allowed tool is allowed, the network tools are denied, an unlisted tool gives DenyNoRule, the reviewer has no rule for Write, Edit, MultiEdit, NotebookEdit, and under write roots a Write outside them is still denied by the guard for the executor and a Write is denied for a reviewer with empty write roots."""
