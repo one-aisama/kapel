@@ -12735,8 +12735,30 @@ what = """Module draw/modal.rs: struct Extra {sel, search (query, typing), msg (
 id = "U-1088"
 item = "P-038"
 title = "TUI window search row and message line"
-deps = ["U-1087"]
+deps = ["U-1090"]
 files = ["crates/kapel-tui/src/draw/modal.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
 size = 80
 check = "cargo test -p kapel-tui"
 what = """In render of draw/modal.rs: the search row (typed query with a cursor, else the hint of key common.search_hint) with the filter on the right and a rule under it, and above the hints the message line (centred) or the text-entry line with its label and cursor. Tests with a ratatui Buffer. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-1087 by the center: over the size limit: 154 lines. U-1087 dropped; its draft is on unit/U-1087.
+
+[[unit]]
+id = "U-1089"
+item = "P-038"
+title = "TUI window with the tab row"
+deps = ["U-924"]
+files = ["crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/draw/body.rs", "crates/kapel-tui/src/draw/mod.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/modal.rs: struct Extra {sel, search (query, typing), msg (text, style), edit (label, text)}, struct Marks {win, state: Vec<(row, x)>, content, hints_y, home_box, home_keys}; render(buf, screen, title, view, extra, hits, marks) draws the frame and the tab row that keeps the active tab visible (with Tab hits) and calls a body function that this unit leaves empty in draw/body.rs. Key hints, the search row and the message line come in later units. Tests: the active tab stays visible in a narrow window; the window rectangle is the same with and without tabs. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1090"
+item = "P-038"
+title = "TUI window key hints"
+deps = ["U-1089"]
+files = ["crates/kapel-tui/src/draw/modal.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """In render of draw/modal.rs: the key hints of the view centred at the bottom (several lines when they do not fit), marks.hints_y set. Test: hints are centred. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
