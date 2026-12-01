@@ -371,10 +371,11 @@ mod tests {
     #[test]
     fn mode_change_with_content_gives_one_entry() {
         let diff = "diff --git a/x b/x\nold mode 100644\nnew mode 100755\n\
-                    --- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+                    --- a/x\n+++ b/x\n@@ -3,2 +7 @@\n-a\n-c\n+b\n";
         let files = parse_diff(diff).unwrap();
         assert_eq!(sides(&files), [(Some("x"), Some("x"))]);
-        assert_eq!(files[0].added, [line(1, "b")]);
+        assert_eq!(files[0].added, [line(7, "b")]);
+        assert_eq!(files[0].removed, [line(3, "a"), line(4, "c")]);
     }
 
     #[test]
