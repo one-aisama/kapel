@@ -218,6 +218,11 @@ mod tests {
         let marks: Vec<_> = of_kind("system_gate_result").collect();
         assert!(matches!(marks.as_slice(), [e] if e.unit.as_deref() == Some("U-1")));
         assert!(marks.iter().all(|e| e.project == "demo"));
+        for kind in ["gate_result", "review_verdict"] {
+            let projects: Vec<_> = of_kind(kind).map(|e| e.project.as_str()).collect();
+            assert_eq!(projects, ["demo"], "{kind}");
+        }
+        assert_eq!(of_kind("status").next_back().map(|e| e.project.as_str()), Some("demo"));
         assert!(
             marks
                 .iter()

@@ -4,7 +4,8 @@ use crate::channel::{self, UnixListener, UnixStream};
 use crate::codec::encode_line;
 use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
-use crate::handler::{Session, pending_events, respond_line};
+use crate::handler::{Session, pending_events, respond_line_with};
+use crate::pages::{NoPages, Pages};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
@@ -45,7 +46,13 @@ fn send(out: &mut UnixStream, lines: &[String]) -> io::Result<()> {
 
 /// Serves one admitted client until it disconnects or `stop` is set: answers, then the events it subscribed to.
 /// After the client's `stop` command was recorded, it writes the ack and then sets `stop`.
-fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop: &AtomicBool) -> io::Result<()> {
+fn serve_client(
+    core: &Mutex<Core>,
+    pages: &Mutex<Box<dyn Pages>>,
+    mut stream: UnixStream,
+    socket: &Path,
+    stop: &AtomicBool,
+) -> io::Result<()> {
     channel::admit(&mut stream, socket)?;
     // No receive timeout: on Windows a timed-out receive leaves the socket state indeterminate. The reader is a clone of
     // this socket and shares its mode: non-blocking for the reads, blocking for the writes.
@@ -67,7 +74,9 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
             let mut core = core.lock().map_err(busy)?;
             if complete {
                 let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
-                lines = respond_line(&mut core, &mut session, text);
+                // Lock order: always the core first, then the hook.
+                let mut pages = pages.lock().map_err(busy)?;
+                lines = respond_line_with(&mut core, &mut session, text, pages.as_mut());
                 line.clear();
             }
             lines.extend(
@@ -130,6 +139,18 @@ pub fn serve_ticking(
     every: Duration,
     tick: impl FnMut(&mut Core) + Send,
 ) -> io::Result<()> {
+    serve_pages(core, socket, stop, every, tick, Box::new(NoPages))
+}
+
+/// Like `serve_ticking`, with `pages` answering the page queries and owner actions of the clients (R-125).
+pub fn serve_pages(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    tick: impl FnMut(&mut Core) + Send,
+    pages: Box<dyn Pages>,
+) -> io::Result<()> {
     // Not `Path::exists`: on Windows it can fail for a socket file.
     match channel::is_socket(socket) {
         Ok(false) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file")),
@@ -145,7 +166,7 @@ pub fn serve_ticking(
         return Err(e);
     }
     listener.set_nonblocking(true)?;
-    let (core, stop) = (Mutex::new(core), &*stop);
+    let (core, pages, stop) = (Mutex::new(core), Mutex::new(pages), &*stop);
     let mut result = Ok(());
     std::thread::scope(|scope| {
         let ticked = &core;
@@ -153,8 +174,8 @@ pub fn serve_ticking(
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    let core = &core;
-                    scope.spawn(move || drop(serve_client(core, stream, socket, stop)));
+                    let (core, pages) = (&core, &pages);
+                    scope.spawn(move || drop(serve_client(core, pages, stream, socket, stop)));
                 }
                 Err(e) if timed_out(&e) || transient_accept(&e) => std::thread::sleep(POLL),
                 Err(e) => {

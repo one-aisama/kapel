@@ -37,6 +37,9 @@ pub trait Executor {
 
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
 
+    /// Replaces the plan that later starts are made from; by default this executor keeps none (R-031).
+    fn replan(&mut self, _plan: &kapel_plan::PlanFile) {}
+
     /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
     fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
         None

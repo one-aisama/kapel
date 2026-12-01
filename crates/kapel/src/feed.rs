@@ -8,21 +8,24 @@ use std::thread::JoinHandle;
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
-use kapel_sessions::map_incoming;
+use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
+use kapel_wire::session::record_permission_answered;
+use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
 
 use crate::drive::Feed;
-use crate::gatejob::{gate_steps, spawn_gate};
+use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
@@ -46,10 +49,13 @@ pub struct LocalFeed {
     reviews: Reviews,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
-    finished: HashSet<String>,
+    pub(crate) finished: HashSet<String>,
+    /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
+    stops: OwnerStops,
+    stopped: HashSet<String>,
     /// The running merge with its unit, and the units whose merge is blocked.
     merge: Option<(String, JoinHandle<Ran>)>,
-    held: HashSet<String>,
+    pub(crate) held: HashSet<String>,
 }
 
 impl LocalFeed {
@@ -59,9 +65,16 @@ impl LocalFeed {
             reviews: Reviews::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
+            stops: OwnerStops::default(),
+            stopped: HashSet::new(),
             merge: None,
             held: HashSet::new(),
         }
+    }
+
+    /// Where an owner action writes what this run must stop.
+    pub fn stops(&self) -> OwnerStops {
+        self.stops.clone()
     }
 
     /// The end of a turn of a session that is not finished yet.
@@ -107,6 +120,12 @@ impl LocalFeed {
         let mut event = program_event(&self.parts, "session_dropped", unit, json!({"reason": why}));
         (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
         write(core, event);
+        self.abandoned(core, tag, signals);
+    }
+
+    /// A session that gives no answer any more: the unit goes on without it.
+    fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
@@ -152,7 +171,7 @@ impl LocalFeed {
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
         };
-        let thread = spawn_merge(ask, steps(parts, &unit), parts.limiter.clone());
+        let thread = spawn_merge(ask, steps(parts, &unit, core.events_after(0)), parts.limiter.clone());
         self.merge = Some((unit, thread));
         Vec::new()
     }
@@ -174,6 +193,7 @@ impl Feed for LocalFeed {
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let mut signals = Vec::new();
+        self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {
@@ -184,9 +204,29 @@ impl Feed for LocalFeed {
                     }
                     if let Incoming::Result { is_error, text, .. } = &line
                         && !self.finished.contains(&tag.record.number)
+                        && !self.stopped.contains(&tag.record.number)
                     {
                         self.turn_ended(core, &tag, *is_error, text, &mut signals);
                     }
+                }
+                Seen::Answered => {
+                    if let Err(error) = record_permission_answered(core, &tag.record, &self.parts.project.name) {
+                        eprintln!("kapel: an event is not recorded: {error}");
+                    }
+                }
+                Seen::Rejected(reason) => {
+                    let new = rejected_event(&tag.record, &self.parts.project.name, &reason);
+                    let mut event = new.into_event(0);
+                    event.unit = Some(tag.unit.clone());
+                    write(core, event);
+                    // A stopped executor gives no NoHandIn: its Closed event follows.
+                    if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
+                        self.abandoned(core, &tag, &mut signals);
+                    }
+                }
+                // The archive already ended the line of a stopped executor; a stopped reviewer is dropped.
+                Seen::Closed(_) if tag.record.role != Role::Reviewer && self.stopped.contains(&tag.record.number) => {
+                    self.finished.insert(tag.record.number);
                 }
                 Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
                     self.dropped(core, &tag, why, &mut signals);
@@ -195,9 +235,9 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        signals.extend(self.reviews.advance(core, &ctx, &mut |unit, commit| {
+        signals.extend(self.reviews.advance(core, &ctx, &mut |events, unit, commit| {
             let (repo, units) = (parts.repo.clone(), parts.units.clone());
-            let (steps, limiter) = (steps(parts, unit), parts.limiter.clone());
+            let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
             let (unit, commit) = (unit.to_owned(), commit.to_owned());
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
@@ -219,10 +259,12 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
     }
 }
 
-/// The gate steps of the project with the unit's check from the plan.
-fn steps(parts: &FeedParts, unit: &str) -> Vec<Step> {
-    let check = parts.plan.units.iter().find(|entry| entry.id == unit);
-    gate_steps(&parts.project, check.map_or("", |entry| &entry.check))
+/// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
+fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
+    let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
+    let check = entry.map_or("", |entry| &entry.check);
+    let system = system_checks(&parts.project.name, unit, events);
+    with_system_checks(gate_steps(&parts.project, check), check, system)
 }
 
 fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
@@ -321,6 +363,119 @@ mod tests {
         let (unit, thread) = feed.merge.take().ok_or("no merge started")?;
         assert_eq!(unit, "U-1");
         thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_executor_is_journaled_with_its_unit_and_gives_no_hand_in() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-rejected-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.pin = Some(crate::sessiontask::Pin {
+            version: Some("9.9".into()),
+            required: Vec::new(),
+        });
+        feed.parts.host.launch(launching)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut signals = Vec::new();
+        while !(signals.len() == 1 && feed.finished.contains("7")) && std::time::Instant::now() < deadline {
+            signals.extend(feed.signals(&mut core));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+        let events: Vec<&Event> = core.events_after(0).iter().map(|recorded| recorded.event()).collect();
+        let rejected = events.iter().find(|event| event.kind == "session_start_rejected");
+        let rejected = rejected.ok_or("no rejection in the journal")?;
+        assert_eq!(rejected.unit.as_deref(), Some("U-001"));
+        assert_eq!(
+            rejected.data.as_ref().map(|data| &data["reason"]),
+            Some(&json!("version_mismatch"))
+        );
+        assert!(events.iter().all(|event| event.kind != "session_dropped"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_request_its_rule_answered_is_journaled_as_answered() -> Result<(), Box<dyn std::error::Error>> {
+        const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
+            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+        ;; esac; done"#;
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-answered-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        for answers in [true, false] {
+            let mut feed = LocalFeed::new(FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            });
+            // The end of the turn is handled elsewhere: no nudge starts a second turn here.
+            feed.finished.insert("7".into());
+            let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            let mut launching = crate::sessiontask::tests::launching("sh")?;
+            launching.args = vec!["-c".into(), ASKING.into()];
+            if answers {
+                launching.rule = Box::new(|_| Some(kapel_claude::session::Answer::Allow));
+            }
+            kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
+            feed.parts.host.launch(launching)?;
+            let ended = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "session_result");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !ended(&core) && std::time::Instant::now() < deadline {
+                feed.signals(&mut core);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+            let asked = kinds.iter().position(|kind| *kind == "permission_request");
+            let asked = asked.ok_or("no request in the journal")?;
+            if answers {
+                assert_eq!(
+                    kinds[asked..],
+                    ["permission_request", "permission_answered", "session_result"]
+                );
+                let registry = kapel_wire::session::registry_of(&core);
+                assert!(registry.anomalies().is_empty());
+            } else {
+                assert_eq!(kinds[asked..], ["permission_request", "session_result"]);
+            }
+        }
         Ok(())
     }
 

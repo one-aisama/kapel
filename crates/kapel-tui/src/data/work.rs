@@ -1,4 +1,61 @@
 //! Data and actions of the work area (R-125).
 
+use super::Refusal;
+
+/// One entry of the conversation with a session.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Message {
+    User(String),
+    Agent(String),
+    Tool {
+        name: String,
+        arg: String,
+        result: String,
+    },
+    Diff {
+        file: String,
+        lines: Vec<String>,
+    },
+    Question {
+        text: String,
+        options: Vec<String>,
+        /// The index of the chosen option, from 0; `None` while the question is open.
+        answered: Option<usize>,
+    },
+    Note(String),
+}
+
+/// How much runs in the background.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Background {
+    pub jobs: usize,
+    pub queued: usize,
+    pub merges: usize,
+}
+
 /// What the work area reads and does.
-pub trait WorkSource {}
+pub trait WorkSource {
+    /// The conversation with the session of this id, oldest first.
+    fn conversation(&self, _id: &str) -> Vec<Message> {
+        Vec::new()
+    }
+
+    fn background(&self) -> Background {
+        Background::default()
+    }
+
+    /// Sends the owner's message to a session.
+    fn send(&mut self, _id: &str, _text: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Answers the open question of a session; `option` counts from 0.
+    fn answer(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Runs a command of the session itself.
+    fn session_command(&mut self, _id: &str, _command: &str, _args: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+}

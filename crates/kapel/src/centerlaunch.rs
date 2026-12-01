@@ -3,6 +3,7 @@
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::sessiontask::Pin;
 use crate::unitdirs;
 use kapel_journal::Recorded;
 use kapel_model::Role;
@@ -25,6 +26,7 @@ pub struct CenterParts {
     pub requirements: String,
     pub claude: String,
     pub host: Arc<Host>,
+    pub pin: Option<Pin>,
 }
 
 /// Starts a fresh center session about `case`, in the folder of its unit when there is one.
@@ -73,6 +75,7 @@ pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &Case) -> R
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,
+        pin: parts.pin.clone(),
     })?;
     Ok(record)
 }
@@ -127,6 +130,7 @@ cat > /dev/null
             requirements: String::new(),
             claude: claude.to_string_lossy().into_owned(),
             host: Arc::new(Host::new()?),
+            pin: None,
         };
         let case = Case {
             unit: "U-1".into(),

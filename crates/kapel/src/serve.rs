@@ -8,6 +8,7 @@ use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
 use kapel_core::core::Core;
+use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::sessionexec::SessionExecutor;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
@@ -41,7 +42,8 @@ pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String>
     build_driver(core, options)
 }
 
-/// Builds the driver of the project folder; journals the file's required systems when the journal's differ.
+/// Builds the driver of the project folder; journals the file's required systems when the journal's differ,
+/// and the first connected environments.
 pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, String> {
     let ServeOptions {
         project,
@@ -67,6 +69,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
         let (list, why) = (&file.required_systems, "from .kapel/project.toml");
         change_list_setting(core, &mut settings, &name, LIST, list, "program", why, at_ms).map_err(named(LIST))?;
     }
+    record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
     let host = Arc::new(Host::new()?);
@@ -79,6 +82,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
         requirements,
         claude,
         host: host.clone(),
+        pin: None,
     };
     let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
     let harness = LocalHarness::new(parts, next);
@@ -163,6 +167,11 @@ roles.reviewer = { model = "model-b", effort = "high" }
             let events = core.events_after(0).iter();
             let changes = events.filter(|r| r.event().kind == "list_setting_changed");
             assert_eq!(changes.count(), 1);
+            let events = core.events_after(0).iter();
+            let connects = events.filter(|r| r.event().kind == "environment_connected");
+            let names = connects.filter_map(|r| r.event().data.as_ref()?["environment"].as_str());
+            // One per connectable harness.
+            assert_eq!(names.collect::<Vec<_>>(), ["claude_code"]);
         }
         assert!(repo.join("units").is_dir());
         Ok(())

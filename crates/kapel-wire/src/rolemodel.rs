@@ -1,8 +1,8 @@
 //! Role model changes recorded in the journal (R-013).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::Recorded;
+use kapel_journal::{KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use kapel_sessions::rolemodel::{Change, ModelRole, RoleModels};
 use serde_json::{Value, json};
@@ -31,7 +31,8 @@ pub fn record_role_model_change(core: &mut Core, change: &Change) -> Result<(), 
         "why": change.why,
         "at_ms": change.at_ms,
     });
-    core.record(draft(KIND, Role::Program, None, data)).map(drop)
+    core.record(draft_in(KAPEL_WIDE, KIND, Role::Program, None, data))
+        .map(drop)
 }
 
 fn change_from(data: &Value) -> Option<Change> {
@@ -61,6 +62,7 @@ pub fn role_models_from_events(events: &[Recorded]) -> RoleModels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -87,6 +89,8 @@ mod tests {
         assert_eq!(role_models_from_events(core.events_after(0)), models);
         let data = core.events_after(0).last().and_then(|r| r.event().data.clone());
         assert_eq!(data.map(|d| d["role"].clone()), Some(json!("executor")));
+        let project = core.events_after(0).last().map(|r| r.event().project.as_str());
+        assert_eq!(project, Some(KAPEL_WIDE));
         Ok(())
     }
 
