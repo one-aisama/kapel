@@ -3,6 +3,7 @@
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::sessiontask::Pin;
 use crate::unitdirs;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
@@ -27,6 +28,8 @@ pub struct HarnessParts {
     pub requirements: String,
     pub claude: String,
     pub host: Arc<Host>,
+    /// What every worker's init line has to show; None checks nothing.
+    pub pin: Option<Pin>,
 }
 
 /// Asks for the executor and reviewer sessions of a local run.
@@ -132,6 +135,7 @@ impl Harness for LocalHarness {
             hooks: launch.hooks,
             rule: launch.rule,
             prompt: started.prompt.clone(),
+            pin: parts.pin.clone(),
         })
     }
 }
@@ -185,6 +189,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             requirements: REQUIREMENTS.into(),
             claude: claude.into(),
             host: Arc::new(Host::new()?),
+            pin: None,
         };
         Ok(LocalHarness::new(parts, 7))
     }

@@ -79,6 +79,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
         requirements,
         claude,
         host: host.clone(),
+        pin: None,
     };
     let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
     let harness = LocalHarness::new(parts, next);

@@ -13,7 +13,7 @@ use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
-use kapel_sessions::map_incoming;
+use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
@@ -107,6 +107,12 @@ impl LocalFeed {
         let mut event = program_event(&self.parts, "session_dropped", unit, json!({"reason": why}));
         (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
         write(core, event);
+        self.abandoned(core, tag, signals);
+    }
+
+    /// A session that gives no answer any more: the unit goes on without it.
+    fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
@@ -187,6 +193,13 @@ impl Feed for LocalFeed {
                     {
                         self.turn_ended(core, &tag, *is_error, text, &mut signals);
                     }
+                }
+                Seen::Rejected(reason) => {
+                    let new = rejected_event(&tag.record, &self.parts.project.name, &reason);
+                    let mut event = new.into_event(0);
+                    event.unit = Some(tag.unit.clone());
+                    write(core, event);
+                    self.abandoned(core, &tag, &mut signals);
                 }
                 Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
                     self.dropped(core, &tag, why, &mut signals);
@@ -321,6 +334,56 @@ mod tests {
         let (unit, thread) = feed.merge.take().ok_or("no merge started")?;
         assert_eq!(unit, "U-1");
         thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_executor_is_journaled_with_its_unit_and_gives_no_hand_in() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-rejected-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.pin = Some(crate::sessiontask::Pin {
+            version: Some("9.9".into()),
+            required: Vec::new(),
+        });
+        feed.parts.host.launch(launching)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut signals = Vec::new();
+        while !(signals.len() == 1 && feed.finished.contains("7")) && std::time::Instant::now() < deadline {
+            signals.extend(feed.signals(&mut core));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+        let events: Vec<&Event> = core.events_after(0).iter().map(|recorded| recorded.event()).collect();
+        let rejected = events.iter().find(|event| event.kind == "session_start_rejected");
+        let rejected = rejected.ok_or("no rejection in the journal")?;
+        assert_eq!(rejected.unit.as_deref(), Some("U-001"));
+        assert_eq!(
+            rejected.data.as_ref().map(|data| &data["reason"]),
+            Some(&json!("version_mismatch"))
+        );
+        assert!(events.iter().all(|event| event.kind != "session_dropped"));
         Ok(())
     }
 
