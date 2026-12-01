@@ -3,9 +3,9 @@
 use crate::content::Hook;
 use crate::replayguard::{Breach, Rule};
 use kapel_env::change::{Actor, Change, ChangeError, apply_change};
-use kapel_env::class::{Class, Element, ElementKind};
+use kapel_env::class::{Class, Element, ElementKind, create_element};
 
-/// Checks every hook of `was` against its namesake in `became`; added hooks are not judged yet.
+/// Checks every hook of `was` against its namesake in `became`, and every added hook as a live addition.
 #[cfg_attr(not(test), expect(dead_code, reason = "a later unit calls it"))]
 pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Result<(), Breach> {
     for old in was {
@@ -48,6 +48,21 @@ pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Resul
             apply_change(&element, change, actor).map_err(|e| breach(Rule::Refused(e)))?;
         }
     }
+    let added = became
+        .iter()
+        .filter(|new| was.iter().all(|old| old.part.id != new.part.id));
+    for new in added {
+        let breach = |rule| Breach {
+            element: new.part.id.clone(),
+            rule,
+        };
+        let (id, body) = (&new.part.id, &new.part.body);
+        create_element(id, ElementKind::Guard, new.topic, Some(new.class), body)
+            .map_err(|e| breach(Rule::Create(e)))?;
+        if !new.enabled {
+            return Err(breach(Rule::AddedDisabled));
+        }
+    }
     Ok(())
 }
 
@@ -55,7 +70,7 @@ pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Resul
 mod tests {
     use super::*;
     use crate::content::{ActionKind, Moment, Part};
-    use kapel_env::class::Topic;
+    use kapel_env::class::{CreateError, Topic};
 
     type Alter = fn(&mut Vec<Hook>);
 
@@ -137,5 +152,22 @@ mod tests {
         let lowered = judge(&forcing, |all| all[0].class = Class::Quality, &owner());
         let rule = Rule::Refused(ChangeError::TopicForcesSecurity);
         assert_eq!(lowered, breach("scan", rule));
+    }
+
+    #[test]
+    fn added_hook_must_be_creatable_and_switched_on() {
+        let mut extra = hook(Class::Security);
+        extra.part.id = "extra".into();
+        for actor in [Actor::Center, owner()] {
+            let mut new = extra.clone();
+            assert_eq!(check_hooks(&[], &[new.clone()], &actor), Ok(()));
+            new.enabled = false;
+            let disabled = check_hooks(&[], &[new.clone()], &actor);
+            assert_eq!(disabled, breach("extra", Rule::AddedDisabled));
+            new.part.body = " ".into();
+            let blank = check_hooks(&[], &[new], &actor);
+            let rule = Rule::Create(CreateError::EmptyText);
+            assert_eq!(blank, breach("extra", rule));
+        }
     }
 }
