@@ -106,14 +106,14 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, UnitDiffError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use std::fs;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
-    fn repository(name: &str) -> Result<TestDir, Box<dyn Error>> {
+    pub(crate) fn repository(name: &str) -> Result<TestDir, Box<dyn Error>> {
         let repo = TestDir::new("unitdiff", name)?;
         git(&repo, &["init", "-q"])?;
         git(&repo, &["config", "core.autocrlf", "false"])?;
@@ -121,7 +121,7 @@ mod tests {
     }
 
     /// Commits the whole tree and returns the commit hash.
-    fn commit(repo: &Path) -> Result<String, UnitDiffError> {
+    pub(crate) fn commit(repo: &Path) -> Result<String, UnitDiffError> {
         git(repo, &["add", "-A"])?;
         let mut args = vec!["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
         args.extend(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]);
