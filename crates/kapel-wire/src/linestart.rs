@@ -2,7 +2,7 @@
 
 use crate::active::{ActiveKind, record_active_started};
 use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
-use crate::session::record_created;
+use crate::session::record_created_for;
 use crate::status::{MoveRecordError, record_move};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, State};
@@ -98,7 +98,7 @@ pub fn start_line(
     record_run_queued(core, project, run, unit)?;
     match executor.start(unit) {
         Ok(ExecutorStart { session, device }) => {
-            record_created(core, &session, project)?;
+            record_created_for(core, &session, project, unit)?;
             record_run_started(core, project, run, unit, &device)?;
             let own = session.started_by.as_deref().filter(|by| !by.trim().is_empty());
             let started_by = starter.as_deref().or(own).unwrap_or(&session.number);

@@ -11,6 +11,18 @@ pub fn record_created(core: &mut Core, rec: &SessionRecord, project: &str) -> Re
     core.append(event).cloned()
 }
 
+/// Records the creation of the session of a line; the event names the unit the session was given.
+pub fn record_created_for(
+    core: &mut Core,
+    rec: &SessionRecord,
+    project: &str,
+    unit: &str,
+) -> Result<Recorded, CoreError> {
+    let mut event = created_event(rec, project).into_event(core.next_seq()?);
+    event.unit = Some(unit.into());
+    core.append(event).cloned()
+}
+
 /// Records the events of one stream item in order; an item that maps to nothing records nothing.
 pub fn record_incoming(
     core: &mut Core,

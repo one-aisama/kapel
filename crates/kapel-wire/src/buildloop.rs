@@ -444,10 +444,10 @@ pub(crate) mod tests {
         let open = step(&mut core, &ctx, &mut StandIn(None), reading, rework);
         assert!(matches!(open, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(core.events_after(0).len(), recorded);
-        // The session event names no unit; the run events must name U-1.
+        // The session event and the run events must name U-1.
         for (kind, unit) in [
             ("run_queued", Some("U-1")),
-            ("session_created", None),
+            ("session_created", Some("U-1")),
             ("run_started", Some("U-1")),
         ] {
             let events = core.events_after(0).iter().map(|r| r.event());
