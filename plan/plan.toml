@@ -10262,3 +10262,25 @@ files = ["crates/kapel-runs/src/prepare.rs"]
 size = 60
 check = "cargo test -p kapel-runs"
 what = """R-077 and the recorded build decision that prepare runs at most 600 s (docs/requirements-decisions.md, gate prepare and sandbox). Non-blocking review note: the toolchain install, cargo locate-project and cargo fetch each get the full timeout_secs, so one prepare can take three times the limit. In prepare.rs one deadline (std Instant) is taken at the start of the prepare; every command gets as its `timeout` argument the whole seconds that remain, rounded up and at least 1; when no time remains the next command is not started and the result is None. The public signatures do not change. Test with fake rustup and cargo scripts on a controlled host.path: a fake rustup that sleeps 2 s with a limit of 3 s followed by a fake cargo that sleeps 2 s gives None in total (today each command is within its own limit); with a generous limit the same fakes give 0. Keep the test's sleeps short."""
+
+# ---------- units added by a sub-center for item P-031: SC-65 non-blocking review notes on the R-138 wiring (R-051)
+
+[[unit]]
+id = "U-856"
+item = "P-031"
+title = "test: a session ended by an error holds no environment"
+deps = []
+files = ["crates/kapel-wire/src/envsessions.rs"]
+size = 20
+check = "cargo test -p kapel-wire"
+what = """Test only (R-138, R-051). Review note on U-851: the Error terminal state is not tested. Add to the test module of envsessions.rs a case: a session that ends in the state Error (see kapel-sessions registry for the events that lead there, for example session_start_rejected) is not listed by open_sessions."""
+
+[[unit]]
+id = "U-857"
+item = "P-031"
+title = "test: role uses name the center and the reviewer too"
+deps = []
+files = ["crates/kapel-wire/src/envjournal.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """Test only (R-138, R-051). Review note on U-852: the test does not check the center and reviewer entries. Add to the tests of envjournal.rs a case that for one registered project role_uses gives exactly three entries in order center, executor, reviewer, all on claude_code and not archived, and after the owner's archive all three are archived."""
