@@ -28,7 +28,7 @@ pub enum Finding {
     MalformedHeading {
         at: Heading,
     },
-    /// The number is not greater than `after`, the previous well-formed one.
+    /// The number is not greater than `after`: the previous well-formed one, or 0 for the first.
     NumberNotGrowing {
         at: Heading,
         after: u16,
@@ -58,6 +58,7 @@ impl fmt::Display for Finding {
         | Self::SaysHow { at, .. }) = self;
         match at {
             Heading::Requirement { number, .. } => write!(out, "R-{number:03}")?,
+            Heading::Malformed(title) if title.is_empty() => out.write_str("(empty heading)")?,
             Heading::Malformed(title) => out.write_str(title)?,
         }
         match self {
@@ -114,15 +115,14 @@ pub fn check_with(document: &str, vague: &[&str]) -> Report {
         requirements: 0,
         findings: Vec::new(),
     };
-    let mut previous = None;
+    let mut previous = 0;
     for block in doc::parse(document) {
         let at = block.heading.clone();
         let named = matches!(at, Heading::Requirement { .. });
         if let Heading::Requirement { number, .. } = block.heading {
             report.requirements += 1;
-            if let Some(after) = previous.replace(number)
-                && number <= after
-            {
+            let after = std::mem::replace(&mut previous, number);
+            if number <= after {
                 report.findings.push(Finding::NumberNotGrowing { at, after });
             }
         } else {
@@ -270,5 +270,19 @@ R-004: the number does not grow after R-005
 R-004: the origin does not start with one of 'owner's view', 'owner's decision', 'derived'
 ";
         assert_eq!(report.to_string(), expected);
+    }
+
+    #[test]
+    fn a_first_heading_r_000_does_not_grow() {
+        let report = check(&CLEAN.replacen("R-001", "R-000", 1));
+        assert_eq!((report.requirements, report.exit_code()), (2, 1));
+        assert_eq!(report.to_string(), "R-000: the number does not grow after R-000\n");
+    }
+
+    #[test]
+    fn an_empty_heading_has_a_readable_name() {
+        let report = check("### \n- What: a thing\n- Check: test\n- Source: notes\n- Origin: derived\n");
+        assert_eq!(report.exit_code(), 1);
+        assert_eq!(report.to_string(), "(empty heading): the heading is not 'R-NNN name'\n");
     }
 }
