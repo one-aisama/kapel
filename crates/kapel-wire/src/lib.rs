@@ -28,6 +28,7 @@ pub mod systemgate;
 #[cfg(test)]
 mod testdir;
 pub mod usageguard;
+pub mod violation;
 pub mod waker;
 pub mod wave;
 pub mod withdraw;
