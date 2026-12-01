@@ -676,6 +676,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-pages"
+version = "0.1.0"
+dependencies = [
+ "kapel-core",
+ "kapel-journal",
+ "kapel-link",
+ "kapel-model",
+ "kapel-project",
+ "kapel-sessions",
+ "kapel-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "kapel-plan"
 version = "0.1.0"
 dependencies = [
