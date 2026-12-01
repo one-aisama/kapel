@@ -79,7 +79,9 @@ pub fn record_failure_by(core: &mut Core, f: &Failed, starters: &HashMap<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mergetestmap::FreshMapTree;
     use crate::testdir::TestDir;
+    use kapel_merge::mapqueue::admit_fresh_map;
     use kapel_merge::queue::{Check, Queue};
 
     fn queue() -> Queue {
@@ -110,7 +112,7 @@ mod tests {
     #[test]
     fn green_stack_records_one_merged_event_per_unit_in_order() -> Result<(), CoreError> {
         let (_dir, mut core) = core("green")?;
-        let adm = queue().admit(&check(), true).map_err(|_| CoreError::SeqExhausted)?;
+        let adm = admit_fresh_map(&mut queue(), &check(), true, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
         record_merge(&mut core, &adm)?;
         let got: Vec<_> = core
             .events_after(1)
@@ -142,7 +144,7 @@ mod tests {
     #[test]
     fn empty_admission_records_nothing() -> Result<(), CoreError> {
         let (_dir, mut core) = core("empty")?;
-        let adm = queue().admit(&check(), false).map_err(|_| CoreError::SeqExhausted)?;
+        let adm = admit_fresh_map(&mut queue(), &check(), false, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
         record_merge(&mut core, &adm)?;
         let n = core.events_after(1).len();
         assert_eq!(n, 0);
@@ -155,7 +157,7 @@ mod tests {
 
     #[test]
     fn merged_event_carries_started_by_only_for_known_starter() -> Result<(), CoreError> {
-        let adm = queue().admit(&check(), true).map_err(|_| CoreError::SeqExhausted)?;
+        let adm = admit_fresh_map(&mut queue(), &check(), true, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
         let got: Vec<_> = merged_events_by(&adm, &starters())
             .into_iter()
             .map(|e| e.data)
@@ -179,7 +181,7 @@ mod tests {
     #[test]
     fn record_by_appends_events_with_started_by() -> Result<(), CoreError> {
         let (_dir, mut core) = core("by")?;
-        let adm = queue().admit(&check(), true).map_err(|_| CoreError::SeqExhausted)?;
+        let adm = admit_fresh_map(&mut queue(), &check(), true, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
         record_merge_by(&mut core, &adm, &starters())?;
         let f = queue().fail(&check(), "c1").map_err(|_| CoreError::SeqExhausted)?;
         record_failure_by(&mut core, &f, &starters())?;
