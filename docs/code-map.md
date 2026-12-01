@@ -143,7 +143,7 @@
 | `crates/kapel-project/src/folders.rs` | The folder browser of this machine: list, create and ensure folders (R-142). |
 | `crates/kapel-project/src/lib.rs` | Kapel projects: registration, new-project template, description, stack, structure and skeleton. |
 | `crates/kapel-project/src/localproject.rs` | The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133). |
-| `crates/kapel-project/src/newproject.rs` | The draft of a new project, answered step by step: name and primary connection (R-142). |
+| `crates/kapel-project/src/newproject.rs` | The draft of a new project, answered step by step: name, primary connection, device (R-142). |
 | `crates/kapel-project/src/projectfolders.rs` | The event of a project's folders on its devices, set by the owner (R-142, R-099). |
 | `crates/kapel-project/src/projectsystem.rs` | The system a project is built by, switched by the owner and folded from the journal (R-135, R-136). |
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
