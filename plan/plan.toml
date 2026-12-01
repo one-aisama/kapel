@@ -9143,3 +9143,72 @@ files = ["crates/kapel-wire/src/rulescheck.rs", "crates/kapel-wire/src/settingsl
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-085, R-106. A change of the setting rules_core_limit must always re-check the stored rules core. In settingslog.rs: change_setting refuses the name rules_core_limit with a new error variant (nothing changed, nothing recorded) and its writing part becomes a pub(crate) function used by both paths; change_setting has no caller outside kapel-wire. In rulescheck.rs add `change_core_limit(core, settings, project, new, who, why, at_ms, own_rules)` which, inside one core.batch, writes the setting change and then calls recheck_rules_core with the new settings, returning the Option<CoreCheck>. A refused change (same value, empty who or why) records nothing. A RecheckError after the change: the change and the red rules_core_checked record both stay (do not let the batch roll them back: return the recheck error from outside the batch), and the caller's settings hold the new value. A failed write leaves the caller's settings as before. Tests: lowering the limit records setting_changed followed by rules_core_checked red; change_setting refuses the name; a refused change records nothing; with an unreadable Principles step both records stay and the error is returned; replay with settings_from_events equals the live settings."""
+
+# Item added by a sub-center for the center: SC-64: life cycle of a system (R-136)
+[[item]]
+id = "P-030"
+title = "Life cycle of a system: copy with origin, archive, history"
+parent = ["R-136"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-030: SC-64: life cycle of a system (R-136)
+
+[[unit]]
+id = "U-756"
+item = "P-030"
+title = "kapel-system: copy a system, the copy names its origin"
+deps = []
+files = ["crates/kapel-system/src/copy.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-136, R-088. New module copy.rs. In store.rs add `pub struct Origin { pub system: String, pub version: u32 }` (or define it in copy.rs), a field `origin: Option<Origin>` on Entry (None for created systems) and `Entry::origin()`. In copy.rs add `SystemStore::copy_system(&mut self, source, new_name, actor: &Actor, author: &Author) -> Result<SystemEvent, CopyError>`: CopyError has UnknownSource(name) and Refused(StoreError). The copy is the source's current content with only the name changed (same parts, same package, same version); it goes through the checks of create_with (blank or padded name, duplicate name, and a copy by the center of a system with a switched off security element or hook is refused, it needs the owner's word, kept in the event as create_with keeps it). The event has kind system_copied and data {system: new name, origin: {system, version}, content: the whole copy}; its history starts with one revision by the author. The source is unchanged; a refusal leaves the store unchanged. Do not change existing public signatures. Tests: same parts and origin named; a later change of the copy leaves the source; each refusal; the security case with and without the word."""
+
+[[unit]]
+id = "U-757"
+item = "P-030"
+title = "kapel-system: replay of a system copy"
+deps = ["U-756"]
+files = ["crates/kapel-system/src/replay.rs", "crates/kapel-system/src/copy.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-136, R-099. replay.rs handles system_copied events through copy_system, so replaying a live copy gives an equal store. A forged or broken copy event is refused with its seq: missing or unreadable system, origin or content; unknown origin system; origin version other than the origin's current one at that point (new Fault variant); content that differs from what copying the origin under that name gives (new Fault variant); copy refusals as their own Fault variant. Without an owner_word key the actor is the center, as for the other kinds. Tests for the equal replay and each refusal."""
+
+[[unit]]
+id = "U-758"
+item = "P-030"
+title = "kapel-system: archive a system, refused while a project uses it"
+deps = ["U-756"]
+files = ["crates/kapel-system/src/archive.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-system"
+what = """R-136. New module archive.rs: `SystemStore::archive(&mut self, name, users: &[String], author: &Author) -> Result<SystemEvent, ArchiveError>`, where users are the names of the projects outside the archive that are built by this system (the caller takes them from the journal). ArchiveError: UnknownName, AlreadyArchived, InUse(Vec<String>) naming those projects. The event has kind system_archived, the system's current package version and data {system}. Entry gets an `archived` flag and `Entry::is_archived()`. An archived system stays readable (get, names, history unchanged) and can be copied (the copy is not archived). A refusal leaves the store unchanged. Tests: refused while used and the answer names the projects; done with no users; archived stays readable and copyable; unknown and repeated refused."""
+
+[[unit]]
+id = "U-759"
+item = "P-030"
+title = "kapel-system: an archived system is not changed"
+deps = ["U-758"]
+files = ["crates/kapel-system/src/change.rs", "crates/kapel-system/src/guard.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-system"
+what = """R-136. SystemStore::change, change_guard and add_guard on an archived system are refused with a new ChangeError::Archived variant (guard paths carry it in GuardError::System) and leave the store unchanged. Do not change signatures. Tests for each of the three paths."""
+
+[[unit]]
+id = "U-760"
+item = "P-030"
+title = "kapel-system: replay of a system archive"
+deps = ["U-757", "U-759"]
+files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-system"
+what = """R-136, R-099. replay.rs handles system_archived through the store's archive with no users (whether a project used the system is checked live, not on replay; say so in a doc comment), so replaying live events gives an equal store with the archived flag. Refused with the event seq: missing system name, unknown system, archive twice (a Fault variant carrying the ArchiveError), and a system_changed event after the archive of that system (new Fault::Archived), since replay's own change path does not go through SystemStore::change. Tests for each."""
+
+[[unit]]
+id = "U-761"
+item = "P-030"
+title = "kapel-system: history of a system from the journal"
+deps = ["U-760"]
+files = ["crates/kapel-system/src/lifehistory.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-136, R-084. New module lifehistory.rs: `pub fn life_history<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>, name: &str) -> Vec<LifeRow>`, where LifeRow {seq, session, what: LifeWhat} and LifeWhat is Created, CopiedFrom{system, version}, Changed{version, why}, CopiedTo{system}, Archived. Rows come in journal order and only from the system events: system_created, system_changed, system_copied (one row CopiedFrom in the history of the copy, one row CopiedTo in the history of the origin) and system_archived. Events of other kinds or other systems and events with unreadable data give no row. The session is who.session of the event. Test with events produced by a live store: create, change, copy, archive; the history of the source lists the change, the copy and the archive."""
