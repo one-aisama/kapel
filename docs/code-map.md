@@ -236,6 +236,7 @@
 | `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/reviewfacts.rs` | The reviewer facts of a unit's commit, taken only from the journal, make the review verdict (R-057). |
 | `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal (R-013). |
+| `crates/kapel-wire/src/rulescheck.rs` | The re-check of a stored rules core is journaled (R-085, R-106, R-099). |
 | `crates/kapel-wire/src/run.rs` | Wiring of run records to the journal. |
 | `crates/kapel-wire/src/runevents.rs` | Run, merge and code map events that the metrics read (R-091). |
 | `crates/kapel-wire/src/session.rs` | Wiring of the session list to the journal. |

@@ -31,6 +31,7 @@ pub mod reconcile;
 pub mod release;
 pub mod reviewfacts;
 pub mod rolemodel;
+pub mod rulescheck;
 pub mod run;
 pub mod runevents;
 pub mod session;
