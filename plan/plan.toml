@@ -7123,3 +7123,15 @@ files = ["crates/kapel-core/src/core.rs"]
 size = 100
 check = "cargo test -p kapel-core"
 what = """Serves R-099, R-118. Only crates/kapel-core/src/core.rs may change (other files of this crate are being changed elsewhere). Add pub fn batch<T, E: From<CoreError>>(&mut self, f: impl FnOnce(&mut Core) -> Result<T, E>) -> Result<T, E>. Every append()/record() inside f is staged with the journal's staged batch (Journal::begin_batch/commit_batch/rollback_batch; add the matching methods to the private EventSink trait and implement them for Journal, SecretJournal and the test fakes) and is visible at once in events_after, next_seq and units(). f returns Ok: commit; if the commit fails, set journal_fault as a failed append does, remove the staged events from memory and return that error. f returns Err: roll back, remove the staged events from memory, return f's error unchanged. With the fault already set, f is not run and the fault error is returned. A batch inside a batch joins the outer one (only the outermost commits; an inner Err returned outward behaves as the outer closure decides: the inner events are removed from memory and from the staged list, or, if that cannot be done simply, the inner error makes the whole outer batch roll back even if the outer closure swallows it - choose one, document it in the doc comment and test it). Tests: all events present after reopen; an Err leaves file and memory unchanged and the next seq as before; a failing commit (test fake) leaves memory unchanged and sets the fault."""
+
+# ---------- units added by a sub-center for item P-020: SC-42: a declined release is journaled and replayed (R-042)
+
+[[unit]]
+id = "U-575"
+item = "P-020"
+title = "kapel-wire: a declined release writes version_declined and releases replay from the journal"
+deps = []
+files = ["crates/kapel-wire/src/release.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-042, R-099. In crates/kapel-wire/src/release.rs: release_version also records a declined answer, as event version_declined (same envelope as version_released) with data {project, version, reason}; journal first, the channels change only after the write succeeded; a refusal still records nothing. Add pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorded]) -> Result<(), ReplayError>: for the project's version_released and version_declined events in journal order apply Channels::release with the Word they stand for, to a copy; channels change only if all apply; an unreadable event (missing or bad field) or a refused release is an error that names the event seq. The channels passed in already hold the published fast versions. Replace the test that expects no event for a declined answer. Tests on a real journal (TestDir guard): replay after reopen gives channels equal to the live ones for a release plus a decline; another project's events are ignored; a bad event leaves channels unchanged."""
