@@ -31,6 +31,9 @@ pub struct Sandbox {
     /// What the program runs once per gate, in order, before the steps: outside the sandbox,
     /// with `host`.
     pub prepare: Vec<Prepare>,
+    /// The project's own cargo home: its `registry` and `git` are shown instead of the
+    /// caller's, and a step's `CARGO_HOME` is this folder.
+    pub cargo_home: Option<PathBuf>,
 }
 
 impl Default for Sandbox {
@@ -41,6 +44,7 @@ impl Default for Sandbox {
             host: Host::from_env(),
             vars: BTreeMap::new(),
             prepare: vec![Prepare::CargoFetch],
+            cargo_home: None,
         }
     }
 }
@@ -58,11 +62,21 @@ impl Sandbox {
         let real_folder = fs::canonicalize(folder).ok()?;
         let home = fs::canonicalize(&self.host.home).ok();
         let holds_home = |real: &Path| home.as_ref().is_some_and(|home| home.starts_with(real));
-        // The cargo home holds credentials: a writable folder must not hold it or lie in it.
-        let cargo = fs::canonicalize(&self.host.cargo_home).ok();
+        // A project cargo home that cannot be resolved could not be guarded below.
+        let project = match &self.cargo_home {
+            Some(path) if !path.is_absolute() => return None,
+            Some(path) => Some(fs::canonicalize(path).ok()?),
+            None => None,
+        };
+        if project.as_ref().is_some_and(|real| holds_home(real)) {
+            return None;
+        }
+        // A cargo home holds credentials: a writable folder must not hold it or lie in it.
+        let user = fs::canonicalize(&self.host.cargo_home).ok();
+        let cargos: Vec<PathBuf> = user.into_iter().chain(project).collect();
         let meets_cargo = |real: &Path| {
             let meets = |cargo: &PathBuf| cargo.starts_with(real) || real.starts_with(cargo);
-            cargo.as_ref().is_some_and(meets)
+            cargos.iter().any(meets)
         };
         if real_folder == Path::new("/") || holds_home(&real_folder) || meets_cargo(&real_folder) {
             return None;
@@ -87,7 +101,7 @@ impl Sandbox {
             &mut words,
             &["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", HOME],
         );
-        for toolchain in self.host.toolchains() {
+        for toolchain in self.host.toolchains_with(self.cargo_home.as_deref()) {
             bind(&mut words, "--ro-bind", &toolchain);
         }
         bind(&mut words, "--bind", folder);
@@ -117,7 +131,8 @@ impl Sandbox {
         if let Some(lang) = &self.host.lang {
             setenv(&mut words, "LANG", lang);
         }
-        setenv(&mut words, "CARGO_HOME", &self.host.cargo_home);
+        let cargo_home = self.cargo_home.as_ref().unwrap_or(&self.host.cargo_home);
+        setenv(&mut words, "CARGO_HOME", cargo_home);
         setenv(&mut words, "RUSTUP_HOME", &self.host.rustup_home);
         setenv(&mut words, "CARGO_NET_OFFLINE", "true");
         for (name, value) in &self.vars {
@@ -240,22 +255,69 @@ mod tests {
         let (inner, sibling) = (cargo.join("inner"), outer.join("sibling"));
         fs::create_dir_all(&inner)?;
         fs::create_dir_all(&sibling)?;
-        let mut sandbox = Sandbox::default();
-        sandbox.host.cargo_home = cargo.clone();
-        let with_build = |path: &Path| {
-            let mut sandbox = sandbox.clone();
-            sandbox.build = Some(BuildDir {
-                var: "OUT_DIR".to_string(),
-                path: path.to_path_buf(),
-            });
-            sandbox.command_line(&unit)
+        let mut users = Sandbox::default();
+        users.host.cargo_home = cargo.clone();
+        let projects = Sandbox {
+            cargo_home: Some(cargo.clone()),
+            ..Sandbox::default()
         };
-        for refused in [&cargo, &inner, &outer] {
-            assert_eq!(with_build(refused), None, "build {}", refused.display());
-            assert_eq!(sandbox.command_line(refused), None, "step {}", refused.display());
+        for sandbox in [users, projects] {
+            let with_build = |path: &Path| {
+                let mut sandbox = sandbox.clone();
+                sandbox.build = Some(BuildDir {
+                    var: "OUT_DIR".to_string(),
+                    path: path.to_path_buf(),
+                });
+                sandbox.command_line(&unit)
+            };
+            for refused in [&cargo, &inner, &outer] {
+                assert_eq!(with_build(refused), None, "build {}", refused.display());
+                assert_eq!(sandbox.command_line(refused), None, "step {}", refused.display());
+            }
+            assert!(with_build(&sibling).is_some());
+            assert!(sandbox.command_line(&sibling).is_some());
         }
-        assert!(with_build(&sibling).is_some());
-        assert!(sandbox.command_line(&sibling).is_some());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_cargo_home_replaces_the_users_registry_and_git() -> std::io::Result<()> {
+        let temp = Temp::new("project")?;
+        let unit = temp.0.join("unit");
+        let (user, project) = (temp.0.join("user"), temp.0.join("project"));
+        for folder in ["home", "user/bin", "user/registry", "user/git", "project/registry"] {
+            fs::create_dir_all(temp.0.join(folder))?;
+        }
+        fs::create_dir(project.join("git"))?;
+        let mut sandbox = Sandbox {
+            cargo_home: Some(project.clone()),
+            ..Sandbox::default()
+        };
+        sandbox.host.home = temp.0.join("home");
+        sandbox.host.cargo_home = user.clone();
+        let line = |sandbox: &Sandbox| {
+            let words = sandbox.command_line(&unit).unwrap_or_default();
+            words.join(" ".as_ref()).to_string_lossy().into_owned()
+        };
+        let bound = |folder: PathBuf| format!(" --ro-bind {0} {0} ", folder.display());
+        let shown = line(&sandbox);
+        for folder in [user.join("bin"), project.join("registry"), project.join("git")] {
+            assert!(shown.contains(&bound(folder)), "{shown}");
+        }
+        for hidden in [user.join("registry"), user.join("git")] {
+            assert!(!shown.contains(&hidden.display().to_string()), "{shown}");
+        }
+        let set = format!(" --setenv CARGO_HOME {} --setenv ", project.display());
+        assert!(shown.contains(&set), "{shown}");
+        fs::remove_dir(project.join("git"))?;
+        std::os::unix::fs::symlink(user.join("git"), project.join("git"))?;
+        let shown = line(&sandbox);
+        assert!(!shown.contains(&bound(project.join("git"))), "{shown}");
+        for refused in [Path::new("project"), &temp.0, &sandbox.host.home.clone()] {
+            sandbox.cargo_home = Some(refused.to_path_buf());
+            assert_eq!(sandbox.command_line(&unit), None, "{}", refused.display());
+        }
         Ok(())
     }
 
