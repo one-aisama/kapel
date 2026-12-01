@@ -3,9 +3,10 @@
 use crate::archive::archived;
 use crate::projectsystem::current_system;
 use crate::registry::registry;
-use kapel_journal::{Event, Recorded, Who};
-use kapel_model::Role;
+use kapel_journal::{Event, Recorded, State, Who};
+use kapel_model::{Role, UnitStatus};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// The kind of the record of a give-out, with data `{system}`.
 const GIVEN_OUT: &str = "unit_given_out";
@@ -59,6 +60,31 @@ pub fn users_of(system: &str, events: &[Recorded]) -> Vec<String> {
         .collect()
 }
 
+/// The units still at work that were last given out under this system, as "<project>/<unit>", sorted.
+/// A unit in the list, done, dropped or without a status is not at work; archived projects do not count.
+pub fn units_at_work(system: &str, events: &[Recorded]) -> Vec<String> {
+    use UnitStatus::{Done, Dropped, InList};
+    let state = State::from_events(events);
+    let given: BTreeSet<(&str, &str)> = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|event| event.kind == GIVEN_OUT)
+        .filter_map(|event| Some((event.project.as_str(), event.unit.as_deref()?)))
+        .collect();
+    let names: BTreeSet<String> = given
+        .into_iter()
+        .filter(|(_, unit)| {
+            state
+                .status(unit)
+                .is_some_and(|status| !matches!(status, InList | Done | Dropped))
+        })
+        .filter(|(project, unit)| system_of_unit(project, unit, events).as_deref() == Some(system))
+        .filter(|(project, _)| !archived(project, events))
+        .map(|(project, unit)| format!("{project}/{unit}"))
+        .collect();
+    names.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,20 +94,24 @@ mod tests {
     use crate::registry::registration_event;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
+    use kapel_journal::state::STATUS_KIND;
     use kapel_journal::{Journal, read_all};
     use kapel_system::archive::ArchiveError;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use kapel_system::system::System;
 
-    #[test]
-    fn a_switch_is_followed_from_the_next_give_out() -> Result<(), Box<dyn std::error::Error>> {
-        let who = |role| Who {
+    fn who(role: Role) -> Who {
+        Who {
             role,
             session: Some("s1".into()),
             env: None,
             model: None,
-        };
+        }
+    }
+
+    /// A package, the author of the center and a store with the systems "web" and "docs".
+    fn two_systems() -> Result<(Package, Author, SystemStore), Box<dyn std::error::Error>> {
         let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
         let package = Package {
             version: Version(1),
@@ -111,6 +141,68 @@ mod tests {
             };
             store.create(system, &author).map_err(|e| format!("{e:?}"))?;
         }
+        Ok((package, author, store))
+    }
+
+    #[test]
+    fn units_at_work_are_named_by_the_system_of_their_latest_give_out() -> Result<(), Box<dyn std::error::Error>> {
+        let (package, _, store) = two_systems()?;
+        let dir = std::env::temp_dir().join(format!("kapel-project-unitsatwork-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("journal.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut journal = Journal::open(&path)?;
+        let mut append = |event: Event| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+            journal.append(event)?;
+            Ok(read_all(&path)?.events)
+        };
+        let mut events = Vec::new();
+        for (number, name) in (1..).zip(["p", "gone"]) {
+            let reg = register(number, name, ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+            events = append(registration_event(&reg, who(Role::Owner))?)?;
+            let switched = switch_system(name, &events, who(Role::Owner), "web", &store);
+            events = append(switched.map_err(|e| format!("{e:?}"))?)?;
+        }
+        let status = |record: &Event, status: &str| Event {
+            kind: STATUS_KIND.into(),
+            data: Some(json!({"status": status})),
+            ..record.clone()
+        };
+        for (project, unit, last) in [
+            ("p", "U-run", "running"),
+            ("p", "U-queue", "in_merge_queue"),
+            ("p", "U-merged", "merged"),
+            ("p", "U-done", "done"),
+            ("p", "U-dropped", "dropped"),
+            ("p", "U-back", "in_list"),
+            ("p", "U-again", "running"),
+            ("gone", "U-gone", "running"),
+        ] {
+            let record = given_out_event(project, unit, &events).ok_or("no record")?;
+            append(record.clone())?;
+            // Given out twice: named once.
+            append(record.clone())?;
+            append(status(&record, "running"))?;
+            events = append(status(&record, last))?;
+        }
+        let at_work = ["gone/U-gone", "p/U-again", "p/U-merged", "p/U-queue", "p/U-run"];
+        assert_eq!(units_at_work("web", &events), at_work);
+
+        let switched = switch_system("p", &events, who(Role::Owner), "docs", &store);
+        events = append(switched.map_err(|e| format!("{e:?}"))?)?;
+        assert_eq!(units_at_work("web", &events), at_work);
+        assert!(units_at_work("docs", &events).is_empty());
+        events = append(given_out_event("p", "U-again", &events).ok_or("no record")?)?;
+        assert_eq!(units_at_work("docs", &events), ["p/U-again"]);
+        events = append(archive_project("gone", &events, who(Role::Owner)).map_err(|e| format!("{e:?}"))?)?;
+        assert_eq!(units_at_work("web", &events), ["p/U-merged", "p/U-queue", "p/U-run"]);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_switch_is_followed_from_the_next_give_out() -> Result<(), Box<dyn std::error::Error>> {
+        let (package, author, mut store) = two_systems()?;
 
         let dir = std::env::temp_dir().join(format!("kapel-project-systemuse-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
