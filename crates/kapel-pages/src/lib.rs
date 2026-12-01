@@ -1,0 +1,3 @@
+//! Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125).
+
+pub mod projects;
