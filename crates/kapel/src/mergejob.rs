@@ -1,11 +1,17 @@
 //! The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread::JoinHandle;
 
+use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
+use kapel_merge::queue::{Check, Entry, Queue};
+use kapel_model::RunOutcome;
 use kapel_runs::local::{Limiter, Step, run_gate};
-use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, prepare_merge, remove_merge_folder};
+use kapel_wire::buildloop::Signal;
+use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
+use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
 
 /// What to merge: `change` is the unit commit held in the queue entry, `folder` a path that was
 /// never used.
@@ -35,6 +41,15 @@ pub enum Checked {
 pub struct Ran {
     pub ask: MergeAsk,
     pub result: Result<Checked, String>,
+}
+
+/// How a checked merge was settled: the signals for the build loop, a merge to run again on the
+/// moved main branch, or why the unit is held.
+#[derive(Debug)]
+pub enum Settled {
+    Signals(Vec<Signal>),
+    Retry(String),
+    Held(String),
 }
 
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
@@ -67,13 +82,86 @@ fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, M
     checked
 }
 
+/// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
+/// branch, a conflict or a red gate fails the unit (R-041, R-049, R-076, R-077).
+pub fn settle(core: &mut Core, ran: Ran) -> Settled {
+    settled(core, ran).unwrap_or_else(Settled::Held)
+}
+
+/// [`settle`], where the error is why the unit is held.
+fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
+    let Ran { ask, result } = ran;
+    let checked = result?;
+    let branch = format!("refs/heads/unit/{}", ask.unit);
+    if rev_parse(&ask.repo, &branch)? != ask.change {
+        return Err("the unit branch is not at the queued change".to_owned());
+    }
+    let (old, merged) = match checked {
+        Checked::Conflict { old } => (old, None),
+        Checked::Merged { old, new, tree, gate } => (old, Some((new, tree, gate))),
+    };
+    let mut queue = Queue::new(&old);
+    let entry = Entry {
+        unit: ask.unit.clone(),
+        change: ask.change.clone(),
+    };
+    queue.push(entry).map_err(|error| format!("{error:?}"))?;
+    let stack = vec![ask.change.clone()];
+    let check = Check { base: old, stack };
+    let green = match merged {
+        Some((new, tree, gate)) => match gate.outcome() {
+            RunOutcome::Green => Some((new, tree)),
+            RunOutcome::Red => None,
+            RunOutcome::NoResult => return Err("the merge gate gave no result".to_owned()),
+        },
+        None => None,
+    };
+    let Some((new, tree)) = green else {
+        let failed = queue.fail(&check, &ask.change);
+        let failed = failed.map_err(|error| format!("{error:?}"))?;
+        return Ok(Settled::Signals(vec![Signal::MergeFailed(failed)]));
+    };
+    // The branch may have moved between the merge and the look at it above.
+    if rev_parse(&ask.repo, &format!("{new}^2"))? != ask.change {
+        return Err("the merge commit does not hold the queued change".to_owned());
+    }
+    let (repo, main) = (&ask.repo, &ask.main_branch);
+    match admit_and_move(core, &mut queue, &check, &tree, repo, main, &new) {
+        Ok(admitted) => {
+            let codemap_built = ask.code_map.is_some();
+            let merged = Signal::Merged {
+                admitted,
+                codemap_built,
+            };
+            // The full gate ran on the merged commit, so it counts as the full run (R-055).
+            let full = Signal::FullRun {
+                unit: ask.unit,
+                green: true,
+            };
+            Ok(Settled::Signals(vec![merged, full]))
+        }
+        Err(error @ MergeRunError::MainMoved) => Ok(Settled::Retry(error.to_string())),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The commit that `rev` names in `repo`.
+fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(repo).args(["rev-parse", "--verify", rev]);
+    let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git rev-parse {rev} failed: {}", stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use kapel_model::RunOutcome;
     use std::error::Error;
     use std::fs;
-    use std::process::Command;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -142,6 +230,72 @@ mod tests {
         fn drop(&mut self) {
             drop(fs::remove_dir_all(&self.0));
         }
+    }
+
+    impl Temp {
+        /// Settles `ran` with a core on a journal in the temp folder.
+        fn settle(&self, ran: Ran) -> Result<Settled, Box<dyn Error>> {
+            let mut core = Core::open(&self.0.join("journal.jsonl"))?;
+            Ok(settle(&mut core, ran))
+        }
+    }
+
+    #[test]
+    fn a_green_merge_moves_main_and_counts_as_the_full_run() -> Outcome {
+        let temp = Temp::forked("settle-green", "unit.rs")?;
+        let ran = temp.merge()?;
+        let Ok(Checked::Merged { new, .. }) = &ran.result else {
+            return Err("expected a merge".into());
+        };
+        let new = new.clone();
+        let Settled::Signals(signals) = temp.settle(ran)? else {
+            return Err("expected signals".into());
+        };
+        let [
+            Signal::Merged {
+                admitted,
+                codemap_built,
+            },
+            full,
+        ] = signals.as_slice()
+        else {
+            return Err("expected Merged, then FullRun".into());
+        };
+        assert_eq!(admitted.merged.len(), 1);
+        assert_eq!(admitted.merged[0].unit, "U-1");
+        assert!(!codemap_built);
+        let unit = "U-1".to_owned();
+        assert_eq!(*full, Signal::FullRun { unit, green: true });
+        assert_eq!(temp.git(&["rev-parse", "main"])?, new);
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_step_fails_the_merge_and_main_stays() -> Outcome {
+        // The step of the merge needs `unit.rs`, which this unit does not add.
+        let temp = Temp::forked("settle-red", "other.rs")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let settled = temp.settle(temp.merge()?)?;
+        let Settled::Signals(signals) = settled else {
+            return Err("expected signals".into());
+        };
+        let [Signal::MergeFailed(failed)] = signals.as_slice() else {
+            return Err("expected MergeFailed".into());
+        };
+        assert_eq!(failed.removed.unit, "U-1");
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn main_moved_after_the_check_is_a_retry() -> Outcome {
+        let temp = Temp::forked("settle-moved", "unit.rs")?;
+        let ran = temp.merge()?;
+        temp.commit("later")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        assert!(matches!(temp.settle(ran)?, Settled::Retry(_)));
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
     }
 
     #[test]
