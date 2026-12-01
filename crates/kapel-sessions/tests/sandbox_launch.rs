@@ -12,7 +12,8 @@ use kapel_plan::parse_plan;
 use kapel_sessions::start::WorkerRequest;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{
-    Effect, Effort, Launch, NewSession, PermRule, Permissions, Started, SystemRef, answer_hook, start_reviewer,
+    Effect, Effort, Launch, NewSession, PermRule, Permissions, RootInFolder, Started, SystemRef, answer_hook,
+    start_reviewer,
 };
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -79,15 +80,15 @@ async fn next_other(session: &mut Session) -> R<Value> {
     }
 }
 
-/// Start the reviewer's launch for `os` with a harness that asks the hook about this Bash input. Gives the launch
+/// Start this worker's launch for `os` with a harness that asks the hook about this Bash input. Gives the launch
 /// arguments the process received, and requires that it receives exactly the line `want` as the answer to the hook.
-async fn launched(os: Os, hook_input: &Value, want: &str) -> R<Vec<String>> {
+async fn launched(worker: Started, os: Os, hook_input: &Value, want: &str) -> R<Vec<String>> {
     let allow_all = vec![PermRule {
         tool: "*".into(),
         effect: Effect::Allow,
         class: None,
     }];
-    let Launch { args, hooks, rule } = reviewer()?.launch(os, allow_all);
+    let Launch { args, hooks, rule } = worker.launch(os, allow_all)?;
     let program = fake_hooked()?;
     let program = program.to_str().ok_or("path is not UTF-8")?;
     let mut all = vec![hook_input.to_string(), "--report-args".to_owned()];
@@ -124,7 +125,7 @@ async fn with_the_sandbox_the_process_gets_the_settings_and_the_read_continues()
         "filesystem": {"denyWrite": [repo("wt")]},
     }});
     for os in [Os::Linux, Os::Macos] {
-        let received = launched(os, &read_outside(), &outgoing::hook_continue("q2")).await?;
+        let received = launched(reviewer()?, os, &read_outside(), &outgoing::hook_continue("q2")).await?;
         let [flag, settings] = received.as_slice() else {
             return Err(format!("{os:?}: {received:?}").into());
         };
@@ -140,7 +141,31 @@ async fn on_windows_the_process_gets_no_sandbox_and_the_read_is_denied() -> R {
     let Answer::HookDeny(reason) = answer_hook(&hook_input, &[], Os::Windows) else {
         return Err("the read is not denied".into());
     };
-    let received = launched(Os::Windows, &hook_input, &outgoing::hook_deny("q2", &reason)).await?;
+    let deny = outgoing::hook_deny("q2", &reason);
+    let received = launched(reviewer()?, Os::Windows, &hook_input, &deny).await?;
     assert!(received.is_empty(), "{received:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_that_holds_a_write_root_is_refused_before_a_process_starts() -> R {
+    // The paths come from the host, so only the rules of its OS family read them as absolute.
+    let host: &[Os] = if cfg!(windows) {
+        &[Os::Windows]
+    } else {
+        &[Os::Linux, Os::Macos]
+    };
+    for &os in host {
+        let mut worker = reviewer()?;
+        worker.write_roots = vec![repo("wt").join("inner")];
+        let outcome = launched(worker, os, &read_outside(), &outgoing::hook_continue("q2")).await;
+        // This error comes from `Started::launch`, which `launched` calls before `Session::start`.
+        let error = outcome.err().ok_or("launched")?.downcast::<RootInFolder>()?;
+        let expected = RootInFolder {
+            folder: repo("wt"),
+            root: repo("wt").join("inner"),
+        };
+        assert_eq!(*error, expected, "{os:?}");
+    }
     Ok(())
 }
