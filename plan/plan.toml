@@ -9531,3 +9531,15 @@ files = ["crates/kapel-runs/src/toolchain.rs", "crates/kapel-runs/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
 what = """R-077, center decision D: prepare installs the toolchain the project pins before the steps. The pin file is written by an agent and rustup must never read it outside the sandbox (its `path` key can name any programs), so the program reads it itself. New module toolchain.rs (declare in lib.rs). Pin { channel: String, components: Vec<String>, targets: Vec<String> }. read_pin(folder: &Path) -> Result<Option<Pin>, PinError>: looks only at folder itself, for `rust-toolchain` first (rustup prefers it) and then `rust-toolchain.toml`; neither present = Ok(None). A symlink or non-regular file = PinError::Linked (check with symlink_metadata). `rust-toolchain` may be the legacy form (a single line holding the channel) or TOML; the .toml file is TOML: table [toolchain] with channel (required), components and targets (optional string arrays), profile ignored; a `path` key or any other key is PinError::Refused(reason). Every channel, component and target must start with an ASCII letter or digit and hold only ASCII letters, digits, '.', '_' and '-' (so no option and no path can be smuggled), else Refused. Read at most 64 KiB, larger is Refused. Pin::install_args(&self) -> Vec<String>: ['toolchain','install',channel,'--profile','minimal'] plus '--component', name for each component and '--target', name for each target. toml and serde are already dependencies. Tests: no file; legacy line; full TOML and its install_args; legacy wins over .toml; path key refused; channel with '/' or leading '-' refused; component with leading '-' refused; symlinked file refused (cfg(unix))."""
+
+# ---------- units added by a sub-center for item P-020: SC-62 non-blocking review note (R-051)
+
+[[unit]]
+id = "U-789"
+item = "P-020"
+title = "kapel-wire: the release test proves which owner word ready() carries"
+deps = []
+files = ["crates/kapel-wire/src/release.rs"]
+size = 20
+check = "cargo test -p kapel-wire"
+what = """R-042, R-051. Review note: the test helper in crates/kapel-wire/src/release.rs gives every owner word the same text, so the test of the ready answer cannot tell which word ready() picked. Change tests only: let the words of that test have distinct texts (for example an earlier no, then the yes that releases, and a later word), and assert that the release answer and version_ready carry the text of the yes that stood before the release, also after a later yes is journaled. Weaken no existing check."""
