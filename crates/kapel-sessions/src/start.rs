@@ -42,9 +42,12 @@ pub enum StartError {
     Record(SessionError),
     #[error("the start does not take the role {}", .0.label())]
     WrongRole(Role),
-    #[error("start input refused: {0:?}")]
+    #[error("start input refused: {}", input_reason(.0))]
     Input(InputError),
-    #[error("start items outside the project's system: {0:?}")]
+    #[error(
+        "start items outside the project's system: {}",
+        .0.iter().map(|i| item_name(*i)).collect::<Vec<_>>().join(", ")
+    )]
     Foreign(Vec<StartItem>),
     #[error("the folder of a session must be absolute")]
     RelativeFolder,
@@ -68,6 +71,40 @@ pub enum StartError {
     Scope(Overlap),
     #[error(transparent)]
     ZeroCap(ZeroCap),
+}
+
+/// A refused input in plain words.
+fn input_reason(error: &InputError) -> String {
+    match error {
+        InputError::MissingTask => "the task is missing".to_string(),
+        InputError::Foreign(inputs) => {
+            let names: Vec<&str> = inputs.iter().map(|i| input_name(*i)).collect();
+            format!("a worker must not get {}", names.join(", "))
+        }
+    }
+}
+
+/// A start input in plain words.
+fn input_name(input: WorkerInput) -> &'static str {
+    match input {
+        WorkerInput::Task => "the task",
+        WorkerInput::OwnerLatestMessage => "the owner's latest message",
+        WorkerInput::OwnerConversation => "the owner's conversation",
+        WorkerInput::SpawnerLatestMessage => "the spawner's latest message",
+    }
+}
+
+/// A start item in plain words.
+fn item_name(item: StartItem) -> &'static str {
+    match item {
+        StartItem::Rules => "the rules",
+        StartItem::Plan => "the plan",
+        StartItem::Permissions => "the permissions",
+        StartItem::Hooks => "the hooks",
+        StartItem::RoleTools => "the role tools",
+        StartItem::OwnerPersonalFile => "the owner's personal file",
+        StartItem::HarnessMemory => "the harness memory",
+    }
 }
 
 /// A refused start and its journal event; no event only when the record itself is invalid.
@@ -301,6 +338,31 @@ unit = [
         let mut req = request();
         req.items.push(StartItem::HarnessMemory);
         assert_refused(req, StartError::Foreign(vec![StartItem::HarnessMemory]));
+    }
+
+    #[test]
+    fn input_and_item_refusals_have_a_readable_reason() {
+        let reason = |req| {
+            let got = admit(req, Role::Executor, "p", "U-001").expect_err("refused");
+            got.event.expect("event").data["reason"].clone()
+        };
+        let mut req = request();
+        req.inputs.clear();
+        assert_eq!(reason(req), "start input refused: the task is missing");
+        let mut req = request();
+        req.inputs
+            .extend([WorkerInput::OwnerConversation, WorkerInput::SpawnerLatestMessage]);
+        assert_eq!(
+            reason(req),
+            "start input refused: a worker must not get the owner's conversation, the spawner's latest message"
+        );
+        let mut req = request();
+        req.items
+            .extend([StartItem::HarnessMemory, StartItem::OwnerPersonalFile]);
+        assert_eq!(
+            reason(req),
+            "start items outside the project's system: the harness memory, the owner's personal file"
+        );
     }
 
     #[test]
