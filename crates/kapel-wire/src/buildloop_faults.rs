@@ -12,7 +12,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::{ReviewerFacts, Verdict};
 use kapel_gate::steps::{Gate, StepResult};
-use kapel_journal::{Recorded, State, Who};
+use kapel_journal::{Recorded, State, Who, read_all};
 use kapel_merge::queue::{Admitted, Entry, Failed};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
@@ -123,14 +123,15 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
         running_subcenters: &[],
     };
     // Name, whether the merge fails, the index of the signal under test, and for a failure of each of its writes in
-    // turn how many first events of the unharmed list remain: it ends on a batch boundary (the line start has batches).
+    // turn how many first events of the unharmed list remain: it ends on a batch boundary (the line start has batches;
+    // Worked, Merged and MergeFailed are one batch each, so nothing of them remains).
     let cases: [(&str, bool, usize, &[usize]); 7] = [
         ("next", false, 0, &[0, 1, 2, 3, 4, 5, 5, 5]),
         ("failed", false, 0, &[0, 1, 2, 3, 4, 5, 5]),
         ("refused", false, 0, &[0, 1, 2, 3, 4, 4]),
-        ("worked", false, 1, &[0, 1, 2, 3, 4, 5]),
-        ("merged", false, 2, &[0, 1, 2, 3]),
-        ("mergefailed", true, 2, &[0, 1]),
+        ("worked", false, 1, &[0; 6]),
+        ("merged", false, 2, &[0; 4]),
+        ("mergefailed", true, 2, &[0; 2]),
         ("fullrun", false, 3, &[0, 1, 2, 3, 4, 4, 4, 7, 8, 8, 8]),
     ];
     for (name, merge_fails, at, kept) in cases {
@@ -179,6 +180,12 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
                 expected.push(full[7].clone());
             }
             assert_eq!(written, expected, "{name} {n}");
+            if ["worked", "merged", "mergefailed"].contains(&name) {
+                // Read as a reopen reads it: `Core::open` refuses the journal whose note has the last seq.
+                let reopened = read_all(&dir.join("j.jsonl"))?.events;
+                assert_eq!(reopened, core.events_after(0), "{name} {n}");
+                assert_eq!(reopened.len(), recorded, "{name} {n}");
+            }
             // A session is launched right after its `run_queued` is written, and only then.
             let queued = written.iter().filter(|(kind, _)| kind == "run_queued").count();
             assert_eq!(executor.0 - launched, queued, "{name} {n}");
