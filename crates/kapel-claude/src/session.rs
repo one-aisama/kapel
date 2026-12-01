@@ -26,6 +26,8 @@ pub enum SessionError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
     Allow,
+    /// Allow a `can_use_tool` with this updated input instead of the original.
+    AllowWith(serde_json::Value),
     Deny(String),
     Continue,
     /// Allow the tool call of a `PreToolUse` hook callback, with a reason.
@@ -108,6 +110,7 @@ impl Session {
     pub async fn answer(&mut self, req: &Incoming, answer: Answer) -> Result<(), SessionError> {
         let line = match (req, answer) {
             (Incoming::CanUseTool { request_id, input, .. }, Answer::Allow) => outgoing::allow_tool(request_id, input),
+            (Incoming::CanUseTool { request_id, .. }, Answer::AllowWith(v)) => outgoing::allow_tool(request_id, &v),
             (Incoming::CanUseTool { request_id, .. }, Answer::Deny(m)) => outgoing::deny_tool(request_id, &m),
             (Incoming::HookCallback { request_id, .. }, Answer::Continue) => outgoing::hook_continue(request_id),
             (Incoming::HookCallback { request_id, input, .. }, Answer::HookAllow(m))

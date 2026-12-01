@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use kapel_claude::Incoming;
 use kapel_claude::session::{Answer, Session, SessionError};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 /// The tool through which the model asks the user a question.
@@ -76,16 +77,19 @@ pub enum ReplyError {
     NeedsText,
     #[error("the text answer is blank")]
     EmptyText,
+    #[error("one text cannot answer several questions")]
+    SeveralQuestions,
+    #[error("the question request has no readable question")]
+    BadQuestion,
 }
 
 /// The answer to send to the session for the owner's reply to this request.
 ///
-/// A question is answered by a deny message: it is the stream shape verified in
-/// `docs/claude-code-stream.md` that carries text back to the model; the native answer form of
-/// `AskUserQuestion` is listed there as not verified. An allow would run the question with
-/// nothing, so a question refuses it.
+/// A text answers a question natively: an allow whose updated input holds the same questions and
+/// the text as the answer to the only one (`docs/claude-code-stream.md`, "Answering a question").
+/// A plain allow would run the question with no answer, so a question refuses it.
 pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, ReplyError> {
-    let Incoming::CanUseTool { tool_name, .. } = request else {
+    let Incoming::CanUseTool { tool_name, input, .. } = request else {
         return Err(ReplyError::NoOpenRequest);
     };
     match (tool_name == QUESTION_TOOL, reply) {
@@ -94,7 +98,21 @@ pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, Repl
         (false, OwnerReply::Text(_)) => Err(ReplyError::NotAQuestion),
         (true, OwnerReply::Allow) => Err(ReplyError::NeedsText),
         (true, OwnerReply::Text(text)) if text.trim().is_empty() => Err(ReplyError::EmptyText),
-        (true, OwnerReply::Text(text)) => Ok(Answer::Deny(format!("The owner's answer to your question: {text}"))),
+        (true, OwnerReply::Text(text)) => answered(&input["questions"], text),
+    }
+}
+
+/// The native answer of one text to the only question of the array `questions`.
+fn answered(questions: &Value, text: &str) -> Result<Answer, ReplyError> {
+    let texts: Option<Vec<&str>> = questions
+        .as_array()
+        .and_then(|all| all.iter().map(|q| q["question"].as_str()).collect());
+    match texts.as_deref() {
+        None | Some([]) => Err(ReplyError::BadQuestion),
+        Some([question]) => Ok(Answer::AllowWith(
+            json!({"questions": questions, "answers": {*question: text}}),
+        )),
+        Some(_) => Err(ReplyError::SeveralQuestions),
     }
 }
 
@@ -128,7 +146,7 @@ pub async fn answer_open(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use kapel_claude::parse_line;
 
     use super::*;
 
@@ -149,11 +167,7 @@ mod tests {
             ("Bash", OwnerReply::Allow, Ok(Answer::Allow)),
             ("Bash", deny.clone(), denied("no")),
             ("Bash", text("yes"), Err(ReplyError::NotAQuestion)),
-            (
-                QUESTION_TOOL,
-                text("blue"),
-                denied("The owner's answer to your question: blue"),
-            ),
+            (QUESTION_TOOL, text("blue"), Err(ReplyError::BadQuestion)),
             (QUESTION_TOOL, text(" \n"), Err(ReplyError::EmptyText)),
             (QUESTION_TOOL, deny.clone(), denied("no")),
             (QUESTION_TOOL, OwnerReply::Allow, Err(ReplyError::NeedsText)),
@@ -164,6 +178,40 @@ mod tests {
         for reply in [OwnerReply::Allow, deny, text("yes")] {
             let got = answer_for(&Incoming::Other(Value::Null), &reply);
             assert_eq!(got, Err(ReplyError::NoOpenRequest), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_allows_the_recorded_question_with_its_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let line = r#"{"type":"control_request","request_id":"0793c0f1-5235-48c4-ae6f-d783a8f56674","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","display_name":"AskUserQuestion","input":{"questions":[{"question":"Which colour do you prefer?","header":"Colour","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"},{"label":"Green","description":"Choose green"}],"multiSelect":false}]},"tool_use_id":"toolu_012YnX3jt9wFS6hUJx8CNget","requires_user_interaction":true}}"#;
+        let asked = parse_line(line)?;
+        let recorded: Value = serde_json::from_str(line)?;
+        let questions = &recorded["request"]["input"]["questions"];
+        let want = json!({"questions": questions, "answers": {"Which colour do you prefer?": "Blue"}});
+        let got = answer_for(&asked, &OwnerReply::Text("Blue".into()));
+        assert_eq!(got, Ok(Answer::AllowWith(want)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_refuses_several_questions_and_unreadable_ones() {
+        let one = json!({"question":"a?"});
+        let bad = || Err(ReplyError::BadQuestion);
+        let cases = [
+            (json!([one, one]), Err(ReplyError::SeveralQuestions)),
+            (json!([]), bad()),
+            (json!("a?"), bad()),
+            (json!([{"header":"h"}]), bad()),
+            (json!([one, {"question":1}]), bad()),
+        ];
+        for (questions, expected) in cases {
+            let asked = Incoming::CanUseTool {
+                request_id: "q".into(),
+                tool_name: QUESTION_TOOL.into(),
+                input: json!({"questions": questions}),
+            };
+            let got = answer_for(&asked, &OwnerReply::Text("blue".into()));
+            assert_eq!(got, expected, "{questions}");
         }
     }
 

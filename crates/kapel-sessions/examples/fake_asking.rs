@@ -27,8 +27,15 @@ fn close_input() -> io::Result<()> {
 fn main() -> io::Result<()> {
     let tool = std::env::args().nth(1).unwrap_or_default();
     let closed = std::env::args().nth(2).is_some_and(|a| a == "closed");
+    let input = if tool == "AskUserQuestion" {
+        serde_json::json!({"questions":[{"question":"Which colour do you prefer?","header":"Colour",
+            "options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"},
+                {"label":"Green","description":"Choose green"}],"multiSelect":false}]})
+    } else {
+        serde_json::json!({"command":"ls"})
+    };
     let ask = serde_json::json!({"type":"control_request","request_id":"q1",
-        "request":{"subtype":"can_use_tool","tool_name":tool,"input":{"command":"ls"}}});
+        "request":{"subtype":"can_use_tool","tool_name":tool,"input":input}});
     let pid = std::process::id();
     emit(&format!(
         r#"{{"type":"system","subtype":"init","session_id":"{pid}","model":"fake","capabilities":[]}}"#
