@@ -21,7 +21,7 @@ const VARS: [&str; 4] = [
 const MODULES: &str = "KAPEL_RELAY_MODULES";
 /// How long the relay waits for its answer to be collected: well past the whole wait of `kapel start`.
 const UNCOLLECTED: Duration = Duration::from_secs(60);
-/// How long `start_core` goes on trying to remove an answer that another process holds.
+/// The longest `start_core` goes on trying to remove an answer that another process holds.
 const REMOVAL: Duration = Duration::from_secs(5);
 /// Fixed text without values. With no redirect and no `-NoNewWindow` it is a shell launch, which passes no handles.
 const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
@@ -106,7 +106,8 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
                 drop(std::fs::File::create_new(marker_path(&answer)));
             }
             // A file that stays behind must not fail a start whose core is already running.
-            drop(remove_retrying(REMOVAL, || std::fs::remove_file(&answer)));
+            let limit = retry_limit(deadline.saturating_duration_since(Instant::now()));
+            drop(remove_retrying(limit, || std::fs::remove_file(&answer)));
             let pid = pid?;
             let image = image_name(program);
             return Ok(Started {
@@ -151,6 +152,11 @@ fn apply_env(command: &mut Command, env: &[(&str, Option<OsString>)]) {
 /// The empty file next to `answer` by which `start_core` says that it has the process id.
 fn marker_path(answer: &Path) -> PathBuf {
     answer.with_extension("collected")
+}
+
+/// The limit for removing the answer when `left` remains before the start deadline: the rest is for the core's socket.
+fn retry_limit(left: Duration) -> Duration {
+    (left / 4).min(REMOVAL)
 }
 
 /// Runs `remove` until it succeeds or finds the file gone, with short pauses; after `limit` returns its last error.
@@ -401,6 +407,24 @@ mod tests {
         assert!(calls > 1);
         // Far more than the limit, so a busy machine does not fail the test.
         assert!(since.elapsed() >= limit && since.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_file_already_gone_counts_as_removed() {
+        let mut calls = 0;
+        let result = remove_retrying(Duration::from_secs(30), || {
+            calls += 1;
+            Err(io::ErrorKind::NotFound.into())
+        });
+        assert!(result.is_ok());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_removal_gets_a_short_part_of_the_time_left_and_nothing_when_none_is_left() {
+        assert_eq!(retry_limit(Duration::from_secs(60)), REMOVAL);
+        assert_eq!(retry_limit(Duration::from_millis(400)), Duration::from_millis(100));
+        assert_eq!(retry_limit(Duration::ZERO), Duration::ZERO);
     }
 
     #[test]
