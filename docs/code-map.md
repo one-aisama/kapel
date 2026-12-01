@@ -378,6 +378,7 @@
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
 | `crates/kapel/src/claudeargs.rs` | The command line of a Claude Code session: its flags and the local launch (R-005, R-013, R-057). |
+| `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-057, R-061, R-083). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |

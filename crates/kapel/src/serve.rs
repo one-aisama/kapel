@@ -45,7 +45,8 @@ pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String>
         config_text: local_config_text(&|name| std::env::var(name).ok())?,
         claude: claude.to_string(),
     };
-    pinned_driver(core, options, Some(version))
+    let driver = pinned_driver(core, options, Some(version))?;
+    Ok(driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home))
 }
 
 /// Builds the driver of the project folder; journals the registration of an unregistered project (R-108),

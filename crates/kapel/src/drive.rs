@@ -1,5 +1,6 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
+use crate::cleaning::Cleaner;
 use kapel_core::core::Core;
 use kapel_core::server::{serve, serve_ticking};
 use kapel_metrics::settings::Settings;
@@ -9,10 +10,10 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// How often the serving command turns the driver.
 pub const TURN: Duration = Duration::from_secs(2);
@@ -66,6 +67,8 @@ pub struct Driver {
     feed: Box<dyn Feed>,
     /// Last journal seq, reading and base tip after a `Next` that started nothing; while all hold, `Next` is skipped.
     unchanged: Option<(u64, UsageReading, Option<String>)>,
+    /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
+    cleaner: Option<Cleaner>,
 }
 
 impl Driver {
@@ -87,7 +90,14 @@ impl Driver {
             executor,
             feed,
             unchanged: None,
+            cleaner: None,
         }
+    }
+
+    /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
+    pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
+        self.cleaner = Some(Cleaner::new(data_home));
+        self
     }
 
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
@@ -95,6 +105,9 @@ impl Driver {
     /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
     /// so that a usage stop is recorded once (R-039).
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
+        if let Some(cleaner) = &mut self.cleaner {
+            cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
+        }
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };

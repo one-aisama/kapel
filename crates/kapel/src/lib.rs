@@ -1,6 +1,7 @@
 //! Library of the `kapel` program: what the binary drives.
 
 mod claudeargs;
+pub mod cleaning;
 pub mod detach;
 pub mod devcheck;
 pub mod drive;
