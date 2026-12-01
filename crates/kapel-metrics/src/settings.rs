@@ -25,6 +25,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("wake_margin_secs", 300),
     // Longest rules core in lines (R-085).
     ("rules_core_limit", 200),
+    // Days a project build folder may stay unused before the program removes it (placeholder, refinable by metrics).
+    ("unused_build_days", 7),
 ];
 
 /// List settings: known names with no built-in default; the project's system sets the value (R-106).
@@ -262,6 +264,7 @@ mod tests {
             ("stuck_red_attempts", 3),
             ("plan_volatility_percent", 50),
             ("owner_appeal_per_day", 20),
+            ("unused_build_days", 7),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
