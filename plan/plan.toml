@@ -12796,3 +12796,122 @@ files = ["crates/kapel/src/journalgate.rs", "crates/kapel/src/drive.rs", "crates
 size = 100
 check = "cargo test -p kapel"
 what = """R-118. Wire core.gate_open() and core.retry_journal() (today neither has a non-test caller) into the real loop. New module crates/kapel/src/journalgate.rs: a small state with one function called at the very start of Driver::turn (drive.rs; keep the edit small): when the gate is open, go on; when closed, call retry_journal(); while it still fails, the turn does nothing at all (no usage reading, no feed signals, no gate, no merge, so no signal is drained and lost) and prints the fault to stderr once per distinct fault text; after a successful retry record one program event merge_refused with data {"reason": "journal write failure", "fault": <text>} (the journaled reason of the closed time) and go on with the turn. In mergejob.rs a MergeRunError::JournalFault is Settled::Retry, never Held (a held unit would stay blocked after recovery); and settle must not drop a finished merge while the gate is closed. End-to-end test crates/kapel/tests/journal_fault.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): run until the journal shows the unit in the merge queue, set the fault with core.fail_journal_for_tests and make the journal file read-only (chmod 0o400; skip with a message if the file can still be opened for writing, e.g. as root), turn the driver several times: main does not move and the unit is not done; make it writable again: the unit reaches Done, the journal has journal_recovered and merge_refused."""
+
+# Item added by a sub-center for the center: SC-82: versions and the owner word in the real program (R-080, R-081, R-082, R-098)
+[[item]]
+id = "P-043"
+title = "Versions, the owner's answer on a version and plan events in the real program"
+parent = ["R-080", "R-081", "R-082", "R-098"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-043: SC-82: versions and the owner word in the real program (R-080, R-081, R-082, R-098)
+
+[[unit]]
+id = "U-1094"
+item = "P-043"
+title = "kapel-wire: a green snapshot gets a version in the journal"
+deps = []
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-080: new module versions.rs. pub fn channels_from_journal(events: &[Recorded], project) -> Result<kapel_merge::version::Channels, VersionsError>: every version_published event of the project (data {version, snapshot, commit}) adds its VersionRecord to versions and the version to fast, then crate::release::replay_releases applies the recorded answers; a missing or bad field is an error naming the seq. pub fn publish_version(core, project, commit) -> Result<Version, VersionsError>: refused when a version_published of the project already holds this commit; the snapshot number is the highest recorded one plus 1; Channels::publish_green gives the version; in one core.batch record version_published (base::draft_in, Role::Program, event.commit set) and, through crate::inbox::record_item, a kapel_word InboxItem of kind VersionRelease with id version-<project>-<version>, a title naming the version and the version string as subject. Tests on a real journal: two publishes give 0.1.0 and 0.1.1, both in fast after reopen, two waiting items; the same commit twice records nothing."""
+
+[[unit]]
+id = "U-1095"
+item = "P-043"
+title = "kapel: a green merge publishes its version"
+deps = ["U-1094"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/tests/local_run.rs", "docs/code-map.md"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-080: new module wire_versions.rs with pub fn published(core, project: &str, commit: &str) which calls kapel_wire::versions::publish_version and prints an error to stderr (the merge already happened; a journal fault stays set in the core). mergejob::settled calls it once, only after admit_and_move succeeded (so only for a commit whose merge gate was green), with the project of the ask and the merged commit. Keep the edit of mergejob.rs to a few lines. Extend tests/local_run.rs: after the unit is Done the journal has one version_published with version 0.1.0 and the commit of main, and one inbox_item_added of kind version_release."""
+
+[[unit]]
+id = "U-1096"
+item = "P-043"
+title = "kapel-project: what the owner's no on a stable version does is a project setting"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock"]
+size = 50
+check = "cargo test -p kapel-project"
+what = """R-082, R-106: LocalProject gets an optional key on_stable_no (absent = None; there is no default), values correction_only or rollback as parsed by kapel_merge::ownerno::NoOnStable::parse; any other value is a ProjectFileError that names the field. The field type is Option<String> with a method pub fn no_on_stable(&self) -> Option<NoOnStable>. Update the existing struct literal in the tests; test both values, absence and a refused value."""
+
+[[unit]]
+id = "U-1097"
+item = "P-043"
+title = "kapel-wire: the owner's answer releases a version or adds a correction item"
+deps = ["U-1094"]
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-081: new module versionanswer.rs. pub fn answer_version(core, project, version: Version) -> Result<Answered, AnswerVersionError>: channels come from versions::channels_from_journal, the answer is applied by release::release_version (the owner's word must already be in the journal; a release without it stays refused). Answered is Released(Version), Corrected{version, item, reason} for a no on a version that was not stable, and DeclinedStable{version, reason} for a no on a version that already was stable (nothing more is done here). For Corrected, in the same core.batch as the release record, append plan::plan_change_event(project, "added", "fix-<version>", [version string], Role::Program): the program adds the correction item whose parent is the version because the owner's no demands it (record_plan_change stays center-only and is not changed). If an item id was already added for this version, add -2, -3 and so on. Tests on a real journal with words recorded by word::record_word: no word is refused and records nothing; yes releases; no with a reason keeps the version in fast only and records the plan item with the version as parent."""
+
+[[unit]]
+id = "U-1098"
+item = "P-043"
+title = "kapel-wire: a restored version returns to the stable channel"
+deps = ["U-1094"]
+files = ["crates/kapel-wire/src/versions.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-082: versions.rs gets pub fn restore_version(core, project, bad: Version, of: Version, release_as: Version) -> Result<String, VersionsError> (returns the commit of `of`): refused unless `of` is in stable and release_as is above every recorded version; in one core.batch it records version_restored {version: release_as, of, bad, snapshot: highest plus 1, commit: the commit of `of`} and only after it a kapel_word InboxItem of kind RollbackMessage (id rollback-<project>-<bad>, subject the bad version, title saying that stable holds the code of `of` again under release_as). channels_from_journal reads version_restored: the record goes to versions and fast, and the version to stable; the order of stable is the journal order of version_released and version_restored events. Test: two versions released, restore gives a third number in stable with the first commit after reopen, and the rollback notice waits."""
+
+[[unit]]
+id = "U-1099"
+item = "P-043"
+title = "kapel-wire: the owner's no on a stable version follows the project setting"
+deps = ["U-1097", "U-1098"]
+files = ["crates/kapel-wire/src/versionanswer.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-082: answer_version takes a new argument on_no: Option<kapel_merge::ownerno::NoOnStable>. For a no on a version that already was stable: None records the event version_no_setting_missing {version, reason} and answers NoSetting{version} (Kapel has no default and does neither); CorrectionOnly adds the correction item as for a fast version and answers Corrected (stable is unchanged); Rollback, when the bad version is the latest stable one and another stable version stands before it, uses ownerno::on_owner_no(previous stable, bad, newest recorded version) and versions::restore_version and answers RolledBack{bad, restored, release_as}; otherwise (no earlier stable, or a newer stable exists) it adds the correction item and answers Corrected. The records of one answer are one core.batch. Remove DeclinedStable. Test the three setting cases: stable 0.1.0 then 0.1.1, a no on 0.1.1 with rollback puts the code of 0.1.0 under 0.1.2 in stable; with correction only 0.1.1 stays and the plan item exists; with no setting neither happens."""
+
+[[unit]]
+id = "U-1100"
+item = "P-043"
+title = "kapel: answer_version of the owner for a served project"
+deps = ["U-1095", "U-1096", "U-1099"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/tests/local_run.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-081, R-082: wire_versions.rs gets pub fn answer_version(core, project: &kapel_project::localproject::LocalProject, version: &str) -> Result<String, String>: the entry the core server calls after the owner's yes or no is journaled. It parses the version, calls kapel_wire::versionanswer::answer_version with project.name and project.no_on_stable(), and returns one English sentence for the owner saying what happened (released, correction item id, rolled back, or the missing setting key on_stable_no). Extend tests/local_run.rs: before any word answer_version of 0.1.0 is an error and records no version_released; after kapel_wire::word::record_word of a yes with kind Version, project sample, target 0.1.0, it releases and channels_from_journal shows 0.1.0 in stable."""
+
+[[unit]]
+id = "U-1101"
+item = "P-043"
+title = "kapel-wire: the revert branch of a rolled-back version"
+deps = ["U-1098"]
+files = ["crates/kapel-wire/src/rollbackbranch.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-082: new module rollbackbranch.rs: pub fn revert_branch(repo, main_branch, good_commit, bad_commit, name) -> Result<String, RollbackError> makes refs/heads/unit/<name> hold one commit on the tip of main that takes back the change from good_commit to bad_commit and keeps later work: git merge-tree --write-tree --merge-base=<bad_commit> <tip> <good_commit>, then commit-tree with parent tip (fixed author Kapel <kapel@localhost>, hooks off, no signing) and update-ref; returns the new commit. A conflict is its own error and creates no branch; a revert that changes nothing is an error too; names and commits starting with '-' are refused. Tests on a real temp repository: later work stays and the bad change is gone; a conflicting later change is refused."""
+
+[[unit]]
+id = "U-1102"
+item = "P-043"
+title = "kapel: the rollback goes through the merge queue"
+deps = ["U-1100", "U-1101"]
+files = ["crates/kapel/src/wire_rollback.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-082: new module wire_rollback.rs: pub struct Rollbacks (Default) holding at most one running merge thread; pub fn step(&mut self, core, repo, units folder, &LocalProject, gate steps, &Limiter). A pending rollback is a version_restored event of the project with no later rollback_merged or rollback_failed event for its bad version. step starts it: the commits of `of` and bad come from the version_published or version_restored events, rollbackbranch::revert_branch makes unit/rollback-<bad>, mergejob::spawn_merge runs the same merge gate in a new folder under the units folder; when the thread ends, mergejob::settle moves main through the queue: Merged records rollback_merged {version: bad}; a red gate, conflict or hold records rollback_failed {version: bad, reason}; Retry records nothing (the next step starts again with a fresh branch). The loop signals of settle are dropped (a rollback is no plan unit). LocalFeed holds one Rollbacks and calls step once per signals() call with its parts; keep the edit of feed.rs to a few lines. If the file grows over the limit, put the e2e test in a follow-up part. Test on a real temp repository with two merged changes published as versions and released by recorded words: after a no on the second with rollback and repeated step calls, main no longer holds the second change and rollback_merged is journaled."""
+
+[[unit]]
+id = "U-1103"
+item = "P-043"
+title = "kapel-wire: changes of the plan file are journaled"
+deps = []
+files = ["crates/kapel-wire/src/planjournal.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-098: new module planjournal.rs: pub fn record_plan_file(core, project, plan: &kapel_plan::PlanFile) -> Result<usize, CoreError> compares the items and units of the plan with what the journal already says and appends one event per difference, built with plan::plan_change_event with Role::Program and data.source = "plan_file": added for a new id (the parent of an item is its requirements, of a unit its item), changed when the parents or the content of the entry differ (keep a hash of the entry's fields in data.digest, using a hash that is stable across builds), removed for an id recorded by this source that the plan no longer has. Only plan_change events of this project with source plan_file are read, so correction items added elsewhere are never removed. Returns the number of events; all of one call are one core.batch. Tests on a real journal: first call adds all, second records nothing, an edited title gives one changed, a dropped unit one removed, another project is separate."""
+
+[[unit]]
+id = "U-1104"
+item = "P-043"
+title = "kapel: serve journals the plan's changes"
+deps = ["U-1103"]
+files = ["crates/kapel/src/serve.rs", "docs/code-map.md"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-098: serve::build_driver calls kapel_wire::planjournal::record_plan_file with the loaded plan and the project name (a failure is an error of build_driver, through the existing named helper). Extend the existing test of serve.rs: with a plan of one item and one unit, two builds of the driver leave exactly two plan_change events."""
