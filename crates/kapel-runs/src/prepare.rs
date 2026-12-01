@@ -1,11 +1,12 @@
 //! Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077).
 
 use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::host::Host;
+use crate::toolchain::{PinError, read_pin};
 
 /// What the program may run before a gate: a closed list, never project text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,12 +63,34 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
     if let Err(error) = fs::symlink_metadata(&manifest) {
         return (error.kind() == ErrorKind::NotFound).then_some(0);
     }
-    let mut locate = cargo(host, timeout_secs, log.as_ref())?;
+    let pin = match read_pin(folder) {
+        Ok(pin) => pin,
+        Err(PinError::Linked) => return None,
+        Err(PinError::Refused(reason)) => {
+            if let Some(mut file) = log.as_ref() {
+                writeln!(file, "error: toolchain pin refused: {reason}").ok()?;
+            }
+            return Some(1);
+        }
+    };
+    if let Some(pin) = &pin {
+        let mut install = isolated("rustup", host, timeout_secs, log.as_ref())?;
+        let code = exit_code(install.args(pin.install_args()).status().ok()?)?;
+        if code != 0 {
+            return Some(code);
+        }
+    }
+    let pinned = || {
+        let mut command = isolated("cargo", host, timeout_secs, log.as_ref())?;
+        command.envs(pin.as_ref().map(|pin| ("RUSTUP_TOOLCHAIN", &pin.channel)));
+        Some(command)
+    };
+    let mut locate = pinned()?;
     locate
         .args(["locate-project", "--workspace", "--message-format", "plain"])
         .arg("--manifest-path")
         .arg(&manifest)
-        // `output` takes stdout; stderr stays where `cargo` sent it.
+        // `output` takes stdout; stderr stays where `isolated` sent it.
         .stdout(Stdio::piped());
     let located = locate.output().ok()?;
     let code = exit_code(located.status)?;
@@ -75,7 +98,7 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
         return Some(code);
     }
     let root = inner_root(folder, &located.stdout)?;
-    let mut fetch = cargo(host, timeout_secs, log.as_ref())?;
+    let mut fetch = pinned()?;
     fetch
         .args(["fetch", "--manifest-path"])
         .arg(&manifest)
@@ -95,8 +118,9 @@ fn inner_root(folder: &Path, printed: &[u8]) -> Option<PathBuf> {
     (inside && !["Cargo.toml", "Cargo.lock"].into_iter().any(linked)).then_some(root)
 }
 
-/// `cargo` under the timeout, as every run of it here must be; its output goes to `log`.
-fn cargo(host: &Host, timeout_secs: u64, log: Option<&File>) -> Option<Command> {
+/// `program` (cargo or rustup) under the timeout, as every run of them here must be; its
+/// output goes to `log`.
+fn isolated(program: &str, host: &Host, timeout_secs: u64, log: Option<&File>) -> Option<Command> {
     // The fetch follows the manifest outside the sandbox: a local URL would copy any readable
     // repository to where a step can read it.
     let protocols = "https:ssh";
@@ -105,7 +129,7 @@ fn cargo(host: &Host, timeout_secs: u64, log: Option<&File>) -> Option<Command> 
     let mut command = Command::new("timeout");
     command
         .args(["-k", "5", &timeout_secs.to_string()])
-        .arg("cargo")
+        .arg(program)
         // Cargo and rustup read config files of the current folder, and those can name
         // programs to run: it must never be the project.
         .current_dir("/")
@@ -146,6 +170,11 @@ mod tests {
 
     const MANIFEST: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
+    /// The result, what the fake rustup and the fake cargo saw, and the log.
+    type Fakes = (Option<i32>, String, String, String);
+
+    const PIN: &str = "[toolchain]\nchannel = \"1.90.0\"\ncomponents = [\"clippy\"]\n";
+
     struct Temp(PathBuf);
 
     impl Temp {
@@ -173,6 +202,40 @@ mod tests {
                 data_home: self.0.join("data"),
                 file_git: false,
             })
+        }
+
+        /// A project with `pin` as its toolchain file, and fake `rustup` and `cargo` first
+        /// on the path; each leaves a line about its run. Gives the result and the log.
+        fn pinned(&self, pin: Option<&str>, rustup_code: i32) -> std::io::Result<Fakes> {
+            let unit = self.0.join("unit");
+            fs::write(unit.join("Cargo.toml"), MANIFEST)?;
+            if let Some(pin) = pin {
+                fs::write(unit.join("rust-toolchain.toml"), pin)?;
+            }
+            let bin = self.0.join("bin");
+            fs::create_dir(&bin)?;
+            let rustup = format!("echo \"$(pwd) $*\" >> \"$HOME/rustup.txt\"\nexit {rustup_code}");
+            let cargo = "echo \"$1 ${RUSTUP_TOOLCHAIN-unset}\" >> \"$HOME/cargo.txt\"\n\
+                         [ \"$1\" != locate-project ] || echo \"$HOME/unit/Cargo.toml\"";
+            for (name, body) in [("rustup", rustup.as_str()), ("cargo", cargo)] {
+                // Another process writes it: a test that forks while this one holds the file
+                // open for writing would make running it fail as busy.
+                let written = Command::new("sh")
+                    .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+                    .arg(bin.join(name))
+                    .arg(body)
+                    .status()?;
+                assert!(written.success());
+            }
+            let mut host = self.host()?;
+            let mut path = bin.into_os_string();
+            path.push(":");
+            path.push(&host.path);
+            host.path = path;
+            let log = self.0.join("log.txt");
+            let code = Prepare::CargoFetch.run_logged(&unit, &host, 60, &log);
+            let read = |name| fs::read_to_string(self.0.join(name)).unwrap_or_default();
+            Ok((code, read("rustup.txt"), read("cargo.txt"), read("log.txt")))
         }
 
         fn fetch(&self) -> std::io::Result<Option<i32>> {
@@ -343,6 +406,46 @@ mod tests {
         assert_eq!(fs::read_to_string(&target)?, "known text");
         // Nothing started: cargo would have written a lock file.
         assert!(!temp.0.join("unit/Cargo.lock").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_toolchain_is_installed_and_used_by_cargo() -> std::io::Result<()> {
+        let (code, rustup, cargo, _) = Temp::new("pin")?.pinned(Some(PIN), 0)?;
+        assert_eq!(code, Some(0));
+        assert_eq!(
+            rustup,
+            "/ toolchain install 1.90.0 --profile minimal --component clippy\n"
+        );
+        assert_eq!(cargo, "locate-project 1.90.0\nfetch 1.90.0\n");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_install_gives_its_code_and_cargo_is_not_run() -> std::io::Result<()> {
+        let (code, rustup, cargo, _) = Temp::new("pin-failed")?.pinned(Some(PIN), 7)?;
+        assert_eq!(code, Some(7));
+        assert!(!rustup.is_empty());
+        assert_eq!(cargo, "");
+        Ok(())
+    }
+
+    #[test]
+    fn refused_pin_fails_with_the_reason_and_runs_nothing() -> std::io::Result<()> {
+        let pin = "[toolchain]\nchannel = \"stable\"\npath = \"tools\"\n";
+        let (code, rustup, cargo, log) = Temp::new("pin-path")?.pinned(Some(pin), 0)?;
+        assert_eq!(code, Some(1));
+        assert_eq!((rustup.as_str(), cargo.as_str()), ("", ""));
+        assert!(log.contains("path"), "{log}");
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_pin_rustup_is_not_run() -> std::io::Result<()> {
+        let (code, rustup, cargo, _) = Temp::new("no-pin")?.pinned(None, 0)?;
+        assert_eq!(code, Some(0));
+        assert_eq!(rustup, "");
+        assert_eq!(cargo, "locate-project unset\nfetch unset\n");
         Ok(())
     }
 }
