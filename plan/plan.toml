@@ -8455,3 +8455,15 @@ files = ["crates/kapel-project/src/localproject.rs"]
 size = 45
 check = "cargo test -p kapel-project"
 what = """Review notes on U-662 and U-663, in localproject.rs: a refused gate value names the step (for 'gate.run' and 'gate.timeout' the step's name; for a blank 'gate.name' its position in the list, starting at 1). Add a test that a file without `gate` and without `code_map` parses to an empty list and None. Adjust the existing expected texts, keep every refusal tested."""
+
+# ---------- units added by a sub-center for item P-018: SC-53: review note of U-685, missing assertion
+
+[[unit]]
+id = "U-696"
+item = "P-018"
+title = "kapel-code: test the removed lines of a mode change with content"
+deps = ["U-686"]
+files = ["crates/kapel-code/src/diff.rs"]
+size = 15
+check = "cargo test -p kapel-code"
+what = """R-052. diff.rs tests: the test that a section with both a mode change and a content change gives exactly one entry checks only the added lines (review note of U-685). Make that diff have at least one removed line and assert the removed lines of the entry with their numbers and texts. Change tests only; if the assertion shows a defect in parse_diff, fix it."""
