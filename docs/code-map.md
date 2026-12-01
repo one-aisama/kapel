@@ -253,3 +253,4 @@
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |
+| `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |

@@ -76,5 +76,22 @@ fn start_leaves_a_core_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
     let (code, text) = guard.run(&["start"], &broken)?;
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("core.log"), "{text}");
+
+    let stopped = guard.run(&["stop"], &paths[1..])?;
+    assert_eq!(stopped, (Some(0), "kapel core stopped\n".to_string()));
+    // The process is gone or going: its pid may be reused, so the guard must not kill it any more.
+    guard.cores.clear();
+    let gone = (Some(3), "kapel core is not running\n".to_string());
+    assert_eq!(guard.run(&["status"], &paths[1..])?, gone);
+    assert_eq!(guard.run(&["stop"], &paths[1..])?, gone);
+    let events = std::fs::read_to_string(&journal)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    let command = events
+        .iter()
+        .position(|e| e["kind"] == "owner_command" && e["data"]["command"] == "stop");
+    let end = events.iter().rposition(|e| e["kind"] == "core_stopped");
+    assert!(command.is_some() && end > command, "{events:?}");
     Ok(())
 }
