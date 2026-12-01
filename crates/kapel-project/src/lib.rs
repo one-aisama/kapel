@@ -1,5 +1,6 @@
 //! Kapel projects: registration, new-project template, description, stack, structure and skeleton.
 
+pub mod archive;
 pub mod card;
 pub mod corecheck;
 pub mod description;
