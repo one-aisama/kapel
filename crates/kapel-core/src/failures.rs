@@ -3,7 +3,7 @@
 //! The builders are pure: they return an event with `seq` 0. The caller sets `event.seq = core.next_seq()?`
 //! just before `core.append(event)`, because a builder does not know the next seq.
 
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, KAPEL_WIDE, Who};
 use kapel_model::Role;
 use serde_json::{Value, json};
 
@@ -12,7 +12,7 @@ fn base(kind: &str, role: Role, data: Value) -> Event {
     Event {
         seq: 0,
         kind: kind.to_string(),
-        project: "kapel".to_string(),
+        project: KAPEL_WIDE.to_string(),
         who: Who {
             role,
             session: None,
@@ -47,8 +47,9 @@ pub fn guard_crashed(guard: &str, exit: Option<i32>) -> Event {
 }
 
 /// R-119: the center's analysis of a stuck unit; `cause_seq` is the seq of the event that caused it.
-pub fn stuck_analysis(unit: &str, cause: &str, cause_seq: Option<u64>) -> Event {
+pub fn stuck_analysis(project: &str, unit: &str, cause: &str, cause_seq: Option<u64>) -> Event {
     let mut event = base("stuck_analysis", Role::Center, json!({"analysis": cause}));
+    event.project = project.to_string();
     event.unit = Some(unit.to_string());
     event.cause = cause_seq;
     event
@@ -80,13 +81,15 @@ mod tests {
                 (kind, Role::Program, None)
             );
             assert_eq!(e.data, Some(data));
+            assert_eq!(e.project, KAPEL_WIDE);
         }
     }
 
     #[test]
     fn stuck_analysis_sets_center_unit_cause_and_analysis() {
-        let with = stuck_analysis("U-9", "waiting on dep", Some(7));
-        let without = stuck_analysis("U-9", "x", None);
+        let with = stuck_analysis("web", "U-9", "waiting on dep", Some(7));
+        let without = stuck_analysis("docs", "U-9", "x", None);
+        assert_eq!((with.project.as_str(), without.project.as_str()), ("web", "docs"));
         assert_eq!(
             (with.kind.as_str(), with.who.role, with.unit.as_deref(), with.cause),
             ("stuck_analysis", Role::Center, Some("U-9"), Some(7))
@@ -104,7 +107,7 @@ mod tests {
         let mut a = core_started(false);
         a.seq = core.next_seq()?;
         core.append(a)?;
-        let mut e = stuck_analysis("U-9", "waiting on dep", Some(1));
+        let mut e = stuck_analysis("web", "U-9", "waiting on dep", Some(1));
         e.seq = core.next_seq()?;
         core.append(e)?;
         let out = kapel_journal::read_all(&path)?;
