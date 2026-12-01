@@ -7481,3 +7481,25 @@ files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """Review note of U-576: a session record with an empty number still fails after the launch (record_active_started), and a number of spaces is recorded. In crates/kapel-wire/src/sessionexec.rs, SessionExecutor::admit refuses a request whose session number is blank (empty or whitespace) as a Rejected without event, before start_executor is called, so no line cap run is counted and nothing is launched. Test with the stand-in Harness: both blank forms are refused and nothing is launched."""
+
+# ---------- units added by a sub-center for item P-026: SC-45: kapel stop and Windows handle inheritance
+
+[[unit]]
+id = "U-608"
+item = "P-026"
+title = "The core stops cleanly on the stop command of its channel"
+deps = []
+files = ["crates/kapel-core/src/handler.rs", "crates/kapel-core/src/server.rs", "crates/kapel-core/src/protocol.rs"]
+size = 60
+check = "cargo test -p kapel-core"
+what = """Serves R-116 and R-010 (decision 'The core runs the build loop': a stop command stops the core cleanly and records the clean stop). The channel already has the command envelope (Request::Command), recorded as owner_command, and serve_ticking already records core_stopped after its stop flag is set. Add only the link: when a command named exactly `stop` was recorded (acked), the handler marks the connection's Session (new pub field, e.g. stop_requested: bool); serve_client writes the ack to the client first and then sets the server's stop flag (a failed write to the client still stops the server: the command is already recorded). A refused command, a journal fault, or a command before hello does not stop. No new message type, no protocol version change; say in the protocol.rs module doc that `stop` ends the core after its ack. Tests in server.rs: request() with the stop command returns hello and ack, the server thread ends without the test setting the flag, the socket file is gone, the journal ends with core_stopped after the owner_command; another command (pause) leaves the server running; stop before hello does not stop (handler or server test). Do not change other crates."""
+
+[[unit]]
+id = "U-609"
+item = "P-026"
+title = "kapel stop stops the running core and waits until it is gone"
+deps = ["U-608"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/stop.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/detach.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """Serves R-116 and R-010. New command `kapel stop [--socket <path>]` (default socket as for status; --journal is a usage error, as for status; add it to USAGE). New module crates/kapel/src/stop.rs with the logic, main.rs only parses and calls it. It sends {"type":"command","command":"stop","args":{}} with kapel_core::server::request and parses the reply lines as kapel_core::protocol::Response. No connection / nothing answering: print `kapel core is not running`, exit 3. An error reply, or no ack: print the core's error message (or that it did not confirm) to stderr, exit 1. After an ack, wait until the socket file is gone (kapel_core::channel::is_socket gives NotFound; the core removes it only after it has recorded core_stopped), at most 30 s because a running turn of the build loop is finished first: gone -> print `kapel core stopped`, exit 0; still there -> stderr, exit 1. Extend crates/kapel/tests/detach.rs: after the existing start checks, stop exits 0 with that text, status then exits 3, a second stop exits 3, the journal file holds a core_stopped event after the owner_command stop; keep the Guard as the safety net (killing an already stopped pid is harmless; if the pid may have been reused do not kill it: drop it from the list after a successful stop). Add a parse test case. Tests must pass on Linux and Windows. Do not change other crates. Declare the new module in lib.rs, rebuild the code map."""
