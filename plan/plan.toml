@@ -10824,3 +10824,102 @@ files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-064, R-133, R-077. In kapel remoterun.rs: remote_gate(remote, folder, steps: &[(Step, bool)] (the bool: marked for Windows)) -> kapel_gate::steps::Gate, planned from all step names, stopping at the first step that is not green, as run_gate does. Linux: when <folder>/Cargo.toml exists (`test -f`), first one prepare outside the sandbox and the limiter: `timeout -k 5 600 cargo fetch` in the folder with CARGO_HOME=<root>/<project>.cargo, CARGO_NET_GIT_FETCH_WITH_CLI=true, GIT_ALLOW_PROTOCOL=https:ssh, plus --locked when Cargo.lock exists; any failure gives no result for the whole gate; then run_step per step. Windows: there is no sandbox, so a step not marked for Windows gets no result (and ends the gate); a marked step runs as `cd /d "<folder>" && cmd /d /s /c "<run>"` through ssh with the step timeout as the ssh limit (a run text with a double quote, % or a newline gets no result); the limiter and busy code apply to heavy steps as a word prefix; exit code = result, any SshRunError = no result. Tests with a content-answering stand-in ssh: Windows unmarked -> no result and nothing sent; marked -> green and red; Linux prepare failure -> no result and no step sent."""
+
+# Item added by a sub-center for the center: SC-74: client link for the TUI, protocol and core side
+[[item]]
+id = "P-037"
+title = "Client link for the TUI: page queries and owner actions of the core"
+parent = ["R-120", "R-121", "R-124", "R-125", "R-126", "R-127", "R-134", "R-135", "R-136", "R-137", "R-138", "R-139", "R-142"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-037: SC-74: client link for the TUI, protocol and core side
+
+[[unit]]
+id = "U-909"
+item = "P-037"
+title = "kapel-link crate: version, queries and the Link trait of the client link"
+deps = []
+files = ["crates/kapel-link/Cargo.toml", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel-link"
+what = """R-120, R-125: new crate crates/kapel-link, the one place with the message types the TUI and the core both use; dependencies: serde (derive) only, serde_json as dev-dependency; [lints] workspace = true; package fields from the workspace like the other crates. src/lib.rs: `pub const LINK_VERSION: u32 = 1;`, module query (re-exported at the root), `pub trait Link { fn page(&mut self, q: &Query) -> Result<Page, LinkError>; fn act(&mut self, a: &Action) -> Result<Done, LinkError>; }` is NOT added yet (Page and Action come in later units). In this unit lib.rs holds LINK_VERSION, `pub struct Done { pub seq: Option<u64> }` and `pub enum LinkError { Refused { reason: String }, Unavailable { reason: String }, Transport { reason: String } }`. src/query.rs: enum Query, serde tag "query", variants: Projects, ProjectState{project}, ProjectSessions{project}, ProjectStructure{project}, ProjectJobs{project}, ProjectInfo{project}, ProjectSettings{project}, Sessions, Processes, Devices, Connections, Systems, Notifications, Settings, NewProjectChoices, Folders{device, path} (all fields String). All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. Tests: every Query variant round-trips through one JSON line; an unknown query name is refused."""
+
+[[unit]]
+id = "U-910"
+item = "P-037"
+title = "kapel-link: types of the project and session pages"
+deps = ["U-909"]
+files = ["crates/kapel-link/src/projects.rs", "crates/kapel-link/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-link"
+what = """R-126, R-127, R-139: new module src/projects.rs (re-exported at the root). Types: ProjectRow{name: String, number: u32, system: Option<String>, archived: bool, active_sessions: u32, needs_owner: u32, running_units: u32}; SessionState{NeedsOwner, Working, Waiting, Finished}; ContextUse{used: u64, available: u64}; SessionNode{number: String, name: String, state: SessionState, context: Option<ContextUse> (None means no data, R-131), age_ms: u64, notification: Option<String>, children: Vec<SessionNode>}; FinishedSession{number, name: String, at_ms: u64}; ProjectSessions{project: String, active: Vec<SessionNode>, finished: Vec<FinishedSession>, outside: Vec<String>}; ModelTokens{model: String, tokens: Option<u64>}; StatusCount{status: String, count: u32}; ProjectState{sessions: Vec<SessionNode>, tokens: Vec<ModelTokens>, units: Vec<StatusCount>}; DeviceFolder{device: String, folder: String}; Limit{status: String, resets_at: Option<u64>}; ProjectInfo{folders: Vec<DeviceFolder>, repository: Option<String>, center_models: Vec<String>, tokens: Vec<ModelTokens>, limit: Option<Limit>}. All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. Test: a ProjectState with a two-level session tree round-trips through one JSON line, and a node without context use keeps None."""
+
+[[unit]]
+id = "U-911"
+item = "P-037"
+title = "kapel-link: types of the structure, jobs and processes pages"
+deps = ["U-909"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-link/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-link"
+what = """R-120, R-127, R-122: new module src/work.rs (re-exported at the root). Types: PartState{Idle, Waiting, InProgress}; Work{id, title, status: String}; Part{name: String, state: PartState, works: Vec<Work>, parts: Vec<Part>}; FinishedWork{name: String, at_ms: u64}; Structure{parts: Vec<Part>, finished: Vec<FinishedWork>}; JobKind{Run, Merge}; JobState{Running, Waiting}; JobOutcome{Done, Failed, NoResult}; Job{project: String, id: String, unit: Option<String>, kind: JobKind, state: JobState, device: Option<String>, since_ms: u64}; FinishedJob{project, id: String, unit: Option<String>, kind: JobKind, outcome: JobOutcome, at_ms: u64}; Jobs{active: Vec<Job>, journal: Vec<FinishedJob>}; Machine{name: String, state: String, busy: Option<u32>, places: Option<u32>, memory_used_mb: Option<u64>, memory_total_mb: Option<u64>, cpu_percent: Option<u32>}; Processes{machines: Vec<Machine>, active: Vec<Job>, journal: Vec<FinishedJob>}. All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. Test: a Structure with a nested part and a Processes value round-trip through one JSON line."""
+
+[[unit]]
+id = "U-912"
+item = "P-037"
+title = "kapel-link: connect, systems, notification and settings types, and the Page enum"
+deps = ["U-910", "U-911"]
+files = ["crates/kapel-link/src/other.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-124, R-137, R-138, R-139, R-142: new module src/other.rs and module src/page.rs (re-exported at the root). other.rs: ConnectionRow{name: String, connected: bool, projects: Vec<String>, open_sessions: u32}; DeviceRow{id: String, state: String}; SystemRow{name: String, archived: bool, projects: Vec<String>, copied_from: Option<String>}; NotificationKind{Permission, Question, VersionRelease, Security, Other}; Ask{question: String, options: Vec<String>, multi: bool}; Notification{id: String, project: String, kind: NotificationKind, title: String, session: Option<String>, options: Vec<String>, recommended: Option<u32>, questions: Vec<Ask>}; SettingRow{key: String, value: String, choices: Vec<String>}; ProjectSettings{archived: bool, system: Option<String>, systems: Vec<String>, connections: Vec<ConnectionRow>}; NewProjectChoices{connections: Vec<ConnectionRow>, devices: Vec<DeviceRow>, systems: Vec<String>}; Folders{path: String, entries: Vec<String>}. page.rs: enum Page, serde tag "page", content "data", one variant per Query variant with the same name: Projects(Vec<ProjectRow>), ProjectState(ProjectState), ProjectSessions(ProjectSessions), ProjectStructure(Structure), ProjectJobs(Jobs), ProjectInfo(ProjectInfo), ProjectSettings(ProjectSettings), Sessions(Vec<ProjectSessions>), Processes(Processes), Devices(Vec<DeviceRow>), Connections(Vec<ConnectionRow>), Systems(Vec<SystemRow>), Notifications(Vec<Notification>), Settings(Vec<SettingRow>), NewProjectChoices(NewProjectChoices), Folders(Folders). All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. (an enum with tag and content needs no deny_unknown_fields). Test: a Notifications page with a question and a ProjectSettings page round-trip through one JSON line."""
+
+[[unit]]
+id = "U-913"
+item = "P-037"
+title = "kapel-link: owner actions and replies, and the Link trait"
+deps = ["U-912"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-link/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-link"
+what = """R-124, R-125, R-134..R-138, R-142: new module src/action.rs (re-exported at the root). Types: Reply, serde tag "reply": Allow, Deny{reason: String}, Text{text: String}, Answers{answers: std::collections::BTreeMap<String, Vec<String>>}, Yes{text: String}, No{reason: String}, Choice{index: u32, text: String}. NewProject{name: String, connection: String, device: String, folder: String, extra_connections: Vec<String>, extra_devices: Vec<DeviceFolder>, system: String}. Action, serde tag "action": Answer{notification: String, reply: Reply}, ArchiveProject{project}, ReturnProject{project}, SwitchSystem{project, system}, WithdrawDevice{device}, ReconnectDevice{device}, ConnectEnvironment{name}, DisconnectEnvironment{name}, CreateProject{project: NewProject}, CreateFolder{device, path}, SetSetting{key, value} (plain fields String). All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. In src/lib.rs add `pub trait Link { fn page(&mut self, q: &Query) -> Result<Page, LinkError>; fn act(&mut self, a: &Action) -> Result<Done, LinkError>; }` with a doc comment: the data the TUI reads and the owner actions it takes. Also derive Serialize/Deserialize on Done and LinkError. Tests: every Action variant round-trips through one JSON line; an unknown action is refused."""
+
+[[unit]]
+id = "U-914"
+item = "P-037"
+title = "Client protocol: page queries and owner actions, answered through a Pages hook of the core"
+deps = ["U-913"]
+files = ["crates/kapel-core/Cargo.toml", "crates/kapel-core/src/pages.rs", "crates/kapel-core/src/protocol.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/src/lib.rs", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """R-010, R-125: the core answers the TUI's pages and actions. kapel-core gets the dependency kapel-link. New module crates/kapel-core/src/pages.rs: `pub enum Refusal { Refused(String), Unavailable(String) }` (derive Debug, Clone, PartialEq, Eq) and `pub trait Pages: Send { fn page(&mut self, core: &mut Core, query: &kapel_link::Query) -> Result<kapel_link::Page, Refusal>; fn act(&mut self, core: &mut Core, action: &kapel_link::Action) -> Result<kapel_link::Done, Refusal>; }` plus `pub struct NoPages;` implementing it with Unavailable("this core serves no pages"). protocol.rs: Request gains `Page { query: kapel_link::Query }` and `Act { action: kapel_link::Action }`; Response gains `Page { page: Box<kapel_link::Page> }` and `Done { seq: Option<u64> }`; ErrorCode gains Refused and Unavailable; update the module doc (PROTOCOL_VERSION stays 1, the change only adds messages). handler.rs: new `pub fn handle_with(core, session, request, pages: &mut dyn Pages) -> Vec<Response>` holding the whole match, with Page and Act answered by the hook (both need hello first; a Refusal becomes an error with code refused or unavailable); `handle` keeps its signature and calls handle_with with NoPages; add `respond_line_with(core, session, line, pages)` the same way and let respond_line call it. Tests in a new file pages.rs: with a stand-in Pages, a page request gets its page, an act gets done, a refusal gets error refused; before hello it is not_ready; with NoPages it is unavailable."""
+
+[[unit]]
+id = "U-915"
+item = "P-037"
+title = "Server: serve the pages hook over the socket"
+deps = ["U-914"]
+files = ["crates/kapel-core/src/server.rs", "crates/kapel-core/tests/pages_socket.rs"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-010, R-125: crates/kapel-core/src/server.rs: new `pub fn serve_pages(core: Core, socket: &Path, stop: Arc<AtomicBool>, every: Duration, tick: impl FnMut(&mut Core) + Send, pages: Box<dyn crate::pages::Pages>) -> io::Result<()>` holding the body of serve_ticking; serve_ticking calls it with NoPages. The hook sits behind its own Mutex; a client request locks the core first and then the hook (always this order), through handler::respond_line_with. Keep every existing behaviour and test. Test over a real socket with a temp journal, in a new file crates/kapel-core/tests/pages_socket.rs: a stand-in Pages whose act records an owner command on the core and returns its seq; a client sends hello plus a page request (gets the page) and an act (gets done with a seq that is in the journal after the server stopped), using the existing server::request helper."""
+
+[[unit]]
+id = "U-916"
+item = "P-037"
+title = "CoreLink: the socket client of the TUI link"
+deps = ["U-915"]
+files = ["crates/kapel-core/src/client.rs", "crates/kapel-core/src/lib.rs", "crates/kapel-core/tests/core_link.rs"]
+size = 95
+check = "cargo test -p kapel-core"
+what = """R-010, R-125: new module crates/kapel-core/src/client.rs: `pub struct CoreLink { socket: PathBuf, timeout: Duration }` with `pub fn new(socket: PathBuf, timeout: Duration) -> Self`, implementing kapel_link::Link. Each call encodes one Request (Page or Act) as one JSON line and uses server::request (hello plus that line, one connection per call); the reply after the hello line is decoded: Response::Page gives the page, Done gives Done, error refused gives LinkError::Refused, unavailable gives LinkError::Unavailable; an io error, a missing or undecodable reply or any other response or error code gives LinkError::Transport with a message (for an error reply, its message). Test over a real socket with a temp journal in crates/kapel-core/tests/core_link.rs: serve_pages with a stand-in hook in a thread; page and act succeed, a refused act is Refused, a server without pages gives Unavailable, no server gives Transport; the server is stopped at the end."""
+
+[[unit]]
+id = "U-917"
+item = "P-037"
+title = "kapel-link: the step order of a new project"
+deps = ["U-913"]
+files = ["crates/kapel-link/src/newproject.rs", "crates/kapel-link/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-142: new module crates/kapel-link/src/newproject.rs (re-exported at the root), pure logic shared by the TUI and the core. `pub enum Step { Name, Connection, Device, Folder, ExtraConnections, ExtraDevices, System }` with `pub const STEPS: [Step; 7]` in this order. `pub struct Draft` (Debug, Clone, Default) holding name, connection, device (and whether the device was chosen by hand), folder, extra_connections, extra_devices: Vec<DeviceFolder>, system. Methods: set_name(String); set_connection(name: String, its_device: String) sets the connection and, while the device was not chosen by hand, the device becomes its_device (a changed device clears the folder); choose_device(String) sets it by hand (a changed device clears the folder); set_folder, set_extra_connections, set_extra_devices, set_system; `pub fn next_step(&self) -> Option<Step>`: the first of Name, Connection, Device, Folder that is empty or blank, else ExtraConnections if not yet set, else ExtraDevices if not yet set (setting an empty list counts as set), else System if empty, else None; `pub fn finish(&self) -> Result<NewProject, Step>`: the NewProject when next_step is None, else the missing step. Tests: the steps come in this order; a changed connection changes the default device until the device is chosen by hand; a changed device clears the folder."""
