@@ -55,6 +55,30 @@ mod tests {
         Decision::DenyNoRule { tool: tool.into() }
     }
 
+    fn allowed(rules: &[PermRule]) -> Vec<&str> {
+        let allow = rules.iter().filter(|r| matches!(r.effect, Effect::Allow));
+        allow.map(|r| r.tool.as_str()).collect()
+    }
+
+    #[test]
+    fn executor_allow_set_is_exact() {
+        let expected = ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "Bash"];
+        assert_eq!(allowed(&executor_rules()), expected);
+    }
+
+    #[test]
+    fn reviewer_allow_set_is_exact() {
+        let expected = ["Read", "Glob", "Grep", "Bash"];
+        assert_eq!(allowed(&reviewer_rules()), expected);
+    }
+
+    #[test]
+    fn no_worker_rule_asks() {
+        for rules in [executor_rules(), reviewer_rules()] {
+            assert!(rules.iter().all(|r| !matches!(r.effect, Effect::Ask)));
+        }
+    }
+
     #[test]
     fn executor_allows_its_tools() {
         for tool in ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "Bash"] {
