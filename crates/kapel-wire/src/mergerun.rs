@@ -1,5 +1,10 @@
 //! Merge run: the merge of the unit branch in a merge folder at main's tip (R-041, R-076, R-077).
 
+use crate::freshtree::CheckedTree;
+use crate::mergeadmit::{MergeAdmitError, admit_checked};
+use kapel_core::core::Core;
+use kapel_merge::mapqueue::FreshTree;
+use kapel_merge::queue::{Admitted, Check, Queue};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
@@ -26,6 +31,8 @@ pub enum MergeRunError {
     DirtyMain,
     /// The main branch could not be moved from the commit the check ran on.
     MainMoved,
+    /// The map check or the queue refused the merge, or the refusal could not be recorded.
+    Admit(MergeAdmitError),
     Io(io::Error),
     Git {
         args: String,
@@ -40,6 +47,7 @@ impl fmt::Display for MergeRunError {
             Self::FolderExists => write!(f, "the merge folder already exists"),
             Self::DirtyMain => write!(f, "the checkout of the main branch is not clean"),
             Self::MainMoved => write!(f, "the main branch is not where the check ran"),
+            Self::Admit(error) => write!(f, "admission failed: {error:?}"),
             Self::Io(error) => write!(f, "cannot run git: {error}"),
             Self::Git { args, stderr } => write!(f, "git {args} failed: {stderr}"),
         }
@@ -87,6 +95,48 @@ pub fn prepare_merge(
     }
     let new = git(&folder, &["rev-parse", "HEAD"])?;
     Ok(Prepared::Merged { old, new })
+}
+
+/// The tree behind the map check; without a code map both of its texts are empty.
+pub struct MapTree(Option<CheckedTree>);
+
+impl MapTree {
+    /// Reads the tree at `root` now, so that nothing written later can freshen a stale map.
+    pub fn read(root: &Path, code_map: Option<&Path>) -> Result<MapTree, MergeRunError> {
+        let read = |map| CheckedTree::read(root, map);
+        let tree = code_map.map(read).transpose().map_err(MergeRunError::Io)?;
+        Ok(MapTree(tree))
+    }
+}
+
+impl FreshTree for MapTree {
+    fn committed_map(&self) -> String {
+        self.0.as_ref().map(FreshTree::committed_map).unwrap_or_default()
+    }
+
+    fn rebuild_map(&self) -> Result<String, Vec<String>> {
+        let none = || Ok(String::new());
+        self.0.as_ref().map_or_else(none, FreshTree::rebuild_map)
+    }
+}
+
+/// Admits the green merge `new` of the checked stack and moves the main branch to it. The queue
+/// changes only after both succeed; its head is then `new`.
+pub fn admit_and_move(
+    core: &mut Core,
+    queue: &mut Queue,
+    check: &Check,
+    tree: &MapTree,
+    repo: &Path,
+    main_branch: &str,
+    new: &str,
+) -> Result<Admitted, MergeRunError> {
+    let mut next = queue.clone();
+    let admitted = admit_checked(core, &mut next, check, true, tree).map_err(MergeRunError::Admit)?;
+    move_main(repo, main_branch, &check.base, new)?;
+    next.head = new.to_string();
+    *queue = next;
+    Ok(admitted)
 }
 
 /// Moves `main_branch` from `old` to `new` only if it still is at `old`. A worktree that has the
@@ -157,6 +207,8 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
+    use kapel_merge::mapqueue::MapAdmitError;
+    use kapel_merge::queue::Entry;
     use std::fs;
 
     type Outcome = Result<(), Box<dyn Error>>;
@@ -282,6 +334,63 @@ mod tests {
         assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
         assert_eq!(fs::read_to_string(repo.join("unit.rs"))?, "mine\n");
         assert!(repo.join("shared").exists());
+        Ok(())
+    }
+
+    type Merge = (TestDir, TestDir, Core, Queue, Check, String);
+
+    /// A forked repository with unit U-1 queued and merged in a merge folder.
+    fn merged(name: &str) -> Result<Merge, Box<dyn Error>> {
+        let (repo, main) = forked(name, "unit.rs")?;
+        let holder = TestDir::new("mergerun", name)?;
+        let Prepared::Merged { old, new } = prepare_merge(&repo, &holder.join("tree"), "main", "U-1")? else {
+            return Err("expected a merge".into());
+        };
+        let change = git(&repo, &["rev-parse", "unit/U-1"])?;
+        let mut queue = Queue::new(&main);
+        let (unit, stack) = ("U-1".to_string(), vec![change.clone()]);
+        queue.push(Entry { unit, change }).map_err(|e| format!("{e:?}"))?;
+        let core = Core::open(&holder.join("journal.jsonl"))?;
+        Ok((repo, holder, core, queue, Check { base: old, stack }, new))
+    }
+
+    #[test]
+    fn green_merge_moves_main_to_the_merge_and_drains_the_queue() -> Outcome {
+        let (repo, holder, mut core, mut queue, check, new) = merged("admit-green")?;
+        let tree = MapTree::read(&holder.join("tree"), None)?;
+        let admitted = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new)?;
+        assert_eq!(admitted.merged.len(), 1);
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
+        assert_eq!((queue.head, queue.entries.len()), (new, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn stale_code_map_is_refused_with_main_and_queue_unchanged() -> Outcome {
+        let (repo, holder, mut core, mut queue, check, new) = merged("admit-stale")?;
+        let before = queue.clone();
+        let tree = MapTree::read(&holder.join("tree"), Some(Path::new("lib.rs")))?;
+        let refused = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new);
+        assert!(matches!(
+            refused,
+            Err(MergeRunError::Admit(MergeAdmitError::Refused(MapAdmitError::Map(_))))
+        ));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, check.base);
+        assert_eq!(queue, before);
+        Ok(())
+    }
+
+    #[test]
+    fn main_moved_meanwhile_keeps_the_queue() -> Outcome {
+        let (repo, holder, mut core, mut queue, check, new) = merged("admit-moved")?;
+        let before = queue.clone();
+        let tree = MapTree::read(&holder.join("tree"), None)?;
+        fs::write(repo.join("other"), "other\n")?;
+        let tip = commit(&repo)?;
+        let moved = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new);
+        assert!(matches!(moved, Err(MergeRunError::MainMoved)));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, tip);
+        assert_eq!(queue, before);
         Ok(())
     }
 }
