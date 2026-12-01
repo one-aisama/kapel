@@ -119,11 +119,11 @@ unit = [
         let (_dir, mut core) = open("first")?;
         assert_eq!(record_plan_file(&mut core, "p", &plan(PLAN))?, 3);
         assert_eq!(record_plan_file(&mut core, "p", &plan(PLAN))?, 0);
-        let parents = core
+        let mut parents = core
             .events_after(0)
             .iter()
             .filter_map(|r| r.event().data.as_ref()?.get("parent").cloned());
-        assert_eq!(parents.last(), Some(json!(["P-1"])));
+        assert_eq!(parents.next_back(), Some(json!(["P-1"])));
         Ok(())
     }
 
