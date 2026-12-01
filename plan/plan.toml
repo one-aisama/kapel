@@ -7391,3 +7391,25 @@ files = ["crates/kapel-merge/src/queue.rs", "crates/kapel-merge/src/mapqueue.rs"
 size = 10
 check = "cargo test -p kapel-merge"
 what = """Serves R-076. No caller outside the crate uses Queue::admit any more: the merge admits a unit only through the fresh code map check (mapqueue::admit_fresh_map). Make Queue::admit pub(crate). The doc comment of admit_fresh_map links to [`Queue::admit`]; a public doc must not link to a crate-private item, so reword it without a link. Say in the doc comment of admit that outside the crate the way in is admit_fresh_map. Change nothing else; the whole workspace must still build."""
+
+# ---------- units added by a sub-center for item P-025: SC-43: non-blocking review notes of U-587 and U-588 (R-051)
+
+[[unit]]
+id = "U-600"
+item = "P-025"
+title = "Test: the Principles event itself keeps the built-in source"
+deps = []
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 20
+check = "cargo test -p kapel-project"
+what = """A non-blocking review note of U-588 (R-051, R-095). A Principles event without the key rules_source also reads back as the built-in set, so the existing test would still pass if record left the key out when no own set is passed. In the tests of crates/kapel-project/src/steplog.rs check the data of the event returned by record for a Principles step without an own set: the key rules_source is present and equals the JSON {"set":"built_in"}. Test code only, only this file, at most 30 lines."""
+
+[[unit]]
+id = "U-601"
+item = "P-025"
+title = "kapel-project: a rules source with an unexpected key is unreadable"
+deps = ["U-600"]
+files = ["crates/kapel-project/src/rulessource.rs"]
+size = 35
+check = "cargo test -p kapel-project"
+what = """A non-blocking review note of U-587 (R-051, R-095). RulesSource::read ignores extra keys, so a damaged value such as {"set":"built_in","name":"x"} is taken as the built-in set, while an unreadable value must never be taken as it. In crates/kapel-project/src/rulessource.rs read() returns None for an object that holds any key other than the ones of its variant: only set for built_in, only set and name for own. An absent value is still the built-in set. Tests: built_in with a name, built_in with an unknown key and own with an unknown key give None; the two exact written forms still read. Only this file."""
