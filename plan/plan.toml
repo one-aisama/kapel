@@ -10151,7 +10151,7 @@ what = """R-134, decision of the center: on archive the project's units in the m
 id = "U-845"
 item = "P-034"
 title = "kapel-wire: a unit settled while its project is archived does not stay in the merge queue"
-deps = ["U-840", "U-844"]
+deps = ["U-859", "U-844"]
 files = ["crates/kapel-wire/src/buildloop.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -10181,7 +10181,7 @@ what = """R-135: units already given out finish under the old system. In Session
 id = "U-848"
 item = "P-034"
 title = "kapel-wire tests: R-134 end to end"
-deps = ["U-840", "U-845", "U-846"]
+deps = ["U-859", "U-845", "U-846"]
 files = ["crates/kapel-wire/src/lifecycle_tests.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -10191,7 +10191,7 @@ what = """R-134, test only. New cfg(test) module lifecycle_tests.rs running the 
 id = "U-849"
 item = "P-034"
 title = "kapel-wire tests: R-135 and R-136 end to end"
-deps = ["U-837", "U-840", "U-847"]
+deps = ["U-837", "U-859", "U-847"]
 files = ["crates/kapel-wire/src/lifecycle_system_tests.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -10284,3 +10284,25 @@ files = ["crates/kapel-wire/src/envjournal.rs"]
 size = 25
 check = "cargo test -p kapel-wire"
 what = """Test only (R-138, R-051). Review note on U-852: the test does not check the center and reviewer entries. Add to the tests of envjournal.rs a case that for one registered project role_uses gives exactly three entries in order center, executor, reviewer, all on claude_code and not archived, and after the owner's archive all three are archived."""
+
+# ---------- cut of U-840 by the center: over size: 170 lines. U-840 dropped; its draft is on unit/U-840.
+
+[[unit]]
+id = "U-858"
+item = "P-034"
+title = "kapel-wire: an archived project gets no give-out"
+deps = ["U-839"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/buildloop.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-134. Use kapel_project::archiveeffects::gives_out(ctx.project, events): in pick::give_out_ready an archived project is given nothing (after enlist return an empty Picked, so Next is Idle), and in buildloop full_run of an archived project the unit still moves to done but no dependent is given out. No other change: no LoopError variant, handin.rs untouched. One compact test in buildloop.rs with a two-unit plan: reach a merged first unit, archive the project (kapel_project::archive::archive_project, owner), a green FullRun answers only Done, Next is Idle and records nothing, the second unit stays in the list; after return_project Next gives it out. Keep the fixtures as small as you can and make them helper functions the next unit can reuse; do not assert anything about a unit that settles into the merge queue while archived (a later unit changes that). Draft: the dropped unit's code is on branch unit/U-840 (git show unit/U-840:<path>); take only this part. Count the added .rs lines before running the gate: the limit is 150."""
+
+[[unit]]
+id = "U-859"
+item = "P-034"
+title = "kapel-wire: an archived project starts no new session"
+deps = ["U-858"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/handin.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-134. Signals of an archived project that would start a session are refused with a new LoopError::ProjectArchived(project) variant that records nothing: Rework, StartSubcenter and HandedIn (a hand-in asks for a reviewer; handin.rs). Other signals work as before: going runs finish. One compact test in buildloop.rs reusing the helpers of the previous part: the three refusals record nothing; a Worked signal with a rejected verdict is still answered while archived; after return_project Rework starts a run. Do not assert anything about a unit that settles into the merge queue while archived (a later unit changes that). Draft: the dropped unit's code is on branch unit/U-840 (git show unit/U-840:<path>); take only this part. Count the added .rs lines before running the gate: the limit is 150."""
