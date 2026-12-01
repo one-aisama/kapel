@@ -180,6 +180,22 @@ mod tests {
     }
 
     #[test]
+    fn dot_dot_escape_from_a_root_is_refused_for_both_device_oses() {
+        let got = on(Os::Linux, "/repo/wt/U-1/../../a.rs", "/repo/wt/U-1");
+        assert_eq!(got, Err(WriteRefused::Outside("/repo/a.rs".into())));
+        let got = windows(r"C:\repo\wt\U-1\..\..\a.rs");
+        assert_eq!(got, Err(WriteRefused::Outside(r"C:\repo\a.rs".into())));
+    }
+
+    #[test]
+    fn prefix_sibling_is_refused_for_both_device_oses() {
+        let got = on(Os::Linux, "/repo/wt/U-10/a.rs", "/repo/wt/U-1");
+        assert_eq!(got, Err(WriteRefused::Outside("/repo/wt/U-10/a.rs".into())));
+        let got = windows(r"C:\repo\wt\U-10\a.rs");
+        assert_eq!(got, Err(WriteRefused::Outside(r"C:\repo\wt\U-10\a.rs".into())));
+    }
+
+    #[test]
     fn other_letter_case_passes_only_on_windows() {
         for os in [Os::Linux, Os::Macos] {
             let got = on(os, "/repo/wt/u-1/a.rs", "/repo/wt/U-1");
