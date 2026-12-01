@@ -322,7 +322,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
-    use crate::linestart::ExecutorStart;
+    use crate::linestart::{ExecutorStart, Rejected};
     use crate::testdir::TestDir;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
@@ -817,23 +817,34 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// The first executor session it starts has an empty starter number.
-    struct FirstUnnamed(u32);
+    /// Collects the units it launches. U-2 is refused by a blank admitted starter; when `late`, it is launched instead
+    /// with a session that has no number and no starter.
+    struct BadSecond {
+        late: bool,
+        launched: Vec<String>,
+    }
 
-    impl Executor for FirstUnnamed {
+    impl Executor for BadSecond {
+        fn admit(&mut self, unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
+            Ok((unit == "U-2" && !self.late).then(String::new))
+        }
+
         fn start(&mut self, unit: &str) -> Result<ExecutorStart, String> {
-            self.0 += 1;
+            self.launched.push(unit.to_string());
             let mut started = StandIn(None).start(unit)?;
-            if self.0 == 1 {
-                started.session.started_by = Some(String::new());
+            if self.late && unit == "U-2" {
+                started.session.number = String::new();
+                started.session.started_by = None;
             }
             Ok(started)
         }
     }
 
-    #[test]
-    fn a_failed_line_start_in_a_full_run_keeps_the_other_units() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir::new("buildloop", "startfails")?;
+    type Stepped = (Result<Vec<StepOutcome>, LoopError>, Vec<(String, String)>);
+
+    /// A green full run of U-1 that gives out U-2 and U-3; gives the answer and the run and active starts.
+    fn full_run_of_two(executor: &mut BadSecond) -> Result<Stepped, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("buildloop", if executor.late { "startfails" } else { "refused" })?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let dependents = [("U-2", "b.rs"), ("U-3", "c.rs")].map(|(id, file)| {
             format!(
@@ -866,25 +877,45 @@ pub(crate) mod tests {
             unit: "U-1".into(),
             green: true,
         };
-        let mut executor = FirstUnnamed(0);
         let reading = UsageReading { percent: 10 };
-        let done = step(&mut core, &ctx, &mut executor, reading, full);
+        let done = step(&mut core, &ctx, executor, reading, full);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let started = events.filter(|e| e.kind == "run_started" || e.kind == "active_started");
+        let started = started.map(|e| (e.kind.clone(), e.unit.clone().unwrap_or_default()));
+        Ok((done, started.collect()))
+    }
+
+    #[test]
+    fn a_failed_line_start_in_a_full_run_keeps_the_other_units() -> Result<(), Box<dyn std::error::Error>> {
+        let u3 = [("run_started", "U-3"), ("active_started", "U-3")].map(|(k, u)| (k.to_string(), u.to_string()));
+        let mut executor = BadSecond {
+            late: false,
+            launched: Vec::new(),
+        };
+        let (done, started) = full_run_of_two(&mut executor)?;
+        let done = done.map_err(|e| format!("{e:?}"))?;
+        assert!(matches!(
+            done.as_slice(),
+            [
+                StepOutcome::Done { .. },
+                StepOutcome::StartFailed { unit: refused, .. },
+                StepOutcome::Started { unit: next, .. },
+            ] if refused == "U-2" && next == "U-3"
+        ));
+        assert_eq!(executor.launched, ["U-3"]);
+        assert_eq!(started, u3);
+        let mut executor = BadSecond {
+            late: true,
+            launched: Vec::new(),
+        };
+        let (done, started) = full_run_of_two(&mut executor)?;
         assert!(matches!(
             done,
             Err(LoopError::Move(MoveRecordError::Core(CoreError::JournalFault(_))))
         ));
-        assert_eq!(executor.0, 2);
-        let events = core.events_after(0).iter().map(Recorded::event);
-        let started: Vec<_> = events
-            .filter(|e| e.kind == "run_started" || e.kind == "active_started")
-            .map(|e| (e.kind.as_str(), e.unit.as_deref()))
-            .collect();
-        let want = [
-            ("run_started", Some("U-2")),
-            ("run_started", Some("U-3")),
-            ("active_started", Some("U-3")),
-        ];
-        assert_eq!(started, want);
+        assert_eq!(executor.launched, ["U-2", "U-3"]);
+        let u2 = ("run_started".to_string(), "U-2".to_string());
+        assert_eq!(started, [[u2].as_slice(), &u3].concat());
         Ok(())
     }
 }
