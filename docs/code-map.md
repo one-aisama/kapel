@@ -141,6 +141,7 @@
 | `crates/kapel-project/src/stepcheck.rs` | Each template step is passed only by its check (R-109). |
 | `crates/kapel-project/src/steplog.rs` | Template steps kept in the journal: the step event, progress and recording (R-109). |
 | `crates/kapel-project/src/structure.rs` | The two structure diagrams of a project, tied to a requirements baseline (R-030). |
+| `crates/kapel-project/src/systemuse.rs` | The system a unit works under, and the projects that use a system (R-135, R-136). |
 | `crates/kapel-project/src/template.rs` | The new-project template as ordered steps (R-109). |
 | `crates/kapel-reqs/src/assignment.rs` | The assignment of the project review by a fresh read-only agent before the baseline version (R-027). |
 | `crates/kapel-reqs/src/baseline.rs` | Baseline versions of the requirements, their history of what and why, and the version fields (R-028). |
