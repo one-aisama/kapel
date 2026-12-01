@@ -193,6 +193,7 @@
 | `crates/kapel-sessions/src/writeguard.rs` | Write guard: a sub-center writes only inside its worktrees (R-016). |
 | `crates/kapel-system/src/change.rs` | Changing one system without changing the others, with a journal record per change (R-012). |
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
+| `crates/kapel-system/src/copy.rs` | Copying a system into a new one that names its origin (R-136, R-088). |
 | `crates/kapel-system/src/edit.rs` | Edits of one system's parts: a pure change that returns a validated copy (R-012, R-084). |
 | `crates/kapel-system/src/feed/claude_code.rs` | Feeding a system into Claude Code: its text and hook registrations (R-130, R-132). |
 | `crates/kapel-system/src/feed/mod.rs` | The feeding layer: the only part of a system's handling that differs between harnesses (R-132). |

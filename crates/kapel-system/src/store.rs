@@ -16,11 +16,19 @@ pub struct Revision {
     pub session: String,
 }
 
+/// The system a copy was made from, at the version it had then (R-136).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub system: String,
+    pub version: u32,
+}
+
 /// A stored system: the current version and all saved versions, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub(crate) system: System,
     pub(crate) history: Vec<Revision>,
+    pub(crate) origin: Option<Origin>,
 }
 
 impl Entry {
@@ -30,6 +38,11 @@ impl Entry {
 
     pub fn history(&self) -> &[Revision] {
         &self.history
+    }
+
+    /// `None` for a created system.
+    pub fn origin(&self) -> Option<&Origin> {
+        self.origin.as_ref()
     }
 }
 
@@ -81,7 +94,13 @@ impl SystemStore {
             session: author.who().session.clone().unwrap_or_default(),
         };
         let history = vec![revision];
-        self.entries.insert(system.name.clone(), Entry { system, history });
+        let name = system.name.clone();
+        let entry = Entry {
+            system,
+            history,
+            origin: None,
+        };
+        self.entries.insert(name, entry);
         Ok(event)
     }
 
