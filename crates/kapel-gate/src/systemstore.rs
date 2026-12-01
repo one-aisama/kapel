@@ -32,6 +32,14 @@ impl OsResultStore {
         recorded
     }
 
+    /// Inputs that gave both green and red on this system.
+    pub fn flaky(&self, system: Os) -> &[Fingerprint] {
+        match self.stores.iter().find(|(os, _)| *os == system) {
+            Some((_, store)) => store.flaky(),
+            None => &[],
+        }
+    }
+
     /// The stored result of each system for this input.
     pub fn results(&self, fp: &Fingerprint) -> Vec<SystemResult> {
         self.stores
@@ -127,6 +135,31 @@ mod tests {
         let red = gate_mark(&[(Windows, Some(1)), (Linux, Some(1))]);
         assert_eq!(red.outcome(), RunOutcome::Red);
         assert_eq!(red.failed_steps(), ["linux: test", "windows: test"]);
+    }
+
+    #[test]
+    fn windows_green_then_red_is_red_and_unstable_on_windows_only() {
+        let mut store = OsResultStore::default();
+        assert!(store.flaky(Windows).is_empty());
+        store.record(Linux, mark(Some(0)));
+        store.record(Windows, mark(Some(0)));
+        store.record(Windows, mark(Some(1)));
+        let required = RequiredSystems::new(vec![Linux, Windows]).unwrap();
+        let red = store.gate_mark(&fp(), &required);
+        assert_eq!(red.outcome(), RunOutcome::Red);
+        assert_eq!(red.failed_steps(), ["windows: test"]);
+        assert!(!red.lets_pass(&fp()));
+        assert_eq!(store.flaky(Windows), [fp()]);
+        assert!(store.flaky(Linux).is_empty());
+    }
+
+    #[test]
+    fn different_outcomes_on_two_systems_are_not_unstable() {
+        let mut store = OsResultStore::default();
+        store.record(Linux, mark(Some(0)));
+        store.record(Windows, mark(Some(1)));
+        assert!(store.flaky(Linux).is_empty());
+        assert!(store.flaky(Windows).is_empty());
     }
 
     #[test]
