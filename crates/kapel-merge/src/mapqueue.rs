@@ -36,7 +36,7 @@ pub fn prepare_map(tree: &impl FreshTree) -> Result<MapStep, Vec<String>> {
     }
 }
 
-/// [`Queue::admit`] behind a rebuild of the map on the checked tree; a map that is not fresh
+/// Queue admission behind a rebuild of the map on the checked tree; a map that is not fresh
 /// leaves the queue unchanged.
 pub fn admit_fresh_map(
     queue: &mut Queue,
