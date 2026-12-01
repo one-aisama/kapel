@@ -205,6 +205,7 @@
 | `crates/kapel-wire/src/linecount.rs` | Which added lines of a file are code, by its language: blank and comment-only lines are not (R-035). |
 | `crates/kapel-wire/src/linestart.rs` | Starting the line of a given-out unit: executor session and run events (R-091, R-016). |
 | `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
+| `crates/kapel-wire/src/mergeadmit.rs` | Admission to the main branch goes through the fresh map check, and a map refusal is recorded (R-076). |
 | `crates/kapel-wire/src/mergeapply.rs` | A merge outcome moves the merged units to Merged and the failed one to RolledBack (R-041, R-075, R-099). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
