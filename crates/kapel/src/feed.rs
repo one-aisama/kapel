@@ -27,6 +27,7 @@ use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
+use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
@@ -56,6 +57,7 @@ pub struct LocalFeed {
     /// The running merge with its unit, and the units whose merge is blocked.
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
+    resume: Resume,
 }
 
 impl LocalFeed {
@@ -69,6 +71,7 @@ impl LocalFeed {
             stopped: HashSet::new(),
             merge: None,
             held: HashSet::new(),
+            resume: Resume::default(),
         }
     }
 
@@ -188,11 +191,14 @@ impl LocalFeed {
 
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
-        usage_reading(core, &self.parts.project.name, self.parts.assumed).ok()
+        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
+        self.resume.reading(reading.as_ref());
+        reading
     }
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
-        let mut signals = Vec::new();
+        let parts = &self.parts;
+        let mut signals = self.resume.signals(core, &parts.project.name, &parts.plan);
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
@@ -449,6 +455,8 @@ mod tests {
             // The end of the turn is handled elsewhere: no nudge starts a second turn here.
             feed.finished.insert("7".into());
             let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            // The first call recovers a restart: it comes before any session of this run exists.
+            feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching("sh")?;
             launching.args = vec!["-c".into(), ASKING.into()];
             if answers {

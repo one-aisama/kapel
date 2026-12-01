@@ -17,6 +17,7 @@ pub mod queued;
 pub mod recover;
 pub mod remotelaunch;
 pub mod remotesandbox;
+pub mod resume;
 mod reviewjournal;
 pub mod reviews;
 pub mod serve;
