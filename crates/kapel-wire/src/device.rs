@@ -9,11 +9,34 @@ use kapel_model::Role;
 use serde_json::{Value, json};
 
 /// R-060, R-099: a pool change as an event of the device; kinds are `device_added`,
-/// `device_confirmed`, `device_rejected`, `device_vanished` and `device_retired`.
+/// `device_confirmed`, `device_rejected`, `device_vanished`, `device_retired` and `device_reconnected`.
 pub fn device_event(kind: &str, id: &DeviceId, data: Value) -> Event {
     let mut event = draft(kind, Role::Program, None, data);
     event.device = Some(id.as_str().to_string());
     event
+}
+
+/// Why a device was not connected again.
+#[derive(Debug, thiserror::Error)]
+pub enum ReconnectError {
+    #[error("the device is not withdrawn")]
+    NotWithdrawn,
+    #[error("{0}")]
+    Core(#[from] CoreError),
+}
+
+/// R-137, R-099: the owner connects a withdrawn device again; it must pass the check again.
+/// Journal first: when the write fails, the pool stays as before.
+pub fn reconnect_device(core: &mut Core, pool: &mut Pool, card: DeviceCard, now: u64) -> Result<(), ReconnectError> {
+    if pool.state(&card.id) != Some(PoolState::Retired) {
+        return Err(ReconnectError::NotWithdrawn);
+    }
+    let mut event = device_event("device_reconnected", &card.id, json!({}));
+    event.who.role = Role::Owner;
+    core.record(event)?;
+    // A retired device is known, so the pool cannot refuse the reconnection.
+    let _reconnected = pool.reconnect(card, now);
+    Ok(())
 }
 
 /// R-062, R-063, R-099: sweeps the pool for silent devices and records one `device_vanished` event for each.
@@ -88,6 +111,10 @@ pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
             },
             "device_confirmed" => pool.apply_check(&id, Verdict::Confirmed),
             "device_retired" => pool.retire(&id),
+            "device_reconnected" => match cards.iter().find(|c| c.id == id) {
+                Some(card) => pool.reconnect(card.clone(), now),
+                None => continue,
+            },
             "device_vanished" => pool.restore(&id, PoolState::Vanished, now),
             _ => continue,
         };
@@ -254,6 +281,55 @@ mod tests {
         for name in ["a", "b"] {
             assert_eq!(rebuilt.state(&id(name)?), pool.state(&id(name)?));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdrawn_device_is_connected_again_by_the_owner() -> R {
+        let (_dir, mut core, mut pool) = live("reconnect")?;
+        let cards = parse_devices(&format!("{}{}", card("a"), card("b"))).map_err(|e| e.to_string())?;
+        let a = id("a")?;
+        pool.retire(&a).map_err(|e| format!("{e:?}"))?;
+        core.record(device_event("device_retired", &a, json!({})))?;
+        reconnect_device(&mut core, &mut pool, cards[0].clone(), 2000)?;
+        let rebuilt = rebuild_pool(&cards, core.events_after(0));
+        assert_eq!(pool.state(&a), Some(PoolState::Checking));
+        assert_eq!(rebuilt.state(&a), Some(PoolState::Checking));
+        let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let history = events.iter().filter(|e| e.device.as_deref() == Some("a"));
+        assert_eq!(
+            history.map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+            [
+                "device_added",
+                "device_confirmed",
+                "device_retired",
+                "device_reconnected"
+            ]
+        );
+        let last = events.last().ok_or("no events")?;
+        assert_eq!(last.who.role, Role::Owner);
+        assert_eq!(last.data, Some(json!({})));
+        pool.apply_check(&a, Verdict::Confirmed).map_err(|e| format!("{e:?}"))?;
+        core.record(device_event("device_confirmed", &a, json!({})))?;
+        let rebuilt = rebuild_pool(&cards, core.events_after(0));
+        assert_eq!(pool.state(&a), Some(PoolState::InPool));
+        assert_eq!(rebuilt.state(&a), Some(PoolState::InPool));
+        Ok(())
+    }
+
+    #[test]
+    fn reconnecting_an_unknown_or_in_pool_device_writes_nothing() -> R {
+        let (_dir, mut core, mut pool) = live("reconnect-refused")?;
+        let cards = parse_devices(&format!("{}{}", card("a"), card("z"))).map_err(|e| e.to_string())?;
+        let before = core.events_after(0).len();
+        for card in cards {
+            let result = reconnect_device(&mut core, &mut pool, card, 2000);
+            assert!(matches!(result, Err(ReconnectError::NotWithdrawn)));
+        }
+        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(pool.state(&id("a")?), Some(PoolState::InPool));
+        assert_eq!(pool.last_seen(&id("a")?), Some(10));
+        assert_eq!(pool.state(&id("z")?), None);
         Ok(())
     }
 }
