@@ -159,6 +159,19 @@ mod tests {
     }
 
     #[test]
+    fn only_the_pre_tool_use_event_is_pre_tool_use() {
+        assert!(is_pre_tool_use(&json!({"hook_event_name":"PreToolUse"})));
+        for other in [
+            json!({}),
+            Value::Null,
+            json!({"hook_event_name":1}),
+            json!({"hook_event_name":"PostToolUse"}),
+        ] {
+            assert!(!is_pre_tool_use(&other), "{other}");
+        }
+    }
+
+    #[test]
     fn hook_decision_lines() {
         assert_eq!(
             hook_allow("q", "in scope"),
