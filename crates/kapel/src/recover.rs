@@ -92,7 +92,7 @@ fn run_event<'a>(events: &'a [Recorded], project: &str, kind: &str, run: &Option
 }
 
 /// A program event with the restart as its reason; seq 0, `Core::record` sets it.
-fn program_event(project: &str, kind: &str, unit: Option<&str>) -> Event {
+pub(crate) fn program_event(project: &str, kind: &str, unit: Option<&str>) -> Event {
     let who = Who {
         role: Role::Program,
         session: None,
