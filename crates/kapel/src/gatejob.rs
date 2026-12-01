@@ -1,7 +1,13 @@
-//! The gate steps of a handed-in unit (R-053, R-058).
+//! The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058).
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
+
+use kapel_gate::steps::Gate;
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::Step;
+use kapel_runs::local::{Limiter, Step, run_gate};
+use kapel_wire::unitclone::create_unit_folder;
 
 /// Time limit of the unit check when the project declares no gate step.
 const CHECK_TIMEOUT_SECS: u64 = 600;
@@ -30,9 +36,37 @@ pub fn gate_steps(project: &LocalProject, unit_check: &str) -> Vec<Step> {
     steps
 }
 
+/// Runs the gate on a fresh clone of exactly `commit` under `units`, and removes the clone.
+/// Never in the agent's folder: the reviewer works there at the same time, and its ignored
+/// files must not count. A clone that cannot be made gives no result.
+pub fn spawn_gate(
+    repo: PathBuf,
+    units: PathBuf,
+    unit: String,
+    commit: String,
+    steps: Vec<Step>,
+    limiter: Limiter,
+) -> JoinHandle<Gate> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::thread::spawn(move || {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let folder = units.join(format!("gate-{unit}-{}-{number}", std::process::id()));
+        if let Err(error) = create_unit_folder(&repo, &folder, &unit, &commit) {
+            eprintln!("kapel: no gate for unit {unit:?}: {error}");
+            return Gate::planned(steps.iter().map(|step| step.name.as_str()));
+        }
+        let gate = run_gate(&folder, &steps, &limiter);
+        // A failed removal must not change the result of the gate.
+        drop(std::fs::remove_dir_all(&folder));
+        gate
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use kapel_model::RunOutcome;
     use kapel_project::localproject::{GateStep, parse_project};
 
     fn project(gate: &[(&str, bool, u64)]) -> Result<LocalProject, Box<dyn std::error::Error>> {
@@ -94,6 +128,70 @@ mod tests {
     fn without_project_steps_the_unit_check_has_its_own_limit() -> Result<(), Box<dyn std::error::Error>> {
         let got = gate_steps(&project(&[])?, "make check");
         assert_eq!(got, [step("unit check", "make check", true, 600)]);
+        Ok(())
+    }
+
+    /// A temp folder with a repository `repo` of one commit that has `a.txt`; removed on drop.
+    #[cfg(target_os = "linux")]
+    struct Temp(PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl Temp {
+        fn new(label: &str) -> std::io::Result<Self> {
+            let name = format!("kapel-gatejob-{}-{label}", std::process::id());
+            let temp = Self(std::env::temp_dir().join(name));
+            std::fs::create_dir_all(temp.0.join("repo"))?;
+            temp.git(&["init", "-q"])?;
+            std::fs::write(temp.0.join("repo/a.txt"), "a\n")?;
+            temp.git(&["add", "a.txt"])?;
+            temp.git(&["commit", "-q", "-m", "a"])?;
+            Ok(temp)
+        }
+
+        fn git(&self, args: &[&str]) -> std::io::Result<String> {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(self.0.join("repo"))
+                .args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+                .args(args)
+                .output()?;
+            assert!(output.status.success(), "git {args:?}");
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        }
+
+        fn gate(&self, commit: &str) -> std::thread::Result<Gate> {
+            let steps = vec![step("has a", "test -f a.txt", false, 30)];
+            let (repo, units) = (self.0.join("repo"), self.0.join("units"));
+            let limiter = Limiter::default();
+            spawn_gate(repo, units, "U-1".to_owned(), commit.to_owned(), steps, limiter).join()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_green_gate_leaves_no_gate_folder() -> std::io::Result<()> {
+        let temp = Temp::new("green")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let outcome = temp.gate(&commit).map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::Green)), "{outcome:?}");
+        assert_eq!(std::fs::read_dir(temp.0.join("units"))?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unknown_commit_is_no_result() -> std::io::Result<()> {
+        let temp = Temp::new("unknown")?;
+        let outcome = temp.gate("no-such-commit").map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::NoResult)), "{outcome:?}");
         Ok(())
     }
 }
