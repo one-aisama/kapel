@@ -18,6 +18,8 @@ const VARS: [&str; 4] = [
 ];
 /// The caller's `PSModulePath` on its way to the core; absent when the caller has none.
 const MODULES: &str = "KAPEL_RELAY_MODULES";
+/// How long the relay waits for its answer to be collected: well past the whole wait of `kapel start`.
+const UNCOLLECTED: Duration = Duration::from_secs(60);
 /// Fixed text without values. With no redirect and no `-NoNewWindow` it is a shell launch, which passes no handles.
 const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
     Start-Process -FilePath $env:KAPEL_RELAY_PROGRAM -ArgumentList 'relay-serve' -WindowStyle Hidden";
@@ -38,10 +40,7 @@ impl Started {
     /// Ends the process; fails harmlessly on one that has already exited.
     pub fn kill(self) {
         match self.child {
-            Some(mut child) => {
-                drop(child.kill());
-                drop(child.wait());
-            }
+            Some(mut child) => stop(&mut child),
             None => {
                 let mut kill = Command::new("taskkill");
                 kill.args(taskkill_args(self.pid, &self.image));
@@ -49,6 +48,12 @@ impl Started {
             }
         }
     }
+}
+
+/// Kills and reaps `child`; fails harmlessly on one that has already exited.
+fn stop(child: &mut Child) {
+    drop(child.kill());
+    drop(child.wait());
 }
 
 fn image_name(program: &Path) -> String {
@@ -118,22 +123,65 @@ fn unicode(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| io::Error::other(format!("not Unicode: {}", path.display())))
 }
 
-/// The relay: starts the core that the variables describe and answers with its process id.
+/// The relay: starts the core that the variables describe, answers with its process id and waits for that to be read.
 pub fn relay() -> io::Result<()> {
-    let var = |name| std::env::var(name).map_err(io::Error::other);
+    let var = |name| std::env::var(name).map_err(|e| io::Error::other(format!("{name}: {e}")));
     let [program, args, log, answer] = VARS.map(var);
-    let args: Vec<String> = serde_json::from_str(&args?)?;
-    let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
     let answer = PathBuf::from(answer?);
-    let hidden = VARS.into_iter().chain([MODULES]).map(|name| (name, None));
-    // PowerShell has put its own module path here; the core gets the caller's, or none.
-    let env: Vec<_> = hidden.chain([("PSModulePath", std::env::var_os(MODULES))]).collect();
-    let text = spawn_with(Path::new(&program?), &args, Path::new(&log?), &env)
-        .map_or_else(|e| e.to_string(), |child| child.id().to_string());
+    answer_with([program, args, log], std::env::var_os(MODULES), &answer, UNCOLLECTED)
+}
+
+/// The relay once the answer path is known: whatever fails before there is a core is the answer.
+fn answer_with(
+    values: [io::Result<String>; 3],
+    modules: Option<OsString>,
+    answer: &Path,
+    limit: Duration,
+) -> io::Result<()> {
+    let started = launch(values, modules);
+    let text = match &started {
+        Ok(child) => child.id().to_string(),
+        Err(e) => e.to_string(),
+    };
     // Renamed into place, so the reader never sees a part of it.
     let part = answer.with_extension("part");
-    std::fs::write(&part, text)?;
-    std::fs::rename(part, answer)
+    let written = std::fs::write(&part, text).and_then(|()| std::fs::rename(part, answer));
+    if let Ok(mut child) = started {
+        match written {
+            Ok(()) => await_collection(&mut child, answer, limit),
+            // Nobody can learn of this core.
+            Err(_) => stop(&mut child),
+        }
+    }
+    written
+}
+
+/// Starts the core from the program, the serve arguments and the log.
+fn launch([program, args, log]: [io::Result<String>; 3], modules: Option<OsString>) -> io::Result<Child> {
+    let args: Vec<String> = serde_json::from_str(&args?)?;
+    let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+    let hidden = VARS.into_iter().chain([MODULES]).map(|name| (name, None));
+    // PowerShell has put its own module path here; the core gets the caller's, or none.
+    let env: Vec<_> = hidden.chain([("PSModulePath", modules)]).collect();
+    spawn_with(Path::new(&program?), &args, Path::new(&log?), &env)
+}
+
+/// Returns once `answer` is removed; after `limit` removes it itself and stops the core nobody collected.
+/// The caller holds `child`, so its process id cannot have passed to another process.
+fn await_collection(child: &mut Child, answer: &Path, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while !matches!(answer.try_exists(), Ok(false)) {
+        // Reaps a core that exits during the wait.
+        drop(child.try_wait());
+        if Instant::now() >= deadline {
+            // A file gone just now was collected after all.
+            if !matches!(std::fs::remove_file(answer), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+                stop(child);
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Spawns `program` apart from the caller's process group, with no input and both outputs appended to `log`.
@@ -179,5 +227,64 @@ mod tests {
             taskkill_args(42, &image),
             ["/F", "/PID", "42", "/FI", "IMAGENAME eq kapel.exe"]
         );
+    }
+
+    fn answer_path(test: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("kapel-relay-{}-{test}.pid", std::process::id()))
+    }
+
+    /// A system command that runs far longer than any test here; the test stops it.
+    fn idle_child() -> Child {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "60", "127.0.0.1"])
+        } else {
+            ("sleep", &["60"])
+        };
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::null()).stdout(Stdio::null());
+        command.spawn().unwrap()
+    }
+
+    #[test]
+    fn a_core_nobody_collected_is_stopped_and_its_answer_removed() {
+        let answer = answer_path("uncollected");
+        std::fs::write(&answer, "1").unwrap();
+        let mut child = idle_child();
+        await_collection(&mut child, &answer, Duration::from_millis(100));
+        let exited = matches!(child.try_wait(), Ok(Some(_)));
+        stop(&mut child);
+        assert!(exited);
+        assert!(!answer.exists());
+    }
+
+    #[test]
+    fn a_collected_answer_leaves_the_core_running_and_ends_the_wait() {
+        let answer = answer_path("collected");
+        std::fs::write(&answer, "1").unwrap();
+        let mut child = idle_child();
+        let limit = Duration::from_secs(30);
+        let since = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                std::fs::remove_file(&answer).unwrap();
+            });
+            await_collection(&mut child, &answer, limit);
+        });
+        let waited = since.elapsed();
+        let running = matches!(child.try_wait(), Ok(None));
+        stop(&mut child);
+        assert!(running);
+        assert!(waited < limit);
+    }
+
+    #[test]
+    fn an_error_before_there_is_a_core_is_the_answer() {
+        let answer = answer_path("error");
+        let values = ["program", "not JSON", "log"].map(|v| Ok(v.to_string()));
+        answer_with(values, None, &answer, Duration::ZERO).unwrap();
+        let text = std::fs::read_to_string(&answer).unwrap();
+        std::fs::remove_file(&answer).unwrap();
+        assert!(text.contains("expected"), "{text}");
     }
 }
