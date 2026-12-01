@@ -9925,3 +9925,15 @@ files = ["crates/kapel-project/src/systemuse.rs", "docs/code-map.md"]
 size = 40
 check = "cargo test -p kapel-project"
 what = """R-135, review note on U-774. The move table (kapel-plan moves.rs) also allows in_list, then waits_slot, then running; system_of_unit does not count that path as a give-out, so such a unit gets None or the system of an earlier give-out. Count as the latest give-out a move to running that comes from in_list directly or through waits_slot entered from in_list (the system is the one before the move to running). A unit that goes to waits_slot from another state is not newly given out. Test the path through waits_slot after a switch."""
+
+# ---------- units added by a sub-center for item P-031: SC-65 non-blocking review notes on R-138 (R-051)
+
+[[unit]]
+id = "U-825"
+item = "P-031"
+title = "tests: the text of a link refusal and the order of its checks"
+deps = []
+files = ["crates/kapel-system/src/envlink.rs"]
+size = 35
+check = "cargo test -p kapel-system"
+what = """Test only (R-138, R-051). Review notes on U-804: add a test that (1) the Display text of LinkError::InUse returned by can_disconnect for a role of project p names the environment, the project and the role (assert on the returned error's text), and the texts of Blank, AlreadyConnected and NotConnected name the environment where they carry one; (2) a not connected environment that a role still uses gives NotConnected, not InUse."""
