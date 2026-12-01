@@ -208,6 +208,7 @@
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
+| `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal (R-013). |
 | `crates/kapel-wire/src/run.rs` | Wiring of run records to the journal. |
 | `crates/kapel-wire/src/runevents.rs` | Run, merge and code map events that the metrics read (R-091). |

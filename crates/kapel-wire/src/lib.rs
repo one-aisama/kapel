@@ -17,6 +17,7 @@ pub mod mergeapply;
 pub mod pick;
 pub mod plan;
 pub mod reconcile;
+pub mod release;
 pub mod rolemodel;
 pub mod run;
 pub mod runevents;
