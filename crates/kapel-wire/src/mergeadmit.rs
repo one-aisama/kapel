@@ -133,6 +133,23 @@ mod tests {
     }
 
     #[test]
+    fn source_without_a_header_is_refused_and_recorded_as_missing_header() -> R {
+        let (dir, mut core, mut queue, _) = setup("noheader")?;
+        fs::write(dir.join(MODULE), "fn demo() {}\n")?;
+        let before = queue.clone();
+        let tree = CheckedTree::read(&dir, Path::new(MAP))?;
+        let refused = admit_checked(&mut core, &mut queue, &check("m0"), true, &tree);
+        let missing = MapVerdict::MissingHeader(vec![MODULE.into()]);
+        assert!(matches!(refused, Err(MergeAdmitError::Refused(MapAdmitError::Map(v))) if v == missing));
+        assert_eq!(queue, before);
+        let events = refusals(&core);
+        assert_eq!(events.len(), 1);
+        let data = json!({"reason": "missing_header", "modules": [MODULE], "stack": ["c1"]});
+        assert_eq!(events[0].data, Some(data));
+        Ok(())
+    }
+
+    #[test]
     fn stale_base_is_the_queue_error_and_records_no_map_refusal() -> R {
         let (dir, mut core, mut queue, new) = setup("base")?;
         fs::write(dir.join(MAP), new)?;
