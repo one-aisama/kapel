@@ -84,7 +84,7 @@ mod tests {
             full_run_green: false,
         };
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
-        let mut go = |core: &mut Core, path: &[UnitStatus]| -> R {
+        let go = |core: &mut Core, path: &[UnitStatus]| -> R {
             for to in path {
                 record_move(core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
