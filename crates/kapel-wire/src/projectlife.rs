@@ -152,7 +152,7 @@ fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeEr
         }
         let waits = State::from_events(events).status(&unit) == Some(UnitStatus::WaitsAnswer);
         record_run_finished(core, project, run, &unit, Some(&device), RunOutcome::NoResult)?;
-        record_active_ended(core, ActiveKind::Line, &id)?;
+        record_active_ended(core, project, ActiveKind::Line, &id)?;
         if waits {
             let proof = MoveProof {
                 merged: false,
