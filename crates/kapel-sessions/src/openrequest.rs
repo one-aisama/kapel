@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use kapel_claude::Incoming;
-use kapel_claude::session::Answer;
+use kapel_claude::session::{Answer, Session, SessionError};
 use thiserror::Error;
 
 /// The tool through which the model asks the user a question.
@@ -93,6 +93,34 @@ pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, Repl
         (true, OwnerReply::Text(text)) if text.trim().is_empty() => Err(ReplyError::EmptyText),
         (true, OwnerReply::Text(text)) => Ok(Answer::Deny(format!("The owner's answer to your question: {text}"))),
     }
+}
+
+/// Why the owner's reply did not reach the session.
+#[derive(Debug, Error)]
+pub enum OpenAnswerError {
+    #[error(transparent)]
+    Reply(#[from] ReplyError),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+/// Sends the owner's reply as the answer to the oldest open request of the session (R-139).
+///
+/// The request is closed only after a successful send: a refused reply or a failed send leaves it
+/// open. The caller passes the live session of this number and records `permission_answered` itself.
+pub async fn answer_open(
+    open: &mut OpenRequests,
+    number: &str,
+    reply: &OwnerReply,
+    session: &mut Session,
+) -> Result<(), OpenAnswerError> {
+    let request = open.oldest(number).ok_or(ReplyError::NoOpenRequest)?.clone();
+    let answer = answer_for(&request, reply)?;
+    session.answer(&request, answer).await?;
+    if let Some(id) = id_of(&request) {
+        open.close(number, id);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

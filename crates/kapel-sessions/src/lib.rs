@@ -39,7 +39,7 @@ pub use folderrule::{RootInFolder, check_folder_on};
 pub use guarded::decide_guarded;
 pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
 pub use launchargs::launch_args;
-pub use openrequest::{OpenRequests, OwnerReply, ReplyError, answer_for};
+pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, answer_for, answer_open};
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
