@@ -1,4 +1,4 @@
-//! Kapel projects: the project card, registration and description.
+//! Kapel projects: registration, new-project template, description, stack, structure and skeleton.
 
 pub mod card;
 pub mod description;

@@ -6,7 +6,7 @@ use kapel_journal::{Event, Recorded, Who};
 
 const REGISTERED: &str = "project_registered";
 
-/// Builds the event of a registration; the journal writer sets `seq`.
+/// Builds the event of a registration with `seq` 0; `Journal::append` assigns no number and writes `seq` as given.
 pub fn registration_event(reg: &Registration, who: Who) -> Result<Event, serde_json::Error> {
     Ok(Event {
         seq: 0,

@@ -122,7 +122,7 @@
 | `crates/kapel-plan/src/withdraw.rs` | Plan for withdrawing a unit: what to cancel, leave and close (R-047, R-044). |
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
 | `crates/kapel-project/src/description.rs` | The project description with its four parts and unclear marks (R-023). |
-| `crates/kapel-project/src/lib.rs` | Kapel projects: the project card, registration and description. |
+| `crates/kapel-project/src/lib.rs` | Kapel projects: registration, new-project template, description, stack, structure and skeleton. |
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
 | `crates/kapel-project/src/retelling.rs` | The retelling to the owner, confirmed only by the owner's word (R-023). |
 | `crates/kapel-project/src/sample.rs` | A sound sample project "p" that passes every template step, for tests (R-109). |
