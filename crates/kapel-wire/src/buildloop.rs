@@ -322,7 +322,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
-    use crate::linestart::ExecutorStart;
+    use crate::linestart::{ExecutorStart, Rejected};
     use crate::testdir::TestDir;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
@@ -817,17 +817,17 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// The first executor session it starts has an empty starter number.
-    struct FirstUnnamed(u32);
+    /// Admits U-2 with a blank starter, so that its start is refused; collects the units it launches.
+    struct BlankForSecond(Vec<String>);
 
-    impl Executor for FirstUnnamed {
+    impl Executor for BlankForSecond {
+        fn admit(&mut self, unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
+            Ok((unit == "U-2").then(String::new))
+        }
+
         fn start(&mut self, unit: &str) -> Result<ExecutorStart, String> {
-            self.0 += 1;
-            let mut started = StandIn(None).start(unit)?;
-            if self.0 == 1 {
-                started.session.started_by = Some(String::new());
-            }
-            Ok(started)
+            self.0.push(unit.to_string());
+            StandIn(None).start(unit)
         }
     }
 
@@ -866,24 +866,25 @@ pub(crate) mod tests {
             unit: "U-1".into(),
             green: true,
         };
-        let mut executor = FirstUnnamed(0);
+        let mut executor = BlankForSecond(Vec::new());
         let reading = UsageReading { percent: 10 };
         let done = step(&mut core, &ctx, &mut executor, reading, full);
+        let done = done.map_err(|e| format!("{e:?}"))?;
         assert!(matches!(
-            done,
-            Err(LoopError::Move(MoveRecordError::Core(CoreError::JournalFault(_))))
+            done.as_slice(),
+            [
+                StepOutcome::Done { .. },
+                StepOutcome::StartFailed { unit: refused, .. },
+                StepOutcome::Started { unit: next, .. },
+            ] if refused == "U-2" && next == "U-3"
         ));
-        assert_eq!(executor.0, 2);
+        assert_eq!(executor.0, ["U-3"]);
         let events = core.events_after(0).iter().map(Recorded::event);
         let started: Vec<_> = events
             .filter(|e| e.kind == "run_started" || e.kind == "active_started")
             .map(|e| (e.kind.as_str(), e.unit.as_deref()))
             .collect();
-        let want = [
-            ("run_started", Some("U-2")),
-            ("run_started", Some("U-3")),
-            ("active_started", Some("U-3")),
-        ];
+        let want = [("run_started", Some("U-3")), ("active_started", Some("U-3"))];
         assert_eq!(started, want);
         Ok(())
     }
