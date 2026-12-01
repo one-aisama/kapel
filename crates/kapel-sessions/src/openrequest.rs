@@ -1,10 +1,10 @@
 //! Open requests of sessions, left unanswered by their rule, and the owner's answer to one (R-139, R-006).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use kapel_claude::Incoming;
 use kapel_claude::session::{Answer, Session, SessionError};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 /// The tool through which the model asks the user a question.
@@ -64,6 +64,8 @@ pub enum OwnerReply {
     Allow,
     Deny(String),
     Text(String),
+    /// Question text to the chosen labels or the owner's own text.
+    Answers(BTreeMap<String, Vec<String>>),
 }
 
 /// Why a reply cannot answer a request.
@@ -71,7 +73,7 @@ pub enum OwnerReply {
 pub enum ReplyError {
     #[error("there is no open request")]
     NoOpenRequest,
-    #[error("a text answers only a question")]
+    #[error("a text or answers fit only a question")]
     NotAQuestion,
     #[error("a question needs a text answer")]
     NeedsText,
@@ -81,12 +83,15 @@ pub enum ReplyError {
     SeveralQuestions,
     #[error("the question request has no readable question")]
     BadQuestion,
+    #[error("the answers do not fit the questions of the request")]
+    AnswersDoNotFit,
 }
 
 /// The answer to send to the session for the owner's reply to this request.
 ///
 /// A text answers a question natively: an allow whose updated input holds the same questions and
 /// the text as the answer to the only one (`docs/claude-code-stream.md`, "Answering a question").
+/// `Answers` does the same for every question of the request.
 /// A plain allow would run the question with no answer, so a question refuses it.
 pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, ReplyError> {
     let Incoming::CanUseTool { tool_name, input, .. } = request else {
@@ -95,10 +100,11 @@ pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, Repl
     match (tool_name == QUESTION_TOOL, reply) {
         (_, OwnerReply::Deny(why)) => Ok(Answer::Deny(why.clone())),
         (false, OwnerReply::Allow) => Ok(Answer::Allow),
-        (false, OwnerReply::Text(_)) => Err(ReplyError::NotAQuestion),
+        (false, OwnerReply::Text(_) | OwnerReply::Answers(_)) => Err(ReplyError::NotAQuestion),
         (true, OwnerReply::Allow) => Err(ReplyError::NeedsText),
         (true, OwnerReply::Text(text)) if text.trim().is_empty() => Err(ReplyError::EmptyText),
         (true, OwnerReply::Text(text)) => answered(&input["questions"], text),
+        (true, OwnerReply::Answers(answers)) => answered_each(&input["questions"], answers),
     }
 }
 
@@ -114,6 +120,33 @@ fn answered(questions: &Value, text: &str) -> Result<Answer, ReplyError> {
         )),
         Some(_) => Err(ReplyError::SeveralQuestions),
     }
+}
+
+/// The native answer to every question of the array `questions`: an array of labels for a
+/// `multiSelect` question, one string for any other.
+fn answered_each(questions: &Value, answers: &BTreeMap<String, Vec<String>>) -> Result<Answer, ReplyError> {
+    let all = questions
+        .as_array()
+        .filter(|all| !all.is_empty())
+        .ok_or(ReplyError::BadQuestion)?;
+    if answers.values().flatten().any(|value| value.trim().is_empty()) {
+        return Err(ReplyError::EmptyText);
+    }
+    let mut given = Map::new();
+    for question in all {
+        let text = question["question"].as_str().ok_or(ReplyError::BadQuestion)?;
+        let values = answers.get(text).ok_or(ReplyError::AnswersDoNotFit)?;
+        let value = match (question["multiSelect"] == true, values.as_slice()) {
+            (true, [_, ..]) => json!(values),
+            (false, [one]) => json!(one),
+            _ => return Err(ReplyError::AnswersDoNotFit),
+        };
+        given.insert(text.to_string(), value);
+    }
+    if answers.keys().any(|key| !given.contains_key(key)) {
+        return Err(ReplyError::AnswersDoNotFit);
+    }
+    Ok(Answer::AllowWith(json!({"questions": questions, "answers": given})))
 }
 
 /// Why the owner's reply did not reach the session.
@@ -213,6 +246,65 @@ mod tests {
             let got = answer_for(&asked, &OwnerReply::Text("blue".into()));
             assert_eq!(got, expected, "{questions}");
         }
+    }
+
+    fn asking(questions: &Value) -> Incoming {
+        Incoming::CanUseTool {
+            request_id: "q".into(),
+            tool_name: QUESTION_TOOL.into(),
+            input: json!({"questions": questions}),
+        }
+    }
+
+    fn answers(pairs: &[(&str, &[&str])]) -> OwnerReply {
+        let owned = |values: &[&str]| values.iter().map(ToString::to_string).collect();
+        OwnerReply::Answers(pairs.iter().map(|(q, v)| ((*q).to_string(), owned(v))).collect())
+    }
+
+    #[test]
+    fn answers_cover_two_questions_one_of_them_multi_select() {
+        let questions = json!([
+            {"question": "a?", "header": "A", "multiSelect": false},
+            {"question": "b?", "header": "B", "multiSelect": true},
+        ]);
+        for chosen in [&["x", "y"][..], &["x"]] {
+            let got = answer_for(&asking(&questions), &answers(&[("a?", &["Red"]), ("b?", chosen)]));
+            let want = json!({"questions": questions, "answers": {"a?": "Red", "b?": chosen}});
+            assert_eq!(got, Ok(Answer::AllowWith(want)));
+        }
+    }
+
+    #[test]
+    fn answers_work_on_one_single_select_question() {
+        let questions = json!([{"question": "a?"}]);
+        let got = answer_for(&asking(&questions), &answers(&[("a?", &["my own text"])]));
+        let want = json!({"questions": questions, "answers": {"a?": "my own text"}});
+        assert_eq!(got, Ok(Answer::AllowWith(want)));
+    }
+
+    #[test]
+    fn answers_that_cannot_answer_are_refused() {
+        let asked = asking(&json!([{"question": "a?"}, {"question": "b?", "multiSelect": true}]));
+        let one: &[&str] = &["x"];
+        let unfit = ReplyError::AnswersDoNotFit;
+        let cases = [
+            (answers(&[("a?", one)]), &unfit),
+            (answers(&[("a?", one), ("b?", one), ("c?", one)]), &unfit),
+            (answers(&[("a?", &[]), ("b?", one)]), &unfit),
+            (answers(&[("a?", &["x", "y"]), ("b?", one)]), &unfit),
+            (answers(&[("a?", one), ("b?", &[])]), &unfit),
+            (answers(&[("a?", &[" "]), ("b?", one)]), &ReplyError::EmptyText),
+            (answers(&[("a?", one), ("b?", &["x", "\n"])]), &ReplyError::EmptyText),
+        ];
+        for (reply, expected) in cases {
+            assert_eq!(answer_for(&asked, &reply).as_ref(), Err(expected), "{reply:?}");
+        }
+        for questions in [json!([]), json!([{"header": "h"}])] {
+            let got = answer_for(&asking(&questions), &answers(&[]));
+            assert_eq!(got, Err(ReplyError::BadQuestion), "{questions}");
+        }
+        let got = answer_for(&ask("p", "Bash"), &answers(&[("a?", one)]));
+        assert_eq!(got, Err(ReplyError::NotAQuestion));
     }
 
     #[test]
