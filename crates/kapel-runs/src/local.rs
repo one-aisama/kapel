@@ -448,40 +448,67 @@ mod tests {
         std::fs::write(folder.join("Cargo.toml"), manifest)
     }
 
+    /// Makes `unit` a crate depending by a file URL on the git repository it makes of `dependency`.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn dependencies_are_fetched_before_the_sandboxed_steps() -> std::io::Result<()> {
-        let dependency = Folder::new("dependency")?;
-        library(&dependency.0, "dependency", "")?;
+    fn with_local_git_dependency(unit: &Path, dependency: &Path) -> std::io::Result<()> {
+        library(dependency, "dependency", "")?;
         for args in [&["init", "-q"][..], &["add", "."], &["commit", "-q", "-m", "sample"]] {
             let mut git = Command::new("git");
             git.args(["-c", "user.name=sample", "-c", "user.email=user@host"]);
             git.args(["-c", "commit.gpgsign=false"]).args(args);
-            assert!(git.current_dir(&dependency.0).status()?.success(), "{args:?}");
+            assert!(git.current_dir(dependency).status()?.success(), "{args:?}");
         }
-        let unit = Folder::new("dependent")?;
-        let url = format!("file://{}", dependency.0.display());
+        let url = format!("file://{}", dependency.display());
         library(
-            &unit.0,
+            unit,
             "sample",
             &format!("[dependencies]\ndependency = {{ git = \"{url}\" }}\n"),
-        )?;
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_local_git_dependency_is_not_fetched() -> std::io::Result<()> {
+        let dependency = Folder::new("refused-dependency")?;
+        let unit = Folder::new("refused-dependent")?;
+        with_local_git_dependency(&unit.0, &dependency.0)?;
+        let cargo_home = Folder::new("cargo-home-refused")?;
+        let host = with_cargo_home(&cargo_home)?.host;
+        let code = Prepare::CargoFetch.run(&unit.0, &host, 60);
+        assert!(code.is_some_and(|code| code != 0), "{code:?}");
+        let checkouts = cargo_home.0.join("git/checkouts");
+        assert!(!checkouts.exists() || std::fs::read_dir(&checkouts)?.next().is_none());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dependencies_are_fetched_before_the_sandboxed_steps() -> std::io::Result<()> {
+        let dependency = Folder::new("dependency")?;
+        let unit = Folder::new("dependent")?;
+        with_local_git_dependency(&unit.0, &dependency.0)?;
         let hidden = format!("test ! -e '{}'", dependency.0.display());
         let steps = [step("cargo build", false), step(&hidden, false)];
+        // TEST ONLY: the dependency of this test is a local repository.
+        let with_local_git = |cargo_home: &Folder| {
+            let mut sandbox = with_cargo_home(cargo_home)?;
+            sandbox.host.file_git = true;
+            Ok::<_, std::io::Error>(sandbox)
+        };
         let run = |sandbox: &Sandbox| {
             let gate = run_gate_in(&unit.0, &steps, &Limiter::default(), sandbox);
             gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>()
         };
         let first = Folder::new("cargo-home-first")?;
-        let mut sandbox = with_cargo_home(&first)?;
+        let mut sandbox = with_local_git(&first)?;
         sandbox.program = "/nonexistent/bwrap".into();
         assert_eq!(run(&sandbox), [None, None]);
         // Nothing was downloaded for an unusable sandbox.
         assert_eq!(std::fs::read_dir(&first.0)?.count(), 0);
         assert!(!unit.0.join("Cargo.lock").exists());
-        assert_eq!(run(&with_cargo_home(&first)?), [Some(0), Some(0)]);
+        assert_eq!(run(&with_local_git(&first)?), [Some(0), Some(0)]);
         let second = Folder::new("cargo-home-second")?;
-        let mut sandbox = with_cargo_home(&second)?;
+        let mut sandbox = with_local_git(&second)?;
         sandbox.prepare = Vec::new();
         assert_eq!(run(&sandbox), [Some(101), None]);
         Ok(())

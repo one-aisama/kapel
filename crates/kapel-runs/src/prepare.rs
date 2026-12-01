@@ -35,6 +35,11 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
     if let Err(error) = fs::symlink_metadata(&manifest) {
         return (error.kind() == ErrorKind::NotFound).then_some(0);
     }
+    // The fetch follows the manifest outside the sandbox: a local URL would copy any readable
+    // repository to where a step can read it.
+    let protocols = "https:ssh";
+    #[cfg(test)]
+    let protocols = if host.file_git { "https:ssh:file" } else { protocols };
     let mut command = Command::new("timeout");
     command
         .args(["-k", "5", &timeout_secs.to_string()])
@@ -50,6 +55,9 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
         .env("RUSTUP_HOME", &host.rustup_home)
         // A link inside a real `target` must not receive the rustc info cache.
         .env("CARGO_CACHE_RUSTC_INFO", "0")
+        // Only the git command line holds to the list of protocols; it refuses all others.
+        .env("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
+        .env("GIT_ALLOW_PROTOCOL", protocols)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -93,6 +101,7 @@ mod tests {
                 home: self.0.clone(),
                 cargo_home: self.0.join("cargo-home"),
                 rustup_home: caller.rustup_home,
+                file_git: false,
             };
             Ok(Prepare::CargoFetch.run(&self.0.join("unit"), &host, 60))
         }
