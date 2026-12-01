@@ -6,6 +6,8 @@ use crate::skeleton::{PartRun, Skeleton};
 use crate::stack::{Decision, StackOption, StackRecord};
 use crate::stepcheck::Evidence;
 use crate::structure::{Diagram, Structure};
+use kapel_env::coderules::{CodeRule, CodeRules, RuleScope};
+use kapel_metrics::Settings;
 use kapel_model::outcome::RunOutcome;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 
@@ -15,6 +17,8 @@ const PROJECT: &str = "p";
 pub(crate) struct Sample {
     pub(crate) description: Description,
     pub(crate) principles: Vec<String>,
+    pub(crate) code_rules: CodeRules,
+    pub(crate) settings: Settings,
     pub(crate) retelling: Retelling,
     /// In journal order: the view word on the retelling, then the stack word.
     pub(crate) words: Vec<OwnerWord>,
@@ -35,6 +39,14 @@ fn yes(kind: WordKind, target: &str) -> OwnerWord {
         verdict: Some(Verdict::Yes),
         reason: None,
         plan_change: None,
+    }
+}
+
+fn code_rule(id: &str, scope: RuleScope) -> CodeRule {
+    CodeRule {
+        id: id.into(),
+        scope,
+        text: "placeholder text".into(),
     }
 }
 
@@ -79,6 +91,12 @@ impl Sample {
                 unclear: Vec::new(),
             },
             principles: vec!["tests first".into()],
+            code_rules: CodeRules::new(vec![
+                code_rule("general-rule", RuleScope::General),
+                code_rule("own-rule", RuleScope::ProjectOnly),
+            ])
+            .expect("sound code rules"),
+            settings: Settings::default(),
             retelling,
             words,
             stack: StackRecord {
@@ -100,11 +118,20 @@ impl Sample {
         }
     }
 
+    /// The Principles evidence of the given principles with the sample's code rules and settings.
+    pub(crate) fn principles_evidence<'a>(&'a self, principles: &'a [String]) -> Evidence<'a> {
+        Evidence::Principles {
+            principles,
+            code_rules: &self.code_rules,
+            settings: &self.settings,
+        }
+    }
+
     /// The evidence of all nine steps, in template order.
     pub(crate) fn evidence(&self) -> [Evidence<'_>; 9] {
         [
             Evidence::Description(&self.description),
-            Evidence::Principles(&self.principles),
+            self.principles_evidence(&self.principles),
             Evidence::Requirements {
                 form_check: RunOutcome::Green,
             },

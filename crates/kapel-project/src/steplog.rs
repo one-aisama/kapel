@@ -107,7 +107,9 @@ mod tests {
     use crate::sample::Sample;
     use crate::template::OrderError;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::coderules::{CodeRules, RuleScope};
     use kapel_env::package::{Package, Version};
+    use kapel_env::rulescore::CoreCheck;
     use kapel_journal::{Journal, read_all};
     use kapel_model::Role;
 
@@ -208,6 +210,60 @@ mod tests {
         let events = journaled("repeated", written)?;
         assert_eq!(progress("p", &events).next(), Some(Step::Stack));
         assert_eq!(baseline("p", &events), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn the_principles_step_is_refused_while_the_rules_core_is_over_its_limit() -> Outcome {
+        let written = vec![
+            registered(1, "p", ProjectKind::New)?,
+            step_event("p", Step::Description, who()),
+        ];
+        let events = journaled("core-limit", written)?;
+        let before = progress("p", &events);
+        let mut sample = Sample::sound();
+        // The principle, a blank, the heading, a blank, the general rule's id and its text.
+        sample
+            .settings
+            .change("rules_core_limit", 5, "center", "test", 1)
+            .unwrap();
+        let [_, principles, ..] = sample.evidence();
+        let over = StepError::CoreOverLimit(CoreCheck { lines: 6, limit: 5 });
+        let mut advanced = before.clone();
+        assert!(!principles.passes());
+        assert_eq!(advance(&mut advanced, &principles), Err(over));
+        assert_eq!(advanced, before);
+        let refused = record("p", &events, who(), &principles);
+        assert_eq!(refused, Err(RecordStepError::Step(over)));
+
+        sample
+            .settings
+            .change("rules_core_limit", 6, "center", "test", 2)
+            .unwrap();
+        let [_, at_limit, ..] = sample.evidence();
+        assert_eq!(advance(&mut advanced, &at_limit), Ok(Step::Principles));
+        assert!(record("p", &events, who(), &at_limit).is_ok());
+
+        let mut rules = sample.code_rules.rules().to_vec();
+        for rule in rules.iter_mut().filter(|rule| rule.scope == RuleScope::ProjectOnly) {
+            rule.text = "placeholder line\n".repeat(50);
+        }
+        sample.code_rules = CodeRules::new(rules).unwrap();
+        let [_, long_own_rule, ..] = sample.evidence();
+        assert!(record("p", &events, who(), &long_own_rule).is_ok());
+
+        sample
+            .settings
+            .change("rules_core_limit", 5, "center", "test", 3)
+            .unwrap();
+        let [_, lowered, ..] = sample.evidence();
+        assert_eq!(record("p", &events, who(), &lowered), Err(RecordStepError::Step(over)));
+        sample
+            .settings
+            .change("rules_core_limit", 7, "center", "test", 4)
+            .unwrap();
+        let [_, raised, ..] = sample.evidence();
+        assert!(record("p", &events, who(), &raised).is_ok());
         Ok(())
     }
 

@@ -2,10 +2,14 @@
 
 use crate::description::Description;
 use crate::retelling::{self, Retelling};
+use crate::rulescore::RulesCore;
 use crate::skeleton::Skeleton;
 use crate::stack::StackRecord;
 use crate::structure::Structure;
 use crate::template::{OrderError, Progress, Step};
+use kapel_env::coderules::CodeRules;
+use kapel_env::rulescore::CoreCheck;
+use kapel_metrics::Settings;
 use kapel_model::outcome::RunOutcome;
 use kapel_word::OwnerWord;
 
@@ -13,7 +17,12 @@ use kapel_word::OwnerWord;
 #[derive(Debug, Clone, Copy)]
 pub enum Evidence<'a> {
     Description(&'a Description),
-    Principles(&'a [String]),
+    /// The principles and what builds the rules core from them, with the setting of its limit.
+    Principles {
+        principles: &'a [String],
+        code_rules: &'a CodeRules,
+        settings: &'a Settings,
+    },
     /// The outcome of the requirements form check (R-025).
     Requirements {
         form_check: RunOutcome,
@@ -48,7 +57,7 @@ impl Evidence<'_> {
     pub fn step(&self) -> Step {
         match self {
             Self::Description(_) => Step::Description,
-            Self::Principles(_) => Step::Principles,
+            Self::Principles { .. } => Step::Principles,
             Self::Requirements { .. } => Step::Requirements,
             Self::ViewConfirmation { .. } => Step::ViewConfirmation,
             Self::Stack { .. } => Step::Stack,
@@ -63,7 +72,7 @@ impl Evidence<'_> {
     pub fn passes(&self) -> bool {
         match *self {
             Self::Description(description) => description.problems().is_empty(),
-            Self::Principles(principles) => principles.iter().any(|text| !text.trim().is_empty()),
+            Self::Principles { principles, .. } => has_principle(principles) && self.core_over_limit().is_none(),
             Self::Requirements { form_check } => form_check == RunOutcome::Green,
             Self::ViewConfirmation {
                 project,
@@ -79,6 +88,25 @@ impl Evidence<'_> {
             Self::Plan { items } => items > 0,
         }
     }
+
+    /// The red check of the rules core that Principles evidence with a principle would build (R-085).
+    fn core_over_limit(&self) -> Option<CoreCheck> {
+        match *self {
+            Self::Principles {
+                principles,
+                code_rules,
+                settings,
+            } if has_principle(principles) => {
+                let check = RulesCore::build(principles, code_rules).check(settings);
+                check.is_red().then_some(check)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn has_principle(principles: &[String]) -> bool {
+    principles.iter().any(|text| !text.trim().is_empty())
 }
 
 /// Why the template does not advance.
@@ -86,6 +114,8 @@ impl Evidence<'_> {
 pub enum StepError {
     Order(OrderError),
     CheckFailed(Step),
+    /// The rules core is longer than its limit; the check holds both numbers.
+    CoreOverLimit(CoreCheck),
 }
 
 /// Completes the step of the evidence: first the order, then the check; on failure nothing changes.
@@ -93,6 +123,9 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
     let step = evidence.step();
     let mut advanced = progress.clone();
     advanced.complete(step).map_err(StepError::Order)?;
+    if let Some(check) = evidence.core_over_limit() {
+        return Err(StepError::CoreOverLimit(check));
+    }
     if !evidence.passes() {
         return Err(StepError::CheckFailed(step));
     }
@@ -103,6 +136,7 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample::Sample;
     use crate::structure::Diagram;
 
     fn check(evidence: Evidence, step: Step, passes: bool) {
@@ -113,9 +147,10 @@ mod tests {
     #[test]
     fn principles_need_one_non_blank() {
         let good = [" ".to_string(), "tests first".to_string()];
-        check(Evidence::Principles(&good), Step::Principles, true);
-        check(Evidence::Principles(&good[..1]), Step::Principles, false);
-        check(Evidence::Principles(&[]), Step::Principles, false);
+        let sample = Sample::sound();
+        for (principles, passes) in [(&good[..], true), (&good[..1], false), (&[], false)] {
+            check(sample.principles_evidence(principles), Step::Principles, passes);
+        }
     }
 
     #[test]
@@ -188,7 +223,8 @@ mod tests {
         let mut progress = Progress::default();
         assert_eq!(progress.complete(Step::Description), Ok(()));
         let before = progress.clone();
-        let result = advance(&mut progress, &Evidence::Principles(&[]));
+        let sample = Sample::sound();
+        let result = advance(&mut progress, &sample.principles_evidence(&[]));
         assert_eq!(result, Err(StepError::CheckFailed(Step::Principles)));
         assert_eq!(progress, before);
     }
