@@ -13118,7 +13118,7 @@ what = """R-109, R-023, R-025. New module crates/kapel/src/wire_steps.rs (add ka
 id = "U-1123"
 item = "P-045"
 title = "Template step evidence: view confirmation, stack, structure"
-deps = ["U-1122"]
+deps = ["U-1157"]
 files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel"
@@ -13470,3 +13470,25 @@ files = ["crates/kapel-wire/src/gatefp.rs", "crates/kapel-wire/src/lib.rs", "cra
 size = 100
 check = "cargo test -p kapel-wire -p kapel"
 what = """R-055, R-135, R-053. The gate applies the enabled Check elements of the unit's system (kapel_wire::systemchecks::system_checks) but the fingerprint of the result is Fingerprint::of(commit, env_version) only, so a green result of the old check content could be reused. New module kapel-wire/src/gatefp.rs: fn gate_env_key(env_version: &str, checks: &[SystemCheck]) -> String that is env_version itself when there are no checks, otherwise env_version + "+checks:" + 16 hex digits of a stable hash (same length-prefixed FNV style as Fingerprint::of) over every check's id and script in order. In crates/kapel/src/reviews.rs the pending review takes this key (from kapel_wire::systemchecks::system_checks on the journal; when the checks cannot be told, the unit's review ends like a failed review does, never a pass) in place of ctx.env_version for unit_verdict and for the env_version of Signal::Gated, so the gate path, the weakening review mark (Fingerprint::of(commit, key)) and the stored result all use the same fingerprint. Keep the edit of reviews.rs small. Tests: the key is the env version without checks; a changed script, a changed id or a reordered list gives another key; an end-to-end style unit test in reviews.rs on a real journal with a system whose check text changes between two reviews: the two Gated signals carry different env_version values and a stored green mark of the first does not decide the second (kapel_gate::systemstore::OsResultStore::decide gives Start)."""
+
+# ---------- cut of U-1122 by the center: over the size limit: 213 added lines against 150. U-1122 dropped; its draft is on unit/U-1122.
+
+[[unit]]
+id = "U-1156"
+item = "P-045"
+title = "Template step evidence read from the project folder: description and principles"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-023. New module crates/kapel/src/wire_steps.rs. The evidence files of the new-project template are in .kapel/template/ of the project folder. `pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step) -> Result<Event, String>`: loads the project with crate::projectfiles::load_project, builds the Evidence for the step and returns kapel_project::steplog::record(file.name, ...) with its refusal formatted into the error. Steps here: Description: description.toml parsed into kapel_project::description::Description; Principles: principles.toml with key principles (list of strings), code_rules None, settings from kapel_wire::settingslog::settings_from_events. Every other step returns an error that says it is not supported yet (later units add them). A missing file names its path. Tests on a temp folder and events with a new project registration: Description then Principles are recorded in order; a skipped step, an incomplete description and a missing file are refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers (150 added lines at most counting tests)."""
+
+[[unit]]
+id = "U-1157"
+item = "P-045"
+title = "Template step evidence: requirements form check and plan"
+deps = ["U-1156"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-109, R-025. In crates/kapel/src/wire_steps.rs add the steps Requirements (form_check is the real kapel_reqs::form::check of the requirements text: exit 0 green, else red, the findings go in the error) and Plan (items = number of plan items of the loaded plan). Tests: both pass on a sample project walked through the earlier steps (the steps between them are journaled by the test with step_event); a requirements document with a finding is refused with the finding in the error; an empty plan is refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers (150 added lines at most counting tests)."""
