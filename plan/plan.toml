@@ -8727,7 +8727,7 @@ Tests: build_driver on a temp project (project.toml, plan, requirements, a git r
 id = "U-719"
 item = "P-026"
 title = "kapel serve --project runs the build loop"
-deps = ["U-718"]
+deps = ["U-807"]
 files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -9703,3 +9703,35 @@ files = ["crates/kapel-system/src/envlink.rs"]
 size = 65
 check = "cargo test -p kapel-system"
 what = """R-138. Add to envlink.rs from the draft: LinkError (Blank, AlreadyConnected, NotConnected, InUse carrying envuse::InUse) with Display and Error, Environments::can_connect and can_disconnect (open holds only open sessions; a disconnect uses envuse::check_disconnect), and the test refusals."""
+
+# ---------- cut of U-718 by the center: SC-58: 190 lines, over the size limit. U-718 dropped; its draft is on unit/U-718.
+
+[[unit]]
+id = "U-805"
+item = "P-026"
+title = "kapel serve: the local machine config text"
+deps = ["U-785", "U-717"]
+files = ["crates/kapel/src/localconfig.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-053, R-106. New module localconfig.rs with `pub fn local_config_text(env: &dyn Fn(&str) -> Option<String>) -> Result<String, String>` from the draft's serve.rs (XDG_CONFIG_HOME, else HOME/.config; kapel/config.toml; a missing file or no home is the empty text; another read error is an error naming the path) and the draft's local config test. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate. No real agent session and no model call in any test; no tests beyond the ones named."""
+
+[[unit]]
+id = "U-806"
+item = "P-026"
+title = "kapel serve: the files of a project folder"
+deps = ["U-805"]
+files = ["crates/kapel/src/projectfiles.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-013, R-106, R-133. New module projectfiles.rs, from the first part of the draft's build_driver: `pub struct ProjectFiles { pub repo: PathBuf, pub file: LocalProject, pub plan: PlanFile, pub requirements: String, pub units: PathBuf }`, `pub fn load_project(project: &Path) -> Result<ProjectFiles, String>` (canonical repo, .kapel/project.toml, plan, requirements, units folder created and canonical; every error names the file or step) and `pub fn known_requirements(requirements: &str) -> Vec<String>` (the R-NNN ids of kapel_reqs::doc::parse). Tests: a temp project loads with an absolute units folder that exists and known_requirements gives R-001; a missing project.toml is an error naming project.toml. A dead_code allow is not needed for pub items. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate. No real agent session and no model call in any test; no tests beyond the ones named."""
+
+[[unit]]
+id = "U-807"
+item = "P-026"
+title = "kapel serve: the build driver of a project folder"
+deps = ["U-806"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-106, R-133. New module serve.rs from the draft: ServeOptions and `pub fn build_driver(core, options) -> Result<Driver, String>`, built on projectfiles::load_project and known_requirements (do not copy their code); re-export `pub use crate::localconfig::local_config_text;`. Keep the draft's test that the required systems are journaled once (cfg(unix)). The other draft tests already live in localconfig.rs and projectfiles.rs. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate. No real agent session and no model call in any test; no tests beyond the ones named."""
