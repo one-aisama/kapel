@@ -1,0 +1,26 @@
+//! Crate kapel-link: the message types of the client link between the TUI and the core (R-120, R-125).
+
+use serde::{Deserialize, Serialize};
+
+pub mod query;
+
+pub use query::Query;
+
+/// Version of the client link.
+pub const LINK_VERSION: u32 = 1;
+
+/// The result of a done action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Done {
+    pub seq: Option<u64>,
+}
+
+/// Why a request over the link failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkError {
+    Refused { reason: String },
+    Unavailable { reason: String },
+    Transport { reason: String },
+}

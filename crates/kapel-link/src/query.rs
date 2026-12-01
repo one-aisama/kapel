@@ -1,0 +1,67 @@
+//! Page queries of the client link: what the TUI asks the core to show (R-120, R-125).
+
+use serde::{Deserialize, Serialize};
+
+/// One page the TUI asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "query", rename_all = "snake_case")]
+pub enum Query {
+    Projects,
+    ProjectState { project: String },
+    ProjectSessions { project: String },
+    ProjectStructure { project: String },
+    ProjectJobs { project: String },
+    ProjectInfo { project: String },
+    ProjectSettings { project: String },
+    Sessions,
+    Processes,
+    Devices,
+    Connections,
+    Systems,
+    Notifications,
+    Settings,
+    NewProjectChoices,
+    Folders { device: String, path: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Query;
+
+    #[test]
+    fn every_query_round_trips_through_one_json_line() -> Result<(), serde_json::Error> {
+        let project = || "p".to_string();
+        let queries = [
+            Query::Projects,
+            Query::ProjectState { project: project() },
+            Query::ProjectSessions { project: project() },
+            Query::ProjectStructure { project: project() },
+            Query::ProjectJobs { project: project() },
+            Query::ProjectInfo { project: project() },
+            Query::ProjectSettings { project: project() },
+            Query::Sessions,
+            Query::Processes,
+            Query::Devices,
+            Query::Connections,
+            Query::Systems,
+            Query::Notifications,
+            Query::Settings,
+            Query::NewProjectChoices,
+            Query::Folders {
+                device: "d".to_string(),
+                path: "a\nb".to_string(),
+            },
+        ];
+        for query in queries {
+            let line = serde_json::to_string(&query)?;
+            assert!(!line.contains('\n'), "{line}");
+            assert_eq!(serde_json::from_str::<Query>(&line)?, query);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_query_name_is_refused() {
+        assert!(serde_json::from_str::<Query>(r#"{"query":"unknown"}"#).is_err());
+    }
+}
