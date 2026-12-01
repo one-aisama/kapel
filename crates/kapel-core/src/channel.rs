@@ -70,6 +70,8 @@ mod key {
     const LENGTH: usize = 64;
     /// The longest a client may take to send its whole key; long enough for a client on a loaded machine.
     const ADMIT_WAIT: Duration = Duration::from_secs(10);
+    /// The longest a client waits for the key file: a loaded core may be slow to run the tools that restrict it.
+    const KEY_WAIT: Duration = Duration::from_secs(10);
 
     /// The socket path with `.key` appended.
     pub fn path(socket: &Path) -> PathBuf {
@@ -113,18 +115,21 @@ mod key {
         handle.write_all(hex.concat().as_bytes())
     }
 
-    /// The key from the file next to `socket`, waiting about a second while it is missing, incomplete or being written.
+    /// The key from the file next to `socket`, waiting up to `KEY_WAIT` while it is missing, incomplete or being written.
     pub fn read(socket: &Path) -> io::Result<Vec<u8>> {
         let file = path(socket);
-        for _ in 1..TRIES {
-            match std::fs::read(&file) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(SHARING_VIOLATION) => {}
-                Ok(key) if key.len() < LENGTH => {}
-                done => return done.and_then(whole),
+        let deadline = Instant::now() + KEY_WAIT;
+        loop {
+            let found = std::fs::read(&file);
+            let unfinished = match &found {
+                Err(e) => e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(SHARING_VIOLATION),
+                Ok(key) => key.len() < LENGTH,
+            };
+            if !unfinished || Instant::now() >= deadline {
+                return found.and_then(whole);
             }
             std::thread::sleep(PAUSE);
         }
-        std::fs::read(&file).and_then(whole)
     }
 
     fn whole(key: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -335,6 +340,26 @@ mod tests {
         server.set_read_timeout(WAIT)?;
         assert_eq!(read_line(&server)?, "ping\n");
         Ok(())
+    }
+
+    /// A core listens before its key file is written, and writing it may take long on a loaded machine.
+    #[cfg(windows)]
+    #[test]
+    fn a_client_waits_for_a_key_that_is_written_late() -> R {
+        let dir = TmpDir::new("channel", "late")?;
+        let socket = dir.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        let _client = std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                std::thread::sleep(Duration::from_secs(2));
+                owner_only(&socket)
+            });
+            let client = connect(&socket);
+            let written = writer.join().map_err(|_| io::Error::other("the key writer panicked"))?;
+            written.and(client)
+        })?;
+        let (mut server, _) = listener.accept()?;
+        admit(&mut server, &socket)
     }
 
     /// The security descriptor of the file as SDDL, read as channel_acl's tests do: `icacls /save` names accounts by
