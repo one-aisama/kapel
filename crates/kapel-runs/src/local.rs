@@ -8,10 +8,14 @@ use std::process::{Command, ExitStatus, Stdio};
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
+use crate::prepare::Prepare;
 use crate::sandbox::Sandbox;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
+
+/// Time limit of each prepare of a gate.
+const PREPARE_TIMEOUT_SECS: u64 = 600;
 
 /// The run limiter of this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -65,8 +69,15 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// first one that is not green. The result is read from exit codes only (R-058). A step never
 /// runs outside the sandbox: if the sandbox cannot be used, and on any system but Linux,
 /// there is no result.
+///
+/// Before the first step, and only if the sandbox can be used, every prepare of the sandbox
+/// runs once, outside the sandbox and not through the limiter. If one does not succeed, no
+/// step is started and there is no result.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     let mut gate = Gate::planned(steps.iter().map(|step| step.name.as_str()));
+    if steps.is_empty() || !prepared(folder, sandbox) {
+        return gate;
+    }
     for (step, result) in steps.iter().zip(&mut gate.steps) {
         result.exit = exit_of(folder, step, limiter, sandbox);
         if result.exit != Some(0) {
@@ -78,15 +89,10 @@ pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &S
 
 /// Exit code of one step; `None` is no result.
 fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> Option<i32> {
-    // The sandbox is bubblewrap, which only Linux has.
-    if !cfg!(target_os = "linux") || step.timeout_secs == 0 {
+    if step.timeout_secs == 0 {
         return None;
     }
-    let wrap = sandbox.command_line(folder)?;
-    // A missing or unusable sandbox would otherwise read as a red step.
-    if !usable(folder, &wrap) {
-        return None;
-    }
+    let wrap = usable_wrap(folder, sandbox)?;
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
     let mut command = match prefix.split_first() {
         Some((program, args)) => {
@@ -109,11 +115,25 @@ fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> 
     (!matches!(code, 124 | 129..=192) && !busy).then_some(code)
 }
 
-/// Whether the sandbox can run a command that cannot fail by itself.
-fn usable(folder: &Path, wrap: &[OsString]) -> bool {
+/// Runs the prepares of the sandbox, but nothing if the sandbox cannot be used for `folder`.
+fn prepared(folder: &Path, sandbox: &Sandbox) -> bool {
+    let succeeds = |prepare: &Prepare| prepare.run(folder, &sandbox.host, PREPARE_TIMEOUT_SECS) == Some(0);
+    usable_wrap(folder, sandbox).is_some() && sandbox.prepare.iter().all(succeeds)
+}
+
+/// The sandbox words for `folder`, if the sandbox can run a command that cannot fail by itself.
+fn usable_wrap(folder: &Path, sandbox: &Sandbox) -> Option<Vec<OsString>> {
+    // The sandbox is bubblewrap, which only Linux has.
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let wrap = sandbox.command_line(folder)?;
+    // A missing or unusable sandbox would otherwise read as a red step.
     let mut probe = Command::new("timeout");
-    probe.args(["-k", "5", "30"]).args(wrap).arg("true");
-    status_in(folder, &mut probe).is_some_and(|status| status.success())
+    probe.args(["-k", "5", "30"]).args(&wrap).arg("true");
+    status_in(folder, &mut probe)
+        .is_some_and(|status| status.success())
+        .then_some(wrap)
 }
 
 /// Runs `command` in `folder`; `None` means that it did not start.
@@ -402,6 +422,83 @@ mod tests {
         let gate = run_gate_in(&folder.0, &build, &Limiter::default(), &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         assert!(out.0.join("built").exists());
+        Ok(())
+    }
+
+    /// The default sandbox with `cargo_home` as its cargo home and the real toolchain first.
+    #[cfg(target_os = "linux")]
+    fn with_cargo_home(cargo_home: &Folder) -> std::io::Result<Sandbox> {
+        let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output()?;
+        let sysroot = String::from_utf8_lossy(&sysroot.stdout);
+        let mut path = Path::new(sysroot.trim()).join("bin").into_os_string();
+        let mut sandbox = Sandbox::default();
+        path.push(":");
+        path.push(&sandbox.host.path);
+        sandbox.host.path = path;
+        sandbox.host.cargo_home = cargo_home.0.clone();
+        Ok(sandbox)
+    }
+
+    /// Writes a library crate; `rest` follows the package table of its manifest.
+    #[cfg(target_os = "linux")]
+    fn library(folder: &Path, name: &str, rest: &str) -> std::io::Result<()> {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{rest}");
+        std::fs::create_dir(folder.join("src"))?;
+        std::fs::write(folder.join("src/lib.rs"), "")?;
+        std::fs::write(folder.join("Cargo.toml"), manifest)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dependencies_are_fetched_before_the_sandboxed_steps() -> std::io::Result<()> {
+        let dependency = Folder::new("dependency")?;
+        library(&dependency.0, "dependency", "")?;
+        for args in [&["init", "-q"][..], &["add", "."], &["commit", "-q", "-m", "sample"]] {
+            let mut git = Command::new("git");
+            git.args(["-c", "user.name=sample", "-c", "user.email=user@host"]);
+            git.args(["-c", "commit.gpgsign=false"]).args(args);
+            assert!(git.current_dir(&dependency.0).status()?.success(), "{args:?}");
+        }
+        let unit = Folder::new("dependent")?;
+        let url = format!("file://{}", dependency.0.display());
+        library(
+            &unit.0,
+            "sample",
+            &format!("[dependencies]\ndependency = {{ git = \"{url}\" }}\n"),
+        )?;
+        let hidden = format!("test ! -e '{}'", dependency.0.display());
+        let steps = [step("cargo build", false), step(&hidden, false)];
+        let run = |sandbox: &Sandbox| {
+            let gate = run_gate_in(&unit.0, &steps, &Limiter::default(), sandbox);
+            gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>()
+        };
+        let first = Folder::new("cargo-home-first")?;
+        let mut sandbox = with_cargo_home(&first)?;
+        sandbox.program = "/nonexistent/bwrap".into();
+        assert_eq!(run(&sandbox), [None, None]);
+        // Nothing was downloaded for an unusable sandbox.
+        assert_eq!(std::fs::read_dir(&first.0)?.count(), 0);
+        assert!(!unit.0.join("Cargo.lock").exists());
+        assert_eq!(run(&with_cargo_home(&first)?), [Some(0), Some(0)]);
+        let second = Folder::new("cargo-home-second")?;
+        let mut sandbox = with_cargo_home(&second)?;
+        sandbox.prepare = Vec::new();
+        assert_eq!(run(&sandbox), [Some(101), None]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failing_prepare_starts_no_step() -> std::io::Result<()> {
+        let folder = Folder::new("broken")?;
+        std::fs::write(folder.0.join("Cargo.toml"), "[package")?;
+        let cargo_home = Folder::new("cargo-home-broken")?;
+        let sandbox = with_cargo_home(&cargo_home)?;
+        let steps = [step("touch ran", false), step("true", false)];
+        let gate = run_gate_in(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let got: Vec<_> = gate.steps.iter().map(|s| s.exit).collect();
+        assert_eq!(got, [None, None]);
+        assert!(!folder.0.join("ran").exists());
         Ok(())
     }
 

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::host::Host;
+use crate::prepare::Prepare;
 
 /// The step's home folder, new and empty in its private temp.
 const HOME: &str = "/tmp/home";
@@ -27,6 +28,9 @@ pub struct Sandbox {
     pub host: Host,
     /// The variables a step declares.
     pub vars: BTreeMap<String, String>,
+    /// What the program runs once per gate, in order, before the steps: outside the sandbox,
+    /// with `host`.
+    pub prepare: Vec<Prepare>,
 }
 
 impl Default for Sandbox {
@@ -36,6 +40,7 @@ impl Default for Sandbox {
             build: None,
             host: Host::from_env(),
             vars: BTreeMap::new(),
+            prepare: vec![Prepare::CargoFetch],
         }
     }
 }
