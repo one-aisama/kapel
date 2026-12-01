@@ -170,6 +170,7 @@
 | `crates/kapel-sessions/src/start.rs` | Worker start request: record, role and input checks with a journalled refusal (R-095, R-015, R-005, R-016). |
 | `crates/kapel-sessions/src/startreview.rs` | Reviewer start: the review task is the starting prompt (R-005, R-057). |
 | `crates/kapel-sessions/src/startset.rs` | Session start set: a session receives the project's system and nothing else (R-005). |
+| `crates/kapel-sessions/src/startsub.rs` | Sub-center start: a guarded session started by the center's session, with absolute write roots (R-016). |
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
 | `crates/kapel-sessions/src/wake.rs` | Decision for a waiting session: wake before the cache expires, or end and start fresh (R-091). |
