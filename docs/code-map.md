@@ -250,6 +250,7 @@
 | `crates/kapel-tui/src/data/work.rs` | Data and actions of the work area (R-125). |
 | `crates/kapel-tui/src/draw/mod.rs` | Drawing of the interface: what the screens share (R-129). |
 | `crates/kapel-tui/src/draw/rows.rs` | The row model of the tables and lists of the windows, with the search over rows (R-122). |
+| `crates/kapel-tui/src/draw/view.rs` | The view model of a window page and the fitting of its table columns (R-122, R-129). |
 | `crates/kapel-tui/src/draw/widgets.rs` | Small drawing helpers shared by the screens: text fitting, clipped writes and key hints (R-121). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
