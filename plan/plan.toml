@@ -12652,3 +12652,25 @@ files = ["crates/kapel-device/src/sshconfig.rs", "docs/code-map.md"]
 size = 60
 check = "cargo test -p kapel-device"
 what = """R-061, R-106. In kapel-device sshconfig.rs add, from the draft, pub parse_ssh_devices(config_text): the [[ssh_device]] tables, other top-level keys ignored, a duplicate id and a wrong shape refused, bad TOML is Syntax. Tests: no entries; two entries; duplicate, syntax and shape. Remove any dead_code allow that is no longer needed."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: wiring of the store cleaning in the local run (asked by the center from SC-71's report)
+
+[[unit]]
+id = "U-1081"
+item = "P-026"
+title = "the merge gate uses the store's own merge build folder"
+deps = ["U-1005"]
+files = ["crates/kapel/src/mergejob.rs", "docs/code-map.md"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-077. crates/kapel/src/mergejob.rs merge_sandbox builds the path root/merge-build by hand. kapel-runs now has ProjectStore::merge_build() (made by create()), which the gate marks as used and the store cleaning judges. Use store.merge_build() and drop the hand-made path and the extra create_dir_all. Keep: only for a folder with a Cargo.toml (for other projects the gate makes no store and a build folder would give no result), only build is named (never cargo_home too, so the gate still takes the store lock), and a store that cannot be made means the gate does not run. Tests: the sandbox build path is the store's merge_build() and a folder without Cargo.toml names no build folder."""
+
+[[unit]]
+id = "U-1082"
+item = "P-026"
+title = "serve cleans the project stores on its tick"
+deps = ["U-1061"]
+files = ["crates/kapel/src/cleaning.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-077 (center decision E: the program cleans build folders and project cargo homes). Nothing calls kapel_runs::cleanup::clean_stores. New module cleaning.rs: a Cleaner made with a data home; its tick(core events, served project, settings, now) runs clean_stores at once the first time and then at most once an hour, with live keys = the served project unless it is archived in the journal, plus every registered not archived project of the journal (kapel_project::registry::registry and kapel_project::archive::archived); these keys equal the Sandbox.project names the unit and merge gates use, so a store of a gate with no name counts as gone. The run list is empty (kapel_runs::list::RunList::default(); the local run keeps none, a running gate holds the store lock). unused days = the setting unused_build_days (kapel_metrics settings; default 7). A listing error and each failed removal are printed to stderr; nothing else happens. IMPORTANT for safety: cleaning is OPT-IN. Only serve::local_driver (the real serve --project path) turns it on, with kapel_runs::sandbox::Sandbox::default().host.data_home; Driver::new and build_driver, which tests use, never clean, so no test can ever remove a store of the real user data folder. Driver gets a method that switches it on and calls the tick at the start of turn (also when the usage cannot be read). Tests only with a temporary data home: a store of an unknown project is removed, the served project's store stays, an archived served project's store is removed, a second tick within the hour does nothing, and one after an hour cleans again."""
