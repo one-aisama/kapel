@@ -38,13 +38,14 @@ pub(crate) fn gated(
 #[cfg(test)]
 mod tests {
     use crate::buildloop::tests::{PLAN, StandIn};
-    use crate::buildloop::{LoopError, Signal, step};
+    use crate::buildloop::{LoopError, Signal, StepOutcome, step};
     use crate::gatepath::GatePathError;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::open_run;
     use crate::pick::LoopContext;
     use crate::systemgate::RequiredSettingError;
     use crate::testdir::TestDir;
+    use crate::unitdiff::tests::{commit, repository};
     use kapel_core::core::Core;
     use kapel_device::card::Os;
     use kapel_gate::mark::Fingerprint;
@@ -52,33 +53,51 @@ mod tests {
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_journal::State;
     use kapel_metrics::settings::Settings;
-    use kapel_model::UnitStatus;
-    use kapel_plan::{UsageReading, parse_plan};
-    use std::path::PathBuf;
+    use kapel_model::{RunOutcome, UnitStatus};
+    use kapel_plan::{PlanFile, UsageReading, parse_plan};
+    use std::error::Error;
+    use std::path::Path;
 
-    #[test]
-    fn without_required_systems_the_step_fails_and_records_nothing() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = TestDir::new("gated", "unset")?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
-        let inputs = GiveOutInputs {
-            base_tip: Some("abc".into()),
-            env_version_checked: true,
-            known_requirements: vec!["R-1".into()],
-        };
-        let ctx = LoopContext {
-            plan: &plan,
-            project: "demo",
-            inputs: &inputs,
-            settings: &Settings::default(),
-            running_subcenters: &[],
-        };
-        let send = |core: &mut Core, signal| {
+    /// The build loop over [`PLAN`] on a real journal.
+    struct GatedLoop {
+        core: Core,
+        plan: PlanFile,
+        inputs: GiveOutInputs,
+        settings: Settings,
+        _dir: TestDir,
+    }
+
+    impl GatedLoop {
+        fn new(name: &str, settings: Settings) -> Result<Self, Box<dyn Error>> {
+            let dir = TestDir::new("gated", name)?;
+            Ok(Self {
+                core: Core::open(&dir.join("j.jsonl"))?,
+                plan: parse_plan(PLAN).map_err(|e| format!("{e:?}"))?,
+                inputs: GiveOutInputs {
+                    base_tip: Some("abc".into()),
+                    env_version_checked: true,
+                    known_requirements: vec!["R-1".into()],
+                },
+                settings,
+                _dir: dir,
+            })
+        }
+
+        fn send(&mut self, signal: Signal) -> Result<Vec<StepOutcome>, LoopError> {
+            let ctx = LoopContext {
+                plan: &self.plan,
+                project: "demo",
+                inputs: &self.inputs,
+                settings: &self.settings,
+                running_subcenters: &[],
+            };
             let reading = UsageReading { percent: 10 };
-            step(core, &ctx, &mut StandIn(None), reading, signal)
-        };
-        send(&mut core, Signal::Next).map_err(|e| format!("{e:?}"))?;
-        let recorded = core.events_after(0).len();
+            step(&mut self.core, &ctx, &mut StandIn(None), reading, signal)
+        }
+    }
+
+    /// A green Linux gate of U-1 for `tip` of `repo`, with an accepted review.
+    fn green_linux(repo: &Path, base: &str, tip: &str) -> Result<Signal, Box<dyn Error>> {
         let facts = ReviewerFacts {
             reviewer_session: "r".into(),
             executor_session: "e".into(),
@@ -86,28 +105,65 @@ mod tests {
             commit_at: 1,
             history_items: 0,
         };
-        let verdict = Verdict::record(&facts, Fingerprint::of("abc", "1"), true, "text");
+        let verdict = Verdict::record(&facts, Fingerprint::of(tip, "1"), true, "text");
         let passed = StepResult {
             name: "test".into(),
             exit: Some(0),
         };
-        let signal = Signal::Gated {
+        Ok(Signal::Gated {
             unit: "U-1".into(),
-            repo: PathBuf::new(),
-            base: "abc".into(),
-            commit: "abc".into(),
+            repo: repo.to_path_buf(),
+            base: base.into(),
+            commit: tip.into(),
             env_version: "1".into(),
             system: Os::Linux,
             gate: Gate { steps: vec![passed] },
             verdict: verdict.map_err(|e| format!("{e:?}"))?,
-        };
-        let done = send(&mut core, signal);
+        })
+    }
+
+    #[test]
+    fn without_required_systems_the_step_fails_and_records_nothing() -> Result<(), Box<dyn Error>> {
+        let mut run = GatedLoop::new("unset", Settings::default())?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let recorded = run.core.events_after(0).len();
+        let done = run.send(green_linux(Path::new(""), "abc", "abc")?);
         let unset = RequiredSettingError::NotSet;
         assert!(matches!(done, Err(LoopError::GatePath(GatePathError::Required(e))) if e == unset));
-        let events = core.events_after(0);
+        let events = run.core.events_after(0);
         assert_eq!(events.len(), recorded);
         assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Running));
         assert!(open_run(events, "U-1").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_green_gate_of_the_only_required_system_queues_the_unit() -> Result<(), Box<dyn Error>> {
+        let repo = repository("gated-green")?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+        let base = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+        let tip = commit(&repo)?;
+        let mut settings = Settings::default();
+        settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+        let mut run = GatedLoop::new("green", settings)?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let done = run.send(green_linux(&repo, &base, &tip)?);
+        let done = done.map_err(|e| format!("{e:?}"))?;
+        assert_eq!(done, [StepOutcome::Queued { unit: "U-1".into() }]);
+        let events = run.core.events_after(0);
+        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::InMergeQueue));
+        let of_kind = |kind| events.iter().map(|r| r.event()).filter(move |e| e.kind == kind);
+        let marks: Vec<_> = of_kind("system_gate_result").collect();
+        assert!(matches!(marks.as_slice(), [e] if e.unit.as_deref() == Some("U-1")));
+        assert!(
+            marks
+                .iter()
+                .all(|e| e.data.as_ref().is_some_and(|d| d["system"] == "linux"))
+        );
+        let finished: Vec<_> = of_kind("run_finished").map(|e| e.outcome).collect();
+        assert_eq!(finished, [Some(RunOutcome::Green)]);
+        assert!(open_run(events, "U-1").is_none());
         Ok(())
     }
 }
