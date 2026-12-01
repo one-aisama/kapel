@@ -11799,7 +11799,7 @@ what = """R-142, R-099. New module projectfolders.rs in the style of projectsyst
 id = "U-1002"
 item = "P-040"
 title = "kapel-wire: a finished new-project draft is recorded"
-deps = ["U-999", "U-1001", "U-992"]
+deps = ["U-999", "U-1038", "U-992"]
 files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -12174,3 +12174,25 @@ files = ["crates/kapel/src/stop.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-116, R-133. On Windows, in a full run, stop::tests::a_core_gone_without_a_reply_is_stopped failed once: 'kapel stop: the core did not answer: Os { code: 10060, kind: TimedOut }'. Six runs of the stop tests alone on Windows passed. Likely cause (to be proven): against() calls stop_within with SHORT (200 ms) as the reply wait for every case; in the RemoveAndClose case the stand-in must accept two connections, read them, remove the socket and key files and only then close, and under load that can take more than 200 ms; Windows reports the expired read timeout as error 10060, and the socket may not be removed yet, so stop answers 1. The product waits 30 s and is right (it also checks gone() after a failed request): do not change stop() or stop_within. PROVE FIRST: with a temporary sleep of 400 ms in the stand-in before it removes the socket, show that the test fails with that message, on Linux (cargo test) and on Windows (../workSystem/tools/build/wincheck.sh (the path is relative to the main repository folder) test -p kapel --lib stop, run inside your worktree; exit 78 means busy, run again later). FIX: only the cases that assert that the wait expires (Hold, and the ack with the socket left) need the short wait; the cases whose result does not depend on the wait expiring (RemoveAndClose, the reply cases) use the longer PATIENCE wait. Do not weaken any assertion. Then show the test passes with the temporary sleep still in place, remove the sleep, and run the Windows stop tests three more times. Say the observed outputs in your final report."""
+
+# ---------- cut of U-1001 by the center: over the size limit (173 added lines). U-1001 dropped; its draft is on unit/U-1001.
+
+[[unit]]
+id = "U-1037"
+item = "P-040"
+title = "kapel-project: the event of a project's folders on its devices"
+deps = []
+files = ["crates/kapel-project/src/projectfolders.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-project"
+what = """R-142, R-099. New module projectfolders.rs in the style of projectsystem.rs. `pub const FOLDERS_SET: &str = "project_folders_set"`; `pub struct DeviceFolder { pub device: String, pub folder: String }` and `pub struct ProjectFolders { pub primary: DeviceFolder, pub others: Vec<DeviceFolder> }` (serde, deny_unknown_fields). `pub fn folders_event(project: &str, who: Who, folders: &ProjectFolders) -> Result<Event, FoldersError>` (seq 0, device = the primary device): refuses NotOwner, a blank device or folder (Blank), a device listed twice (Repeated(String)). In this part no fold. Tests: refusals table and the event's fields, without a journal. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1038"
+item = "P-040"
+title = "kapel-project: a project's folders folded from the journal"
+deps = ["U-1037"]
+files = ["crates/kapel-project/src/projectfolders.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-142, R-099. In projectfolders.rs: `pub fn project_folders(project: &str, events: &[Recorded]) -> Option<ProjectFolders>`: the last event of kind FOLDERS_SET of this project, after its counted registration (as projectsystem::current_system does), by the owner, whose data parses and passes the checks of folders_event. Test with a real journal: read back, a later one wins; another project, a non-owner, an event before the registration and broken data are ignored. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
