@@ -8017,3 +8017,25 @@ files = ["crates/kapel-sessions/src/folderrule.rs"]
 size = 20
 check = "cargo test -p kapel-sessions"
 what = """Review note of U-654 (R-051), serves R-057. Windows neither trims names nor splits at '/' in a verbatim path (the prefix of two backslashes, a question mark and a backslash), but the trimmed copy in crates/kapel-sessions/src/folderrule.rs does both, so in a contrived case (a verbatim folder with '/' inside a name followed by '..' names) a folder that was refused before U-654 now passes. Change only folderrule.rs: a verbatim path is returned unchanged by the trimming step. Remove prefix handling that becomes unused. Tests (Windows rules, raw strings): a verbatim folder holding a verbatim root is still refused; that contrived case (folder: verbatim prefix, then C:, q, then the single piece x/.. , then .. , then p separated by backslashes; root: verbatim prefix, C:, q, p, wt) is refused. Verify the second test fails without the fix. Do not change other files."""
+
+# ---------- units added by a sub-center for item P-005: SC-50: end-to-end run, group S
+
+[[unit]]
+id = "U-657"
+item = "P-005"
+title = "The stream result carries the final result text"
+deps = []
+files = ["crates/kapel-claude/src/incoming.rs", "crates/kapel-claude/tests/samples.rs", "crates/kapel-claude/tests/samples.jsonl"]
+size = 50
+check = "cargo test -p kapel-claude"
+what = """R-057: the reviewer's verdict is returned as an answer, so the parsed stream must carry it. Incoming::Result gets a field with the final text of the turn, `text: String`, read from the `result` string of the result line; empty when the line has none (error results). Tests on parsed lines: a success line with a `result` string (also multi-line) gives that text, a line without one gives an empty text. Keep the existing sample tests as strong as before. The rest of the workspace must still compile (kapel-sessions matches the variant with `..`; its session_result journal event must NOT copy the text, R-007)."""
+
+[[unit]]
+id = "U-658"
+item = "P-005"
+title = "The review task states the commit range and the answer format, and the verdict is parsed"
+deps = []
+files = ["crates/kapel-gate/src/reviewtask.rs"]
+size = 80
+check = "cargo test -p kapel-gate"
+what = """R-057, R-058. In reviewtask.rs add two pure functions and keep build_review_task unchanged (the caller switches in a later unit). (1) `answer_section(base: &str, commit: &str) -> String`: text appended to a review task: it names the range `<base>..<commit>` as the change under review and asks for an answer whose first line is exactly `VERDICT: pass` or `VERDICT: fail`, followed by the reasons. (2) `parse_verdict(text: &str) -> Option<(bool, String)>`: the first line must be exactly `VERDICT: pass` (true) or `VERDICT: fail` (false), only trailing whitespace (a CR included) ignored; the string is the rest, trimmed (may be empty). Anything else is None: empty text, other case, extra words on the first line, a blank or other line before it, leading whitespace or markdown around it. An unreadable verdict is no verdict, never a pass. Tests for each of these."""
