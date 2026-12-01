@@ -6715,3 +6715,15 @@ files = ["crates/kapel-env/src/change.rs"]
 size = 20
 check = "cargo test -p kapel-env"
 what = """Serves R-088 and R-021; see the decision in docs/requirements-decisions.md: a blank owner's word reference (empty after trimming white space, as kapel_env::class::is_blank_text) is refused like an empty one. In change.rs, Actor::owner_word today refuses only an empty reference: make it return None for any reference for which crate::class::is_blank_text is true (the helper is already imported in this file). A non-blank reference is stored untrimmed, exactly as given. Keep the public API: same signature, same Actor variants, no new types. Update the doc comment of owner_word to say blank. Tests: empty, spaces only, tab and newline, and a non-breaking space give None; a reference with surrounding white space is accepted and stored unchanged. Touch no other crate."""
+
+# ---------- units added by a sub-center for item P-009: SC-36: an owner's word actor could be built directly with a blank reference
+
+[[unit]]
+id = "U-542"
+item = "P-009"
+title = "An owner's word actor is built only through the checked constructor"
+deps = []
+files = ["crates/kapel-env/src/change.rs", "crates/kapel-system/src/change.rs"]
+size = 40
+check = "cargo test -p kapel-env -p kapel-system"
+what = """R-088, R-021. Today Actor::OwnerWord { reference } is public with a public field, so any crate can build an owner's word with a blank reference and skip the check of Actor::owner_word. Enum variant fields are always public in Rust, so in crates/kapel-env/src/change.rs make the variant hold a checked newtype: pub struct OwnerRef(String) with a private field, no public constructor, no From, no Default, no Deserialize, and an accessor reference() -> &str; the variant becomes Actor::OwnerWord(OwnerRef) and Actor::owner_word stays the only way to make it (same blank rule; the reference is stored unchanged). Add compile_fail doctests on OwnerRef showing that code outside the crate cannot build it from a string (make sure they fail for that reason: use correct paths and imports). Update the test that builds the variant by hand to compare through the accessor, and update the caller record_owner_word in crates/kapel-system/src/change.rs (and any other caller the compiler finds). Journal data and behaviour do not change."""
