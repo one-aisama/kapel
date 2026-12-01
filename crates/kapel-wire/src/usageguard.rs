@@ -1,7 +1,8 @@
 //! Wiring of the usage threshold decision to give-out and the journal (R-039).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
+use kapel_journal::KAPEL_WIDE;
 use kapel_metrics::settings::Settings;
 use kapel_model::Role;
 use kapel_plan::{GiveOutFacts, PlanFile, Refusal, StopPlan, UsageDecision, UsageReading};
@@ -19,9 +20,9 @@ pub fn check_usage(
     let plan = kapel_plan::stop_plan(decision, running_subcenters);
     if decision == UsageDecision::Stop {
         let data = json!({"percent": reading.percent, "stop_percent": stop_percent, "stop": plan.stop});
-        core.record(draft("usage_stop", Role::Program, None, data))?;
+        core.record(draft_in(KAPEL_WIDE, "usage_stop", Role::Program, None, data))?;
         let notice = json!({"text": plan.notice});
-        core.record(draft("waiting_notice", Role::Program, None, notice))?;
+        core.record(draft_in(KAPEL_WIDE, "waiting_notice", Role::Program, None, notice))?;
     }
     Ok(plan)
 }
@@ -76,6 +77,8 @@ mod tests {
             .map(|r| r.event().kind.as_str())
             .collect();
         assert_eq!(kinds, ["usage_stop", "waiting_notice"]);
+        let mut written = core.events_after(0).iter().skip(base);
+        assert!(written.all(|r| r.event().project == KAPEL_WIDE));
         Ok(())
     }
 
