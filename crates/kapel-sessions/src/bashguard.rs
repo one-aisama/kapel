@@ -24,7 +24,7 @@ fn unglued(word: &str) -> &str {
     if chars.next() != Some('-') || !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
         return word;
     }
-    let rest = chars.as_str();
+    let rest = chars.as_str().trim_start_matches(['{', '@']);
     let is_path = ["/", "~", "$HOME", "${HOME}", "..", "./"]
         .iter()
         .any(|start| rest.starts_with(start));
@@ -52,7 +52,8 @@ fn climbs_above_start(word: &str) -> bool {
 /// through `..`: the working directory of the command is unknown, so any such climb is refused.
 /// A path glued to a short option (`-o/etc/a`, `-C..`) is checked like a word of its own.
 /// A comma separates words, leading `{` and `@` are removed from a word (`{/etc/a,b}`,
-/// `@/etc/a`), and the `$` of a dollar quote (`$'..'`, `$".."`) is dropped.
+/// `@/etc/a`) and from the text glued to a short option (`-d@/etc/a`), and the `$` of a dollar
+/// quote (`$'..'`, `$".."`) is dropped.
 ///
 /// This is a lexical check of the command text, not a shell parser. It cannot see variables
 /// other than `HOME`, paths computed by programs, links on disk, a path after `:` inside a
@@ -220,6 +221,19 @@ mod tests {
         let got = check_command("curl -d @~/a", &roots());
         assert_eq!(got, Err(BashRefused::Home("~/a".into())));
         assert_eq!(check_command("npm i @types/node", &roots()), Ok(()));
+    }
+
+    #[test]
+    fn at_and_brace_paths_glued_to_a_short_option_are_checked() {
+        for command in ["curl -d@/etc/a", "tool -o{/etc/a,b}"] {
+            let got = check_command(command, &roots());
+            assert_eq!(got, Err(BashRefused::Outside("/etc/a".into())), "{command}");
+        }
+        let got = check_command("curl -d@~/a", &roots());
+        assert_eq!(got, Err(BashRefused::Home("~/a".into())));
+        for command in ["curl -d@data.json", "cc -I./a"] {
+            assert_eq!(check_command(command, &roots()), Ok(()), "{command}");
+        }
     }
 
     #[test]
