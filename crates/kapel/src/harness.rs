@@ -35,6 +35,8 @@ pub struct LocalHarness {
     next_number: u64,
     /// Session number -> the unit it was requested for.
     asked: HashMap<String, String>,
+    /// The system of the next worker request's unit; None means the project name.
+    unit_system: Option<String>,
 }
 
 impl LocalHarness {
@@ -43,11 +45,14 @@ impl LocalHarness {
             parts,
             next_number,
             asked: HashMap::new(),
+            unit_system: None,
         }
     }
 
     /// What the start of a worker on `unit` asks for; remembers which unit the number is for.
     pub(crate) fn worker_request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
+        // Taken first: whatever this request ends in, the next one does not see it.
+        let system = self.unit_system.take();
         let project = &self.parts.project;
         let setting = match role {
             Role::Executor => &project.roles.executor,
@@ -68,7 +73,7 @@ impl LocalHarness {
                 started_by: None,
             },
             system: SystemRef {
-                name: project.name.clone(),
+                name: system.unwrap_or_else(|| project.name.clone()),
                 package_version: project.env_version.clone(),
             },
             number,
@@ -79,6 +84,10 @@ impl LocalHarness {
 }
 
 impl Harness for LocalHarness {
+    fn unit_system(&mut self, system: Option<String>) {
+        self.unit_system = system;
+    }
+
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         self.worker_request(role, unit)
     }
@@ -206,6 +215,18 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             assert_eq!(got.inputs, [WorkerInput::Task]);
             assert_eq!(got.items, [StartItem::Rules]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_carries_the_unit_system_and_else_the_project_name() -> Outcome {
+        let dir = temp("system");
+        let mut harness = harness(&dir, "claude")?;
+        harness.unit_system(Some("web".into()));
+        let got = harness.request(Role::Executor, "U-1")?.system;
+        assert_eq!((got.name.as_str(), got.package_version.as_str()), ("web", "3"));
+        harness.unit_system(None);
+        assert_eq!(harness.request(Role::Executor, "U-2")?.system.name, "demo");
         Ok(())
     }
 
