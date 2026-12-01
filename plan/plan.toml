@@ -10923,3 +10923,572 @@ files = ["crates/kapel-link/src/newproject.rs", "crates/kapel-link/src/lib.rs"]
 size = 95
 check = "cargo test -p kapel-link"
 what = """R-142: new module crates/kapel-link/src/newproject.rs (re-exported at the root), pure logic shared by the TUI and the core. `pub enum Step { Name, Connection, Device, Folder, ExtraConnections, ExtraDevices, System }` with `pub const STEPS: [Step; 7]` in this order. `pub struct Draft` (Debug, Clone, Default) holding name, connection, device (and whether the device was chosen by hand), folder, extra_connections, extra_devices: Vec<DeviceFolder>, system. Methods: set_name(String); set_connection(name: String, its_device: String) sets the connection and, while the device was not chosen by hand, the device becomes its_device (a changed device clears the folder); choose_device(String) sets it by hand (a changed device clears the folder); set_folder, set_extra_connections, set_extra_devices, set_system; `pub fn next_step(&self) -> Option<Step>`: the first of Name, Connection, Device, Folder that is empty or blank, else ExtraConnections if not yet set, else ExtraDevices if not yet set (setting an empty list counts as set), else System if empty, else None; `pub fn finish(&self) -> Result<NewProject, Step>`: the NewProject when next_step is None, else the missing step. Tests: the steps come in this order; a changed connection changes the default device until the device is chosen by hand; a changed device clears the folder."""
+
+# Item added by a sub-center for the center: SC-73: the real TUI by the agreed template
+[[item]]
+id = "P-038"
+title = "The TUI by the agreed template in crates/kapel-tui"
+parent = ["R-120", "R-121", "R-122", "R-123", "R-124", "R-125", "R-126", "R-127", "R-128", "R-129", "R-133", "R-142"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-038: SC-73: the real TUI by the agreed template
+
+[[unit]]
+id = "U-918"
+item = "P-038"
+title = "TUI crate: texts from locale files in Russian and English"
+deps = []
+files = ["crates/kapel-tui/Cargo.toml", "crates/kapel-tui/src/lib.rs", "crates/kapel-tui/src/text.rs", "locales/tui/", "Cargo.lock", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """New crate kapel-tui (Cargo.toml like kapel-model with workspace package fields and lints; dependencies ratatui = "0.30.2" and toml = "0.8"; lib.rs). Module text.rs: enum Lang {Ru, En}; set_lang(Lang) and a thread-local current language (default Ru); t(key) -> String where key is "area.name" and the file is locales/tui/<area>.<lang>.toml read with include_str!; fill(key, &[(name, value)]) replaces {name} placeholders; an unknown key returns the key itself. Create both files for ALL areas now (common, shell, work, notices, sessions, projects, card, newproject, processes, connect, systems, settings, keys), empty except a comment, so later units only fill their own files; common holds the labels of session states (state_approval, state_active, state_waiting, state_done), job states (job_active, job_queued, job_done, job_failed) and the window title of too small terminals (too_small). Tests: every area has the same key set in ru and en; an unknown key returns itself; placeholders are filled; the language switch changes the text. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs labels, locale wording). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-919"
+item = "P-038"
+title = "TUI themes and background colours"
+deps = ["U-918"]
+files = ["crates/kapel-tui/src/theme.rs", "crates/kapel-tui/src/lib.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module theme.rs as in the template: three palettes (dark, light, contrast), four background colours for dark and four for light themes, thread-local current theme and background set by set(theme, bg) (no transparency setting), names through text keys settings.theme_<n> and settings.bg_<n>, style functions base, text, bright, bold, dim, dim_bold, faint, accent, bar, bg_color, pop_color, bar_color. Tests: each theme has a distinct background, light theme backgrounds are pale, names differ. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/theme.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-920"
+item = "P-038"
+title = "TUI drawing helpers"
+deps = ["U-919"]
+files = ["crates/kapel-tui/src/draw/mod.rs", "crates/kapel-tui/src/draw/widgets.rs", "crates/kapel-tui/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Modules draw/mod.rs and draw/widgets.rs: width, trunc (ellipsis), wrap by words, put (clipped write returning next x), fill, rule, Spans, spans_width, put_spans, hint_spans(hints, colon, separator), hint_lines(hints, width). Tests: trunc, wrap, hint_lines splitting. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/widgets.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-921"
+item = "P-038"
+title = "TUI table row model"
+deps = ["U-920"]
+files = ["crates/kapel-tui/src/draw/rows.rs", "crates/kapel-tui/src/draw/mod.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/rows.rs: Cell, Align, Table {lead, mids, state}, Kind (Item, Info, Head, Cols, Text, Keys, Blank), Row with t(table), pre(prefix), state(); constructors c, cs, item, info, head, cols, text, text_cells, keys, blank, kv, kv_styled; row_text(row) and matches(query, text) case-insensitive. Tests: state() is the last cell of table rows only; row_text includes the prefix; matches ignores case. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/mod.rs, the row part). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-922"
+item = "P-038"
+title = "TUI page view model and column fitting"
+deps = ["U-921"]
+files = ["crates/kapel-tui/src/draw/view.rs", "crates/kapel-tui/src/draw/mod.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/view.rs: View {tabs, tab, search, filter, rows, panel, hints, small} with selectable() and nav_count(); hints(pairs of (key, text)) and tabs_of; fit(rows): rows sharing one table spec get common column widths capped by the spec and one state width; bar(value, max, width). Tests: fit aligns two rows and the header, caps a long cell; nav_count of a page without selectable rows; bar. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/mod.rs, View and fit). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-923"
+item = "P-038"
+title = "TUI window rectangle, frame and simple rows"
+deps = ["U-922"]
+files = ["crates/kapel-tui/src/draw/window.rs", "crates/kapel-tui/src/draw/hit.rs", "crates/kapel-tui/src/draw/mod.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/window.rs: Frame {cx0, cx1} with label start and state edge, window_band(screen), window_rect(screen, small) depending only on terminal size and class (one width about 62 percent, centred), frame(buf, rect, title, hits) with title left and a close mark right, enum Hit (in a new draw/hit.rs: Menu, HomeRow(usize), Place, Notices, Prev, Next, Row(usize), Tab(usize), Close, Slash(usize), Answer(usize, char)), drawing of Blank, Head, Text and Keys rows (draw_keys returns the rect and key of each answer). Tests with a ratatui Buffer: same rectangle regardless of content, centred, never outside the screen at 60x20 and 200x60. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-924"
+item = "P-038"
+title = "TUI table rows with the state column at the right edge"
+deps = ["U-923"]
+files = ["crates/kapel-tui/src/draw/table.rs", "crates/kapel-tui/src/draw/mod.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/table.rs: draw_row(buf, frame, y, row, selected) -> Option<x of the state's last character>: dispatches simple rows to draw/window.rs and draws table rows: selection bar and marker, lead columns from the left, middle columns anchored from the right of the reserved state width (dropped from the left when the label would get under 14 cells), tree prefix and label, state right-aligned at the same x on every row (R-122). Tests with a Buffer: two rows with states of different length end at the same x; narrow width drops a middle column; long label is cut with an ellipsis. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, table_row). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-925"
+item = "P-038"
+title = "TUI window: tabs, search row, message line and hints"
+deps = ["U-924"]
+files = ["crates/kapel-tui/src/draw/modal.rs", "crates/kapel-tui/src/draw/body.rs", "crates/kapel-tui/src/draw/mod.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/modal.rs: struct Extra {sel, search (query, typing), msg (text, style), edit (label, text)}, struct Marks {win, state: Vec<(row, x)>, content, hints_y, home_box, home_keys}; render(buf, screen, title, view, extra, hits, marks) draws the frame, tab row that keeps the active tab visible (with Tab hits), search row with the filter on the right, key hints centred at the bottom, the message or text-entry line above them, and calls a body function that this unit leaves empty in draw/body.rs. Locale keys common.search_hint. Tests: hints are centred; the active tab stays visible in a narrow window; the window rectangle is the same with and without tabs. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-926"
+item = "P-038"
+title = "TUI window body: scrolling list, panel and marks"
+deps = ["U-925"]
+files = ["crates/kapel-tui/src/draw/body.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Fill draw/body.rs: the scrolling list that keeps the selected item (and the answer keys under it) visible, Row and Answer hits, scrollbar, the lower panel (peek) under a rule, marks.state filled for every drawn state cell. Tests with a Buffer: a long list scrolls to the selection; all state cells end at one x two columns inside the content edge; nothing touches the border; Answer hits point to the item above the keys. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/modal.rs, body). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-927"
+item = "P-038"
+title = "TUI data source trait: one area trait per page group, offline and sample sources"
+deps = ["U-918"]
+files = ["crates/kapel-tui/src/data/", "crates/kapel-tui/src/sample/", "crates/kapel-tui/src/source.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Pages read their data and send their actions through the trait Source (R-125); the client link to the core comes later and implements it. Create src/data/mod.rs with enum Refusal {NotFound, Already, UsedBy(Vec<String>), Invalid, Unavailable} and one file src/data/<area>.rs per area (sessions, work, notices, projects, card, newproject, processes, devices, harness, systems) each holding only an empty trait <Area>Source (SessionsSource, WorkSource, NoticeSource, ProjectsSource, CardSource, NewProjectSource, ProcessSource, DeviceSource, HarnessSource, SystemsSource); later units add methods that all have default bodies (empty list, None, or Err(Refusal::Unavailable)). src/source.rs: pub trait Source with all area traits as supertraits and a blanket impl; struct Offline implementing every area trait with the defaults (nothing is shown as real when no core is linked). src/sample/mod.rs: struct Sample (Default) with one field per area of the type State from src/sample/<area>.rs (an empty Default struct for now) and an empty impl of the area trait in that file. Test: Sample and Offline can both be used as Box<dyn Source>. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-928"
+item = "P-038"
+title = "TUI session data and the sessions of the trait"
+deps = ["U-927"]
+files = ["crates/kapel-tui/src/data/sessions.rs", "crates/kapel-tui/src/tree.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/sessions.rs: SessionState {Approval, Active, Waiting, Done} with label() through common keys; Place {Central, Sub, Line, Review, System, Outside} used for structure only and never shown as a word; SessionInfo {id, name, project: Option<String>, place, parent: Option<String id>, device, dir, age (text given by the source), state, model, effort, connection, context: Option<(used thousands, available thousands)>, ended: Option<String>} with context_label(); Question {text, options}; Peek {last_answer: Option<String>, question: Option<Question>}. SessionsSource: fn sessions(&self) -> Vec<SessionInfo> (default empty), fn peek(&self, id) -> Peek (default empty). src/tree.rs: tree(sessions, project) -> Vec<(index, tree prefix)> of the project's live central session with its sub-sessions and lines in hierarchy (finished, system and outside sessions excluded). Tests: tree order and prefixes for a three-level case; finished sessions are not in the tree; context_label without context. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Session, src/pages/projects.rs tree). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-929"
+item = "P-038"
+title = "TUI sample sessions of two projects and more"
+deps = ["U-928"]
+files = ["crates/kapel-tui/src/sample/sessions.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/sample/sessions.rs: State holds the template's sample sessions translated to English (central sessions of shop-bot, crm-sync and kapel with sub-sessions and lines, one system session, one outside session, finished sessions in the journal with earlier central sessions of shop-bot ended by the connection limit; the central session of shop-bot has an open question with three options), impl SessionsSource for Sample. State keeps the open question per session so later actions can answer it. Tests: tree of shop-bot has the template's shape; exactly one session has an open question; finished ones are only in the journal. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs sample()). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-930"
+item = "P-038"
+title = "TUI conversation data and actions of the work area"
+deps = ["U-929"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/sample/work.rs", "crates/kapel-tui/src/sample/sessions.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/work.rs: Message {User(text), Agent(text), Tool{name, arg, result}, Diff{file, lines}, Question{text, options, answered: Option<usize>}, Note(text)}; Background {jobs, queued, merges}; WorkSource: conversation(session id) -> Vec<Message>, background() -> Background, send(id, text) -> Result<(), Refusal>, answer(id, option index from 0) -> Result<(), Refusal>, session_command(id, command, args) -> Result<(), Refusal> (defaults empty or Unavailable). src/sample/work.rs: the template's sample conversation in English; send appends the user message and a canned agent reply at once; answer closes the open question and makes the session active; peek of the sample shows the last agent answer. Tests: send adds two messages; answering twice is Refusal::Already; a wrong option is Invalid. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Msg and convo, src/app.rs send). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-931"
+item = "P-038"
+title = "TUI notifications data: everything that waits for the owner"
+deps = ["U-930"]
+files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/sample/notices.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/data/notices.rs (R-124): NoticeKind {Question, Release, Security}; Target {Session(id), Project(name), System(name)}; Notice {id, source, text, kind, options: Vec<String> (the question's options; empty for Release and Security, which are answered yes or no), target}; NoticeSource: notices() -> Vec<Notice> (default empty), answer_notice(id, option: usize; for yes/no kinds 0 is yes and 1 is no) -> Result<(), Refusal>. src/sample/notices.rs: three stand-in items: the open question of the shop-bot central session, a version release of shop-bot, a security request of a system; answering a question goes to the session like WorkSource::answer. Tests: three items; each answered and gone; answering a gone item is NotFound. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Approval, src/pages/menu.rs action). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-932"
+item = "P-038"
+title = "TUI project list data"
+deps = ["U-931"]
+files = ["crates/kapel-tui/src/data/projects.rs", "crates/kapel-tui/src/sample/projects.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/data/projects.rs: ProjectState {Active, Creating, Archived}; ProjectRow {name, system, sessions: usize live, main_green: bool, state}; ProjectsSource: projects() -> Vec<ProjectRow>, archive_project(name) -> Result<(), Refusal>. src/sample/projects.rs: the sample projects shop-bot, crm-sync and kapel (kapel with a red main branch), session counts taken from the sample sessions. Tests: counts match the sample sessions; archive changes the state; twice is Already. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Project). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-933"
+item = "P-038"
+title = "TUI project structure data and work actions"
+deps = ["U-932"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/card.rs (R-127): WorkState {Active, Waiting, Removed, Postponed, New}; Work {id, title, state, note: Option<String>}; Section {title, sections: Vec<Section>, works: Vec<Work>} (parts and sub-parts never change); PartState {Active, Waiting, Empty} derived from the live works of a section and its sub-sections; Structure {parts, done: Vec<(date, name)>}; CardSource: structure(project) -> Structure, set_work_state(project, work id, WorkState), set_owner_word(project, work id, text), add_remark(project, work id, text) (a new work in the same section), each -> Result<(), Refusal>. src/sample/card.rs: the template's structure trees in English with the journal of finished works. Tests: derived state ignores removed and postponed works; a remark lands in the same section. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Part, Sub, Work; src/pages/projects.rs derived). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-934"
+item = "P-038"
+title = "TUI project card data: state, information and settings"
+deps = ["U-933"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/sample/cardinfo.rs", "crates/kapel-tui/src/sample/mod.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Extend src/data/card.rs: TokenUse {model, percent, amount text}; Folder {device, dir, primary}; Link {id, label (harness and account), model, effort, state: LinkState, limit_percent} (connections of a project, R-127, R-140); CardInfo {folders, repository, tokens, links, system, sessions_total, jobs_total}; CardSource: card_info(project) -> Option<CardInfo>, systems_to_choose() -> Vec<(name, description)>, set_project_system(project, system), cycle_link_model(project, link id), cycle_link_effort(project, link id). LinkState labels (connected, limit used up, no login, disconnected) go to locales common. Sample in a new file src/sample/cardinfo.rs, its State field and the trait methods wired through src/sample/card.rs. Tests: model cycles opus, sonnet, haiku; setting an unknown system is NotFound. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Conn, Metric; src/pages/projects.rs cycle_conn). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-935"
+item = "P-038"
+title = "TUI machines and jobs data"
+deps = ["U-934"]
+files = ["crates/kapel-tui/src/data/processes.rs", "crates/kapel-tui/src/sample/processes.rs", "crates/kapel-tui/src/sample/work.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/processes.rs: JobState {Active, Queued, Done, Failed} with label() and live(); Job {id, project, what, device, state, time text, session: Option<String id>, merge: bool}; Machine {name, busy, slots, mem_used_gb, mem_total_gb, cpu_percent, withdrawn}; ProcessSource: machines(), jobs() (default empty). src/sample/processes.rs: the template's three machines and jobs in English; busy counts the active jobs of a machine; the sample background() of the work area counts these jobs. Tests: busy slots, background counts merges apart from jobs. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Job, Device). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-936"
+item = "P-038"
+title = "TUI page registry with one stub per page"
+deps = ["U-935", "U-926"]
+files = ["crates/kapel-tui/src/pages/", "crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/mod.rs: enum Page {Sessions, Switch, Notices, Quit, Projects, Project(name), Work{project, work}, SystemPicker(project), NewProject, PickLinks, PickDevices, Folders(FolderTarget), Processes, Connect, Device(name), DeviceNew, Harness(id), HarnessNew, Systems, System(name), Settings}; FolderTarget {Main, Extra(device name)}; struct Win {page, sel, tab, peek, query, searching, filter}. trait PageImpl with default methods: crumb(app, win, top) -> String, view(app, win) -> View, enter(app, win), action(app, win, char), form_key(app, win, KeyEvent) -> bool, commit_edit(app, win, kind, text), row_click(app, win, row) (default: select and enter). fn implementation(page) -> &'static dyn PageImpl; one module per page with a unit struct and an empty impl: sessions, switch, notices, quit, projects, card, work, system_picker, newproject, pick, folders, processes, connect, device, device_new, harness, harness_new, systems, system, settings. card dispatches by tab to modules card/{state,sessions,structure,jobs,info,settings} and connect by tab to connect/{devices,harnesses}, all stubs too. App is declared in src/app.rs with the fields page methods need (see the template's App: source: Box<dyn Source>, current session id Option, input, stack of Win, help, home, home_sel, slash_sel, confirm, toast, edit {kind, label key, text}, theme, bg, scroll, quit, hits, marks, and pages: PageStates with default structs NewProjectDraft in newproject, DeviceForm in device_new, browse folder in folders). Only declarations and App::new(source); navigation comes in the next unit. Test: every Page variant has an implementation. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs types, src/pages/mod.rs dispatch). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-937"
+item = "P-038"
+title = "TUI navigation and window keys"
+deps = ["U-936"]
+files = ["crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/app.rs: open, go, go_home, back, win, win_mut, open_session(id) (becomes the work area), cur_session() -> Option<SessionInfo> (no session at all is valid, for the offline source), open_switch, switch_session(+-1), project_page(name, tab), dangerous(locale key of the confirm text) true only on the second press, say(text), title() from the crumbs. src/keys.rs: handle_key (a key clears toast and arms or drops the confirm; help closes on any key; Ctrl+C quit, Ctrl+K home, Ctrl+W notifications, Ctrl+S session picker, F1 help, Alt+arrows switch session) and modal_key (text entry, form_key of the page, search typing, Esc order query, peek, back; arrows, Home, End, PageUp, PageDown; left, right, Tab, BackTab switch tabs and reset the selection; Enter, '/', '?', other characters to action). With no window open the keys go to a function in src/screen/input.rs that is empty in this unit. Tests with Offline: open and Esc one level up; tabs wrap round; dangerous needs two presses and another key resets it. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-938"
+item = "P-038"
+title = "TUI screen: layout, top line and windows over the work area"
+deps = ["U-937"]
+files = ["crates/kapel-tui/src/screen/", "crates/kapel-tui/src/mouse.rs", "crates/kapel-tui/src/lib.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/mod.rs: layout(area) as in the template; draw(frame, app): theme set, clear hits and marks, too small terminal message, top line, then the home or the work area (calls home::draw, conversation::draw, input::draw_box, slash::draw, which are empty stubs in their own files here), footer from footer::hints(app) (stub), the window of the last Win through draw/modal.rs with the page view (fitted) and the confirm or toast line, help::draw (stub). src/screen/top.rs (R-123): left the device and folder of the current session (hit Place), right the notifications counter (hit Notices, accent when above zero), the context used of available, and the menu hit. src/mouse.rs: handle_mouse: left click on the last hit, wheel moves the selection or scrolls; Close, Tab, Row (page row_click), Place, Notices, Menu, Prev, Next, Answer. Tests via ratatui TestBackend with Offline: draws without a session at 160x48 and 40x10; top line right part ends at the input box edge. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/mod.rs, src/ui/work.rs top_line, src/app.rs mouse). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-939"
+item = "P-038"
+title = "TUI headless rendering helpers for tests and shots"
+deps = ["U-938"]
+files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """src/shot.rs (public): render_grid(app, width, height) -> cells and render_text through ratatui TestBackend; press(app, keys), ctrl(app, char), typed(app, text), click(app, hit) -> bool; sample_app() -> App with the Sample source, current session the shop-bot central one. Tests: sample_app renders the top line with device and folder of the central session and the notifications count 3; click on the counter opens Page::Notices; Ctrl+S opens Page::Switch. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/shots.rs helpers). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-940"
+item = "P-038"
+title = "TUI home screen with the menu"
+deps = ["U-939"]
+files = ["crates/kapel-tui/src/screen/home.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/mouse.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/home.rs (R-120): centred box with name, version of the crate, notifications line, the 7 menu items in this order Projects, Sessions, Processes, Connect, Systems, Settings, Exit with commands /project /sessions /processes /connect /system /settings /quit aligned by the slash with the longest ending at the right margin, a tip line; no logo; fills marks.home_box and marks.home_keys, HomeRow hits. open_item(app, index); home keys in screen/input.rs (up, down, Enter, Esc to the work area) and Hit::HomeRow in mouse.rs. Tests: menu order; box centred; slashes in one column; each item opens its page by Enter. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs home, src/pages/menu.rs open_item, tests.rs home tests). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-941"
+item = "P-038"
+title = "TUI work area: session line, conversation, status line and input box"
+deps = ["U-940"]
+files = ["crates/kapel-tui/src/screen/conversation.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/inputbox.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/conversation.rs: session line with name, state, connection and the switcher (Prev, Next hits); conversation lines (user, agent, tool, diff, question box open and answered, note) wrapped, scrolled from the bottom; status line of background jobs, queued and merges; input box with model, effort and connection on its lower border and the typed text (placed in conversation.rs or a new screen/inputbox.rs if it does not fit). Works with no current session. Tests: sample conversation and open question box shown; scroll clamps; offline source renders. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs session_line, conv_lines, status_line, input_box). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-942"
+item = "P-038"
+title = "TUI input line keys of the work area"
+deps = ["U-941"]
+files = ["crates/kapel-tui/src/screen/input.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/screen/input.rs: typing, Backspace, Enter sends through WorkSource::send, Esc clears, PageUp and PageDown scroll, '?' on empty input opens help, a digit on empty input answers the open question of the current session through the source (a refusal is shown as a toast), '/' starts the command list. Tests with sample_app: a message appears with its reply; digit answers the question and the notifications count drops to 2. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs input_key, send). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-943"
+item = "P-038"
+title = "TUI command list above the input"
+deps = ["U-942"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/mouse.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/slash.rs: the command table of the template (group Kapel: /menu, /project [name], /project <name> structure, /project <name> jobs, /sessions, /processes, /connect, /system, /notifications, /settings, /quit; group of the harness: /compact, /context, /usage, /model), matching, the list drawn above the input with count and Slash hits, its keys (up, down, Tab, Enter, Esc) used by screen/input.rs, and run: /project <name> [sessions|structure|jobs|info|settings] opens that card tab, harness commands go to WorkSource::session_command for the current session. Descriptions are shell keys. Tests: each Kapel command opens its page; /project shop-bot structure opens tab 2; unknown command says so. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs CMDS, run_slash; src/ui/work.rs slash_list). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-944"
+item = "P-038"
+title = "TUI footer hints and the keys help window"
+deps = ["U-943"]
+files = ["crates/kapel-tui/src/screen/help.rs", "crates/kapel-tui/src/screen/footer.rs", "crates/kapel-tui/src/screen/mod.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/help.rs: the help window listing the keys of the template (through shell keys), drawn with draw/modal.rs over everything; src/screen/footer.rs: footer hints by place (window open, command list, home: none, work area; with the answer digits when a question is open). Tests: '?' on the home opens help and any key closes it; footer of the work area shows the answer digits only with an open question. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/mod.rs HELP and footer). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-945"
+item = "P-038"
+title = "TUI notifications window and quit window"
+deps = ["U-944"]
+files = ["crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/pages/quit.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/notices.rs and quit.rs (R-124): one window with every notice (source, text, kind) and its answer keys under it; digits answer a question, y and n a release or security request, in place without jumping; Enter goes to the target (session, project card, system card); empty text when none. Quit is the small window; Enter twice quits and says the work goes on. Visible words are neutral nouns and never address the owner. Tests with sample_app: three items answered in the window, count reaches 0; Enter on a release opens the project card; quit needs two presses. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/menu.rs, tests.rs approvals tests). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-946"
+item = "P-038"
+title = "TUI sessions page grouped by project"
+deps = ["U-945"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/sessions.rs (R-126): live sessions grouped by project (central with project and context, sub-sessions and lines under it as a tree, no role words), then system sessions, outside sessions, and the journal of finished ones; search by name and project; Space peeks (last answer, question with answer keys), digits answer from the peek; Enter makes the session the work area. Tests: grouping and order, finished only in the journal, search filters, peek answer closes the question. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/sessions.rs upper half, tests.rs sessions tests). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-947"
+item = "P-038"
+title = "TUI session picker"
+deps = ["U-946"]
+files = ["crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """src/pages/switch.rs (R-123): sessions grouped by project tree, then system and outside ones, each with device and folder and state; opens on the current session (App::open_switch sets the selection through this module); Enter makes the chosen one the work area. Tests: Ctrl+S, two down, Enter: the top line shows the new place. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/sessions.rs picker). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-948"
+item = "P-038"
+title = "TUI settings window"
+deps = ["U-947"]
+files = ["crates/kapel-tui/src/pages/settings.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """src/pages/settings.rs: section of the look with the theme and the background colour as choice values changed by left, right or Enter, applied on the next frame; click on a row only selects it. No picture, brightness or transparency settings. Tests: changing the background and the theme changes the background colour of cell 0,0 in the TestBackend buffer. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/settings.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-949"
+item = "P-038"
+title = "TUI keys work in the Russian keyboard layout"
+deps = ["U-948"]
+files = ["crates/kapel-tui/src/layout.rs", "crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/lib.rs", "locales/tui/keys.ru.toml", "locales/tui/keys.en.toml", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-128: src/layout.rs maps a character of the Russian layout to the Latin character on the same physical key, with the two rows of characters as strings in locales/tui/keys.ru.toml and keys.en.toml (identical in both; no Cyrillic in code: tests read the strings from the locale). Command keys (page actions, Ctrl combinations, the '/' command list command names, y and n, digits stay) go through the mapping; text entry (input line text, search, forms, edits) keeps the typed characters. Tests on 5 pages: pressing the page's letter keys in the Russian layout gives the same result as in the Latin one; typed text is not changed. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (no template part, the requirement decides). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-950"
+item = "P-038"
+title = "TUI project list"
+deps = ["U-939"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.ru.toml", "locales/tui/projects.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/projects.rs (R-120): table project, system, live sessions, main branch, state at the right edge; search; 'f' cycles the filter all, active, archived; a last row for a new project (resets the draft and opens Page::NewProject); Enter opens the card on its first tab. Tests with sample_app: rows, filter, search, Enter opens the card. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs list). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-951"
+item = "P-038"
+title = "TUI project card: six tabs and the state tab"
+deps = ["U-950"]
+files = ["crates/kapel-tui/src/pages/card.rs", "crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/card.rs: tabs State, Sessions, Structure, Jobs, Information, Settings in this order (R-120), crumb without the tab on top, hints per tab, 'a' twice archives the project through ProjectsSource and goes back. card/state.rs: session counts by state, central session and its context, token use by model with bars, main branch, works of the structure in progress and waiting, job counts (R-127). Tests: tab names and order, switching all tabs keeps the window rectangle, archive needs two presses. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs project_view, state_rows). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-952"
+item = "P-038"
+title = "TUI project card: sessions tab"
+deps = ["U-951"]
+files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """card/sessions.rs (R-126, R-127): live tree of the project with connection on the central row, context and state, then the journal of finished sessions with how they ended; Enter opens the selected session as the work area. Tests: tree shape, no role words, earlier central sessions only in the journal. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs sessions_rows, tests.rs card_sessions). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-953"
+item = "P-038"
+title = "TUI project card: structure tree with the journal of finished works"
+deps = ["U-952"]
+files = ["crates/kapel-tui/src/pages/card/structure.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """card/structure.rs (R-127): tree of parts, sub-parts and works with prefixes, each section's state derived from its works, works with their state at the right, journal of finished works below, text when empty; Enter on a work opens Page::Work, on a section says its state comes from its works. Tests: order, derived states, finished works only in the journal. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs flat, structure_rows). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-954"
+item = "P-038"
+title = "TUI work details and the owner's actions on a work"
+deps = ["U-953"]
+files = ["crates/kapel-tui/src/pages/work.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/work.rs: title, state, section path, owner's word; 's' removes, 'd' postpones, 'o' enters the owner's word, 'n' enters a remark that becomes a new work in the same section and goes back; all through CardSource. Tests: each action changes the structure shown after it. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs details_view, set_state, commit_edit). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-955"
+item = "P-038"
+title = "TUI project card: jobs and information tabs"
+deps = ["U-954"]
+files = ["crates/kapel-tui/src/pages/card/jobs.rs", "crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """card/jobs.rs: active and queued jobs of the project (number, job, machine, time, state), journal of done and failed below, Enter opens the job's live session. card/info.rs (R-127): devices and folders (primary marked), repository, the connections of the project with the model of the central sessions and limit bars, token and limit use, project system, totals. Tests: journal split, Enter opens the session, info names folders, repository and connections. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs jobs_rows, info_rows). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-956"
+item = "P-038"
+title = "TUI project card: settings tab and the system picker"
+deps = ["U-955"]
+files = ["crates/kapel-tui/src/pages/card/settings.rs", "crates/kapel-tui/src/pages/system_picker.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """card/settings.rs: the project system row (Enter opens Page::SystemPicker) and the project's connections with model, effort and state; 'm' cycles the model and 'e' the effort of the selected connection through CardSource. src/pages/system_picker.rs: systems with description, the chosen one marked, Enter sets it and goes back. Tests: no branch or release settings; 'm' changes the third connection's model; picking a system shows it. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs settings_rows, SystemPicker). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-957"
+item = "P-038"
+title = "TUI processes window"
+deps = ["U-956"]
+files = ["crates/kapel-tui/src/pages/processes.rs", "locales/tui/processes.ru.toml", "locales/tui/processes.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/processes.rs (R-120): machines (busy places, memory, processor, state busy, free or withdrawn), running and waiting jobs and merges of all projects, journal of finished and failed ones; Enter on a machine opens Page::Device, on a job its live session. Tests with sample_app as in the template. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/processes.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-958"
+item = "P-038"
+title = "TUI device data: details, withdraw, check and connect"
+deps = ["U-957"]
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/sample/processes.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/devices.rs: DeviceInfo {name, os, address, user, key path, busy, slots, mem_used_gb, mem_total_gb, cpu_percent, programs, projects, withdrawn}; DeviceDraft {name, address, user, key, work folder}; DeviceCheck {os, memory, processor, programs: Vec<(name, found)>}; DeviceSource: devices(), withdraw_device(name) -> Result<usize moved jobs, Refusal>, check_device(&draft) -> Result<DeviceCheck, Refusal>, connect_device(&draft) -> Result<(), Refusal>. src/sample/devices.rs: the three sample devices (generic names and addresses like desk-linux.local), a fixed check result with one missing program. Tests: withdraw moves live jobs to another device; twice is Already; connect adds a device. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Device, src/pages/connect.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-959"
+item = "P-038"
+title = "TUI connect window: devices tab and the device page"
+deps = ["U-958"]
+files = ["crates/kapel-tui/src/pages/connect.rs", "crates/kapel-tui/src/pages/connect/devices.rs", "crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/connect.rs: tabs Devices and IDE (R-120) with search, dispatch to the tab modules. connect/devices.rs: table device, OS, places, memory, state, last row to connect a device. src/pages/device.rs: details, jobs of the device, 'v' twice withdraws through the source. Tests: rows, open a device, withdraw needs two presses. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/connect.rs devices). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-960"
+item = "P-038"
+title = "TUI form of a new device with a check before connecting"
+deps = ["U-959"]
+files = ["crates/kapel-tui/src/pages/device_new.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/device_new.rs: fields name, address (with a hint line), user, SSH key with default, work folder; typing and Enter to the next field; a check action calls check_device and shows OS, memory, processor and programs with found marks; only then a connect action appears; editing a field drops the check; click on a field only selects it. Tests: no connect before the check; connect adds the device. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/connect.rs DeviceNew, form_key). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-961"
+item = "P-038"
+title = "TUI connection data of harnesses"
+deps = ["U-960"]
+files = ["crates/kapel-tui/src/data/harness.rs", "crates/kapel-tui/src/sample/harness.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/harness.rs (R-140): LinkState is the one of data/card.rs; HarnessLink {id, harness, account, model, effort, state, version, devices, projects} with label() 'harness · account' and home_device(); HarnessSource: links(), harness_kinds() -> Vec<name>, connect_harness(kind) -> Result<(), Refusal>, disconnect(id) -> Result<(), Refusal>, capabilities(id) -> Vec<(capability name, bool)>. src/sample/harness.rs: the template's six connections (several accounts of one harness). Tests: a new connection gets the next account; disconnect twice is Already. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs IdeConn, IDE_KINDS, CAPABILITIES). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-962"
+item = "P-038"
+title = "TUI connect window: IDE tab, connection page and new connection"
+deps = ["U-961"]
+files = ["crates/kapel-tui/src/pages/connect/harnesses.rs", "crates/kapel-tui/src/pages/harness.rs", "crates/kapel-tui/src/pages/harness_new.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """connect/harnesses.rs: table harness, account, model, state, a last row to connect; src/pages/harness.rs: details and capabilities checked at connect, 'x' twice disconnects; src/pages/harness_new.rs: kinds with account counts, Enter connects another account and returns to the IDE tab. Tests as in the template: counts per harness, the new account appears. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/connect.rs IDE parts). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-963"
+item = "P-038"
+title = "TUI systems data"
+deps = ["U-962"]
+files = ["crates/kapel-tui/src/data/systems.rs", "crates/kapel-tui/src/sample/systems.rs", "crates/kapel-tui/src/sample/sessions.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/systems.rs: SystemInfo {name, description, archived, used_by: Vec<project>, parts: Vec<(title, lines)>, history: Vec<(when, what)>, sessions: Vec<session id>, pending_security: bool}; SystemsSource: systems(), copy_system(name) -> Result<(), Refusal>, archive_system(name) -> Result<(), Refusal> (UsedBy with the projects), start_system_session(Option<name>) -> Result<session id, Refusal>. src/sample/systems.rs: the two sample systems in English. Tests: archive refused while used; copy appears with its history line; a started session exists in the sessions. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs SystemDef, src/pages/systems.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-964"
+item = "P-038"
+title = "TUI systems list and system card"
+deps = ["U-963"]
+files = ["crates/kapel-tui/src/pages/systems.rs", "crates/kapel-tui/src/pages/system.rs", "locales/tui/systems.ru.toml", "locales/tui/systems.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/systems.rs: list with the projects using each system or that none does, search, a last row for a new system (starts a system session and opens it). src/pages/system.rs: tabs Parts, History, Sessions; 'e' starts a change session, 'k' copies, 'a' twice archives (a refusal names the projects). Tests: archive refused while used; copy appears in the list. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/systems.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-965"
+item = "P-038"
+title = "TUI new project data: folders on devices and creation"
+deps = ["U-964"]
+files = ["crates/kapel-tui/src/data/newproject.rs", "crates/kapel-tui/src/sample/newproject.rs", "crates/kapel-tui/src/sample/projects.rs", "crates/kapel-tui/src/sample/sessions.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/newproject.rs (R-142): NewProject {name, primary connection id, device, folder, extra connection ids, extra: Vec<(device, folder)>, system}; NewProjectSource: folders(device, path) -> Vec<sub-folder names>, folder_exists(device, path), create_folder(device, parent, name) -> Result<path, Refusal>, create_project(&NewProject) -> Result<creation session id, Refusal> (the session starts in the primary folder). src/sample/newproject.rs: the template's folder trees; create adds the project and the creation session. Tests: create a folder; created project has its connections and folders and the session is in the primary folder. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs dirs, subdirs; src/pages/projects.rs create). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-966"
+item = "P-038"
+title = "TUI new project form, steps in order"
+deps = ["U-965"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/newproject.rs (R-142): steps in this order name, primary connection (only connected ones), device (default the home device of the primary connection until chosen by hand), folder (default under the work folder by the name, typed or browsed with the right arrow), additional connections, additional devices with folders, system; left and right change choices; Backspace removes the last extra; extras equal to the primary connection or main device are dropped; a create row calls create_project and opens the creation session. Draft state in NewProjectDraft. Tests: steps in order; a changed primary changes the default device until the device is chosen by hand; creation opens the session in the folder. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs NewProject, form_view, form_key, create). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-967"
+item = "P-038"
+title = "TUI pickers of additional connections and devices"
+deps = ["U-966"]
+files = ["crates/kapel-tui/src/pages/pick.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """src/pages/pick.rs: PickLinks lists connected connections except the primary, Enter adds or removes; PickDevices lists devices except the main one and withdrawn ones, Enter opens the folder browser for it, Enter again removes it. Tests: the chosen extras show in the form. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs pick_view, pick_enter). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-968"
+item = "P-038"
+title = "TUI folder browser that can create a folder"
+deps = ["U-967"]
+files = ["crates/kapel-tui/src/pages/folders.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/folders.rs: shows the folder on the target device, sub-folders (Enter goes in, Backspace goes up), a new folder row (text entry, created and entered; names with a slash refused) and a choose row that returns to the form with the folder (for an extra device it adds the device with it and returns past the picker); opening starts at the current choice or its nearest existing parent. Tests as in the template. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/pages/projects.rs folders_view, folders_enter, commit_folder, tests.rs folder_browser). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-969"
+item = "P-038"
+title = "TUI shot list of every page"
+deps = ["U-949", "U-968"]
+files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/shotlist.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Extend src/shot.rs (or new src/shotlist.rs): IDS and WINDOW_IDS with app_for(id) building each shot of the template from the sample source by keys or navigation (home, work, slash list, help, every window and card tab, forms, folder browser, quit). Tests: every shot renders the top line; no shot panics at 80x24, 60x20, 40x10, 100x30, 200x60. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/shots.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-970"
+item = "P-038"
+title = "TUI layout discipline tests over all shots"
+deps = ["U-969"]
+files = ["crates/kapel-tui/tests/layout.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """crates/kapel-tui/tests/layout.rs, the template's layout tests over WINDOW_IDS: the state column ends at one x in every table at 160x48, 100x30 and 200x60 with nothing right of it (R-122, at least 10 tables with states); windows centred; one size for every large window (R-121); content never touches the border; hints centred. Fix any defect found only in the file that causes it if the fix is a few lines; otherwise report it. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/tests.rs layout tests). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-971"
+item = "P-038"
+title = "TUI tests of forbidden words, role words and key paths"
+deps = ["U-970"]
+files = ["crates/kapel-tui/tests/paths.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml", "crates/kapel-tui/src/text.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """crates/kapel-tui/tests/paths.rs: no visible text of any shot addresses the owner and none holds the replaced old names (the forbidden word lists are arrays in locales/tui/common.ru.toml and common.en.toml, with the template's lists in Russian); no role word in the session trees (R-126, list from the locale too); key path home to the Structure tab of a project and back with Enter and Esc (R-121); mouse path home, project, tab, close, notifications, answer, menu. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/tests.rs no_dialog_words, navigation, mouse tests). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-972"
+item = "P-038"
+title = "TUI terminal loop and command line"
+deps = ["U-971"]
+files = ["crates/kapel-tui/src/run.rs", "crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/run.rs: run(source) with raw mode, alternate screen, mouse capture, a guard and a panic hook that restore the terminal, 100 ms poll, key release events ignored; src/cli.rs: args(list) -> Run{sample, lang} or Shot{id, width, height} from [--sample] [--lang ru|en] [--shot <id|list> [WxH]]; main(args) -> Result<(), String>: --shot prints the shot of the sample source as text through shot rendering (list prints the ids), without --sample the interface uses the Offline source so no sample data is shown as real. Tests: argument parsing, bad id is an error. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/main.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-973"
+item = "P-038"
+title = "kapel tui subcommand"
+deps = ["U-972"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """One small edit in crates/kapel: `kapel tui [...]` passes the remaining arguments to kapel_tui::cli::main and maps its error to the program's error exit; the usage text names it; dependency kapel-tui in crates/kapel/Cargo.toml. Keep the edit in main.rs minimal (other work edits that file). Check also with cargo test -p kapel. Test: parse of 'tui' with arguments. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/main.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
