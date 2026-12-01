@@ -1,4 +1,4 @@
-//! Build loop: the one step function that answers a signal with give-out and line start (R-091).
+//! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
 use crate::active::{ActiveKind, record_active_ended};
 use crate::gateresult::settle_at_gate;
@@ -678,6 +678,10 @@ mod tests {
             tip,
         };
         send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+        let recorded = core.events_after(0).len();
+        let early = send(&mut core, Signal::Rework { unit: "U-1".into() });
+        assert!(matches!(early, Err(LoopError::NotRunning(u)) if u == "U-1"));
+        assert_eq!(core.events_after(0).len(), recorded);
         let done = send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
         assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
         let events = core.events_after(0);
@@ -746,6 +750,15 @@ mod tests {
                 tip,
             };
             send(&mut core, 10, worked)?;
+            let full = Signal::FullRun {
+                unit: "U-1".into(),
+                green,
+            };
+            let recorded = core.events_after(0).len();
+            let reading = UsageReading { percent };
+            let early = step(&mut core, &ctx, &mut StandIn(None), reading, full.clone());
+            assert!(matches!(early, Err(LoopError::NotMerged(u)) if u == "U-1"));
+            assert_eq!(core.events_after(0).len(), recorded);
             let entry = Entry {
                 unit: "U-1".into(),
                 change: "c1".into(),
@@ -756,10 +769,6 @@ mod tests {
             };
             send(&mut core, 10, merged)?;
             let recorded = core.events_after(0).len();
-            let full = Signal::FullRun {
-                unit: "U-1".into(),
-                green,
-            };
             let done = send(&mut core, percent, full)?;
             let finished = StepOutcome::Done { unit: "U-1".into() };
             let status = State::from_events(core.events_after(0)).status("U-2");
@@ -771,11 +780,14 @@ mod tests {
                 let unit = "U-2".to_string();
                 assert_eq!(done, [finished, StepOutcome::Started { unit, run: RunId(2) }]);
                 assert_eq!(status, Some(UnitStatus::Running));
+                let first = State::from_events(core.events_after(0)).status("U-1");
+                assert_eq!(first, Some(UnitStatus::Done));
             } else {
-                let [first, StepOutcome::Refused { unit, .. }] = done.as_slice() else {
+                let [first, StepOutcome::Refused { unit, refusals }] = done.as_slice() else {
                     return Err(format!("not done and a refusal: {done:?}").into());
                 };
                 assert_eq!((first, unit.as_str()), (&finished, "U-2"));
+                assert!(refusals.iter().any(|r| r.kind == RefusalKind::UsageThreshold));
                 assert_eq!(status, Some(UnitStatus::InList));
                 let mut after = core.events_after(0).iter().skip(recorded);
                 assert!(!after.any(|r| r.event().kind == "session_created"));
