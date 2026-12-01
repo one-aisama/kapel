@@ -187,14 +187,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
 
     #[test]
     fn outside_is_denied_and_inside_continues() {
-        let roots = [PathBuf::from(r"C:\repo\wt")];
-        let answer = |tool, input| answer_hook(&hook(tool, &input), &roots, Os::Windows);
+        let answer = |tool, input| answer_hook(&hook(tool, &input), &roots(), Os::Windows);
         for (tool, input) in uses(Path::new(r"C:\repo\a.rs")) {
-            let got = answer(tool, input);
-            assert!(
-                matches!(&got, Answer::HookDeny(m) if m.contains("path is outside the worktrees")),
-                "{tool}: {got:?}"
-            );
+            assert_denied(&hook(tool, &input), "path is outside the worktrees");
         }
         for (tool, input) in uses(Path::new(r"C:\repo\wt\a.rs")) {
             assert_eq!(answer(tool, input), Answer::Continue, "{tool}");
@@ -245,9 +240,17 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
 
         let mut allow = rule(Effect::Allow, None, Some(roots()));
         assert_eq!(allow(&ask(tool, &inside)), Some(Answer::Allow));
-        assert!(matches!(allow(&ask(tool, &outside)), Some(Answer::Deny(_))));
+        let answer = allow(&ask(tool, &outside));
+        assert!(
+            matches!(&answer, Some(Answer::Deny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
         assert_eq!(allow(&call(hook(tool, &inside))), Some(Answer::Continue));
-        assert!(matches!(allow(&call(hook(tool, &outside))), Some(Answer::HookDeny(_))));
+        let answer = allow(&call(hook(tool, &outside)));
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
         assert_eq!(allow(&Incoming::Other(Value::Null)), None);
 
         let mut free = rule(Effect::Allow, None, None);
@@ -271,14 +274,24 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             let mut rule = restricted_launch(os, allow_all(), Asker::Executor, root, &roots).rule;
             let [(tool, input), ..] = uses(Path::new(path));
             let answer = rule(&callback(hook(tool, &input)));
-            assert_eq!(answer == Some(Answer::Continue), inside, "{os:?} {path}: {answer:?}");
+            let expected = match &answer {
+                Some(Answer::Continue) => inside,
+                Some(Answer::HookDeny(m)) => !inside && m.starts_with("write guard: "),
+                _ => false,
+            };
+            assert!(expected, "{os:?} {path}: {answer:?}");
             let ask = Incoming::CanUseTool {
                 request_id: "q".into(),
                 tool_name: tool.into(),
                 input,
             };
             let answer = rule(&ask);
-            assert_eq!(answer == Some(Answer::Allow), inside, "{os:?} {path}: {answer:?}");
+            let expected = match &answer {
+                Some(Answer::Allow) => inside,
+                Some(Answer::Deny(m)) => !inside && m.starts_with("write guard: "),
+                _ => false,
+            };
+            assert!(expected, "{os:?} {path}: {answer:?}");
         }
     }
 
@@ -296,27 +309,41 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let folder = Path::new(&got.record.folder);
         assert_eq!(args, launch_args(Os::Linux, folder, Some(&[])));
         assert_eq!(args.first().map(String::as_str), Some("--settings"));
+        let settings: Value = serde_json::from_str(&args[1]).expect("settings");
+        assert_eq!(
+            settings["sandbox"]["filesystem"]["denyWrite"],
+            json!([got.record.folder])
+        );
         assert!(!args.iter().any(|a| a.starts_with("--add-dir")), "{args:?}");
         assert_eq!(hooks, guard_hooks());
         let path = std::env::temp_dir().join("wt").join("a.rs");
         let [(tool, input), .., (bash, command)] = uses(&path);
         assert_eq!(rule(&callback(hook(bash, &command))), Some(Answer::Continue));
         let answer = rule(&callback(hook(tool, &input)));
-        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
         let ask = Incoming::CanUseTool {
             request_id: "q".into(),
             tool_name: tool.into(),
             input,
         };
         let answer = rule(&ask);
-        assert!(matches!(answer, Some(Answer::Deny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::Deny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
 
         let mut windows = got.launch(Os::Windows, allow_all());
         assert!(windows.args.is_empty(), "{:?}", windows.args);
         assert_eq!(windows.hooks, guard_hooks());
         let [.., (bash, command)] = uses(Path::new(r"C:\repo\a.rs"));
         let answer = (windows.rule)(&callback(hook(bash, &command)));
-        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
     }
 
     #[test]
@@ -345,7 +372,10 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
         let [(tool, outside), ..] = uses(&temp.join("a.rs"));
         let answer = rule(&callback(hook(tool, &outside)));
-        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
     }
 
     #[test]
@@ -377,16 +407,25 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
         let [(tool, in_folder), ..] = uses(&session_folder.join("a.rs"));
         let answer = rule(&callback(hook(tool, &in_folder)));
-        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
         let [(tool, outside), ..] = uses(&temp.join("a.rs"));
         let answer = rule(&callback(hook(tool, &outside)));
-        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
         let ask = Incoming::CanUseTool {
             request_id: "q".into(),
             tool_name: tool.into(),
             input: outside,
         };
         let answer = rule(&ask);
-        assert!(matches!(answer, Some(Answer::Deny(_))), "{answer:?}");
+        assert!(
+            matches!(&answer, Some(Answer::Deny(m)) if m.starts_with("write guard: ")),
+            "{answer:?}"
+        );
     }
 }
