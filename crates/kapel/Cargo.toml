@@ -16,14 +16,21 @@ name = "kapel"
 path = "src/main.rs"
 
 [dependencies]
+kapel-claude = { path = "../kapel-claude" }
 kapel-core = { path = "../kapel-core" }
+kapel-device = { path = "../kapel-device" }
+kapel-env = { path = "../kapel-env" }
+kapel-gate = { path = "../kapel-gate" }
 kapel-journal = { path = "../kapel-journal" }
+kapel-merge = { path = "../kapel-merge" }
 kapel-metrics = { path = "../kapel-metrics" }
 kapel-model = { path = "../kapel-model" }
 kapel-plan = { path = "../kapel-plan" }
+kapel-project = { path = "../kapel-project" }
+kapel-reqs = { path = "../kapel-reqs" }
+kapel-runs = { path = "../kapel-runs" }
+kapel-sessions = { path = "../kapel-sessions" }
 kapel-wire = { path = "../kapel-wire" }
 serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "macros"] }
 toml = "0.8"
-
-[dev-dependencies]
-kapel-gate = { path = "../kapel-gate" }
