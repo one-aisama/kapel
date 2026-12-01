@@ -1,6 +1,7 @@
-//! The parent of a plan item made from the owner's remark: the remark or a version (R-033).
+//! The plan item of the owner's remark, placed by the center under the remark or a version (R-033, R-031).
 
 use kapel_merge::version::{Channels, Version};
+use kapel_model::Role;
 use kapel_plan::Item;
 
 const REMARK: &str = "remark:";
@@ -20,11 +21,24 @@ pub enum Parent<'a> {
     Version(Version),
 }
 
-/// Why the parent was not written.
+/// What the center gives to place the item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placing<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub wave: u32,
+    pub view: bool,
+    pub parent: Parent<'a>,
+}
+
+/// Why the parent was not written or the item was not placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     UnknownRemark,
     UnknownVersion,
+    NotCenter,
+    EmptyId,
+    EmptyTitle,
 }
 
 fn blank(value: &str) -> bool {
@@ -50,6 +64,28 @@ pub fn written_parent(parent: Parent<'_>, remarks: &[Remark], channels: &Channel
     }
 }
 
+/// The plan item of a remark, placed by the center only (R-031).
+pub fn place_item(role: Role, placing: Placing<'_>, remarks: &[Remark], channels: &Channels) -> Result<Item, Refusal> {
+    if role != Role::Center {
+        return Err(Refusal::NotCenter);
+    }
+    if blank(placing.id) {
+        return Err(Refusal::EmptyId);
+    }
+    if blank(placing.title) {
+        return Err(Refusal::EmptyTitle);
+    }
+    let parent = written_parent(placing.parent, remarks, channels)?;
+    Ok(Item {
+        id: placing.id.to_string(),
+        title: placing.title.to_string(),
+        parent: vec![parent],
+        wave: placing.wave,
+        unclear: false,
+        view: placing.view,
+    })
+}
+
 /// Whether a parent of the item is written as a remark of the owner or a version.
 pub fn is_remark_item(item: &Item) -> bool {
     item.parent.iter().any(|parent| {
@@ -65,7 +101,7 @@ mod tests {
 
     use super::*;
 
-    fn written(parent: Parent<'_>) -> Result<String, Refusal> {
+    fn records() -> ([Remark; 3], Channels) {
         let remark = |id: &str, text: &str| Remark {
             id: id.into(),
             text: text.into(),
@@ -74,7 +110,24 @@ mod tests {
         let mut channels = Channels::default();
         let published: Result<Version, VersionError> = channels.publish_green(1);
         assert!(published.is_ok());
+        (remarks, channels)
+    }
+
+    fn written(parent: Parent<'_>) -> Result<String, Refusal> {
+        let (remarks, channels) = records();
         written_parent(parent, &remarks, &channels)
+    }
+
+    fn placed(role: Role, id: &str, title: &str, parent: Parent<'_>) -> Result<Item, Refusal> {
+        let (remarks, channels) = records();
+        let placing = Placing {
+            id,
+            title,
+            wave: 3,
+            view: true,
+            parent,
+        };
+        place_item(role, placing, &remarks, &channels)
     }
 
     fn version(patch: u32) -> Parent<'static> {
@@ -112,6 +165,50 @@ mod tests {
     #[test]
     fn a_missing_version_is_refused() {
         assert_eq!(written(version(1)), Err(Refusal::UnknownVersion));
+    }
+
+    #[test]
+    fn the_center_places_an_item_with_each_kind_of_parent() {
+        for (parent, text) in [(Parent::Remark("7"), "remark:7"), (version(0), "version:0.1.0")] {
+            let want = Item {
+                id: "P-2".into(),
+                title: "fix".into(),
+                parent: vec![text.into()],
+                wave: 3,
+                unclear: false,
+                view: true,
+            };
+            assert_eq!(placed(Role::Center, "P-2", "fix", parent), Ok(want));
+        }
+    }
+
+    #[test]
+    fn every_other_role_is_refused() {
+        for role in [Role::Executor, Role::Reviewer, Role::Program, Role::Owner] {
+            let refused = placed(role, "P-2", "fix", Parent::Remark("7"));
+            assert_eq!(refused, Err(Refusal::NotCenter), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_id_or_title_is_refused() {
+        for empty in ["", " "] {
+            let no_id = placed(Role::Center, empty, "fix", Parent::Remark("7"));
+            assert_eq!(no_id, Err(Refusal::EmptyId), "{empty:?}");
+            let no_title = placed(Role::Center, "P-2", empty, Parent::Remark("7"));
+            assert_eq!(no_title, Err(Refusal::EmptyTitle), "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn an_item_with_a_missing_parent_is_not_placed() {
+        let missing = [
+            (Parent::Remark("9"), Refusal::UnknownRemark),
+            (version(1), Refusal::UnknownVersion),
+        ];
+        for (parent, refusal) in missing {
+            assert_eq!(placed(Role::Center, "P-2", "fix", parent), Err(refusal));
+        }
     }
 
     #[test]
