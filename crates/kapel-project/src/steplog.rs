@@ -124,7 +124,8 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
                 principles, code_rules, ..
             } = *evidence
             {
-                let core = RulesCore::build(principles, code_rules);
+                let core = RulesCore::for_template(principles, code_rules)
+                    .map_err(|_| RecordStepError::Step(StepError::BuiltInRulesBroken))?;
                 event.data = Some(serde_json::json!({ "step": step, "core": core.text(), "principles": principles }));
             }
             Ok(event)
@@ -141,6 +142,7 @@ mod tests {
     use crate::template::OrderError;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::coderules::{CodeRules, RuleScope};
+    use kapel_env::generalrules::general_code_rules;
     use kapel_env::package::{Package, Version};
     use kapel_env::rulescore::CoreCheck;
     use kapel_journal::{Journal, read_all};
@@ -341,6 +343,45 @@ mod tests {
         written.splice(3..4, [step_event("p", Step::Principles, who())]);
         let events = journaled("core-missing", written)?;
         assert_eq!(rules_core("p", &events), None);
+        Ok(())
+    }
+
+    #[test]
+    fn without_own_rules_the_principles_step_builds_the_core_with_the_built_in_set() -> Outcome {
+        let written = vec![
+            registered(1, "p", ProjectKind::New)?,
+            step_event("p", Step::Description, who()),
+        ];
+        let events = journaled("built-in-core", written.clone())?;
+        let mut sample = Sample::sound();
+        let built_in = general_code_rules().map_err(|e| format!("{e:?}"))?;
+        let expected = RulesCore::build(&sample.principles, &built_in);
+        let evidence = Evidence::Principles {
+            principles: &sample.principles,
+            code_rules: None,
+            settings: &sample.settings,
+        };
+        assert!(evidence.passes());
+        let event = record("p", &events, who(), &evidence).map_err(|e| format!("{e:?}"))?;
+        let events = journaled("built-in-core-kept", [written.clone(), vec![event]].concat())?;
+        assert_eq!(rules_core("p", &events).as_deref(), Some(expected.text()));
+
+        let lines = expected.check(&sample.settings).lines;
+        let limit = lines - 1;
+        sample
+            .settings
+            .change("rules_core_limit", u64::try_from(limit)?, "center", "test", 1)
+            .map_err(|e| format!("{e:?}"))?;
+        let evidence = Evidence::Principles {
+            principles: &sample.principles,
+            code_rules: None,
+            settings: &sample.settings,
+        };
+        assert!(!evidence.passes());
+        let events = journaled("built-in-core-over", written)?;
+        let over = StepError::CoreOverLimit(CoreCheck { lines, limit });
+        let refused = record("p", &events, who(), &evidence);
+        assert_eq!(refused, Err(RecordStepError::Step(over)));
         Ok(())
     }
 
