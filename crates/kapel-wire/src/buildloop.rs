@@ -1,24 +1,54 @@
 //! Build loop: the one step function that answers a signal with give-out and line start (R-091).
 
-use crate::linestart::{Executor, LineStart, start_line};
+use crate::active::{ActiveKind, record_active_ended};
+use crate::gateresult::settle_at_gate;
+use crate::linestart::{Executor, LineStart, open_run, start_line};
 use crate::pick::{LoopContext, give_out_ready};
-use crate::status::MoveRecordError;
+use crate::runevents::record_run_finished;
+use crate::status::{MoveRecordError, record_move};
 use kapel_core::core::{Core, CoreError};
-use kapel_plan::{Refusal, UsageReading};
+use kapel_gate::mark::{Fingerprint, GateMark};
+use kapel_gate::review::Verdict;
+use kapel_journal::State;
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{MoveProof, Refusal, UsageReading};
 use kapel_runs::run::RunId;
 
 /// What the loop is told; each signal is answered by one step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
     Next,
+    /// The executor's run of a unit ended with this gate result and review verdict for `tip`.
+    Worked {
+        unit: String,
+        mark: GateMark,
+        verdict: Verdict,
+        tip: Fingerprint,
+    },
 }
 
 /// One thing a step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepOutcome {
-    Started { unit: String, run: RunId },
-    StartFailed { unit: String, reason: String },
-    Refused { unit: String, refusals: Vec<Refusal> },
+    Started {
+        unit: String,
+        run: RunId,
+    },
+    StartFailed {
+        unit: String,
+        reason: String,
+    },
+    Refused {
+        unit: String,
+        refusals: Vec<Refusal>,
+    },
+    Queued {
+        unit: String,
+    },
+    /// A failed gate or review: a decision event for the center.
+    NeedsCenter {
+        unit: String,
+    },
     Idle,
 }
 
@@ -27,6 +57,8 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
+    /// The unit is not running or has no open run.
+    NotRunning(String),
 }
 
 impl From<MoveRecordError> for LoopError {
@@ -62,6 +94,31 @@ pub fn step(
                 });
             }
         }
+        Signal::Worked {
+            unit,
+            mark,
+            verdict,
+            tip,
+        } => {
+            let events = core.events_after(0);
+            let running = State::from_events(events).status(&unit) == Some(UnitStatus::Running);
+            let Some((run, device)) = open_run(events, &unit).filter(|_| running) else {
+                return Err(LoopError::NotRunning(unit));
+            };
+            record_run_finished(core, ctx.project, run, &unit, Some(&device), mark.outcome())?;
+            record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move(core, &unit, UnitStatus::AtGate, Role::Program, &proof)?;
+            let settled = settle_at_gate(core, &unit, &mark, &verdict, &tip)?;
+            outcomes.push(if settled == UnitStatus::InMergeQueue {
+                StepOutcome::Queued { unit }
+            } else {
+                StepOutcome::NeedsCenter { unit }
+            });
+        }
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);
@@ -72,11 +129,13 @@ pub fn step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::ExecutorStart;
     use crate::testdir::TestDir;
+    use kapel_gate::review::ReviewerFacts;
+    use kapel_gate::steps::{Gate, StepResult};
     use kapel_metrics::settings::Settings;
-    use kapel_model::{Role, UnitStatus};
     use kapel_plan::{RefusalKind, parse_plan};
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
 
@@ -230,6 +289,68 @@ mod tests {
         assert!(!events.iter().any(|r| started.contains(&r.event().kind.as_str())));
         let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
         assert_eq!(status, Some(UnitStatus::InList));
+        Ok(())
+    }
+
+    #[test]
+    fn worked_ends_the_run_once_and_queues_or_calls_the_center() -> Result<(), Box<dyn std::error::Error>> {
+        for (name, accepted) in [("accepted", true), ("rejected", false)] {
+            let dir = TestDir::new("buildloop", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &Settings::default(),
+                running_subcenters: &[],
+            };
+            let send = |core: &mut Core, signal| {
+                let reading = UsageReading { percent: 10 };
+                step(core, &ctx, &mut StandIn(None), reading, signal)
+            };
+            send(&mut core, Signal::Next).map_err(|e| format!("{e:?}"))?;
+            let tip = Fingerprint::of("abc", "1");
+            let green = StepResult {
+                name: "test".into(),
+                exit: Some(0),
+            };
+            let facts = ReviewerFacts {
+                reviewer_session: "r".into(),
+                executor_session: "e".into(),
+                reviewer_started_at: 2,
+                commit_at: 1,
+                history_items: 0,
+            };
+            let verdict = Verdict::record(&facts, tip.clone(), accepted, "text");
+            let worked = Signal::Worked {
+                unit: "U-1".into(),
+                mark: GateMark::from_gate(&Gate { steps: vec![green] }, tip.clone()),
+                verdict: verdict.map_err(|e| format!("{e:?}"))?,
+                tip,
+            };
+            let done = send(&mut core, worked.clone()).map_err(|e| format!("{e:?}"))?;
+            let unit = "U-1".to_string();
+            let (want, status) = if accepted {
+                (StepOutcome::Queued { unit }, UnitStatus::InMergeQueue)
+            } else {
+                (StepOutcome::NeedsCenter { unit }, UnitStatus::Running)
+            };
+            assert_eq!(done, [want]);
+            assert_eq!(State::from_events(core.events_after(0)).status("U-1"), Some(status));
+            let times = kapel_metrics::run_times(core.events_after(0));
+            assert!(matches!(times.as_slice(), [t] if t.run == "1" && t.finished_ms.is_some()));
+            assert!(active_now(core.events_after(0)).is_empty());
+            let recorded = core.events_after(0).len();
+            let again = send(&mut core, worked);
+            assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
+            assert_eq!(core.events_after(0).len(), recorded);
+        }
         Ok(())
     }
 }

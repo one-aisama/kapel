@@ -5,6 +5,8 @@ use crate::runevents::{next_run_id, record_run_finished, record_run_queued, reco
 use crate::session::record_created;
 use crate::status::{MoveRecordError, record_move};
 use kapel_core::core::Core;
+use kapel_journal::Recorded;
+use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_runs::run::RunId;
@@ -58,6 +60,23 @@ pub fn start_line(
             Ok(LineStart::Failed(reason))
         }
     }
+}
+
+/// The run and device of the latest started run of the unit that has not finished since (R-091).
+pub fn open_run(events: &[Recorded], unit: &str) -> Option<(RunId, String)> {
+    let mut finished = Vec::new();
+    for event in events.iter().rev().map(Recorded::event) {
+        if event.kind == kind::RUN_FINISHED {
+            finished.push(event.run.as_deref());
+        } else if event.kind == kind::RUN_STARTED
+            && event.unit.as_deref() == Some(unit)
+            && !finished.contains(&event.run.as_deref())
+        {
+            let run = event.run.as_deref()?.parse().ok()?;
+            return Some((RunId(run), event.device.clone()?));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
