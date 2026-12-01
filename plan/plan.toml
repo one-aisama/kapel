@@ -9336,3 +9336,15 @@ files = ["crates/kapel-claude/src/turn.rs", "crates/kapel-claude/tests/samples.r
 size = 30
 check = "cargo test -p kapel-claude -p kapel-sessions"
 what = """R-039. Turn::RateLimit in crates/kapel-claude/src/turn.rs gets a third field resets_at: Option<u64> (doc comment: seconds since the Unix epoch, None when unknown), filled in parse_turn with crate::limit::reset_time(info). The one other match of the variant, in crates/kapel-sessions/src/stream.rs (pattern Turn::RateLimit { kind, status }), gets only ", .." added to the pattern: nothing else in that crate changes (approved by the center; the journal event data stays as it is). Tests in crates/kapel-claude/tests/samples.rs: the existing sample without resetsAt expects resets_at None (update the expected value and the fallback value of fn turn). Append one new line at the END of tests/samples.jsonl (line indexes of the others must not move), a recorded line of Claude Code: {"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1796158800,"rateLimitType":"seven_day","utilization":0.98,"overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false}} - it parses to kind seven_day, status allowed_warning, resets_at Some(1796158800). The unit check also must keep kapel-sessions building."""
+
+# ---------- units added by a sub-center for item P-024: SC-62 systems are listed by Os::ALL (R-133)
+
+[[unit]]
+id = "U-772"
+item = "P-024"
+title = "kapel-wire: the required systems are parsed over Os::ALL"
+deps = []
+files = ["crates/kapel-wire/src/systemgate.rs"]
+size = 20
+check = "cargo test -p kapel-wire"
+what = """R-133. In crates/kapel-wire/src/systemgate.rs the function parse lists [Os::Linux, Os::Windows, Os::Macos] by hand; use kapel_device::card::Os::ALL. Replace any other hand-written list of all operating systems in kapel-wire (tests included) the same way. No behaviour change; the existing tests keep passing."""
