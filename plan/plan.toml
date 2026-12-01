@@ -8650,7 +8650,7 @@ Tests: gate_steps order, mapping, and the unit check step (and no such step for 
 id = "U-712"
 item = "P-026"
 title = "kapel: the merge of a queued unit is prepared and checked in a thread"
-deps = ["U-711"]
+deps = ["U-735"]
 files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
@@ -8682,7 +8682,7 @@ what = """R-015, R-058. New module turns.rs (pure). `pub enum TurnEnd { HandIn(S
 id = "U-715"
 item = "P-026"
 title = "kapel: gate and review of a handed-in commit join into the Gated signal"
-deps = ["U-714", "U-711"]
+deps = ["U-714", "U-735"]
 files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -8884,3 +8884,25 @@ files = ["crates/kapel/src/harness.rs", "crates/kapel/src/claudeargs.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-005, R-015, R-057. In harness.rs: impl kapel_wire::sessionexec::Harness for LocalHarness (request calls worker_request, which may then be folded into it with the test calling request; parents, base, launch as in the draft; launch builds the arguments with claudeargs::claude_args(record, &parts.claude, &folder, l.args)). Remove the now useless dead_code allows. Keep the draft's #[cfg(unix)] launch test with the stand-in claude script (written by a child sh, as in the draft). Take only this part of the draft. Count the added .rs lines (git diff main...HEAD, blank and comment lines not counted) BEFORE running the gate; keep it under the limit without packing code. No real agent session and no model call in any test."""
+
+# ---------- cut of U-711 by the center: SC-58: 173 lines, over the size limit. U-711 dropped; its draft is on unit/U-711.
+
+[[unit]]
+id = "U-734"
+item = "P-026"
+title = "kapel: the gate steps of a handed-in unit"
+deps = ["U-722"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-053, R-058. New module gatejob.rs with CHECK_TIMEOUT_SECS and `pub fn gate_steps(project, unit_check)` and the draft's two gate_steps tests with their helpers. NOT spawn_gate: the next unit adds it. Take only this part of the draft. Count the added .rs lines before running the gate."""
+
+[[unit]]
+id = "U-735"
+item = "P-026"
+title = "kapel: the gate of a handed-in commit runs in a thread on a fresh clone"
+deps = ["U-734"]
+files = ["crates/kapel/src/gatejob.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-053, R-058. In gatejob.rs add `pub fn spawn_gate(..)` from the draft, with the module doc line saying the gate runs in its own thread on a fresh clone, and the draft's two Linux tests (green gate leaves no gate folder; unknown commit is no result) with the Temp helper. Take only this part of the draft. Count the added .rs lines before running the gate."""
