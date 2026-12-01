@@ -28,17 +28,19 @@ fn timed_out(e: &io::Error) -> bool {
 /// Serves one admitted client until it disconnects or `stop` is set: answers, then the events it subscribed to.
 fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop: &AtomicBool) -> io::Result<()> {
     channel::admit(&mut stream, socket)?;
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(POLL))?;
+    // No receive timeout: on Windows a timed-out receive leaves the socket state indeterminate. The reader is a clone of
+    // this socket and shares its mode: non-blocking for the reads, blocking for the writes.
+    stream.set_nonblocking(true)?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
     let (mut session, mut line) = (Session::default(), Vec::new());
     while !stop.load(Ordering::Relaxed) {
-        let complete = match reader.read_until(b'\n', &mut line) {
+        // A partial line stays in `line` for the next round.
+        let (complete, idle) = match reader.read_until(b'\n', &mut line) {
             Ok(0) => return Ok(()),
-            Ok(_) => line.ends_with(b"\n"),
-            Err(e) if timed_out(&e) => false,
+            Ok(_) => (line.ends_with(b"\n"), false),
+            Err(e) if timed_out(&e) => (false, true),
             Err(e) => return Err(e),
         };
         let mut lines = Vec::new();
@@ -55,8 +57,15 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
                     .filter_map(|r| encode_line(r).ok()),
             );
         }
-        for l in lines {
-            out.write_all(l.as_bytes())?;
+        if !lines.is_empty() {
+            out.set_nonblocking(false)?;
+            for l in lines {
+                out.write_all(l.as_bytes())?;
+            }
+            out.set_nonblocking(true)?;
+        }
+        if idle {
+            std::thread::sleep(POLL);
         }
     }
     Ok(())
@@ -238,6 +247,38 @@ mod tests {
         assert_eq!(request(&live.1, STATE, WAIT)?.len(), 2);
         assert_eq!(other.join().map_err(|_| "client panicked")??.len(), 2);
         drop(a);
+        finish(live)
+    }
+
+    #[test]
+    fn an_idle_client_stays_connected_and_a_split_line_arrives_whole() -> R {
+        let live = start("idle")?;
+        let mut client = channel::connect(&live.1)?;
+        client.set_read_timeout(Some(WAIT))?;
+        std::thread::sleep(Duration::from_millis(500));
+        let (head, tail) = STATE.split_at(STATE.len() / 2);
+        write!(client, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{head}")?;
+        std::thread::sleep(Duration::from_millis(100));
+        writeln!(client, "{tail}")?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        let lines = BufReader::new(client).lines().collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
+        finish(live)
+    }
+
+    #[test]
+    fn eight_clients_at_once_all_get_answers() -> R {
+        let live = start("eight")?;
+        let clients: Vec<_> = (0..8)
+            .map(|_| {
+                let socket = live.1.clone();
+                std::thread::spawn(move || request(&socket, STATE, WAIT))
+            })
+            .collect();
+        for client in clients {
+            assert_eq!(client.join().map_err(|_| "client panicked")??.len(), 2);
+        }
         finish(live)
     }
 }
