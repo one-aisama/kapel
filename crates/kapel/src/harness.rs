@@ -1,11 +1,17 @@
 //! The harness of a local run: workers are sessions of the session host on this device (R-005, R-013).
 
-use crate::host::Host;
+use crate::claudeargs::claude_args;
+use crate::host::{Host, Launching, Tag};
+use crate::unitdirs;
+use kapel_device::card::Os;
+use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, Permissions, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{NewSession, Permissions, StartItem, Started, SystemRef, WorkerRequest};
+use kapel_sessions::{executor_rules, reviewer_rules};
+use kapel_wire::sessionexec::Harness;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,7 +47,6 @@ impl LocalHarness {
     }
 
     /// What the start of a worker on `unit` asks for; remembers which unit the number is for.
-    #[allow(dead_code, reason = "the harness trait that calls it is not there yet")]
     pub(crate) fn worker_request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         let project = &self.parts.project;
         let setting = match role {
@@ -69,6 +74,59 @@ impl LocalHarness {
             number,
             inputs: vec![WorkerInput::Task],
             items: vec![StartItem::Rules],
+        })
+    }
+}
+
+impl Harness for LocalHarness {
+    fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
+        self.worker_request(role, unit)
+    }
+
+    fn parents(&mut self, unit: &str) -> Vec<ParentText> {
+        unitdirs::parent_texts(&self.parts.plan, &self.parts.requirements, unit)
+    }
+
+    fn base(&mut self, unit: &str) -> Option<String> {
+        unitdirs::base_of(&self.parts.units, unit)
+    }
+
+    /// An executor's unit folder is made or reused here; a reviewer's must be there already.
+    fn launch(&mut self, started: &Started) -> Result<(), String> {
+        let (parts, record) = (&self.parts, &started.record);
+        let unknown = || format!("session {} was not asked for", record.number);
+        let unit = self.asked.get(&record.number).ok_or_else(unknown)?;
+        let (folder, rules) = match record.role {
+            Role::Executor => {
+                let main = &parts.project.main_branch;
+                let folder = unitdirs::ensure_unit_folder(&parts.repo, &parts.units, unit, main)?;
+                (folder, executor_rules())
+            }
+            Role::Reviewer => {
+                let folder = parts.units.join(unit);
+                if !folder.is_dir() {
+                    return Err(format!("there is no unit folder {}", folder.display()));
+                }
+                (folder, reviewer_rules())
+            }
+            _ => return Err(ROLES.into()),
+        };
+        let os = if cfg!(target_os = "macos") {
+            Os::Macos
+        } else {
+            Os::Linux
+        };
+        let launch = started.launch(os, rules).map_err(|e| e.to_string())?;
+        parts.host.launch(Launching {
+            tag: Tag {
+                record: record.clone(),
+                unit: unit.clone(),
+            },
+            program: "sh".into(),
+            args: claude_args(record, &parts.claude, &folder, launch.args),
+            hooks: launch.hooks,
+            rule: launch.rule,
+            prompt: started.prompt.clone(),
         })
     }
 }
@@ -149,6 +207,57 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             assert_eq!(got.inputs, [WorkerInput::Task]);
             assert_eq!(got.items, [StartItem::Rules]);
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_executor_launch_makes_the_unit_folder_and_runs_claude_in_it() -> Outcome {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+        let dir = temp("launch");
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"],
+        ] {
+            let mut git = Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-C"]);
+            assert!(git.arg(&repo).args(args).status()?.success(), "git {args:?}");
+        }
+        let claude = dir.0.join("claude");
+        let script = r#"#!/bin/sh
+{ pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
+cat > /dev/null
+"#;
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
+        let mut harness = harness(&dir, &claude.to_string_lossy())?;
+        let request = harness.request(Role::Executor, "U-1")?;
+        let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = &harness.parts.plan;
+        let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let seen = dir.0.join("claude.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(seen)?;
+        let lines: Vec<&str> = seen.lines().collect();
+        let folder = dir.0.join("units").join("U-1");
+        assert_eq!(lines.first().map(PathBuf::from), Some(folder));
+        assert!(lines.windows(2).any(|pair| pair == ["--model", "model-a"]), "{seen}");
+        for flag in ["--setting-sources=", "--settings"] {
+            assert!(lines.contains(&flag), "{flag}: {seen}");
+        }
+        assert!(harness.base("U-1").is_some());
         Ok(())
     }
 }
