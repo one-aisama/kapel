@@ -81,6 +81,8 @@
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
+| `crates/kapel-link/src/lib.rs` | Crate kapel-link: the message types of the client link between the TUI and the core (R-120, R-125). |
+| `crates/kapel-link/src/query.rs` | Page queries of the client link: what the TUI asks the core to show (R-120, R-125). |
 | `crates/kapel-merge/src/bisect.rs` | Bisection of a red snapshot to the guilty merge, and the rollback plan. |
 | `crates/kapel-merge/src/directwrite.rs` | Detection of a direct write that reached the main branch despite protection (R-077). |
 | `crates/kapel-merge/src/lib.rs` | Kapel merge queue, snapshots and versions. |
