@@ -68,8 +68,8 @@ mod key {
     const PAUSE: Duration = Duration::from_millis(20);
     /// Two hex characters for each of the 32 random bytes.
     const LENGTH: usize = 64;
-    /// The longest a client may take to send its whole key.
-    const ADMIT_WAIT: Duration = Duration::from_secs(2);
+    /// The longest a client may take to send its whole key; long enough for a client on a loaded machine.
+    const ADMIT_WAIT: Duration = Duration::from_secs(10);
 
     /// The socket path with `.key` appended.
     pub fn path(socket: &Path) -> PathBuf {
@@ -148,20 +148,19 @@ mod key {
     /// Reads exactly the key's length from the client, all of it within one deadline, and compares it with the key.
     pub fn admit(stream: &mut UnixStream, socket: &Path) -> io::Result<()> {
         let key = whole(std::fs::read(path(socket))?)?;
-        // An accepted socket takes over the non-blocking mode of its listener.
-        stream.set_nonblocking(false)?;
+        // Polled without a receive timeout: on Windows a timed-out receive leaves the socket state indeterminate.
+        stream.set_nonblocking(true)?;
         let deadline = Instant::now() + ADMIT_WAIT;
         let mut sent = [0u8; LENGTH];
         let mut filled = 0;
         while filled < LENGTH {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if Instant::now() >= deadline {
                 return Err(denied());
             }
-            stream.set_read_timeout(Some(left))?;
             match stream.read(&mut sent[filled..]) {
-                Ok(0) | Err(_) => return Err(denied()),
-                Ok(count) => filled += count,
+                Ok(count) if count > 0 => filled += count,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(PAUSE),
+                _ => return Err(denied()),
             }
         }
         // Every byte is looked at, so the time taken does not tell how much of a wrong key was right.
@@ -169,7 +168,8 @@ mod key {
         if std::hint::black_box(difference) != 0 {
             return Err(denied());
         }
-        stream.set_read_timeout(None)
+        // An accepted socket takes over the non-blocking mode of its listener; the caller gets a blocking one.
+        stream.set_nonblocking(false)
     }
 }
 
