@@ -1,12 +1,14 @@
 //! Sub-center start: a guarded session started by the center's session, with absolute write roots (R-016).
 
+use crate::folderrule::check_folder_on;
 use crate::params::SystemRef;
 use crate::record::{NewSession, SessionRecord};
 use crate::runcap::RunCap;
 use crate::scope::{Scope, check_new_scope};
 use crate::start::{Refused, StartError, check_guarded, refused};
+use kapel_device::card::Os;
 use kapel_model::Role;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A sub-center start that passed every check.
 #[derive(Debug)]
@@ -69,23 +71,27 @@ fn check(
     }
     check_new_scope(existing, scope).map_err(StartError::Scope)?;
     let cap = RunCap::new(line_cap).map_err(StartError::ZeroCap)?;
-    match roots.iter().find(|root| !root.is_absolute()) {
-        Some(root) => Err(StartError::RelativeRoot(root.clone())),
-        None => Ok(cap),
+    if let Some(root) = roots.iter().find(|root| !root.is_absolute()) {
+        return Err(StartError::RelativeRoot(root.clone()));
     }
+    // The device OS is not known here, and refusing by either form is safe.
+    for os in [Os::Linux, Os::Windows] {
+        check_folder_on(os, Path::new(&record.folder), roots).map_err(StartError::RootInFolder)?;
+    }
+    Ok(cap)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::decision::{Asker, Decision, Effect, PermRequest, PermRule};
+    use crate::folderrule::RootInFolder;
     use crate::guarded::decide_guarded;
     use crate::params::Permissions;
     use crate::record::SessionError;
     use crate::runcap::ZeroCap;
     use crate::scope::Overlap;
     use crate::start::tests::request;
-    use kapel_device::card::Os;
 
     /// The session and roots of a good start; each test spoils one of them.
     fn good() -> (NewSession, Vec<PathBuf>) {
@@ -154,6 +160,21 @@ mod tests {
         assert_refused(|s, _| s.folder = "wt".into(), StartError::RelativeFolder);
         let relative = StartError::RelativeRoot("rel".into());
         assert_refused(|_, r| r.push("rel".into()), relative);
+    }
+
+    #[test]
+    fn folder_that_holds_a_write_root_is_refused_with_the_event() {
+        // The second pair is absolute on every host and differs in case: only the Windows rules refuse it.
+        let host = (std::env::temp_dir(), std::env::temp_dir().join("wt"));
+        let share = ("//server/share/p".into(), "//SERVER/share/P/wt".into());
+        for (folder, root) in [host, share] {
+            let text = folder.to_string_lossy().into_owned();
+            let error = StartError::RootInFolder(RootInFolder {
+                folder: text.clone().into(),
+                root: root.clone(),
+            });
+            assert_refused(|s, r| (s.folder, *r) = (text, vec![root]), error);
+        }
     }
 
     #[test]
