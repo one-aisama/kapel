@@ -686,6 +686,7 @@ dependencies = [
  "kapel-plan",
  "kapel-project",
  "kapel-sessions",
+ "kapel-system",
  "kapel-wire",
  "serde_json",
 ]
