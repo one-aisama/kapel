@@ -7733,3 +7733,65 @@ files = ["crates/kapel-core/src/handler.rs"]
 size = 40
 check = "cargo test -p kapel-core"
 what = """Serves R-116. Review note of U-608: no test shows that a stop-like command that is refused, or a stop that cannot be recorded, does not request the stop. Tests only, in the test module of crates/kapel-core/src/handler.rs, reusing its helpers (failing_core, core_with_units): after hello, command `Stop` is answered unknown_command and Session.stop_requested stays false; on a core whose journal cannot be written, command `stop` is answered journal_unwritable and stop_requested stays false; on a healthy core `stop` sets it. No product code change. Do not change other crates."""
+
+# ---------- units added by a sub-center for item P-026: SC-47: sandbox deny-write of the working folder, path checks follow the device OS (R-057)
+
+[[unit]]
+id = "U-631"
+item = "P-026"
+title = "kapel-sessions: the write path check follows the OS of the session's device"
+deps = []
+files = ["crates/kapel-sessions/src/writeguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions': path checks follow the OS of the session's device, not the OS Kapel runs on. In writeguard.rs add `pub fn check_write_on(os: kapel_device::card::Os, path: &Path, worktree_roots: &[PathBuf]) -> Result<(), WriteRefused>` and export it from lib.rs. It must not use cfg!(windows), Path::is_absolute or Path::components, which follow the host: parse the text of the path itself (as_encoded_bytes or an equivalent without lossy conversion that could let two different names compare equal). Same behaviour as today on the matching host: Linux and Macos: only '/' separates, absolute starts with '/', exact comparison. Windows: '/' and '\\' separate; absolute is a drive with a separator (C:\\x), a UNC path or a verbatim path; '\\x' and 'C:x' are Relative; ASCII case is ignored; the doubtful-name refusal (trailing dot or space, ':' inside a name, and '/' inside a name of a verbatim path) is checked before '.'/'..' normalization; '..' never climbs above the root, drive or share; a different prefix form (verbatim or not) does not match. A root that is not absolute for that OS matches nothing. Keep `check_write(path, roots)` as a thin wrapper that passes the OS Kapel runs on (callers move in later units). Tests run on every host for both OSes (no cfg(windows) gating for check_write_on cases); turn the existing cfg-gated cases into such tests where that keeps the diff small."""
+
+[[unit]]
+id = "U-632"
+item = "P-026"
+title = "kapel-sessions: the sandbox denies Bash writes to a working folder that is not writable"
+deps = ["U-631"]
+files = ["crates/kapel-sessions/src/launchargs.rs", "crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/tests/sandbox_launch.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions' and docs/claude-code-stream.md 'Bash sandbox'. In launchargs.rs: autoAllowBashIfSandboxed becomes false (every Bash call still reaches Kapel as a permission request). launch_args takes the device OS (card::Os, boundary derived with BashBoundary::of), the session's working folder (&Path) and the write roots. When the folder does not lie under (or equal) one of the write roots, by writeguard::check_write_on for that OS, the settings also carry sandbox.filesystem.denyWrite = [folder] (build the JSON with serde_json so any folder text is escaped). A folder equal to or inside a write root gets no filesystem key. Unrestricted sessions and Windows still get no arguments. In hardguard.rs the restricted launch of Started and SubcenterStart passes record.folder; update the tests there and tests/sandbox_launch.rs (the reviewer's settings must carry denyWrite with its folder). Tests: reviewer (no roots) denied its folder; executor (folder is the root) has no filesystem key; sub-center with the folder outside its roots is denied the folder and still gets --add-dir for each root."""
+
+[[unit]]
+id = "U-633"
+item = "P-026"
+title = "kapel-sessions: the Bash text check follows the OS of the session's device"
+deps = ["U-631"]
+files = ["crates/kapel-sessions/src/bashguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions'. In bashguard.rs add `pub fn check_command_on(os: kapel_device::card::Os, command: &str, roots: &[PathBuf])` (export from lib.rs): every cfg!(windows) and the host-bound Path::is_absolute are replaced by the passed OS (Windows: backslash stays and separates; rooted is a leading '/' or '\\' or a drive with a separator; Linux and Macos: backslash is removed as today, rooted is a leading '/'), and paths are checked with writeguard::check_write_on(os, ..). Keep check_command(command, roots) as a thin wrapper that passes the OS Kapel runs on (callers move in later units). Tests run on any host for both OSes: for example on Os::Windows `type C:\\other\\a` with root C:\\repo is Outside and `type a\\..\\..\\x` is Escape; on Os::Linux the backslash is dropped."""
+
+[[unit]]
+id = "U-634"
+item = "P-026"
+title = "kapel-sessions: the guarded decision checks paths by the device OS"
+deps = ["U-632", "U-633"]
+files = ["crates/kapel-sessions/src/guarded.rs", "crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/startsub.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions': path checks follow the OS of the session's device. In guarded.rs decide_guarded and objection take `os: kapel_device::card::Os` instead of BashBoundary; the boundary is BashBoundary::of(os) and the checks are check_write_on(os, ..) and check_command_on(os, ..). In hardguard.rs keep the public signatures of answer_hook and session_rule in this unit: map the boundary to a path OS with one small private function (Sandbox -> Linux, Lexical -> Windows only if the existing tests allow it, otherwise add the OS where the caller has it); the next unit removes that mapping. Update the test in startsub.rs. Tests whose OS is Windows must use Windows path texts so they pass on any host; add a test that a Windows-device session accepts a write inside C:\\repo\\wt written in another letter case and a Linux-device session refuses another letter case, on any host."""
+
+[[unit]]
+id = "U-635"
+item = "P-026"
+title = "kapel-sessions: the hook answer and the session rule take the device OS"
+deps = ["U-634"]
+files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/guarded.rs", "crates/kapel-sessions/tests/guard_session.rs", "crates/kapel-sessions/tests/sandbox_launch.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions'. answer_hook and session_rule (hardguard.rs) take `os: kapel_device::card::Os` instead of BashBoundary; the restricted launch passes the OS of the device straight through, so no boundary-to-OS mapping is left. Update the tests in hardguard.rs, tests/guard_session.rs and tests/sandbox_launch.rs; tests that run for a Windows device use Windows path texts so they pass on any host (tests that touch the real file system may keep host paths with the host's OS)."""
+
+[[unit]]
+id = "U-636"
+item = "P-026"
+title = "kapel-sessions: no path check follows the host OS any more"
+deps = ["U-635"]
+files = ["crates/kapel-sessions/src/writeguard.rs", "crates/kapel-sessions/src/bashguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions'. Remove the host-bound public wrappers check_write and check_command (writeguard.rs, bashguard.rs, lib.rs exports) now that no production code calls them; where the existing tests use them, a test-only helper with the same name inside the test module keeps the diff small. No cfg!(windows) is left in non-test code of writeguard.rs and bashguard.rs."""
