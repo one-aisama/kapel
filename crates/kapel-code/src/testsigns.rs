@@ -3,6 +3,9 @@
 use crate::mask::mask_rust;
 use kapel_gate::weaken::TestSigns;
 
+/// How many nested `cfg_attr` levels are followed; the limit keeps the stack bounded.
+const MAX_CFG_ATTR_DEPTH: usize = 32;
+
 /// Adds the signs of every test in `source` under the key `<path>::<fn name>`. Tests that
 /// share a name in one file share the key, and their checks and thresholds are summed.
 /// A test named by a macro variable is keyed `<path>::<macro>$<variable>`.
@@ -17,7 +20,7 @@ pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
                 let end = closing(&tokens, at + 1, "[", "]");
                 let attr = &tokens[at + 2..end];
                 test |= is_test(attr);
-                ignored |= applies_ignore(attr);
+                ignored |= applies_ignore(attr, MAX_CFG_ATTR_DEPTH);
                 at = end;
             }
             ("fn", Some(name)) if test => {
@@ -108,16 +111,19 @@ fn is_test(attr: &[&str]) -> bool {
 }
 
 /// `ignore` itself, or a `cfg_attr` that has it among the attributes after its condition.
-fn applies_ignore(attr: &[&str]) -> bool {
+/// A `cfg_attr` below the last of the `levels` to follow counts if `ignore` is anywhere in it,
+/// so that a hidden skip is reported rather than missed.
+fn applies_ignore(attr: &[&str], levels: usize) -> bool {
     match attr {
         ["ignore", ..] => true,
+        ["cfg_attr", ..] if levels == 0 => attr.contains(&"ignore"),
         ["cfg_attr", "(", args @ .., ")"] => {
             let mut depth = 0i32;
             let parts = args.split(|&t| {
                 depth += i32::from(t == "(") - i32::from(t == ")");
                 depth == 0 && t == ","
             });
-            parts.skip(1).any(applies_ignore)
+            parts.skip(1).any(|part| applies_ignore(part, levels - 1))
         }
         _ => false,
     }
@@ -272,6 +278,19 @@ mod tests {
         let skipped: Vec<String> = signs(source).skipped.into_iter().collect();
         assert_eq!(skipped, ["a.rs::after", "a.rs::before"]);
         assert_eq!(checks(source).len(), 3);
+    }
+
+    #[test]
+    fn deeply_nested_cfg_attr_is_followed_without_overflow() {
+        let nested = |levels: usize, inner: &str| {
+            let open = "cfg_attr(unix, ".repeat(levels);
+            let close = ")".repeat(levels);
+            signs(&format!("#[test] #[{open}{inner}{close}] fn t() {{}}")).skipped
+        };
+        for levels in [3, 100_000] {
+            assert!(nested(levels, "ignore").iter().eq(["a.rs::t"]));
+            assert!(nested(levels, "allow(unused)").is_empty());
+        }
     }
 
     #[test]
