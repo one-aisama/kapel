@@ -13355,3 +13355,15 @@ files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
 size = 55
 check = "cargo test -p kapel-pages"
 what = """R-127: crates/kapel-pages/src/jobs.rs: merges. A status event making a unit in_merge_queue opens a Merge job (id "merge/<unit>", Waiting); a merged event of the unit closes it into the journal as Done, a merge_failed event as Failed; queue_left or another later status removes it. The project of status and merge events is that of the latest run_queued naming the unit; a unit with no run_queued keeps the project on its own envelope. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: a failed merge and a left queue."""
+
+# ---------- units added by a sub-center for item P-009: SC-80: safety wiring: the environment package version of the device is really checked
+
+[[unit]]
+id = "U-1146"
+item = "P-009"
+title = "kapel: the local device holds the environment package and its version is checked"
+deps = []
+files = ["crates/kapel/src/envcheck.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-083, R-037. Today serve.rs gives GiveOutInputs env_version_checked: true as a constant. New module crates/kapel/src/envcheck.rs, not yet hooked in. The environment package of a project on this device is a kapel_env::package::Package: version = the project's env_version read as a whole number (a value that is not one is an error that names the key), elements = one check element per rule of kapel_env::generalrules::general_code_rules() (kapel_env::class::create_element, Quality class, topic Other), no docs. The installed copy is the JSON file <units folder>/.environment.json (the units folder is outside the agents' write roots). Functions: installed(units) -> Result<Option<Package>, String> (a missing file is None, an unreadable or invalid one is an error); install(units, target) -> Result<InstallPlan, String> uses kapel_env::package::plan_install and writes the file only when the plan is not a no-op, refuses a downgrade and an element change that needs the owner's word; check(units, expected: Version) -> kapel_env::devicecheck::Gate built from kapel_env::devicecheck::check_device with the report of the installed version (device label local); a missing install is installed first by ensure(units, project) which returns the Gate. blocked_event(gate) -> Option<Event> uses devicecheck::gate_event: a program event unit_withheld with the reason package version, expected, and the found version. Tests: no file installs and passes; an older file is replaced and passes; a newer installed version blocks with the event data; a broken file blocks; the same version is a no-op that does not rewrite the file."""
