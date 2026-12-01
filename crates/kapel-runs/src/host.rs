@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The only things taken from the caller for a gate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,18 +46,28 @@ impl Host {
     /// The folders a sandbox may show read-only. None of them leads to the whole home or the
     /// whole cargo home (it holds credentials). A home that cannot be resolved gives nothing.
     pub fn toolchains(&self) -> Vec<PathBuf> {
+        self.toolchains_with(None)
+    }
+
+    /// As `toolchains`; with a project cargo home, its `registry` and `git`, if not symlinks,
+    /// are shown instead of the caller's, and no folder leads to the whole of either cargo home.
+    pub(crate) fn toolchains_with(&self, project: Option<&Path>) -> Vec<PathBuf> {
         let Ok(home) = fs::canonicalize(&self.home) else {
             return Vec::new();
         };
-        let cargo_home = fs::canonicalize(&self.cargo_home).ok();
-        let mut folders = vec![self.rustup_home.clone()];
-        folders.extend(["bin", "registry", "git"].map(|name| self.cargo_home.join(name)));
+        let cargo_homes = [Some(self.cargo_home.as_path()), project];
+        let cargo_homes = cargo_homes.into_iter().flatten();
+        let cargo_homes: Vec<_> = cargo_homes.filter_map(|path| fs::canonicalize(path).ok()).collect();
+        let mut folders = vec![self.rustup_home.clone(), self.cargo_home.join("bin")];
+        let packages = project.unwrap_or(&self.cargo_home);
+        let packages = ["registry", "git"].map(|name| packages.join(name)).into_iter();
+        folders.extend(packages.filter(|folder| project.is_none() || !folder.is_symlink()));
         folders.retain(|folder| {
             folder.is_absolute()
                 && folder.is_dir()
                 && fs::canonicalize(folder).is_ok_and(|real| {
                     // `/` is a parent of every home, so this refuses it too.
-                    !home.starts_with(&real) && !cargo_home.as_ref().is_some_and(|cargo| cargo.starts_with(&real))
+                    !home.starts_with(&real) && !cargo_homes.iter().any(|cargo| cargo.starts_with(&real))
                 })
         });
         folders
@@ -67,7 +77,6 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     struct Temp(PathBuf);
 
