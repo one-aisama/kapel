@@ -12548,3 +12548,75 @@ files = ["crates/kapel/tests/restart.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-010, R-099. New end-to-end test crates/kapel/tests/restart.rs (Linux, same shape and stand-in claude program as tests/local_run.rs; keep its helpers short, every wait has a deadline). One test: a unit is given out to a stand-in executor that, the first time (marker file outside the repository), never ends its turn; after the executor session is in the journal the driver and the core are dropped (the host kills its sessions) and a new core and driver are built on the same journal and folders; the unit must reach Done, with session_dropped for the first executor, a unit_orphaned event, a second executor session and one merge on main. Second case, same file: the same with the first REVIEWER never answering (the restart happens after the reviewer session is in the journal): the unit is given out again and reaches Done. Third case: a merge that is held the first time (for example the unit branch moved away, or the first run of a gate step gives no result by a marker file) is retried by the restarted core and the unit reaches Done. If a case cannot be built without changing product code, report exactly why instead of changing product code."""
+
+# ---------- units added by a sub-center for item P-035: open point of the end-to-end run: nobody acts as the center (SC-70), wiring
+
+[[unit]]
+id = "U-1071"
+item = "P-035"
+title = "kapel-wire: what follows the center's answer"
+deps = ["U-870", "U-871", "U-872", "U-1059"]
+files = ["crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New module centerreply.rs (R-043, R-091). `pub enum Reply { Done(Vec<crate::buildloop::Signal>), Retry(String), GaveUp }` and `pub fn handle_answer(core: &mut Core, project: &str, plan: &PlanFile, session: &str, case: &Case, nudged: bool, is_error: bool, text: &str) -> Reply` (a reasoned allow of too_many_arguments is fine). With is_error: crate::centerapply::give_up with a reason holding the text, GaveUp. Else crate::centeranswer::parse_decision(text), then the matching function: centerapply::apply_rework, centerwithdraw::apply_center_withdraw, centerask::apply_ask or centercutapply::apply_cut (read their signatures; withdraw, ask and cut give Done with no signals). A parse error or ApplyError::Refused(reason): when not nudged, record an event `center_decision_refused` (this project, who role Center with the session, unit, cause = case.seq, data {reason}) and return Retry(message), where the message says the decision is not accepted, gives the reason and then crate::centeranswer::ANSWER_FORMAT; when already nudged, give_up with the reason, GaveUp. ApplyError::Failed: give_up, GaveUp. A failed journal write of give_up or of the refusal is printed to stderr and the result is GaveUp. Tests on a real journal: an accepted rework gives its signal; an unreadable answer gives Retry once and then GaveUp, after which crate::centercase::open_cases no longer returns the case; an errored turn gives up. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1072"
+item = "P-035"
+title = "kapel: launch a center session on this device"
+deps = ["U-1063"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """New module centerlaunch.rs (R-014, R-091, R-005, R-016), declared in lib.rs. `pub struct CenterParts { pub repo: PathBuf, pub units: PathBuf, pub project: LocalProject, pub plan: PlanFile, pub requirements: String, pub claude: String, pub host: Arc<Host> }` and `pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &kapel_wire::centercase::Case) -> Result<SessionRecord, String>`. It fails when project.roles.center is None. The session number is `center-<case.seq>`. The folder is parts.units.join(unit) when that is a directory, else parts.units.join(number), created. The prompt is kapel_wire::centerfacts::case_prompt with crate::unitdirs::parent_texts. The WorkerRequest is built like LocalHarness::worker_request in harness.rs (role Center, model and effort of roles.center, the project's system); start it with kapel_sessions::start_center, launch with Started::launch(crate::localos::local_os(), kapel_sessions::center_rules()), then parts.host.launch with claude_args as LocalHarness::launch does (Tag with the record and the unit). Test (unix) with a stand-in claude script as in the tests of harness.rs: the program is started in the unit folder with the center's model; without roles.center it is refused and nothing is started. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1073"
+item = "P-035"
+title = "kapel: the center desk runs one center session at a time"
+deps = ["U-1071", "U-1072"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """New module centerdesk.rs (R-014, R-091, R-039), declared in lib.rs. `pub struct CenterDesk` with `pub fn new(parts: crate::centerlaunch::CenterParts, stop_percent: u32) -> Self`; it holds at most one open call (session number, Case, nudged) (R-014: one center session at a time). `pub fn advance(&mut self, core: &mut Core, reading: UsageReading)`: does nothing when the project has no roles.center, a call is open, or reading.percent >= stop_percent; else takes the first of kapel_wire::centercase::open_cases(events, project name, plan), launches it with crate::centerlaunch::launch_center; on success records the session (kapel_wire::session::record_created) and an event `center_called` (project, who Program, unit, cause = case.seq, data {case: kind name, session: number}); on failure kapel_wire::centerapply::give_up with the reason (so the case is not retried in a loop). `pub fn turn_ended(&mut self, core, number: &str, is_error: bool, text: &str) -> Vec<Signal>`: ignores a number that is not the open call; kapel_wire::centerreply::handle_answer; Done: host.close(number), no open call, return the signals; Retry(message): host.send(number, &message), mark nudged; GaveUp: close, no open call. `pub fn dropped(&mut self, core, number: &str, why: Option<String>)`: for the open call give_up with the reason and no open call. Test (unix) with a stand-in claude script: advance on a journal with one stuck unit starts exactly one session and journals center_called; a second advance starts none; turn_ended with `DECISION: rework` and a note records center_decision and frees the desk; at the usage threshold nothing starts. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1074"
+item = "P-035"
+title = "kapel: the local feed and serve run the center"
+deps = ["U-1073"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-014, R-091. feed.rs: LocalFeed gets a field `center: Option<CenterDesk>` and `pub fn with_center(self, desk: CenterDesk) -> Self`; Feed::reading remembers the latest reading. In Feed::signals, a host event whose tag.record.role is Role::Center keeps being journaled as the others are, but its result line goes to desk.turn_ended and its Closed to desk.dropped, never to the executor or reviewer handling; for each Signal::Rework the desk returns, remove that unit from the `held` set (so a reworked unit whose merge was blocked can merge again). After the merges, when a reading is known, call desk.advance. serve.rs build_driver: when file.roles.center is Some, build crate::centerdesk::CenterDesk from the same repo, units, project file, plan, requirements, claude and host, with stop_percent = settings.get("usage_stop_percent") or 99, and give it to the feed with with_center. Change as few existing lines as possible; other work edits these files. Test: in feed.rs or centerdesk.rs, a feed with a desk and an idle host launches the stand-in center for a stuck unit on its second look (reading, then signals). Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1075"
+item = "P-035"
+title = "kapel-wire: the plan of the loop's executor can be replaced"
+deps = ["U-873"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-031. In linestart.rs the Executor trait gets `fn replan(&mut self, _plan: &kapel_plan::PlanFile) {}` (default does nothing). In sessionexec.rs the Harness trait gets the same defaulted method and SessionExecutor implements Executor::replan by replacing its own plan and calling the harness's replan. Test in sessionexec.rs with its stand-in harness: after replan with a plan that has a new unit, a start of that unit is admitted, and the harness saw the new plan. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1076"
+item = "P-035"
+title = "kapel: the run takes over the center's cuts"
+deps = ["U-1074", "U-1075"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/centerdesk.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-031, R-043. drive.rs: the Feed trait gets `fn replan(&mut self, _plan: &PlanFile) {}`; in Driver::turn, right after the feed's signals are taken, compute kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project); when it differs from self.plan, store it, call executor.replan and feed.replan with it, and clear the `unchanged` mark. harness.rs: LocalHarness implements Harness::replan (its parts.plan). feed.rs: LocalFeed implements Feed::replan (its parts.plan and, when a desk is there, a new `CenterDesk::replan` in centerdesk.rs that replaces the plan in its parts). Change as few existing lines as possible. Test in drive.rs: a driver over a journal holding a center_decision cut of its only unit starts the first part. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1077"
+item = "P-035"
+title = "kapel: end-to-end test of a stuck unit answered by the center"
+deps = ["U-1076"]
+files = ["crates/kapel/tests/local_center.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-091, R-119. New integration test crates/kapel/tests/local_center.rs (Linux), modelled on crates/kapel/tests/local_run.rs (read it: sample repository, stand-in claude program, the driver turned until the unit is done). The project file also sets roles.center with its own model name, so the stand-in knows its role from the --model argument. The executor's first session ends its turns without a commit (nudged once, then given up: the unit is stuck); the center stand-in answers `DECISION: rework` on the first line and {"note": "commit the work"} after it; the executor's second session sees `## From the center` and the note in its prompt, commits, and the unit goes through gate, review and merge to done. Assert from the journal, in order: center_called, session_created of role center, center_decision with outcome rework, stuck_analysis, status done; and that exactly one center session was started. A product defect found by this test is fixed only if small; otherwise report it. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
