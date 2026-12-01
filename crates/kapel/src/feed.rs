@@ -9,8 +9,8 @@ use std::thread::JoinHandle;
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
 use kapel_device::card::Os;
-use kapel_journal::{Event, Recorded, Who};
-use kapel_model::{Role, UnitStatus};
+use kapel_journal::{Event, Who};
+use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
@@ -23,6 +23,7 @@ use crate::drive::Feed;
 use crate::gatejob::{gate_steps, spawn_gate};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::queued::next_queued;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
@@ -129,16 +130,9 @@ impl LocalFeed {
             }
             return Vec::new();
         }
-        let queued = core
-            .units()
-            .into_iter()
-            .find(|unit| unit.status == Some(UnitStatus::InMergeQueue) && !self.held.contains(&unit.id));
-        let Some(unit) = queued.map(|unit| unit.id) else {
-            return Vec::new();
-        };
         let parts = &self.parts;
-        let Some(change) = handed_in(core.events_after(0), &parts.project.name, &unit) else {
-            self.hold(core, unit, "the journal has no handed-in commit");
+        let queued = next_queued(&parts.plan, core.events_after(0), &parts.project.name, &self.held);
+        let Some((unit, change)) = queued else {
             return Vec::new();
         };
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -223,15 +217,6 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
             Os::Linux
         },
     }
-}
-
-/// The commit of the latest accepted hand-in of `unit`.
-fn handed_in(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
-    let mut latest = events.iter().rev().map(Recorded::event);
-    let event = latest.find(|event| {
-        event.kind == "result_handed_in" && event.project == project && event.unit.as_deref() == Some(unit)
-    })?;
-    Some(event.data.as_ref()?.get("commit")?.as_str()?.to_owned())
 }
 
 /// The gate steps of the project with the unit's check from the plan.
