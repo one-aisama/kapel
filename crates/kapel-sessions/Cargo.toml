@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 kapel-claude = { path = "../kapel-claude" }
+kapel-env = { path = "../kapel-env" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-model = { path = "../kapel-model" }
 kapel-plan = { path = "../kapel-plan" }

@@ -31,7 +31,7 @@ pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
 pub use runcap::{CapReached, RunCap, ZeroCap};
 pub use scope::{Overlap, Scope, check_new_scope};
-pub use start::{Refused, StartError, WorkerRequest};
+pub use start::{Refused, StartError, Started, WorkerRequest, start_executor};
 pub use startset::{StartItem, check_start_set, is_system};
 pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
