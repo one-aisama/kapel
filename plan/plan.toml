@@ -6727,3 +6727,69 @@ files = ["crates/kapel-env/src/change.rs", "crates/kapel-system/src/change.rs"]
 size = 40
 check = "cargo test -p kapel-env -p kapel-system"
 what = """R-088, R-021. Today Actor::OwnerWord { reference } is public with a public field, so any crate can build an owner's word with a blank reference and skip the check of Actor::owner_word. Enum variant fields are always public in Rust, so in crates/kapel-env/src/change.rs make the variant hold a checked newtype: pub struct OwnerRef(String) with a private field, no public constructor, no From, no Default, no Deserialize, and an accessor reference() -> &str; the variant becomes Actor::OwnerWord(OwnerRef) and Actor::owner_word stays the only way to make it (same blank rule; the reference is stored unchanged). Add compile_fail doctests on OwnerRef showing that code outside the crate cannot build it from a string (make sure they fail for that reason: use correct paths and imports). Update the test that builds the variant by hand to compare through the accessor, and update the caller record_owner_word in crates/kapel-system/src/change.rs (and any other caller the compiler finds). Journal data and behaviour do not change."""
+
+# ---------- units added by a sub-center for item P-025: R-095 general code rules of the new-project template (SC-37)
+
+[[unit]]
+id = "U-543"
+item = "P-025"
+title = "kapel-env: built-in general code rules of the new-project template"
+deps = []
+files = ["templates/code-rules.json", "crates/kapel-env/src/generalrules.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-env"
+what = """Serves R-095 (template side; read its text in docs/requirements.md and the R-095 notes in docs/requirements-decisions.md). Today no text of the general code rules exists. (1) New file templates/code-rules.json with EXACTLY the content between the BEGIN and END lines below (one rule per line, no change of wording, order or ids; end with a newline). (2) New module crates/kapel-env/src/generalrules.rs (declare in lib.rs, rebuild the code map): the file is embedded with include_str!; pub fn general_code_rules() -> Result<CodeRules, GeneralRulesError> parses it as Vec<CodeRule> with serde_json, validates it with CodeRules::new and refuses a rule not marked general; error variants for bad JSON (with the parser's message), a CodeRuleError, and a not-general rule (with its id). Let a private function take the text, so that each refusal is tested with made-up input. No unwrap or expect in product code; do not change the existing API. Tests: the built-in set loads, is not empty, holds 40 rules, every rule is general, and for_new_project() equals the set; each of the three refusals.
+BEGIN
+[
+{"id": "err-no-silent", "scope": "general", "text": "Handle every failure or show it in the log; an empty or unexplained catch of an error is a defect."},
+{"id": "err-context", "scope": "general", "text": "An error says where, what and in what context; production code reports through the log, not by debug printing."},
+{"id": "err-failure-plan", "scope": "general", "text": "Decide the failure plan of every call to a network, database or outside service before writing it."},
+{"id": "one-home", "scope": "general", "text": "Each setting, limit, address, error code and user-visible text has one home, and all code takes it from there."},
+{"id": "one-check", "scope": "general", "text": "Enforce a rule or invariant, such as a permission check, at one point, never at several."},
+{"id": "names", "scope": "general", "text": "Name files and functions after what they do or hold; no catch-all utils, helpers or misc files; imports go at the top."},
+{"id": "types", "scope": "general", "text": "Type the parameters and results of public functions; an untyped value in place of a known type is a defect."},
+{"id": "check-exceptions", "scope": "general", "text": "Switch off a type or lint check only at the narrowest place, naming the check and giving the reason."},
+{"id": "design-parts", "scope": "general", "text": "Build from replaceable parts joined by explicit interfaces, not deep inheritance; never reach into another part's internals."},
+{"id": "design-decision", "scope": "general", "text": "A second framework, client for the same service or migration chain, or a way around a security boundary, needs a recorded decision."},
+{"id": "scale-data", "scope": "general", "text": "Write for thousands of records and parallel work: page or stream data; never load or return an unbounded set whole."},
+{"id": "scale-calls", "scope": "general", "text": "Batch instead of one query or small message per item; keep heavy work off the path the user waits on."},
+{"id": "scale-measure", "scope": "general", "text": "Optimize only on the evidence of measurements; add no cache without metrics for it."},
+{"id": "size-limits", "scope": "general", "text": "A function has at most 100 lines; a logic file at most 800, a pure listing file at most 1500; a mixed file counts as logic."},
+{"id": "size-honest", "scope": "general", "text": "A file over its limit must not grow; shrink by moving code by meaning, never by joining lines or dropping comments or blanks."},
+{"id": "comments", "scope": "general", "text": "Comment only why a non-obvious thing is so; describe a function in one line only when its name does not show it."},
+{"id": "module-header", "scope": "general", "text": "Every module starts with a header stating its purpose; code holds no history such as dates, ticket numbers or decisions."},
+{"id": "api-input", "scope": "general", "text": "In an API, validate all input at the boundary before use and answer a bad request with a clear error."},
+{"id": "api-contract", "scope": "general", "text": "API responses share one shape; error codes come only from one dictionary, where a new code is added before use."},
+{"id": "api-auth", "scope": "general", "text": "Every protected route checks authentication first, with no exception."},
+{"id": "api-logging", "scope": "general", "text": "Log every call's caller, outcome and duration; log request or response bodies only after scrubbing sensitive data."},
+{"id": "db-migrations", "scope": "general", "text": "Change a schema only by migrations: one logical change each, with a down step that names any data loss; test the upgrade."},
+{"id": "db-integrity", "scope": "general", "text": "Index foreign keys and fields used to filter or sort, with no needless indexes; cascade deletes only when explicitly required."},
+{"id": "db-types", "scope": "general", "text": "Store money as decimals, never floating point; every table has automatically filled creation and update times."},
+{"id": "ui-states", "scope": "general", "text": "Every screen has its loading, error, empty and success states."},
+{"id": "ui-forms", "scope": "general", "text": "Validate every form on the client and again on the server."},
+{"id": "ui-text", "scope": "general", "text": "User-visible text comes from translation dictionaries, never hard-coded; every enabled language has every key."},
+{"id": "ui-access", "scope": "general", "text": "Layouts adapt to the window size; controls have labels, images have alternative text, and all works from the keyboard."},
+{"id": "ui-components", "scope": "general", "text": "A component has one responsibility; colors and themes come only from design tokens."},
+{"id": "sec-secrets", "scope": "general", "text": "Secrets never sit in code, in versioned configuration or on a command line; read them through a protected mechanism."},
+{"id": "sec-storage", "scope": "general", "text": "Store passwords only as hashes of a password algorithm such as argon2 or bcrypt; encrypt sensitive fields before storing."},
+{"id": "sec-sql", "scope": "general", "text": "Run SQL only as parameterized queries; never join data into the query text."},
+{"id": "sec-web", "scope": "general", "text": "CORS lists allowed origins, never a wildcard; long-lived tokens stay in httpOnly cookies, short-lived in memory, none in localStorage."},
+{"id": "sec-auth-limits", "scope": "general", "text": "Signing keys are random, 64 characters or more; limit every authentication action to 10 tries in 15 minutes or fewer, short codes harder."},
+{"id": "sec-files", "scope": "general", "text": "Accept files only of allowed types, checking both extension and real content, under a size limit."},
+{"id": "sec-outside-input", "scope": "general", "text": "For addresses taken as input, define where the program may and must never connect (SSRF); unpack only formats that cannot run code."},
+{"id": "sec-sensitive", "scope": "general", "text": "Changes to authentication, cryptography, permissions or data import and export need negative tests and a check of the real path."},
+{"id": "test-shape", "scope": "general", "text": "A test's name says what it checks; it checks one behavior, makes and cleans its own data and does not depend on test order."},
+{"id": "test-doubles", "scope": "general", "text": "Mock outside services; stub an internal module only with the same fields, types and errors; build data with factories or fixtures."},
+{"id": "test-runs", "scope": "general", "text": "A refactor keeps the same tests green unedited, else it is a recorded behavior change; live-infrastructure tests are marked and opt-in."}
+]
+END"""
+
+[[unit]]
+id = "U-544"
+item = "P-025"
+title = "kapel-env: tests that the general code rules fit the core and name nothing"
+deps = ["U-543"]
+files = ["crates/kapel-env/tests/generalrules.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-env"
+what = """Serves R-095 and R-085. Tests only, in a new test module crates/kapel-env/tests/generalrules.rs, over general_code_rules(). (a) Size: the text given by codeprompt::prompt_section for the set, measured with rulescore::check_core, has at most 125 lines, so that a rules core with the default limit of 200 lines keeps at least 74 lines for the principles and the blank line; also every rule text is one line. (b) The rules name no project, machine or person, checked mechanically and without listing any such name: every id holds only lowercase ASCII letters, digits and hyphens; every text is ASCII; no text holds a slash, a backslash, an at sign or a tilde, nor a digit-dot-digit sequence (addresses, versions, host names with numbers); no dot is followed directly by a letter (domains, file names); every word that holds an uppercase letter, except the first word of a text, is in a short allowed list written in the test: API, SQL, CORS, SSRF, httpOnly, localStorage (compare words after trimming punctuation; an apostrophe suffix is not part of the word). If a rule breaks a check, do not change the rule text: report it. Add one small test showing that the name check flags a made-up text with a capitalized made-up name."""
