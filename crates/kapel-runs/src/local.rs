@@ -321,8 +321,11 @@ mod tests {
         let base = exe.parent().ok_or(std::io::ErrorKind::NotFound)?;
         let other = Folder::new_in(base, "outside")?;
         let leak = other.0.join("leak");
+        // The first step is red if the sandbox hides the directory.
+        let seen = step(&format!("test -d '{}'", other.0.display()), false);
         let write = step(&format!("touch '{}'", leak.display()), false);
-        assert_eq!(exits(&folder, &[write], &Limiter::default()), [Some(1)]);
+        let got = exits(&folder, &[seen, write], &Limiter::default());
+        assert_eq!(got, [Some(0), Some(1)]);
         assert!(!leak.exists());
         Ok(())
     }

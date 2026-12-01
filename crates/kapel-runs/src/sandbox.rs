@@ -167,7 +167,8 @@ mod tests {
         assert_eq!(words(Path::new("/"), None), None);
         let slashed = link.join("");
         let missing = temp.0.join("missing");
-        for build in [Path::new("/"), &temp.0, &link, &slashed, &missing] {
+        let relative = Path::new("target");
+        for build in [Path::new("/"), &temp.0, &link, &slashed, &missing, relative] {
             assert_eq!(words(&folder, Some(build)), None, "{}", build.display());
         }
         Ok(())
