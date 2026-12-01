@@ -10615,3 +10615,212 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/lib.rs", 
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In centercase.rs add CaseKind::MergeBlocked (merge_blocked) and CaseKind::Answered (answered) (R-019). MergeBlocked: status InMergeQueue with a `merge_blocked` event of this project and unit later than the latest status event; seq of that event. Answered and waiting, checked before every other rule: if the latest center_decision of this project and unit with data.outcome `ask` exists and no later `inbox_item_answered` event has data.unit_to_release equal to the unit, the unit has no case at all; if such an answer exists, the unit is not Done, Merged or Dropped and has no center_decision after that answer, the case is Answered with the seq of the answer (none if handled by center_gave_up). Once a later center_decision of the unit exists, the other rules apply again. Tests: a blocked merge; an open ask gives no case; an answered ask gives Answered; after a later decision the other rules apply. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# Item added by a sub-center for the center: SC-72: remote devices over SSH
+[[item]]
+id = "P-036"
+title = "Remote devices over SSH: probe and card, remote unit folder, remote session, remote runs"
+parent = ["R-005", "R-061", "R-062", "R-064", "R-073", "R-077", "R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-036: SC-72: remote devices over SSH
+
+[[unit]]
+id = "U-889"
+item = "P-036"
+title = "an ssh target and the ssh command line"
+deps = []
+files = ["crates/kapel-device/src/ssh.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-device"
+what = """R-061, R-005. New module kapel-device ssh.rs. SshTarget with private fields program (default "ssh"), user, address, key: PathBuf, port: Option<u16>. new(user, address, key, port) -> Result<SshTarget, TargetError>: user and address are not empty, do not start with '-', and hold only ASCII letters, digits and . _ - (address may also hold ':' for IPv6); the key path is absolute; a port of 0 is refused. with_program(program) replaces the ssh program (tests, local config). program() -> &str. args(command: &str) -> Vec<String>: -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o IdentitiesOnly=yes -i <key> [-p <port>] -- user@address <command>, the command as one last word. The key file is never opened or read by Kapel; only its path is passed on. Tests: the whole argument list with and without a port; each refusal."""
+
+[[unit]]
+id = "U-890"
+item = "P-036"
+title = "remote command lines for Linux and Windows shells"
+deps = ["U-889"]
+files = ["crates/kapel-device/src/sshline.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-device"
+what = """R-061, R-133. New module kapel-device sshline.rs: builds the one command string that ssh hands to the device's shell. quote_sh(word) -> single-quoted for sh (a single quote is closed, written as an escaped quote and opened again). linux_script(script) -> `sh -c <quote_sh(PATH_PREFIX + script)>` where PATH_PREFIX is `PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH; ` (a non-interactive ssh shell has no user program folders). command_line(os: Os, env: &[(&str, &str)], argv: &[&str]) -> Result<String, LineError>: argv must not be empty, env names are ASCII letters, digits and _. Linux and macOS: linux_script of `exec env <NAME=quoted value>... <quoted words>`. Windows (cmd): the first word is the program and goes unquoted, so it must hold only ASCII letters, digits and . _ -; every later word is wrapped in double quotes; a word or env value with a double quote, %, CR, LF or NUL, or ending in a backslash, is refused (cmd has no safe quoting for them); each env entry is put in front as `set "NAME=value"&& ` (for env values also refuse & | < > ^). Tests (unix): the Linux line run with local `sh -c` gives back words with spaces, quotes, $ and ; unchanged and sees the env value; the Windows string compared exactly; every refusal."""
+
+[[unit]]
+id = "U-891"
+item = "P-036"
+title = "run one command over ssh with a time limit"
+deps = ["U-890"]
+files = ["crates/kapel-device/src/sshrun.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-device"
+what = """R-061, R-064. New module kapel-device sshrun.rs. run(target: &SshTarget, command: &str, input: &[u8], limit: Duration) -> Result<SshOutput, SshRunError>, SshOutput { code: i32, stdout: Vec<u8>, stderr: String (lossy, trimmed, at most the last 2000 characters) }. It spawns target.program() with target.args(command), writes input to stdin from its own thread and closes it, reads stdout and stderr on threads (a large output must not block), and polls the child; at the limit the child is killed and waited for -> TimedOut. Exit code 255 is ssh's own failure -> Unreachable(first line of stderr). A spawn failure -> Start; a child ended by a signal -> Unreachable. The wait for the pipes is bounded too (a left-over process may hold one open). Nothing here reads the key file or prints input. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests: output, exit code and stdin round trip; a few hundred KiB both ways; 255 is Unreachable; a sleeping command is TimedOut quickly; a missing program is Start."""
+
+[[unit]]
+id = "U-892"
+item = "P-036"
+title = "probe a device over ssh"
+deps = ["U-891"]
+files = ["crates/kapel-device/src/sshprobe.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-device"
+what = """R-061, R-062, R-133. New module kapel-device sshprobe.rs. probe_over_ssh(target, limit_per_step: Duration) -> Result<Probed, SshProbeError> (errors: Ssh(SshRunError), UnknownSystem, Step{key, code}, Parse(ProbeError), Plan(ProbeError)). Detect the system: run the Linux "os" step of probe_plan(Os::Linux, ..) through linux_script; exit 0 with a line os=linux means Linux; otherwise run the Windows "os" step as it is and expect a line os=windows; else UnknownSystem. An ssh failure (Unreachable, TimedOut, Start) is returned at once, without the second try. Then every step of probe_plan(os, PROBED) with PROBED = ["git", "bwrap", "socat", "cargo"] (claude is added by the plan): on Linux each command goes through linux_script, on Windows as it is; a non-zero exit is Step; the stdouts are joined with newlines and read by parse_probe. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests: with the plain stand-in the probe of this machine (Linux, cfg target_os) gives memory and cores above 0 and a git entry; a second stand-in that answers canned lines by the content of the command (fails the sh form, answers the powershell form, CRLF line ends) gives a Windows Probed; an unreachable one returns Ssh(Unreachable)."""
+
+[[unit]]
+id = "U-893"
+item = "P-036"
+title = "the device card from a probe"
+deps = ["U-892"]
+files = ["crates/kapel-device/src/probecard.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-device"
+what = """R-061, R-073. New module kapel-device probecard.rs. card_from_probe(id: DeviceId, probed: &Probed, env_version: &str, projects: &[String], kind: Kind) -> DeviceCard. All fields come from the arguments and the probe. programs holds bare versions: for each probed program the first word that, after leading non-digits are cut off and trailing non-alphanumerics are cut off, starts with a digit (so `git version 2.50`, `bubblewrap 0.9.0`, `socat version 1.8.0 on ...`, `cargo 1.98.0 (abc 2000-01-01)` all work); a program printing no such word gets "0"; claude_version gives the key "claude" when present. Also missing_for_sessions(card) -> Vec<&'static str>: of claude, git and session_programs(card.os), the ones not in card.programs. Tests: a Linux and a Windows probe, the card passes confirm() against its own probe with the pin of its claude version, missing programs listed."""
+
+[[unit]]
+id = "U-894"
+item = "P-036"
+title = "ssh devices in the local config"
+deps = ["U-893"]
+files = ["crates/kapel-device/src/sshconfig.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-device"
+what = """R-061, R-073, R-106. New module kapel-device sshconfig.rs. parse_ssh_devices(config_text) -> Result<Vec<SshDevice>, ConfigError> reads the [[ssh_device]] tables of the local machine config (other top-level keys are ignored; unknown keys inside a table are refused). Keys: id, user, address, key (absolute path of the SSH key file, on the core's machine), root (the folder on the device where Kapel keeps its work), projects (list), env_version, and optional port, kind ("own" default, or "cloud"), limiter (command prefix list, default empty), limiter_busy_code (default 78), ssh (ssh program, default "ssh"). SshDevice { id: DeviceId, target: SshTarget, root: String, projects, env_version, kind, limiter: Vec<String>, busy_code: i32 }. Refused: a duplicate id, an empty id, a bad target, a root that is not absolute (starting with '/' with something after it, or a drive such as C:/ with something after it), that ends in a slash, or holds a backslash, a double quote, %, a newline or a `..` segment. Errors name the device id and the key, never the file content. Tests: a full and a minimal entry, no entries, each refusal."""
+
+[[unit]]
+id = "U-895"
+item = "P-036"
+title = "a session folder on a Windows device is absolute"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 30
+check = "cargo test -p kapel-sessions"
+what = """R-016, R-133. kapel-sessions start.rs check_guarded refuses a folder that std::path::Path does not call absolute, so on a Linux core a remote Windows folder such as C:/kapel/demo/U-1 is refused. Accept also a Windows drive path: an ASCII letter, ':', then a slash or a backslash. A path without the separator after the colon and relative paths stay refused. Tests for both."""
+
+[[unit]]
+id = "U-896"
+item = "P-036"
+title = "a gate step can be marked to run on Windows"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel/src/gatejob.rs"]
+size = 30
+check = "cargo test -p kapel-project -p kapel"
+what = """R-133, R-064. kapel-project localproject.rs GateStep: new optional key windows (bool, default false) in a [[gate]] table of .kapel/project.toml: the step may run on a Windows device, which has no sandbox. Unknown keys stay errors. Fix every place of the workspace that builds GateStep with a struct literal (grep 'GateStep {'), changing only that line there. Tests: default false, true when set, a non-bool refused."""
+
+[[unit]]
+id = "U-897"
+item = "P-036"
+title = "a unit folder on a remote device"
+deps = ["U-894"]
+files = ["crates/kapel/src/remoteclone.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077, R-005. New module kapel remoteclone.rs. RemoteRepo { device: kapel_device::sshconfig::SshDevice, os: Os, project: String } with folder(unit) = <root>/<project>/<unit>, judge(unit) = <root>/<project>/<unit>.git (a bare repository Kapel keeps outside the agent's write root) and git(args, env, input) -> Result<SshOutput, String> that runs git on the device with kapel_device command_line + sshrun::run (limit 600 s). create(repo, unit, base) -> Result<(), String>: project and unit names hold only ASCII letters, digits, - and _ and do not start with '-'; base is a hex commit id. On the core: `git -C repo update-ref refs/kapel/base/<unit> <base>`, then `git -C repo bundle create -q - refs/kapel/base/<unit>` gives the bytes. On the device: `git init -q --bare <judge>`; `git -C <judge> bundle unbundle -` with the bytes as input; `git -C <judge> update-ref refs/heads/unit/<unit> <base>`; `git clone -c core.autocrlf=false -c core.eol=lf -q --local --no-hardlinks --branch unit/<unit> -- <judge> <folder>`; then in the new folder `git config user.name "Kapel executor"` and `user.email kapel@localhost` (git runs in the folder only here, before any agent has it, R-077). A non-zero exit is an error naming the git words and stderr. If the clone or a later step fails, no base is recorded by the caller; nothing on the device is deleted when the clone itself failed because the folder existed. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. (the stand-in runs git locally, root is a temp folder). Tests: the clone is on branch unit/U-1 at base with byte-exact config and the identity; a file with CRLF stays byte-exact; bad names refused; an unreachable device is an error."""
+
+[[unit]]
+id = "U-898"
+item = "P-036"
+title = "the hand-in commit of a remote unit folder reaches the core repository"
+deps = ["U-897"]
+files = ["crates/kapel/src/remotehandin.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-058, R-077, R-015. New module kapel remotehandin.rs: fetch_remote_tip(remote: &RemoteRepo, repo, scratch: &Path, unit, base) -> Result<HandInRead, String> with the rules of kapel_wire::unitclone fetch_unit_tip (read crates/kapel-wire/src/unitclone.rs and keep them): every device git runs with the JUDGE as its repository and GIT_NO_LAZY_FETCH=1, never with the agent's folder as repository: `ls-remote --symref <folder> HEAD` must show `ref: refs/heads/unit/<unit>` for HEAD (else WrongBranch); tip == base is NoCommit; `fetch -q --no-tags --no-recurse-submodules <folder> +refs/heads/unit/<unit>:refs/heads/unit/<unit>`; rev-parse of that branch in the judge must equal the listed tip and `merge-base --is-ancestor <base> <tip>` must exit 0 (1 is WrongBranch, else error). Then bring the commit to the core: on the device `git -C <judge> bundle create -q - <base>..refs/heads/unit/<unit>`; write the bytes to a new file in scratch (removed afterwards, also on error); on the core `git -C repo fetch -q --no-tags <file> +refs/heads/unit/<unit>:refs/heads/unit/<unit>`; the core's branch must then be exactly the tip (else error). The tip text must be a hex commit id before it is used in any command. Returns Commit(tip). Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests: no commit; a commit arrives in the core repository; another branch is WrongBranch; a history not on base is WrongBranch."""
+
+[[unit]]
+id = "U-899"
+item = "P-036"
+title = "the clean check of a remote unit folder"
+deps = ["U-898"]
+files = ["crates/kapel/src/remotehandin.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-058, R-077. In kapel remotehandin.rs: read_remote_hand_in(remote, repo, scratch, unit, base) -> Result<HandInRead, String>: fetch_remote_tip, and for Commit(tip) the clean check of kapel_wire::unitclone is_clean run on the device: every git is `git -C <folder> -c core.autocrlf=false -c core.eol=lf --git-dir=<judge> --work-tree=<folder> ...` with env GIT_INDEX_FILE=<judge>/kapel-index and GIT_NO_LAZY_FETCH=1: read-tree <tip>; update-index -q --refresh; diff-files --quiet --ignore-submodules=all (0 clean, 1 Dirty, else error); ls-files --others --exclude-standard (any output is Dirty). The refresh may exit non-zero when files differ: then the answer must still come out as Dirty, as it does or does not for local folders (follow unitclone). The folder's own git config is never used. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests: a clean hand-in is Commit; a changed file, an untracked file and a folder config that tries to hide a change (core.autocrlf, core.excludesFile) are Dirty or unaffected; an ignored file stays clean."""
+
+[[unit]]
+id = "U-900"
+item = "P-036"
+title = "the command line of a remote Claude Code session on Linux"
+deps = ["U-894"]
+files = ["crates/kapel/src/claudeargs.rs", "crates/kapel/src/remotelaunch.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-005, R-013, R-057. Split crates/kapel/src/claudeargs.rs: a pub(crate) claude_flags(record, extra) -> Vec<String> holds the flags (from --output-format on, extra last) and claude_args keeps its exact result using it. New module kapel remotelaunch.rs: linux_launch(target: &SshTarget, folder: &str, claude: &str, flags: &[String]) -> (String, Vec<String>): program = target.program(), arguments = target.args(linux_script("cd <quoted folder> && exec <quoted claude> <quoted flags>")). The stream goes through the ssh pipe unchanged; hooks and permission answers travel in it. The session uses the device's own Claude Code login: no key, token or environment variable is passed. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests: through the stand-in with a stand-in claude script that prints its folder, its arguments one per line and then echoes stdin: the folder is entered, the --settings JSON arrives as one unchanged word, stdin passes through."""
+
+[[unit]]
+id = "U-901"
+item = "P-036"
+title = "the .cmd launcher of a remote session on Windows"
+deps = ["U-900", "U-899"]
+files = ["crates/kapel/src/remotelaunch.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-005, R-133. docs/claude-code-stream.md: on Windows the launcher is a .cmd file run through cmd. In kapel remotelaunch.rs: launcher_text(folder: &str, claude: &str, flags: &[String]) -> Result<String, String>: CRLF lines `@echo off`, `cd /d "<folder>" || exit /b 1`, then `<claude> "<flag>" ...` (claude unquoted, only ASCII letters, digits, . _ -); a folder or flag with a double quote, %, CR or LF, or ending in a backslash, is refused (on Windows no sandbox arguments exist, so flags stay simple). windows_launch(target, launcher_path: &str, text: &str) -> Result<(String, Vec<String>), String>: first uploads the text with sshrun::run of `powershell -NoProfile -Command "[IO.File]::WriteAllText('<path>', [Console]::In.ReadToEnd())"` with the text as input (limit 60 s; a path with a quote, double quote, % or newline is refused; a non-zero exit is an error), then returns the program and target.args of `"<path with backslashes>"`. Tests: the exact text and refusals; with a stand-in ssh that records its command and stdin to files: the upload got exactly the text, and the returned arguments end in the quoted backslash path."""
+
+[[unit]]
+id = "U-902"
+item = "P-036"
+title = "the harness of a remote device"
+deps = ["U-901"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-013, R-015, R-057. New module kapel remoteharness.rs: RemoteHarness { local: LocalHarness, remote: Arc<RemoteRepo> } implements kapel_wire::sessionexec::Harness. harness.rs gets only small pub(crate) accessors (the unit asked for a session number, the parts) so that remoteharness.rs can reuse them; do not move its code. request: local.request, then session.device = the device id and session.folder = remote.folder(unit). parents and base: local. launch: for an executor, when the core's <units>/<unit>.base file is absent, take the tip of the main branch (unitdirs::main_tip), remote.create(repo, unit, tip) and only then write the base file; when present, reuse the folder (rework). A reviewer needs the base file, else it is refused. Then started.launch(remote.os, rules) as LocalHarness does, flags from claude_flags with the launch args, and on Linux linux_launch, on Windows launcher_text + windows_launch with the launcher at <root>/<project>/<unit>.<session number>.cmd (outside the unit folder). claude is "claude". The Launching goes to the same Host. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests (unix, Linux remote): request has the device and the remote folder; an executor launch through the stand-in with a stand-in claude (set the claude word from the harness parts) makes the remote folder, writes the base and starts claude in it with --setting-sources= and --settings; a reviewer without a base is refused."""
+
+[[unit]]
+id = "U-903"
+item = "P-036"
+title = "connect a remote device: probe, admission and the card in the journal"
+deps = ["U-902"]
+files = ["crates/kapel/src/remoteconnect.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-061, R-062, R-073. New module kapel remoteconnect.rs: connect(core, config_text, device_id, project) -> Result<RemoteRepo, String>: the [[ssh_device]] entry with that id (parse_ssh_devices); a project that is not in its projects list is refused before any ssh (R-061: no work on a device not admitting it); probe_over_ssh (60 s per step); card_from_probe; when missing_for_sessions is not empty, or memory is 0, record a device_rejected event with the reason and refuse naming the programs; else record device_added with the card as data (os, os_version, memory_mib, cores, cpu_model, programs, env_version, projects, kind; kind cloud marks a cloud device) and then device_confirmed. Use kapel_wire::device::device_event, or its project-taking replacement if main has one (grep). The journal and the errors never hold the key path, the key content, the user or the address. A macOS probe is refused. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests with canned stand-ins on a real journal in a temp folder: a Linux device is journaled with its card and contains neither the key path nor the user; a project not admitted records nothing and runs no ssh; a missing claude is rejected."""
+
+[[unit]]
+id = "U-904"
+item = "P-036"
+title = "the local feed reads a remote hand-in"
+deps = ["U-903"]
+files = ["crates/kapel/src/remotefeed.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-058, R-005. Hook-in in kapel feed.rs, keep the edit small and in its own lines: LocalFeed gets an optional Arc<RemoteRepo> set by a new method with_remote(self, remote) -> Self (FeedParts is unchanged). When it is set, the hand-in of an executor is read with remotehandin::read_remote_hand_in(remote, repo, units folder as scratch, unit, base) instead of read_hand_in on the local unit folder; everything after the read is unchanged (gate and merge run on the core from the fetched commit). Note: feed.rs changes often; read it on current main. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Test: put the read behind a small function in a new file remotefeed.rs (local or remote by the option) and test both ways through the stand-in."""
+
+[[unit]]
+id = "U-905"
+item = "P-036"
+title = "kapel serve builds on a remote device"
+deps = ["U-904"]
+files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/main.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-061. Hook-in: `kapel serve --project <dir> --device <id>`. main.rs parses --device (only for serve, only together with --project; update USAGE). serve.rs: local_driver takes the optional device id; with one it does not run the local device check, it calls remoteconnect::connect(core, config_text, id, project name) and builds the driver with a RemoteHarness around the LocalHarness and LocalFeed::with_remote; without one everything is as today (build_driver keeps its signature; add a build function that takes the optional remote and have build_driver call it). The claude and gate on the core are unchanged. Read main.rs and serve.rs on current main. Put as much as possible into a new file remoteserve.rs. Tests: parse cases; a driver built with a RemoteRepo (stand-in) journals the required systems as the local one does."""
+
+[[unit]]
+id = "U-906"
+item = "P-036"
+title = "the sandbox command of a run on a remote Linux device"
+deps = ["U-894"]
+files = ["crates/kapel/src/remotesandbox.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-077, R-053. New module kapel remotesandbox.rs (pure text, nothing runs): sandbox_words(home: &str, folder: &str, cargo_home: &str, build: &str) -> Option<Vec<String>>: the words in front of a step on a remote Linux device, following crates/kapel-runs/src/sandbox.rs: env -i PATH=<home>/.cargo/bin:/usr/local/bin:/usr/bin:/bin bwrap --die-with-parent --new-session --unshare-all --clearenv; --ro-bind /usr /usr, --ro-bind /etc /etc, --ro-bind-try for /bin /sbin /lib /lib64; --dev /dev --proc /proc, the private temp and the home folder inside it exactly as sandbox.rs makes them (--tmpfs and --dir); --ro-bind-try for <home>/.cargo/bin, <home>/.rustup, <cargo_home>/registry, <cargo_home>/git (never the user's registry, git or credentials); --bind folder, --bind build; --setenv PATH, HOME and TMPDIR as sandbox.rs sets them, CARGO_HOME=cargo_home, RUSTUP_HOME=<home>/.rustup, CARGO_NET_OFFLINE=true, CARGO_TARGET_DIR=build; --remount-ro / --chdir folder --. None when a path is not absolute, is "/", has a `..` segment, or when folder, build or cargo_home is the home or holds it, or folder and cargo_home or the user's <home>/.cargo lie in one another, or build and cargo_home do. Tests: the exact words; every refusal."""
+
+[[unit]]
+id = "U-907"
+item = "P-036"
+title = "a run step on a remote Linux device under its limiter"
+deps = ["U-906", "U-897"]
+files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-067, R-077. New module kapel remoterun.rs: run_step(remote: &RemoteRepo, folder: &str, step: &kapel_runs::local::Step) -> Option<i32> for a Linux device, with the outcome rules of kapel-runs local.rs exit_of: timeout_secs 0 is None; ask the device its home (`printf %s "$HOME"`); build sandbox_words (cargo home <root>/<project>.cargo, build <root>/<project>.build, both made first with mkdir -p); first run `timeout -k 5 30 <wrap> true`: unless it exits 0 -> None (never unsandboxed); then for a heavy step the device's limiter prefix goes first: `<limiter...> timeout -k 5 <secs> <wrap> bash -c <run>`, all words quoted through linux_script, run from the folder. The ssh limit is the step's timeout plus 120 s. None for: any SshRunError (lost connection, no result: R-064), 124, 129..=192, and the device's busy_code when the limiter was used. Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. For tests the stand-in must provide a fake bwrap: its PATH is cleared by env -i, so test with a stand-in that rewrites nothing but answers by the content of the command (exit codes chosen by the test): green, red, limiter busy, timeout 124, unreachable, sandbox probe failing gives None and the step is never sent; the limiter words come first only for a heavy step."""
+
+[[unit]]
+id = "U-908"
+item = "P-036"
+title = "the gate of a remote device: prepare, steps and Windows"
+deps = ["U-907", "U-896"]
+files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-133, R-077. In kapel remoterun.rs: remote_gate(remote, folder, steps: &[(Step, bool)] (the bool: marked for Windows)) -> kapel_gate::steps::Gate, planned from all step names, stopping at the first step that is not green, as run_gate does. Linux: when <folder>/Cargo.toml exists (`test -f`), first one prepare outside the sandbox and the limiter: `timeout -k 5 600 cargo fetch` in the folder with CARGO_HOME=<root>/<project>.cargo, CARGO_NET_GIT_FETCH_WITH_CLI=true, GIT_ALLOW_PROTOCOL=https:ssh, plus --locked when Cargo.lock exists; any failure gives no result for the whole gate; then run_step per step. Windows: there is no sandbox, so a step not marked for Windows gets no result (and ends the gate); a marked step runs as `cd /d "<folder>" && cmd /d /s /c "<run>"` through ssh with the step timeout as the ssh limit (a run text with a double quote, % or a newline gets no result); the limiter and busy code apply to heavy steps as a word prefix; exit code = result, any SshRunError = no result. Tests with a content-answering stand-in ssh: Windows unmarked -> no result and nothing sent; marked -> green and red; Linux prepare failure -> no result and no step sent."""
