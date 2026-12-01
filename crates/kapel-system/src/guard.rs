@@ -11,7 +11,7 @@ use crate::system::SystemError;
 /// Why a change or addition of a guard or check is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardError {
-    /// Unknown system, blank reason or a failure while saving.
+    /// Unknown or archived system, blank reason or a failure while saving.
     System(ChangeError),
     UnknownElement(String),
     /// The class rules refuse the change.
@@ -76,10 +76,13 @@ impl SystemStore {
     }
 }
 
-/// The named system, provided the reason for changing it is given.
+/// The named system, provided it is not archived and the reason for changing it is given.
 fn editable<'a>(store: &'a mut SystemStore, name: &str, why: &str) -> Result<&'a mut Entry, GuardError> {
     let entry = store.entries.get_mut(name);
     let entry = entry.ok_or_else(|| GuardError::System(ChangeError::UnknownName(name.into())))?;
+    if entry.archived {
+        return Err(GuardError::System(ChangeError::Archived));
+    }
     if why.trim().is_empty() {
         return Err(GuardError::System(ChangeError::BlankWhy));
     }
@@ -155,6 +158,32 @@ mod tests {
         let forced = element(Topic::Secrets, Class::Quality);
         let refused = GuardError::Create(CreateError::SecurityTopicNotQuality);
         assert_eq!(store.add_guard("a", forced, "style", &author("s9")), Err(refused));
+        assert_eq!(store.entries, before);
+    }
+
+    fn archived() -> SystemStore {
+        let mut store = store();
+        store.archive("a", &[], &author("s7")).unwrap();
+        store
+    }
+
+    #[test]
+    fn guard_of_an_archived_system_is_not_changed() {
+        let mut store = archived();
+        let before = store.entries.clone();
+        let owner = Actor::owner_word("J-7").unwrap();
+        let refused = GuardError::System(ChangeError::Archived);
+        assert_eq!(switch_off(&mut store, "secrets", &owner), Err(refused));
+        assert_eq!(store.entries, before);
+    }
+
+    #[test]
+    fn guard_is_not_added_to_an_archived_system() {
+        let mut store = archived();
+        let before = store.entries.clone();
+        let quality = element(Topic::Other, Class::Quality);
+        let refused = GuardError::System(ChangeError::Archived);
+        assert_eq!(store.add_guard("a", quality, "style", &author("s9")), Err(refused));
         assert_eq!(store.entries, before);
     }
 }

@@ -15,6 +15,8 @@ use crate::system::System;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeError {
     UnknownName(String),
+    /// An archived system is readable but not changed (R-136).
+    Archived,
     BlankWhy,
     Edit(EditError),
     /// A hook changed against the class rules.
@@ -36,6 +38,9 @@ impl SystemStore {
     ) -> Result<SystemEvent, ChangeError> {
         let entry = self.entries.get_mut(name);
         let entry = entry.ok_or_else(|| ChangeError::UnknownName(name.into()))?;
+        if entry.archived {
+            return Err(ChangeError::Archived);
+        }
         if why.trim().is_empty() {
             return Err(ChangeError::BlankWhy);
         }
@@ -148,6 +153,17 @@ mod tests {
             assert_eq!(result, Err(error));
             assert_eq!(store.entries, before);
         }
+    }
+
+    #[test]
+    fn archived_system_is_not_changed() {
+        let mut store = SystemStore::default();
+        store.create(system("web"), &author("s7")).unwrap();
+        store.archive("web", &[], &author("s7")).unwrap();
+        let before = store.entries.clone();
+        let result = store.change("web", &rule_body("new"), &Actor::Center, "why", &author("s9"));
+        assert_eq!(result, Err(ChangeError::Archived));
+        assert_eq!(store.entries, before);
     }
 
     fn hook(class: Class) -> Hook {
