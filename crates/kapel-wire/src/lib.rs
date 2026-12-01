@@ -6,6 +6,7 @@ pub mod buildloop;
 #[cfg(test)]
 mod buildloop_faults;
 pub mod centeranswer;
+pub mod centerapply;
 pub mod centercase;
 pub mod centerplan;
 pub mod codegate;
