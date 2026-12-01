@@ -6353,3 +6353,35 @@ files = ["crates/kapel-system/src/hookrules.rs", "crates/kapel-system/src/replay
 size = 60
 check = "cargo test -p kapel-system"
 what = """R-088, replay of system changes. Live edits (edit.rs) replace a hook in place, append one at the end, or remove one; they never reorder. In hookrules::check_hooks (the one check shared by live changes and replay) add: the hooks present in both lists (matched by part id) keep their relative order, and every added hook stands after all kept ones. Otherwise return a Breach with a new `Rule::Reordered` (replayguard.rs) naming the first hook out of place in the new list; the owner's word does not allow it. Run this check after the existing per-hook checks so their refusals keep precedence. Tests: a replayed system_changed event with two hooks swapped is refused (Fault::Hook, Rule::Reordered) with and without the word; an added hook inserted before a kept one is refused; replacing in place, appending and removing a quality hook still pass, and live PutHook/RemoveHook changes replay to an equal store."""
+
+# ---------- units added by a sub-center for item P-018: SC-25: review notes of U-451, U-458, U-462 (R-051)
+
+[[unit]]
+id = "U-509"
+item = "P-018"
+title = "kapel-code: source collection skips dot names like the Python tool"
+deps = []
+files = ["crates/kapel-code/src/mapfs.rs"]
+size = 45
+check = "cargo test -p kapel-code"
+what = """R-092, R-051 (review note on U-451). The Python tool (tools/bmboot/codemap.py, a recursive glob over crates/*/src) skips every file and folder whose name starts with a dot, crate folders included, while collect_sources in mapfs.rs takes them, so the two build different maps or Rust goes red on a hidden file without a header. Skip names that start with a dot at all three places: crate folders, folders under src and files. Tests: a hidden crate folder, a hidden folder under src and a hidden .rs file are not collected; and the missing test that other errors stay errors: when root/crates is a regular file, collect_sources returns an error."""
+
+[[unit]]
+id = "U-510"
+item = "P-018"
+title = "kapel-code: test of the exact cfg_attr depth limit"
+deps = ["U-509"]
+files = ["crates/kapel-code/src/testsigns.rs"]
+size = 30
+check = "cargo test -p kapel-code"
+what = """R-054, R-051 (review note on U-458). No test pins the boundary of MAX_CFG_ATTR_DEPTH in testsigns.rs. Add a test of both sides with literal numbers 32 and 33: build n nested cfg_attr around an attribute that is not ignore but has the token ignore only as a deeper non-applied token, for example the innermost `allow(ignore)`. With 32 levels the innermost attribute is still followed and the test is not skipped; with 33 levels it is past the limit and the test is recorded as skipped. Check the real boundary against the code first and keep the expected behaviour of U-458. No product code change."""
+
+[[unit]]
+id = "U-511"
+item = "P-018"
+title = "kapel-code: test of a refused rule under a taken name"
+deps = ["U-510"]
+files = ["crates/kapel-code/src/ruleskeeper.rs"]
+size = 20
+check = "cargo test -p kapel-code"
+what = """R-094, R-051 (review note on U-462). Missing test in ruleskeeper.rs: with an accepted rule kept, offering a different rule under the same name that also fails admit (no mechanical check) returns only the refusals of admit, without NameTaken, and the old rule stays. No product code change unless the test shows a defect."""
