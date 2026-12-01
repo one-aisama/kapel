@@ -37,7 +37,6 @@ pub(crate) fn refused(device: &str, key: &str, problem: &'static str) -> ConfigE
 }
 
 /// Takes `key` out of the table of `device`, so that the keys left at the end are the unknown ones.
-#[allow(dead_code, reason = "the reader of the ssh device tables, a later unit, calls it")]
 pub(crate) fn optional<T: DeserializeOwned>(
     table: &mut Table,
     device: &str,
@@ -48,13 +47,11 @@ pub(crate) fn optional<T: DeserializeOwned>(
     value.map_err(|_| refused(device, key, "bad value"))
 }
 
-#[allow(dead_code, reason = "the reader of the ssh device tables, a later unit, calls it")]
 pub(crate) fn required<T: DeserializeOwned>(table: &mut Table, device: &str, key: &str) -> Result<T, ConfigError> {
     optional(table, device, key)?.ok_or_else(|| refused(device, key, "missing"))
 }
 
 /// Absolute on the device (`/x` or `C:/x`) and safe to put between double quotes in its shell.
-#[allow(dead_code, reason = "the reader of the ssh device tables, a later unit, calls it")]
 pub(crate) fn good_root(root: &str) -> bool {
     let absolute = match root.as_bytes() {
         [b'/', _, ..] => true,

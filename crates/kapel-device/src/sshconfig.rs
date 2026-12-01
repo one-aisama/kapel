@@ -1,4 +1,4 @@
-//! One `[[ssh_device]]` table of the local machine config, read into a device (R-061, R-073).
+//! The ssh devices of the local machine config: its `[[ssh_device]]` tables (R-061, R-073, R-106).
 
 use crate::card::{DeviceId, Kind};
 use crate::ssh::{SshTarget, TargetError};
@@ -21,8 +21,7 @@ pub struct SshDevice {
     pub busy_code: i32,
 }
 
-#[allow(dead_code, reason = "the reader of the ssh device tables, a later unit, calls it")]
-pub(crate) fn device(mut table: Table, position: &str) -> Result<SshDevice, ConfigError> {
+fn device(mut table: Table, position: &str) -> Result<SshDevice, ConfigError> {
     let id: String = required(&mut table, position, "id")?;
     let id = DeviceId::new(id).map_err(|_| refused(position, "id", "empty"))?;
     let (table, name) = (&mut table, id.as_str());
@@ -62,6 +61,26 @@ pub(crate) fn device(mut table: Table, position: &str) -> Result<SshDevice, Conf
         limiter,
         busy_code,
     })
+}
+
+/// The `[[ssh_device]]` tables of the local machine config; its other top-level keys are ignored.
+pub fn parse_ssh_devices(config_text: &str) -> Result<Vec<SshDevice>, ConfigError> {
+    let mut config: Table = config_text.parse().map_err(|_| ConfigError::Syntax)?;
+    let Some(value) = config.remove("ssh_device") else {
+        return Ok(Vec::new());
+    };
+    let tables: Vec<Table> = value
+        .try_into()
+        .map_err(|_| refused("#1", "ssh_device", "not a list of tables"))?;
+    let mut devices: Vec<SshDevice> = Vec::new();
+    for (index, table) in tables.into_iter().enumerate() {
+        let next = device(table, &format!("#{}", index + 1))?;
+        if devices.iter().any(|seen| seen.id == next.id) {
+            return Err(refused(next.id.as_str(), "id", "duplicate"));
+        }
+        devices.push(next);
+    }
+    Ok(devices)
 }
 
 #[cfg(test)]
@@ -139,5 +158,33 @@ mod tests {
             let named = matches!(&error, ConfigError::Key { device: d, key: k, .. } if d == device && k == key);
             assert!(named, "{to:?}: {error}");
         }
+    }
+
+    #[test]
+    fn a_config_without_entries_has_no_devices() {
+        assert_eq!(parse_ssh_devices(""), Ok(Vec::new()));
+        assert_eq!(parse_ssh_devices("limiter = ['limit']\n"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn two_entries_are_read_in_order_and_other_keys_are_ignored() {
+        let first = format!("[[ssh_device]]\n{}", minimal());
+        let second = first.replace("dev-a", "dev-b");
+        let text = format!("limiter = 'other'\n{first}{second}[other]\nx = 1\n");
+        let other = SshDevice {
+            id: DeviceId::new("dev-b").unwrap(),
+            ..expected()
+        };
+        assert_eq!(parse_ssh_devices(&text), Ok(vec![expected(), other]));
+    }
+
+    #[test]
+    fn a_duplicate_id_bad_syntax_and_a_wrong_shape_are_refused() {
+        let entry = format!("[[ssh_device]]\n{}", minimal());
+        let twice = entry.repeat(2);
+        assert_eq!(parse_ssh_devices(&twice), Err(refused("dev-a", "id", "duplicate")));
+        assert_eq!(parse_ssh_devices("key = 'unclosed"), Err(ConfigError::Syntax));
+        let shape = refused("#1", "ssh_device", "not a list of tables");
+        assert_eq!(parse_ssh_devices("ssh_device = 5"), Err(shape));
     }
 }
