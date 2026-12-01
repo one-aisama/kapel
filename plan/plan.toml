@@ -6622,7 +6622,7 @@ what = """R-052, R-054. New module unitdiff.rs: `UnitChange { diff: Vec<kapel_co
 id = "U-533"
 item = "P-018"
 title = "kapel-wire: the weakened-test and weakened-type checks of a unit give gate steps and journal records"
-deps = ["U-532"]
+deps = ["U-551"]
 files = ["crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -6849,3 +6849,25 @@ files = ["crates/kapel-wire/src/mergeadmit.rs"]
 size = 35
 check = "cargo test -p kapel-wire"
 what = """R-076, R-051 (review note on U-524). In the tests of crates/kapel-wire/src/mergeadmit.rs add one test on a real journal and a real temp tree: a source file without a `//!` header makes admit_checked refuse, the queue is unchanged, and the one map_refused event has data reason missing_header with that file in modules. Tests only."""
+
+# ---------- cut of U-532 by the center: over the size limit (164 lines). U-532 dropped; its draft is on unit/U-532.
+
+[[unit]]
+id = "U-550"
+item = "P-018"
+title = "kapel-wire: the real diff of a unit is read from git"
+deps = ["U-523"]
+files = ["crates/kapel-wire/src/unitdiff.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-052, R-054. New module unitdiff.rs, part 1 of 2: UnitDiffError { BadRevision, Io, Git { args, stderr }, Diff(DiffError) } with Display and Error; the private git runner (std::process::Command, `-C repo`, no shell); `read_unit_diff(repo, base, tip) -> Result<(String, Vec<FileDiff>), UnitDiffError>` returning the fork commit and the parsed diff: a base or tip that is empty or starts with '-' is refused before any run; `merge-base base tip` gives the fork; diff with `-c core.quotePath=true diff --no-renames --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ <fork> <tip> --`. A failing git is never an empty diff. Tests in a temp repository (helpers repository() and commit() as in the draft): a commit made on the base branch after the fork is not part of the diff; an unknown revision is a Git error; revisions starting with '-' or empty are BadRevision. UnitChange, the reading of touched files and their tests are NOT part of this unit. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests use crate::testdir::TestDir. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+[[unit]]
+id = "U-551"
+item = "P-018"
+title = "kapel-wire: the touched Rust files of a unit before and after are read from git"
+deps = ["U-550"]
+files = ["crates/kapel-wire/src/unitdiff.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-052, R-054. In crates/kapel-wire/src/unitdiff.rs add, part 2 of 2: `UnitChange { diff, old: Vec<SourceFile>, new: Vec<SourceFile> }` and `read_unit_change(repo, base, tip) -> Result<UnitChange, UnitDiffError>` built on read_unit_diff: for every FileDiff, old gets the file at old_path read with `show <fork>:<path>` and new the file at new_path read with `show <tip>:<path>`, only for paths ending in .rs; a missing side is absent. Tests: a changed, an added and a deleted .rs file (plus a non-.rs file) give the right old and new sets; a renamed .rs file is old under the old name and new under the new name. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests use crate::testdir::TestDir. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
