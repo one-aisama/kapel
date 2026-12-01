@@ -1,6 +1,6 @@
 //! `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010).
 
-use kapel_core::channel::is_socket;
+use kapel_core::channel::{connect, is_socket};
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
 use std::io::{ErrorKind, Write};
@@ -10,14 +10,33 @@ use std::time::{Duration, Instant};
 /// Longest wait for the reply, and then for the core to be gone: a running turn of the build loop is finished first.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// Stops the core on `socket`; exit code 3 when no core answers, 1 when it does not confirm or does not go away.
+/// Stops the core on `socket`; exit code 3 when nothing can be connected to, 1 when the core does not answer, does not
+/// confirm or does not go away.
 pub fn stop(socket: &Path, out: &mut impl Write) -> i32 {
-    let command = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
-    let lines = request(socket, command, WAIT).unwrap_or_default();
-    if lines.is_empty() {
+    stop_within(socket, out, WAIT)
+}
+
+fn stop_within(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
+    // `request` does not tell a failed connect from a failed reply, so the connect is tried on its own first.
+    if connect(socket).is_err() {
         drop(writeln!(out, "kapel core is not running"));
         return 3;
     }
+    let gone = || is_socket(socket).is_err_and(|e| e.kind() == ErrorKind::NotFound);
+    let command = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
+    let lines = match request(socket, command, wait) {
+        Ok(lines) if !lines.is_empty() => lines,
+        // The core went away between the connect and the reply.
+        _ if gone() => {
+            drop(writeln!(out, "kapel core stopped"));
+            return 0;
+        }
+        failed => {
+            let why = failed.map_or_else(|e| e.to_string(), |_| "the connection closed without a reply".into());
+            eprintln!("kapel stop: the core did not answer: {why}");
+            return 1;
+        }
+    };
     let reply = lines.iter().find_map(|l| match serde_json::from_str(l) {
         Ok(Response::Ack { .. }) => Some(Ok(())),
         Ok(Response::Error { message, .. }) => Some(Err(message)),
@@ -28,8 +47,8 @@ pub fn stop(socket: &Path, out: &mut impl Write) -> i32 {
         return 1;
     }
     // The core removes its socket only after it has recorded `core_stopped`.
-    let deadline = Instant::now() + WAIT;
-    while !is_socket(socket).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+    let deadline = Instant::now() + wait;
+    while !gone() {
         if Instant::now() >= deadline {
             eprintln!("kapel stop: the core confirmed the stop but is still there");
             return 1;
@@ -38,4 +57,90 @@ pub fn stop(socket: &Path, out: &mut impl Write) -> i32 {
     }
     drop(writeln!(out, "kapel core stopped"));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_core::channel::{UnixListener, owner_only};
+    use std::io::{self, Read};
+    use std::path::PathBuf;
+
+    const SHORT: Duration = Duration::from_millis(200);
+
+    /// A temp folder that is removed when dropped, also when an assert fails.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> io::Result<Self> {
+            let dir = std::env::temp_dir().join(format!("kapel-stop-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    /// Runs the stop against a stand-in that reads each connection to its end, writes `reply` and closes it; the socket
+    /// file stays. Returns the exit code and stdout.
+    fn against(name: &str, reply: &'static str) -> io::Result<(i32, String)> {
+        let dir = Dir::new(name)?;
+        let socket = dir.0.join("s.sock");
+        let listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let stand_in = std::thread::spawn(move || -> io::Result<()> {
+            // The first connection is the probe, the second one carries the command.
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept()?;
+                stream.read_to_end(&mut Vec::new())?;
+                // The probe is already closed, so a write to it may fail.
+                drop(stream.write_all(reply.as_bytes()));
+            }
+            Ok(())
+        });
+        let mut out = Vec::new();
+        let code = stop_within(&socket, &mut out, SHORT);
+        stand_in
+            .join()
+            .map_err(|_| io::Error::other("the stand-in panicked"))??;
+        Ok((code, String::from_utf8_lossy(&out).into_owned()))
+    }
+
+    #[test]
+    fn no_listener_is_not_running() -> io::Result<()> {
+        let dir = Dir::new("none")?;
+        let socket = dir.0.join("s.sock");
+        let mut out = Vec::new();
+        assert_eq!(stop_within(&socket, &mut out, SHORT), 3);
+        assert_eq!(out, b"kapel core is not running\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_close_without_an_answer_fails() -> io::Result<()> {
+        assert_eq!(against("silent", "")?, (1, String::new()));
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_reply_fails_with_nothing_on_stdout() -> io::Result<()> {
+        let reply = "{\"type\":\"error\",\"code\":\"not_ready\",\"message\":\"no\"}\n";
+        assert!(matches!(serde_json::from_str(reply), Ok(Response::Error { .. })));
+        assert_eq!(against("error", reply)?, (1, String::new()));
+        Ok(())
+    }
+
+    #[test]
+    fn an_ack_with_the_socket_left_fails_after_the_wait() -> io::Result<()> {
+        let reply = "{\"type\":\"ack\",\"seq\":1}\n";
+        assert!(matches!(serde_json::from_str(reply), Ok(Response::Ack { .. })));
+        let started = Instant::now();
+        assert_eq!(against("ack", reply)?, (1, String::new()));
+        assert!(started.elapsed() >= SHORT && started.elapsed() < WAIT);
+        Ok(())
+    }
 }
