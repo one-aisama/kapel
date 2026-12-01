@@ -9757,3 +9757,25 @@ files = ["crates/kapel-project/src/projectsystem.rs", "crates/kapel-project/Carg
 size = 100
 check = "cargo test -p kapel-project"
 what = """R-135, R-136. In projectsystem.rs add `switch_system(project, events, who, system: &str, store: &SystemStore) -> Result<Event, SwitchError>` (kapel-system becomes a dependency of kapel-project, with Cargo.lock), building the event with seq 0 and data {system, from} for the caller to append; SwitchError: NotRegistered, NotOwner, UnknownSystem, ArchivedSystem (Entry::is_archived), Unchanged. An archived project may switch its system. Compact test: each refusal; a first and a second switch, appended to a journal, change current_system and carry the right from; an archived project switches. Reuse the helpers of the first part's test and keep fixtures minimal (a System may have an empty package element list and no parts). Draft: the dropped unit's code is on branch unit/U-773 (git show unit/U-773:crates/kapel-project/src/projectsystem.rs); take only this part. Count the added .rs lines before running the gate: the limit is 150."""
+
+# ---------- units added by a sub-center for item P-029: SC-66 non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-810"
+item = "P-029"
+title = "kapel-sessions: a failed send keeps the request open; no empty lists"
+deps = []
+files = ["crates/kapel-sessions/src/openrequest.rs", "crates/kapel-sessions/examples/fake_asking.rs", "crates/kapel-sessions/tests/open_answer.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """R-139. Non-blocking review notes on the open-request units (R-051). 1) The failed-send path of answer_open has no test: let examples/fake_asking.rs accept an optional second argument "exit", with which it exits right after the can_use_tool line; in tests/open_answer.rs start it that way, hold the request, read the session until next() gives None (the process is gone), then answer_open with Allow gives OpenAnswerError::Session and the request is still the oldest open one. 2) OpenRequests::close leaves an empty list under the number after the last request of a session: remove the entry then, and cover it in the unit tests as far as the public behaviour shows it (oldest gives None and the same request id can be held again)."""
+
+[[unit]]
+id = "U-811"
+item = "P-029"
+title = "kapel-sessions: overview doc line and test journal cleanup"
+deps = []
+files = ["crates/kapel-sessions/src/overview.rs"]
+size = 25
+check = "cargo test -p kapel-sessions"
+what = """R-139. Non-blocking review notes on the overview units (R-051), no behaviour change. 1) The first doc line of sessions_by_state says the rows are those of session_rows split by group, which no longer holds in full since a session_result after the latest permission_request changes the row's state and group: make the doc comment say it in one accurate sentence or two. 2) The test journal helper removes the journal file while the Journal is still open, which would leave the temp file behind on Windows: drop the journal before removing the file."""
