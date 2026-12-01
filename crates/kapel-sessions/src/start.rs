@@ -197,13 +197,18 @@ pub(crate) fn admit(
 
 /// The write guard sees a write only as a permission request on an absolute folder (R-016).
 pub(crate) fn check_guarded(record: &SessionRecord) -> Result<(), StartError> {
-    if !Path::new(&record.folder).is_absolute() {
+    if !Path::new(&record.folder).is_absolute() && !is_windows_drive_path(&record.folder) {
         return Err(StartError::RelativeFolder);
     }
     match record.permissions {
         Permissions::Default | Permissions::Plan => Ok(()),
         p @ (Permissions::AcceptEdits | Permissions::Bypass) => Err(StartError::UnguardedPermissions(p)),
     }
+}
+
+/// A drive path of a Windows device, such as `C:/dir`: absolute there, whatever system the core runs on.
+fn is_windows_drive_path(folder: &str) -> bool {
+    matches!(folder.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
 /// A refusal of a start with a valid record, with its `session_start_rejected` event.
@@ -398,6 +403,25 @@ The program reads the commit itself, so you do not need to report a hash.";
             "U-001",
             StartError::RelativeFolder,
         );
+    }
+
+    #[test]
+    fn windows_drive_folder_passes() {
+        for folder in ["C:/kapel/demo/U-1", r"d:\kapel\demo\U-1"] {
+            let mut req = request();
+            req.session.folder = folder.into();
+            assert!(admit(req, Role::Executor, "p", "U-001").is_ok(), "{folder}");
+        }
+    }
+
+    #[test]
+    fn drive_without_separator_and_relative_folders_are_refused() {
+        for folder in ["C:kapel", "C:", "1:/kapel", "CC:/kapel", "kapel/demo", r"kapel\demo"] {
+            let mut req = request();
+            req.session.folder = folder.into();
+            let got = admit(req, Role::Executor, "p", "U-001").expect_err(folder);
+            assert_refused(got, "U-001", StartError::RelativeFolder);
+        }
     }
 
     #[test]
