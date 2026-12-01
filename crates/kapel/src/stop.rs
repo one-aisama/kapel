@@ -62,7 +62,7 @@ fn stop_within(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::channel::{UnixListener, owner_only};
+    use kapel_core::channel::{UnixListener, UnixStream, owner_only, remove};
     use std::io::{self, Read};
     use std::path::PathBuf;
 
@@ -85,22 +85,64 @@ mod tests {
         }
     }
 
-    /// Runs the stop against a stand-in that reads each connection to its end, writes `reply` and closes it; the socket
-    /// file stays. Returns the exit code and stdout.
-    fn against(name: &str, reply: &'static str) -> io::Result<(i32, String)> {
+    /// Longest the stand-in waits for a connection or for the end of one.
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    /// What the stand-in does with a connection it has read to its end.
+    #[derive(Clone, Copy)]
+    enum Then {
+        /// Writes the text and closes.
+        Reply(&'static str),
+        /// Keeps the connection open, without an answer, until the stop has returned.
+        Hold,
+        /// On the command connection removes the socket file; closes without an answer.
+        RemoveAndClose,
+    }
+
+    /// The next connection of a non-blocking `listener`; an error when none comes in time.
+    fn accept(listener: &UnixListener) -> io::Result<UnixStream> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            match listener.accept() {
+                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                accepted => {
+                    let (stream, _) = accepted?;
+                    // On Windows the accepted socket inherits the listener's non-blocking mode.
+                    stream.set_nonblocking(false)?;
+                    stream.set_read_timeout(Some(PATIENCE))?;
+                    return Ok(stream);
+                }
+            }
+        }
+    }
+
+    /// Runs the stop against a stand-in that reads each connection to its end and then does `then`; the socket file stays
+    /// unless `then` removes it. Returns the exit code and stdout.
+    fn against(name: &str, then: Then) -> io::Result<(i32, String)> {
         let dir = Dir::new(name)?;
         let socket = dir.0.join("s.sock");
         let listener = UnixListener::bind(&socket)?;
         owner_only(&socket)?;
-        let stand_in = std::thread::spawn(move || -> io::Result<()> {
+        listener.set_nonblocking(true)?;
+        let path = socket.clone();
+        let stand_in = std::thread::spawn(move || -> io::Result<Vec<UnixStream>> {
+            let mut held = Vec::new();
             // The first connection is the probe, the second one carries the command.
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept()?;
+            for connection in 0..2 {
+                let mut stream = accept(&listener)?;
                 stream.read_to_end(&mut Vec::new())?;
-                // The probe is already closed, so a write to it may fail.
-                drop(stream.write_all(reply.as_bytes()));
+                match then {
+                    // The probe is already closed, so a write to it may fail.
+                    Then::Reply(reply) => drop(stream.write_all(reply.as_bytes())),
+                    Then::Hold => held.push(stream),
+                    Then::RemoveAndClose if connection == 1 => remove(&path)?,
+                    Then::RemoveAndClose => {}
+                }
             }
-            Ok(())
+            // The held connections stay open in the result until the thread is joined.
+            Ok(held)
         });
         let mut out = Vec::new();
         let code = stop_within(&socket, &mut out, SHORT);
@@ -122,7 +164,22 @@ mod tests {
 
     #[test]
     fn a_close_without_an_answer_fails() -> io::Result<()> {
-        assert_eq!(against("silent", "")?, (1, String::new()));
+        assert_eq!(against("silent", Then::Reply(""))?, (1, String::new()));
+        Ok(())
+    }
+
+    #[test]
+    fn no_answer_within_the_wait_fails_with_nothing_on_stdout() -> io::Result<()> {
+        let started = Instant::now();
+        assert_eq!(against("hold", Then::Hold)?, (1, String::new()));
+        assert!(started.elapsed() >= SHORT && started.elapsed() < PATIENCE);
+        Ok(())
+    }
+
+    #[test]
+    fn a_core_gone_without_a_reply_is_stopped() -> io::Result<()> {
+        let stopped = (0, "kapel core stopped\n".to_owned());
+        assert_eq!(against("gone", Then::RemoveAndClose)?, stopped);
         Ok(())
     }
 
@@ -130,7 +187,7 @@ mod tests {
     fn an_error_reply_fails_with_nothing_on_stdout() -> io::Result<()> {
         let reply = "{\"type\":\"error\",\"code\":\"not_ready\",\"message\":\"no\"}\n";
         assert!(matches!(serde_json::from_str(reply), Ok(Response::Error { .. })));
-        assert_eq!(against("error", reply)?, (1, String::new()));
+        assert_eq!(against("error", Then::Reply(reply))?, (1, String::new()));
         Ok(())
     }
 
@@ -139,7 +196,7 @@ mod tests {
         let reply = "{\"type\":\"ack\",\"seq\":1}\n";
         assert!(matches!(serde_json::from_str(reply), Ok(Response::Ack { .. })));
         let started = Instant::now();
-        assert_eq!(against("ack", reply)?, (1, String::new()));
+        assert_eq!(against("ack", Then::Reply(reply))?, (1, String::new()));
         assert!(started.elapsed() >= SHORT && started.elapsed() < WAIT);
         Ok(())
     }
