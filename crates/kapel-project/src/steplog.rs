@@ -30,6 +30,17 @@ pub fn step_event(project: &str, step: Step, who: Who) -> Event {
 
 /// The project's template progress: its step events after its registration, in order.
 pub fn progress(project: &str, events: &[Recorded]) -> Progress {
+    replay(project, events).0
+}
+
+/// The number kept by the base version step event that `progress` counts.
+pub fn baseline(project: &str, events: &[Recorded]) -> Option<u32> {
+    replay(project, events).1
+}
+
+/// Folds the step events into the progress and the number of the counted base version.
+fn replay(project: &str, events: &[Recorded]) -> (Progress, Option<u32>) {
+    let mut baseline = None;
     let mut progress = Progress::default();
     let after_registration = events
         .iter()
@@ -44,10 +55,15 @@ pub fn progress(project: &str, events: &[Recorded]) -> Progress {
         let step = event.data.as_ref().and_then(|data| data.get("step"));
         if let Some(Ok(step)) = step.map(Step::deserialize) {
             // A step out of order or repeated is refused and changes nothing.
-            let _ = progress.complete(step);
+            if progress.complete(step).is_ok() && step == Step::BaseVersion {
+                let number = event.data.as_ref().and_then(|data| data.get("baseline"));
+                baseline = number
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|number| u32::try_from(number).ok());
+            }
         }
     }
-    progress
+    (progress, baseline)
 }
 
 /// Why a step is not recorded.
@@ -57,6 +73,8 @@ pub enum RecordStepError {
     /// The template is for new projects only.
     ExistingProject,
     Step(StepError),
+    /// The structure is tied to another baseline than the one the journal keeps.
+    OtherBaseline,
 }
 
 /// Checks the next step of a new project; returns the event for the caller to append.
@@ -67,7 +85,16 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
         Some(ProjectKind::Existing) => Err(RecordStepError::ExistingProject),
         Some(ProjectKind::New) => {
             let step = advance(&mut progress(project, events), evidence).map_err(RecordStepError::Step)?;
-            Ok(step_event(project, step, who))
+            if let Evidence::Structure { baseline: tied, .. } = *evidence
+                && baseline(project, events) != Some(tied)
+            {
+                return Err(RecordStepError::OtherBaseline);
+            }
+            let mut event = step_event(project, step, who);
+            if let Evidence::BaseVersion { number, .. } = *evidence {
+                event.data = Some(serde_json::json!({ "step": step, "baseline": number }));
+            }
+            Ok(event)
         }
     }
 }
@@ -119,6 +146,17 @@ mod tests {
                 let skipped = StepError::Order(OrderError::Skipped { expected });
                 let refused = record("p", &events, who.clone(), later);
                 assert_eq!(refused, Err(RecordStepError::Step(skipped)));
+            }
+            if evidence.step() == Step::Structure {
+                assert_eq!(baseline("p", &events), Some(1));
+                let mut structure = sample.structure.clone();
+                structure.tie(2);
+                let other = Evidence::Structure {
+                    structure: &structure,
+                    baseline: 2,
+                };
+                let refused = record("p", &events, who.clone(), &other);
+                assert_eq!(refused, Err(RecordStepError::OtherBaseline));
             }
             let event = record("p", &events, who.clone(), evidence).map_err(|e| format!("{e:?}"))?;
             journal.append(event)?;
