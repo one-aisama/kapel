@@ -7647,3 +7647,15 @@ files = ["crates/kapel-sessions/tests/sandbox_launch.rs", "crates/kapel-sessions
 size = 90
 check = "cargo test -p kapel-sessions"
 what = """Serves R-057. Integration test with the stand-in harness examples/fake_hooked.rs (read it and tests/guard_session.rs; change the example only as far as needed so that the test can see the arguments the process was started with, without breaking guard_session). Start a reviewer through start_reviewer (build the request through the public API), take launch(os, allow-all rules), and start the session with the launch's args, hooks and rule. For Os::Linux and Os::Macos: the process receives --settings with the sandbox JSON, and a hook callback for a Bash command that reads an absolute path outside the folder is answered with continue. For Os::Windows: the process receives no sandbox arguments and the same command is hook-denied. The paths in the test are absolute on the system the test runs on. No real agent session."""
+
+# ---------- units added by a sub-center for item P-026: SC-42: Windows check of main is red on a sessionexec test (R-133)
+
+[[unit]]
+id = "U-623"
+item = "P-026"
+title = "kapel-wire: session tests use a folder that is absolute on Windows too"
+deps = ["U-579"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 20
+check = "cargo test -p kapel-wire"
+what = """Serves R-133. The Windows check of main is red: the test an_accepted_result_starts_a_reviewer_with_the_review_task_and_no_write_root in crates/kapel-wire/src/sessionexec.rs passes the folder "/wt", which is not absolute on Windows, so the reviewer start is refused. Only tests change: every test in sessionexec.rs (also the blank session number test) and any other kapel-wire test that needs an absolute session folder or write root uses a folder that is absolute on both systems (std::env::temp_dir().join("wt") as a string). Do not change or weaken the product check. Tests that mean a relative folder keep "wt"."""
