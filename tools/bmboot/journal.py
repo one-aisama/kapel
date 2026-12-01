@@ -7,10 +7,16 @@ import time
 import uuid
 
 
+_roots = {}
+
+
 def repo_root():
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            capture_output=True, text=True, check=True).stdout.strip()
-    return os.path.dirname(common)
+    cwd = os.getcwd()
+    if cwd not in _roots:
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        _roots[cwd] = os.path.dirname(common)
+    return _roots[cwd]
 
 
 def state_dir(*sub):
@@ -30,16 +36,33 @@ def append(kind, **fields):
     return ev
 
 
-def read(kind=None, unit=None):
+# Parsed once per process and reused while the file is unchanged (size and mtime): reading the whole journal per
+# unit made `bm status` take about a minute at 5500 events and held the main lock (2026-12-01).
+_cache = {"key": None, "evs": [], "status": {}}
+
+
+def _events():
     p = os.path.join(state_dir(), "journal.jsonl")
     if not os.path.exists(p):
-        return []
-    with open(p, encoding="utf-8") as f:
-        evs = [json.loads(line) for line in f if line.strip()]
+        return [], {}
+    st = os.stat(p)
+    key = (p, st.st_size, st.st_mtime_ns)
+    if _cache["key"] != key:
+        with open(p, encoding="utf-8") as f:
+            evs = [json.loads(line) for line in f if line.strip()]
+        status = {}
+        for e in evs:
+            if e["kind"] == "status" and e.get("unit") is not None:
+                status[e["unit"]] = e["status"]
+        _cache.update(key=key, evs=evs, status=status)
+    return _cache["evs"], _cache["status"]
+
+
+def read(kind=None, unit=None):
+    evs, _ = _events()
     return [e for e in evs if (kind is None or e["kind"] == kind) and (unit is None or e.get("unit") == unit)]
 
 
 def unit_status(unit):
     """Last status the program set for the unit (closed list, machine names), or "in_list"."""
-    st = [e["status"] for e in read("status", unit)]
-    return st[-1] if st else "in_list"
+    return _events()[1].get(unit, "in_list")
