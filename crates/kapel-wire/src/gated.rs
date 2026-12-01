@@ -59,7 +59,7 @@ pub(crate) fn gated(
     let mark = GateMark::from_gate(gate, Fingerprint::of(input.commit, input.env_version));
     end_run(core, ctx.project, input.unit, mark.outcome(), UnitStatus::AtGate)?;
     let mut store = system_store(core.events_after(0))?;
-    record_system_mark(core, &mut store, input.unit, system, mark)?;
+    record_system_mark(core, ctx.project, &mut store, input.unit, system, mark)?;
     let settled = settle_unit_gate(core, input, &store, ctx.settings, verdict)?;
     let unit = input.unit.to_string();
     Ok(if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
@@ -217,6 +217,7 @@ mod tests {
         let of_kind = |kind| events.iter().map(|r| r.event()).filter(move |e| e.kind == kind);
         let marks: Vec<_> = of_kind("system_gate_result").collect();
         assert!(matches!(marks.as_slice(), [e] if e.unit.as_deref() == Some("U-1")));
+        assert!(marks.iter().all(|e| e.project == "demo"));
         assert!(
             marks
                 .iter()

@@ -1,6 +1,6 @@
 //! Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use crate::gateresult::{record_gate_result, settle_at_gate};
 use crate::status::MoveRecordError;
 use kapel_core::core::{Core, CoreError};
@@ -74,6 +74,7 @@ impl std::error::Error for SystemLogError {}
 /// Records the mark of one system in the journal, then keeps it in the store (journal first).
 pub fn record_system_mark(
     core: &mut Core,
+    project: &str,
     store: &mut OsResultStore,
     unit: &str,
     system: Os,
@@ -81,7 +82,8 @@ pub fn record_system_mark(
 ) -> Result<Recorded, CoreError> {
     let value = serde_json::to_value(&mark).map_err(|e| CoreError::JournalFault(e.to_string()))?;
     let data = json!({"system": system_name(system), "mark": value});
-    core.record(draft(RESULT_KIND, Role::Program, Some(unit), data))?;
+    let event = draft_in(project, RESULT_KIND, Role::Program, Some(unit), data);
+    core.record(event)?;
     Ok(store.record(system, mark))
 }
 
@@ -203,10 +205,14 @@ mod tests {
         let mut core = Core::open(&path)?;
         let mut live = OsResultStore::default();
         for &(system, exit) in runs {
-            record_system_mark(&mut core, &mut live, "U-1", system, mark(exit))?;
+            record_system_mark(&mut core, "demo", &mut live, "U-1", system, mark(exit))?;
         }
         drop(core);
-        let rebuilt = system_store(Core::open(&path)?.events_after(0))?;
+        let reopened = Core::open(&path)?;
+        let events = reopened.events_after(0);
+        let mut marks = events.iter().map(|r| r.event()).filter(|e| e.kind == RESULT_KIND);
+        assert!(marks.all(|e| e.project == "demo"));
+        let rebuilt = system_store(events)?;
         Ok((live, rebuilt))
     }
 
@@ -242,7 +248,7 @@ mod tests {
             json!({"system": "linux", "mark": {"outcome": "red"}}),
         ] {
             let seq = core.next_seq()?;
-            core.record(draft(RESULT_KIND, Role::Program, Some("U-1"), data))?;
+            core.record(draft_in("demo", RESULT_KIND, Role::Program, Some("U-1"), data))?;
             let result = system_store(core.events_after(seq - 1));
             assert_eq!(result.err(), Some(SystemLogError { seq }));
         }
