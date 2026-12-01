@@ -14,4 +14,5 @@ pub mod run;
 pub mod sandbox;
 pub mod slotwait;
 pub mod store;
+pub mod toolchain;
 pub mod unpin;
