@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod archiveeffects;
 pub mod card;
+pub mod connections;
 pub mod corecheck;
 pub mod description;
 pub mod folders;
