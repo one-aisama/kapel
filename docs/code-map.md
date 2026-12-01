@@ -153,6 +153,7 @@
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
+| `crates/kapel-runs/src/host.rs` | Gate sandbox host: the caller's toolchain locations, all a gate takes from the caller (R-077). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
 | `crates/kapel-runs/src/local.rs` | Local runner: the run limiter of the local machine config and gate steps run under it (R-053). |
