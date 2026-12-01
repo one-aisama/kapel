@@ -455,6 +455,8 @@ mod tests {
             // The end of the turn is handled elsewhere: no nudge starts a second turn here.
             feed.finished.insert("7".into());
             let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            // The first call recovers a restart: it comes before any session of this run exists.
+            feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching("sh")?;
             launching.args = vec!["-c".into(), ASKING.into()];
             if answers {
