@@ -7881,3 +7881,15 @@ files = ["crates/kapel-wire/src/subcenterstart.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """Review note of U-625. In crates/kapel-wire/src/subcenterstart.rs: the subcenter_scope event data also holds line_cap and worktree_roots (as strings) from the ask, so the journal keeps everything the start was made with; reading scopes ignores the extra fields. The test of the successful start asserts the whole event data (owner, items, areas, line_cap, worktree_roots). Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""
+
+# ---------- units added by a sub-center for item P-015: SC-42: review note of U-585 (R-051)
+
+[[unit]]
+id = "U-645"
+item = "P-015"
+title = "kapel-wire: a fault test for the Rework step's usage batch"
+deps = []
+files = ["crates/kapel-wire/src/buildloop_faults.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """Review note of U-585. In crates/kapel-wire/src/buildloop_faults.rs: a test for Signal::Rework with a usage reading at the stop threshold (the step writes usage_stop and waiting_notice as one batch): for every failure position inside that batch none of the two events remains, in memory and after reading the journal file again; the unharmed run writes both. No product code changes."""
