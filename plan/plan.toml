@@ -11047,7 +11047,7 @@ what = """src/data/sessions.rs: SessionState {Approval, Active, Waiting, Done} w
 id = "U-929"
 item = "P-038"
 title = "TUI sample sessions of two projects and more"
-deps = ["U-928"]
+deps = ["U-1030"]
 files = ["crates/kapel-tui/src/sample/sessions.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -12086,3 +12086,25 @@ files = ["crates/kapel-link/src/work.rs", "crates/kapel-link/src/lib.rs"]
 size = 45
 check = "cargo test -p kapel-link"
 what = """R-120: crates/kapel-link/src/work.rs gains Machine{name: String, state: String, busy: Option<u32>, places: Option<u32>, memory_used_mb: Option<u64>, memory_total_mb: Option<u64>, cpu_percent: Option<u32>} and Processes{machines: Vec<Machine>, active: Vec<Job>, journal: Vec<FinishedJob>}, re-exported at the root. All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. Test: a Processes value with a machine without figures round-trips through one JSON line."""
+
+# ---------- cut of U-928 by the center: over the size limit: 184 lines. U-928 dropped; its draft is on unit/U-928.
+
+[[unit]]
+id = "U-1029"
+item = "P-038"
+title = "TUI session data and the sessions of the trait"
+deps = ["U-927"]
+files = ["crates/kapel-tui/src/data/sessions.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/data/sessions.rs: SessionState {Approval, Active, Waiting, Done} with label() through common keys; Place {Central, Sub, Line, Review, System, Outside} used for structure only and never shown as a word; SessionInfo {id, name, project: Option<String>, place, parent: Option<String id>, device, dir, age (text given by the source), state, model, effort, connection, context: Option<(used thousands, available thousands)>, ended: Option<String>} with context_label(); Question {text, options}; Peek {last_answer: Option<String>, question: Option<Question>}. SessionsSource: fn sessions(&self) -> Vec<SessionInfo> (default empty), fn peek(&self, id) -> Peek (default empty). Tests: context_label with and without context; state labels. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Session, src/pages/projects.rs tree). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1030"
+item = "P-038"
+title = "TUI session tree of a project"
+deps = ["U-1029"]
+files = ["crates/kapel-tui/src/tree.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/tree.rs: tree(sessions, project) -> Vec<(index, tree prefix)> of the project's live central session with its sub-sessions and lines in hierarchy (finished, system and outside sessions excluded). Tests: tree order and prefixes for a three-level case; finished sessions are not in the tree. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Session, src/pages/projects.rs tree). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
