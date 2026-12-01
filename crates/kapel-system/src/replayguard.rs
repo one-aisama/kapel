@@ -1,7 +1,7 @@
 //! The guard class rules checked again on a replayed system change (R-088).
 
 use kapel_env::change::{Actor, Change, ChangeError, apply_change};
-use kapel_env::class::Class;
+use kapel_env::class::{Class, CreateError, create_element};
 use kapel_env::package::Package;
 
 /// The element whose replayed change breaks the class rules.
@@ -17,9 +17,13 @@ pub enum Rule {
     Refused(ChangeError),
     /// The kind or topic differs, which no live change does.
     Reshaped,
+    /// A new element that could not be created.
+    Create(CreateError),
+    /// A new element must be switched on.
+    AddedDisabled,
 }
 
-/// Checks every element of `was` against its namesake in `became`.
+/// Checks every element of `was` against its namesake in `became`, and every added element as a live addition.
 pub(crate) fn recheck(was: &Package, became: &Package, actor: &Actor) -> Result<(), Breach> {
     for old in &was.elements {
         let breach = |rule| Breach {
@@ -51,6 +55,21 @@ pub(crate) fn recheck(was: &Package, became: &Package, actor: &Actor) -> Result<
         ];
         for change in changes.into_iter().flatten() {
             apply_change(old, change, actor).map_err(|e| breach(Rule::Refused(e)))?;
+        }
+    }
+    let added = became
+        .elements
+        .iter()
+        .filter(|new| was.elements.iter().all(|old| old.id != new.id));
+    for new in added {
+        let breach = |rule| Breach {
+            element: new.id.clone(),
+            rule,
+        };
+        create_element(&new.id, new.kind, new.topic, Some(new.class), &new.text)
+            .map_err(|e| breach(Rule::Create(e)))?;
+        if !new.enabled {
+            return Err(breach(Rule::AddedDisabled));
         }
     }
     Ok(())
@@ -142,6 +161,38 @@ mod tests {
     fn topic_change_is_refused_even_with_the_word() {
         let events = forged(true, |all| all[0].topic = Topic::Secrets);
         refused(&events, "secrets", Rule::Reshaped);
+    }
+
+    fn added(enabled: bool, text: &str) -> Element {
+        Element {
+            id: "extra".into(),
+            kind: ElementKind::Guard,
+            class: Class::Security,
+            topic: Topic::Secrets,
+            enabled,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn added_element_must_be_switched_on_and_have_text() {
+        let empty = Rule::Create(CreateError::EmptyText);
+        for word in [false, true] {
+            let disabled = forged(word, |all| all.push(added(false, "rule")));
+            refused(&disabled, "extra", Rule::AddedDisabled);
+            let blank = forged(word, |all| all.push(added(true, "")));
+            refused(&blank, "extra", empty.clone());
+        }
+    }
+
+    #[test]
+    fn element_appended_by_add_guard_replays() {
+        let mut store = SystemStore::default();
+        let create = store.create(system("web"), &author("s7")).unwrap();
+        let add = store.add_guard("web", added(true, "rule"), "why", &author("s9"));
+        let events = (1..).zip([create, add.unwrap()]);
+        let events: Vec<Event> = events.map(|(seq, draft)| draft.into_event(seq, "demo")).collect();
+        assert_eq!(replay(&events), Ok(store));
     }
 
     #[test]
