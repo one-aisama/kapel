@@ -6331,3 +6331,25 @@ files = ["crates/kapel-core/tests/interface_closed.rs"]
 size = 55
 check = "cargo test -p kapel-core"
 what = """Serves R-010 (closing the Kapel interface, a client of the core, does not stop it). Integration test file crates/kapel-core/tests/interface_closed.rs, public API only; every wait has a timeout; works on Windows (kapel_core::channel for sockets). Add the command helper and the two tests: a dead subscriber with unread events does not block the core; a later client gets every event recorded while no client was there, in order and without gaps."""
+
+# ---------- units added by a sub-center for item P-021: SC-30: open points of SC-27 (new systems and hook order, R-088)
+
+[[unit]]
+id = "U-507"
+item = "P-021"
+title = "kapel-system: a new system starts with its security guards and hooks on, unless the owner's word"
+deps = []
+files = ["crates/kapel-system/src/store.rs", "crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-system"
+what = """R-088 and the decision in docs/requirements-decisions.md: a new system may not start with a security guard or hook switched off without the owner's word (the same as switching it off later). Module store.rs: add `SystemStore::create_with(system, actor: &kapel_env::change::Actor, author)`; `create(system, author)` stays and is the center's call (delegates with `Actor::Center`), so existing callers do not change. When the actor is the center, refuse (store unchanged, new variant `StoreError::OwnerWordRequired(<element id>)`) if any package element of class security (guard or check) or any hook of class security is switched off; validation runs first. With the owner's word the system is created and the word is recorded in the system_created event data under owner_word, with the existing helper `change::record_owner_word` (as SystemStore::change does). Quality elements and hooks may start switched off. Replay (replay.rs, `created`): read the actor with the existing `actor(data)` function and call create_with, so a forged system_created event with a disabled security element and no word is refused with Fault::Create(StoreError::OwnerWordRequired), and an empty or malformed owner_word is refused with Fault::Data. Tests: center refused for a disabled security guard and for a disabled security hook (store unchanged); disabled quality ones accepted without the word; the owner's word accepted, recorded in the event, and replay gives an equal store; the same event with owner_word removed is refused by replay; empty owner_word refused."""
+
+[[unit]]
+id = "U-508"
+item = "P-021"
+title = "kapel-system: a hook order that live edits cannot make is refused"
+deps = ["U-507"]
+files = ["crates/kapel-system/src/hookrules.rs", "crates/kapel-system/src/replayguard.rs", "crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-system"
+what = """R-088, replay of system changes. Live edits (edit.rs) replace a hook in place, append one at the end, or remove one; they never reorder. In hookrules::check_hooks (the one check shared by live changes and replay) add: the hooks present in both lists (matched by part id) keep their relative order, and every added hook stands after all kept ones. Otherwise return a Breach with a new `Rule::Reordered` (replayguard.rs) naming the first hook out of place in the new list; the owner's word does not allow it. Run this check after the existing per-hook checks so their refusals keep precedence. Tests: a replayed system_changed event with two hooks swapped is refused (Fault::Hook, Rule::Reordered) with and without the word; an added hook inserted before a kept one is refused; replacing in place, appending and removing a quality hook still pass, and live PutHook/RemoveHook changes replay to an equal store."""
