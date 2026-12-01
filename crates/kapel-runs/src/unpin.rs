@@ -22,6 +22,15 @@ impl RunList {
         }
         hit
     }
+
+    /// Drops the pin of one waiting run; true when a pin was dropped.
+    /// An unknown, started or unpinned run changes nothing.
+    pub fn release_run(&mut self, id: RunId) -> bool {
+        self.runs
+            .iter_mut()
+            .find(|r| r.id == id)
+            .is_some_and(|r| r.requirements.device.take().is_some())
+    }
 }
 
 #[cfg(test)]
@@ -95,5 +104,23 @@ mod tests {
         assert_eq!(list.runs(), [run(1, Some("a"))]);
         assert_eq!(list.release_device("a"), [RunId(1)]);
         assert_eq!(list.runs(), [run(1, None)]);
+    }
+
+    #[test]
+    fn release_run_drops_only_the_pin_of_that_waiting_run() {
+        let mut list = RunList::default();
+        for (id, pin) in [(1, Some("a")), (2, Some("a")), (3, None), (4, Some("a"))] {
+            list.enqueue(run(id, pin));
+        }
+        assert_eq!(list.start(RunId(4), "a"), Ok(()));
+        let before = list.runs().to_vec();
+        for id in [9, 3, 4] {
+            assert!(!list.release_run(RunId(id)), "{id}");
+            assert_eq!(list.runs(), before);
+        }
+        assert_eq!(list.running[&RunId(4)].0, run(4, Some("a")));
+        assert!(list.release_run(RunId(2)));
+        assert_eq!(list.runs(), [run(1, Some("a")), run(2, None), run(3, None)]);
+        assert!(!list.release_run(RunId(2)));
     }
 }
