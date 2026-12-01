@@ -10228,3 +10228,15 @@ files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/envjournal.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-138, R-134, R-130, R-099. New module envjournal.rs in kapel-wire: `role_uses(events: &[kapel_journal::Recorded]) -> Vec<kapel_system::envuse::RoleUse>`: for each project of kapel_project::registry::registry(events) in order, three entries with roles "center", "executor", "reviewer" on Harness::ClaudeCode.name() with project_archived = kapel_project::archive::archived(name, events) (this version has no per-role environment setting, so every project role uses Claude Code; say so in the doc comment). `disconnect_from_journal(core: &mut Core, name: &str) -> Result<(), EnvLifeError>`: calls envlife::disconnect_environment with envsessions::open_sessions and role_uses of core.events_after(0). Tests: after envlife::record_first_connections, a registered project p (kapel_project registry::register_next and registration_event; copy a minimal package from kapel-project's tests) refuses the disconnect of claude_code and the error text names p and executor, journal unchanged; after the owner's archive (archive::archive_project) it succeeds. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+# ---------- units added by a sub-center for item P-005: SC-67: review notes of U-794 and U-795, a prepare command that cannot start is no result
+
+[[unit]]
+id = "U-853"
+item = "P-005"
+title = "kapel-runs: a prepare command that cannot start is no result"
+deps = []
+files = ["crates/kapel-runs/src/prepare.rs"]
+size = 45
+check = "cargo test -p kapel-runs"
+what = """R-077 and the build decision that a start error is no result (docs/requirements-decisions.md, group D of the end-to-end run). Non-blocking review note: prepare runs cargo and rustup through `timeout`, which exits 125 (timeout itself failed), 126 (command found but not executable) or 127 (command not found). Today these count as a prepare failure, so a device without cargo or rustup turns a unit red after three gates. In prepare.rs the shared reading of the exit code maps 125, 126 and 127 to None (no result, so nothing is counted), for rustup, cargo locate-project and cargo fetch alike. Cargo and rustup themselves do not use these codes. Tests with a controlled host.path (a temp folder holding fake or non-executable files; `timeout` itself must still be found): cargo not found gives None; a non-executable cargo gives None; a fake cargo that exits 101 still gives 101; with a toolchain pin and no rustup the result is None and cargo is not started."""
