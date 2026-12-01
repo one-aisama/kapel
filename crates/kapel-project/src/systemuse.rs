@@ -7,10 +7,12 @@ use kapel_journal::{Recorded, state::STATUS_KIND};
 use kapel_model::UnitStatus;
 use serde::Deserialize;
 
-/// The system the project had at the unit's latest give-out: its last move from in_list to running.
+/// The system the project had at the unit's latest give-out: its last move to running that came
+/// from in_list, directly or through a waits_slot entered from in_list.
 /// `None` when the unit was never given out or the project had no system then.
 pub fn system_of_unit(project: &str, unit: &str, events: &[Recorded]) -> Option<String> {
-    let mut previous = None;
+    // True while the unit is on its way out of the list: in_list, or waiting for a place since then.
+    let mut from_list = false;
     let mut given_out = None;
     for (index, event) in events.iter().map(Recorded::event).enumerate() {
         if event.kind != STATUS_KIND || event.project != project || event.unit.as_deref() != Some(unit) {
@@ -21,9 +23,10 @@ pub fn system_of_unit(project: &str, unit: &str, events: &[Recorded]) -> Option<
         let Some(Ok(status)) = raw.map(UnitStatus::deserialize) else {
             continue;
         };
-        if previous.replace(status) == Some(UnitStatus::InList) && status == UnitStatus::Running {
+        if from_list && status == UnitStatus::Running {
             given_out = Some(index);
         }
+        from_list = status == UnitStatus::InList || (from_list && status == UnitStatus::WaitsSlot);
     }
     current_system(project, events.get(..given_out?)?)
 }
@@ -145,6 +148,20 @@ mod tests {
             events = append(status("U-1", step))?;
         }
         assert_eq!(of("U-1", &events).as_deref(), Some("docs"));
+        // A give-out that waits for a place: the switch made while it waits is followed.
+        for step in ["in_list", "waits_slot"] {
+            events = append(status("U-3", step))?;
+        }
+        append(switch("p", &events, "web")?)?;
+        assert_eq!(of("U-3", &append(status("U-3", "waits_slot"))?), None);
+        events = append(status("U-3", "running"))?;
+        assert_eq!(of("U-3", &events).as_deref(), Some("web"));
+        // A wait entered from another state is not a new give-out.
+        for step in ["waits_slot", "running"] {
+            events = append(status("U-1", step))?;
+        }
+        assert_eq!(of("U-1", &events).as_deref(), Some("docs"));
+        events = append(switch("p", &events, "docs")?)?;
 
         for (project, system) in [("gone", "web"), ("moved", "web"), ("q", "web")] {
             events = append(switch(project, &events, system)?)?;
