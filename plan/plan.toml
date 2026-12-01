@@ -6871,3 +6871,15 @@ files = ["crates/kapel-wire/src/unitdiff.rs"]
 size = 75
 check = "cargo test -p kapel-wire"
 what = """R-052, R-054. In crates/kapel-wire/src/unitdiff.rs add, part 2 of 2: `UnitChange { diff, old: Vec<SourceFile>, new: Vec<SourceFile> }` and `read_unit_change(repo, base, tip) -> Result<UnitChange, UnitDiffError>` built on read_unit_diff: for every FileDiff, old gets the file at old_path read with `show <fork>:<path>` and new the file at new_path read with `show <tip>:<path>`, only for paths ending in .rs; a missing side is absent. Tests: a changed, an added and a deleted .rs file (plus a non-.rs file) give the right old and new sets; a renamed .rs file is old under the old name and new under the new name. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests use crate::testdir::TestDir. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+# ---------- units added by a sub-center for item P-019: SC-34: give-out waits for the skeleton (R-110)
+
+[[unit]]
+id = "U-552"
+item = "P-019"
+title = "the loop gives out no unit of a new project before a ready skeleton"
+deps = []
+files = ["crates/kapel-wire/src/skeletongate.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-110, R-091. In kapel-wire only. A project registered in the journal as new (kapel_project::registry::registry, ProjectKind::New) whose template progress (kapel_project::steplog::progress) has not passed the Skeleton step (the step is journaled only when build, linter and tests ran green) gets no unit: pick.rs give_out_ready, after enlisting, checks this for ctx.project; when blocked and at least one unit is ready, it gives out nothing, records nothing more and says so in a new field of Picked; buildloop.rs turns it into a new StepOutcome variant naming the project, for Signal::Next. A project that is not registered, or registered as existing (its safety rules are R-111), is not gated. Put the check function in a new module skeletongate.rs. Add kapel-project to kapel-wire's dependencies. Tests on a real journal in a TestDir: a new project with steps passed up to but not including Skeleton gives out nothing and starts no session; after the Skeleton step event (kapel_project::steplog::step_event for each step in order) the first unit is given out; unregistered and existing projects are given out as before."""
