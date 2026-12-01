@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use kapel_word::{OwnerWord, Verdict, WordKind};
+use sha2::{Digest, Sha256};
 
 use crate::impact::{Impact, impact};
 
@@ -68,6 +69,12 @@ impl ViewRecord {
     pub fn requirements(&self) -> &[u16] {
         &self.requirements
     }
+
+    /// The subject target of the View word on this record: `<id>@<SHA-256 of the
+    /// retelling>`, over its bytes as stored (R-046).
+    pub fn target(&self) -> String {
+        format!("{}@{:x}", self.id, Sha256::digest(&self.retelling))
+    }
 }
 
 /// Why the impact of a recorded view was not given.
@@ -76,6 +83,8 @@ pub enum Unconfirmed {
     NoWord,
     OtherKind,
     OtherProject,
+    /// The word is not on [`ViewRecord::target`]: another record, the bare id, or
+    /// another retelling under the same id.
     OtherRecord,
     VerdictNo,
     NoVerdict,
@@ -90,7 +99,8 @@ pub struct ConfirmedView {
     pub impact: Impact,
 }
 
-/// Gives the impact of `record` only after the owner's yes on it in `project`.
+/// Gives the impact of `record` only after the owner's yes in `project` on its
+/// current [`ViewRecord::target`]: a changed retelling needs a new yes.
 pub fn confirmed_impact(
     record: &ViewRecord,
     project: &str,
@@ -105,7 +115,7 @@ pub fn confirmed_impact(
     if word.subject.project != project {
         return Err(Unconfirmed::OtherProject);
     }
-    if word.subject.target != record.id {
+    if word.subject.target != record.target() {
         return Err(Unconfirmed::OtherRecord);
     }
     match word.verdict {
@@ -143,13 +153,25 @@ mod tests {
         assert_eq!(make("V-1", "t", "r", &[]), Err(Refusal::NoRequirements));
     }
 
+    /// The target of the record 'V-1' with the retelling 'retold'.
+    const TARGET: &str = "V-1@d0ca31206ccdf02a0ab71ca5393e858d6e79b6e0939e01a27d88880588d8b992";
+
+    fn record(id: &str, retelling: &str) -> ViewRecord {
+        ViewRecord {
+            id: id.into(),
+            text: "new view".into(),
+            retelling: retelling.into(),
+            requirements: vec![46],
+        }
+    }
+
     fn yes() -> OwnerWord {
         OwnerWord {
             kind: WordKind::View,
             text: " yes, that is it\n".into(),
             subject: Subject {
                 project: "kapel".into(),
-                target: "V-1".into(),
+                target: TARGET.into(),
             },
             at_ms: 1,
             verdict: Some(Verdict::Yes),
@@ -159,18 +181,19 @@ mod tests {
     }
 
     fn confirm(word: Option<&OwnerWord>) -> Result<Result<ConfirmedView, Unconfirmed>, PlanError> {
+        confirm_on(&record("V-1", "retold"), word)
+    }
+
+    fn confirm_on(
+        record: &ViewRecord,
+        word: Option<&OwnerWord>,
+    ) -> Result<Result<ConfirmedView, Unconfirmed>, PlanError> {
         let plan = parse_plan(
             "wave = 1\n[[item]]\nid = 'P-1'\ntitle = 't'\nparent = ['R-046']\nwave = 1\n\
              [[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 't'\nfiles = []\nsize = 1\nwhat = 'w'\n",
         )?;
-        let record = ViewRecord {
-            id: "V-1".into(),
-            text: "new view".into(),
-            retelling: "retold".into(),
-            requirements: vec![46],
-        };
         let running = HashMap::from([("U-1".to_string(), UnitStatus::Running)]);
-        Ok(confirmed_impact(&record, "kapel", word, &plan, &running))
+        Ok(confirmed_impact(record, "kapel", word, &plan, &running))
     }
 
     #[test]
@@ -201,6 +224,35 @@ mod tests {
             refused(|w| w.subject.target = "V-2".into())?,
             Err(Unconfirmed::OtherRecord)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_target_is_the_id_and_the_digest_of_the_retelling() {
+        assert_eq!(record("V-1", "retold").target(), TARGET);
+    }
+
+    #[test]
+    fn a_changed_retelling_needs_a_new_yes() -> Result<(), PlanError> {
+        let old = yes();
+        assert!(confirm_on(&record("V-1", "retold"), Some(&old))?.is_ok());
+        for retelling in ["retold anew", "retold\n"] {
+            let changed = record("V-1", retelling);
+            assert_eq!(confirm_on(&changed, Some(&old))?, Err(Unconfirmed::OtherRecord));
+            let mut new = yes();
+            new.subject.target = changed.target();
+            assert!(confirm_on(&changed, Some(&new))?.is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_bare_id_or_another_id_is_refused() -> Result<(), PlanError> {
+        let mut bare = yes();
+        bare.subject.target = "V-1".into();
+        assert_eq!(confirm(Some(&bare))?, Err(Unconfirmed::OtherRecord));
+        let other = record("V-2", "retold");
+        assert_eq!(confirm_on(&other, Some(&yes()))?, Err(Unconfirmed::OtherRecord));
         Ok(())
     }
 }
