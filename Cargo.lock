@@ -283,6 +283,7 @@ dependencies = [
  "kapel-model",
  "kapel-runs",
  "kapel-sessions",
+ "kapel-system",
  "kapel-word",
  "serde",
  "serde_json",
