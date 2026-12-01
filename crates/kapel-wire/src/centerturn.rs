@@ -194,7 +194,7 @@ mod tests {
                 Keep("1".into()),
                 [ran("1", None, false), limited(&[("a", None)])].concat(),
             ),
-            ("again", start("b", Some(("1", Some("b")))), ran("1", Some("b"), true)),
+            ("again", start("a", Some(("1", Some("a")))), ran("1", Some("a"), true)),
             (
                 "elsewhere",
                 start("b", Some(("1", Some("x")))),
