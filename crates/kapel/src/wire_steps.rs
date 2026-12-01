@@ -51,10 +51,9 @@ pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_env::package::{Package, Version};
+    use crate::wire_register::register_event;
     use kapel_journal::{Journal, read_all};
-    use kapel_project::card::{ProjectKind, register};
-    use kapel_project::registry::registration_event;
+    use kapel_project::card::ProjectKind;
     use kapel_project::steplog::progress;
     use std::path::PathBuf;
 
@@ -108,13 +107,8 @@ unclear = []"#,
                 std::fs::write(root.join(name), text)?;
             }
             let mut journal = Journal::open(&root.join("journal.jsonl"))?;
-            let package = Package {
-                version: Version(1),
-                elements: vec![],
-                docs: vec![],
-            };
-            let new = register(1, "demo", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
-            journal.append(registration_event(&new, who())?)?;
+            let (_, event) = register_event(&[], "demo", ProjectKind::New, who())?.ok_or("registered")?;
+            journal.append(event)?;
             Ok(Self(root, journal))
         }
 
