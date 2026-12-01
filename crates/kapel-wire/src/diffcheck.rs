@@ -48,6 +48,8 @@ pub fn diff_lines(diff: &str) -> u32 {
 /// The language of the file a `+++ ` header names; `/dev/null` has none.
 fn header_lang(header: &str) -> Option<Lang> {
     let path = header.split_once('\t').map_or(header, |(path, _)| path);
+    // git quotes a name with unusual bytes (core.quotePath); the extension needs no unescaping.
+    let path = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(path);
     lang_of(path.strip_prefix("b/").unwrap_or(path))
 }
 
@@ -249,6 +251,18 @@ new file mode 100644
     fn a_file_that_is_neither_code_nor_test_counts_nothing() {
         let diff = "--- a/x.md\n+++ b/x.md\n@@ -0,0 +1 @@\n+Some text\n";
         assert_eq!(diff_lines(diff), 0);
+    }
+
+    #[test]
+    fn a_quoted_header_names_the_language() {
+        let diff = |name: &str| format!("--- /dev/null\n+++ \"b/{name}\"\n@@ -0,0 +1,2 @@\n+// note\n+fn a() {{}}\n");
+        assert_eq!(diff_lines(&diff(r"caf\303\251.rs")), 1);
+        assert_eq!(diff_lines(&diff(r"caf\303\251.md")), 0);
+    }
+
+    #[test]
+    fn a_hunk_before_any_file_header_counts_nothing() {
+        assert_eq!(diff_lines("@@ -0,0 +1 @@\n+fn a() {}\n"), 0);
     }
 
     #[test]
