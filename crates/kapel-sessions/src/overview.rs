@@ -41,13 +41,42 @@ pub struct Overview {
 }
 
 /// The rows of `session_rows` split by group; the outside sessions are in no group.
+/// A turn result after a waiting session's latest request closes that request.
 pub fn sessions_by_state(registry: &Registry, events: &[Recorded], seen: &[SeenSession], now_ms: u64) -> Overview {
-    let rows = session_rows(registry, events, now_ms);
+    let mut rows = session_rows(registry, events, now_ms);
+    for row in &mut rows {
+        if let Some(state) = ended_turn(row, events) {
+            row.state = Some(state);
+            row.group = group_of(row.state, row.role, None);
+        }
+    }
     let of = |group| rows.iter().filter(|r| r.group == group).cloned().collect();
     Overview {
         groups: ALL.into_iter().map(|group| (group, of(group))).collect(),
         outside: outside_sessions(registry, seen),
     }
+}
+
+/// The state a waiting row ended in: its journal holds a turn result after its latest
+/// permission request, which the registry rejects when no answer was journalled.
+fn ended_turn(row: &SessionRow, events: &[Recorded]) -> Option<SessionState> {
+    use SessionState as S;
+    if !matches!(row.state, Some(S::WaitingPermission | S::WaitingAnswer)) {
+        return None;
+    }
+    let result = events
+        .iter()
+        .rev()
+        .map(Recorded::event)
+        .filter(|e| e.who.session.as_deref() == Some(row.number.as_str()))
+        .take_while(|e| e.kind != "permission_request")
+        .find(|e| e.kind == "session_result")?;
+    let is_error = result.data.as_ref().and_then(|data| data.get("is_error"));
+    Some(if is_error == Some(&Value::Bool(true)) {
+        S::Error
+    } else {
+        S::Finished
+    })
 }
 
 fn row(entry: &Entry, events: &[Recorded], now_ms: u64) -> SessionRow {
@@ -250,5 +279,44 @@ mod tests {
         let empty = sessions_by_state(&Registry::default(), &journal(vec![]), &[], 0);
         assert_eq!(empty.groups, ALL.map(|group| (group, Vec::new())));
         assert!(empty.outside.is_empty());
+    }
+
+    #[test]
+    fn a_turn_result_after_the_latest_request_finishes_a_waiting_session() {
+        let [ok, failed, again, asks, other] = ["1", "2", "3", "4", "5"].map(|n| record(n, Role::Executor));
+        let step = |r: &SessionRecord, kind: &str, is_error: bool| {
+            (event(r, kind, json!({"tool": "Bash", "is_error": is_error})), None)
+        };
+        let mut items = Vec::new();
+        for r in [&ok, &failed, &again, &asks, &other] {
+            items.push((created_event(r, "p"), None));
+            items.push(step(r, "session_init", false));
+        }
+        items.extend([
+            step(&ok, "permission_request", false),
+            step(&ok, "session_result", false),
+            step(&failed, "permission_request", false),
+            step(&failed, "session_result", true),
+            step(&again, "permission_request", false),
+            step(&again, "session_result", false),
+            step(&again, "permission_request", false),
+            step(&asks, "permission_request", false),
+            step(&other, "session_result", false),
+        ]);
+        let events = journal(items);
+        let registry = Registry::from_events(&events);
+        let overview = sessions_by_state(&registry, &events, &[], 0);
+        let expected = [
+            (Group::NeedsOwner, vec!["3", "4"]),
+            (Group::Working, vec![]),
+            (Group::Waiting, vec![]),
+            (Group::Finished, vec!["1", "2", "5"]),
+        ];
+        assert_eq!(numbers(&overview), expected);
+        let states: Vec<_> = overview.groups[3].1.iter().map(|r| r.state).collect();
+        let finished = Some(SessionState::Finished);
+        assert_eq!(states, [finished, Some(SessionState::Error), finished]);
+        let waiting = Some(SessionState::WaitingPermission);
+        assert!(overview.groups[0].1.iter().all(|r| r.state == waiting));
     }
 }
