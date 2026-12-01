@@ -9,6 +9,7 @@ use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready};
 use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
 use crate::status::{MoveRecordError, record_move};
+use crate::subcenterstart::start_subcenter_step;
 use crate::usageguard::check_usage;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
@@ -63,6 +64,8 @@ pub enum Signal {
         unit: String,
         green: bool,
     },
+    /// The center asks for a sub-center with its own scope (R-016).
+    StartSubcenter(SubcenterAsk),
 }
 
 /// One thing a step did.
@@ -102,6 +105,14 @@ pub enum StepOutcome {
     /// No reviewer started on an accepted result.
     ReviewRejected {
         unit: String,
+        reason: String,
+    },
+    /// A sub-center started and its scope is in the journal (R-016).
+    SubcenterStarted {
+        session: String,
+    },
+    /// No sub-center started (R-016).
+    SubcenterRejected {
         reason: String,
     },
     Queued {
@@ -232,6 +243,7 @@ pub fn step(
         Signal::FullRun { unit, green } => {
             outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
         }
+        Signal::StartSubcenter(ask) => outcomes.extend(start_subcenter_step(core, ctx.project, executor, &ask)?),
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);

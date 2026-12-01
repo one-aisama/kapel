@@ -36,6 +36,7 @@ pub mod settingslog;
 pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
+mod subcenterstart;
 pub mod systemgate;
 pub mod systemword;
 #[cfg(test)]
