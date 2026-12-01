@@ -12162,3 +12162,15 @@ files = ["crates/kapel-device/src/sshrun.rs", "crates/kapel-device/src/lib.rs", 
 size = 90
 check = "cargo test -p kapel-device"
 what = """R-061, R-064. New module kapel-device sshrun.rs on top of sshchild::run_bounded, from the draft of the same file: SshOutput { code, stdout, stderr (lossy, trimmed, at most the last 2000 characters) } and run(target, command, input, limit): spawns target.program() with target.args(command); a signal or exit code 255 is Unreachable (255: the first line of stderr); anything else is SshOutput. Nothing here reads the key file or prints input. Tests with the stand-in ssh of the draft (written by a child sh, removed on drop): round trip of stdout, stderr, exit code and stdin; 255 is Unreachable with the first line; stderr cut to the last 2000 characters. Do not repeat the tests of sshchild."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: Windows red in the stop tests (reported by the center)
+
+[[unit]]
+id = "U-1036"
+item = "P-026"
+title = "the gone-core stop test does not race its stand-in on Windows"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-116, R-133. On Windows, in a full run, stop::tests::a_core_gone_without_a_reply_is_stopped failed once: 'kapel stop: the core did not answer: Os { code: 10060, kind: TimedOut }'. Six runs of the stop tests alone on Windows passed. Likely cause (to be proven): against() calls stop_within with SHORT (200 ms) as the reply wait for every case; in the RemoveAndClose case the stand-in must accept two connections, read them, remove the socket and key files and only then close, and under load that can take more than 200 ms; Windows reports the expired read timeout as error 10060, and the socket may not be removed yet, so stop answers 1. The product waits 30 s and is right (it also checks gone() after a failed request): do not change stop() or stop_within. PROVE FIRST: with a temporary sleep of 400 ms in the stand-in before it removes the socket, show that the test fails with that message, on Linux (cargo test) and on Windows (../workSystem/tools/build/wincheck.sh (the path is relative to the main repository folder) test -p kapel --lib stop, run inside your worktree; exit 78 means busy, run again later). FIX: only the cases that assert that the wait expires (Hold, and the ack with the socket left) need the short wait; the cases whose result does not depend on the wait expiring (RemoveAndClose, the reply cases) use the longer PATIENCE wait. Do not weaken any assertion. Then show the test passes with the temporary sleep still in place, remove the sleep, and run the Windows stop tests three more times. Say the observed outputs in your final report."""
