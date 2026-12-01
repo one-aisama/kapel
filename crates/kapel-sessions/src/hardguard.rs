@@ -404,6 +404,35 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     }
 
     #[test]
+    fn a_started_subcenter_whose_folder_holds_a_write_root_gives_no_launch() {
+        // A host temp path is read by the host OS only; a share path is absolute for both.
+        let temp = std::env::temp_dir();
+        let cases = [
+            (HOST, temp.join("wt")),
+            (Os::Linux, PathBuf::from("//server/share/p")),
+            (Os::Windows, PathBuf::from("//server/share/p")),
+        ];
+        for (os, folder) in cases {
+            let mut req = request();
+            req.session.role = Role::Center;
+            req.session.started_by = Some("S-0".into());
+            req.session.folder = folder.to_string_lossy().into_owned();
+            let scope = Scope {
+                owner: "S-1".into(),
+                items: vec!["P-001".into()],
+                areas: Vec::new(),
+            };
+            let roots = vec![temp.join("sub-root")];
+            let mut got =
+                start_subcenter(req.session, req.system, "S-1".into(), "p", roots, &[], scope, 2).expect("started");
+            let root = folder.join("inner");
+            got.write_roots = vec![root.clone()];
+            let refused = got.launch(os, allow_all()).err();
+            assert_eq!(refused, Some(RootInFolder { folder, root }), "{os:?}");
+        }
+    }
+
+    #[test]
     fn a_started_subcenter_writes_only_inside_its_roots() {
         let mut req = request();
         req.session.role = Role::Center;
