@@ -11769,7 +11769,7 @@ what = """R-142. New pure module newproject.rs. `pub enum Step { Name, PrimaryCo
 id = "U-999"
 item = "P-040"
 title = "kapel-project: new project draft: more connections, more devices, system"
-deps = ["U-998"]
+deps = ["U-1033"]
 files = ["crates/kapel-project/src/newproject.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-project"
@@ -12108,3 +12108,35 @@ files = ["crates/kapel-tui/src/tree.rs", "crates/kapel-tui/src/lib.rs", "docs/co
 size = 90
 check = "cargo test -p kapel-tui"
 what = """src/tree.rs: tree(sessions, project) -> Vec<(index, tree prefix)> of the project's live central session with its sub-sessions and lines in hierarchy (finished, system and outside sessions excluded). Tests: tree order and prefixes for a three-level case; finished sessions are not in the tree. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Session, src/pages/projects.rs tree). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-998 by the center: over the size limit (236 added lines). U-998 dropped; its draft is on unit/U-998.
+
+[[unit]]
+id = "U-1031"
+item = "P-040"
+title = "kapel-project: new project draft: steps, name and primary connection"
+deps = []
+files = ["crates/kapel-project/src/newproject.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-project"
+what = """R-142. New pure module newproject.rs. `pub enum Step { Name, PrimaryConnection, Device, Folder, MoreConnections, MoreDevices, System, Ready }` declared in the order of the steps (derive PartialOrd, Ord). `pub struct FolderChoice { pub path: String, pub create: bool }` (create: make the folder if it is missing). `pub struct NewProject` (Default, private fields, read accessors): `step()` is the first step not yet answered. `pub enum DraftError` { NotYet(Step) (answering a step later than the current one; earlier ones may be answered again), Blank(field), NameTaken(String), NotAbsolute(String) }. In this part only the methods set_name(name, taken: &[String]) and set_primary(name: &str, device: &str) (the primary connection and the device it is on; the device becomes that device). Tests: the first steps come in order; refusals. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1032"
+item = "P-040"
+title = "kapel-project: new project draft: the device step"
+deps = ["U-1031"]
+files = ["crates/kapel-project/src/newproject.rs"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-142. In newproject.rs: choose_device(device) answers the Device step and marks the device chosen by hand; accept_device() answers it with the default. The step is answered only by one of the two and stays answered when the default later follows a new primary: set_primary changes the device unless it was chosen by hand. Tests: a changed primary changes the default device until the device is chosen by hand; out of order and blank are refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1033"
+item = "P-040"
+title = "kapel-project: new project draft: the folder step"
+deps = ["U-1032"]
+files = ["crates/kapel-project/src/newproject.rs"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-142. In newproject.rs: set_folder(choice): refused before the Device step is answered; the path non-blank and absolute (starts with `/`). When the device changes (by hand or by a new primary default), the folder answer is removed. Tests: the steps come in this order up to MoreConnections; refusals; a changed device removes the folder. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
