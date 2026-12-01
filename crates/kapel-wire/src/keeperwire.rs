@@ -50,10 +50,9 @@ pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Opt
     let counter = Counter::new(&id, 2, Some("offer to the rules keeper")).ok();
     let reached = counter.and_then(|mut c| found.iter().filter_map(|_| c.record()).last());
     let Some(reached) = reached else { return Ok(()) };
-    let signaled = events
-        .iter()
-        .map(Recorded::event)
-        .any(|e| e.kind == "counter_reached" && e.data.as_ref().is_some_and(|d| d["counter"] == id));
+    let signaled = events.iter().map(Recorded::event).any(|e| {
+        e.kind == "counter_reached" && e.project == project && e.data.as_ref().is_some_and(|d| d["counter"] == id)
+    });
     let last_refusal = of_rule(events, project, "rules_keeper_refused", rule_id)
         .last()
         .and_then(|e| e.data.clone());
@@ -103,11 +102,11 @@ mod tests {
     use crate::violation::record_violation;
     use kapel_env::violation::{FoundBy, Violation};
 
-    fn violate(core: &mut Core, check: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    fn violate(core: &mut Core, project: &str, check: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
         let violation =
             Violation::new("no-unwrap", "src/a.rs", "executor", FoundBy::Review).map_err(|e| format!("{e:?}"))?;
-        record_violation(core, "demo", &violation)?;
-        Ok(after_violation(core, "demo", "no-unwrap", check)?)
+        record_violation(core, project, &violation)?;
+        Ok(after_violation(core, project, "no-unwrap", check)?)
     }
 
     fn kinds(core: &Core) -> Vec<&str> {
@@ -119,10 +118,10 @@ mod tests {
     fn one_violation_does_nothing_and_two_with_a_check_are_accepted_once() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("keeperwire", "accepted")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        violate(&mut core, Some("clippy"))?;
+        violate(&mut core, "demo", Some("clippy"))?;
         assert_eq!(kinds(&core), ["rule_violated"]);
-        violate(&mut core, Some("clippy"))?;
-        violate(&mut core, Some("clippy"))?;
+        violate(&mut core, "demo", Some("clippy"))?;
+        violate(&mut core, "demo", Some("clippy"))?;
         let expected = [
             "rule_violated",
             "rule_violated",
@@ -144,7 +143,7 @@ mod tests {
         let dir = TestDir::new("keeperwire", "refused")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         for _ in 0..3 {
-            violate(&mut core, None)?;
+            violate(&mut core, "demo", None)?;
         }
         let refused: Vec<_> = core
             .events_after(0)
@@ -159,6 +158,23 @@ mod tests {
         );
         assert!(kinds(&core).iter().all(|k| !k.contains("inbox")));
         assert!(accepted_checks(core.events_after(0), "demo").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn each_project_gets_its_own_counter_reached() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("keeperwire", "projects")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for project in ["a", "b"] {
+            violate(&mut core, project, Some("clippy"))?;
+            violate(&mut core, project, Some("clippy"))?;
+        }
+        let reached = core
+            .events_after(0)
+            .iter()
+            .map(Recorded::event)
+            .filter(|e| e.kind == "counter_reached");
+        assert_eq!(reached.map(|e| e.project.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         Ok(())
     }
 }
