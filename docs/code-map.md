@@ -156,6 +156,7 @@
 | `crates/kapel-reqs/src/view.rs` | The owner confirms only the records of their view of the product (R-026). |
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
+| `crates/kapel-runs/src/failures.rs` | Counter of prepare failures in a row on the same manifest and lock (R-077). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
 | `crates/kapel-runs/src/host.rs` | Gate sandbox host: the caller's toolchain locations, all a gate takes from the caller (R-077). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
