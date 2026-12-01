@@ -26,6 +26,7 @@ pub mod session;
 pub mod status;
 pub mod subcenter;
 pub mod systemgate;
+pub mod systemword;
 #[cfg(test)]
 mod testdir;
 pub mod usageguard;
