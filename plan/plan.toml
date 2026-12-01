@@ -7135,3 +7135,55 @@ files = ["crates/kapel-wire/src/release.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Serves R-042, R-099. In crates/kapel-wire/src/release.rs: release_version also records a declined answer, as event version_declined (same envelope as version_released) with data {project, version, reason}; journal first, the channels change only after the write succeeded; a refusal still records nothing. Add pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorded]) -> Result<(), ReplayError>: for the project's version_released and version_declined events in journal order apply Channels::release with the Word they stand for, to a copy; channels change only if all apply; an unreadable event (missing or bad field) or a refused release is an error that names the event seq. The channels passed in already hold the published fast versions. Replace the test that expects no event for a declined answer. Tests on a real journal (TestDir guard): replay after reopen gives channels equal to the live ones for a release plus a decline; another project's events are ignored; a bad event leaves channels unchanged."""
+
+# ---------- units added by a sub-center for item P-026: SC-42: the build loop calls the session starts and journals their events (R-005, R-015, R-016)
+
+[[unit]]
+id = "U-576"
+item = "P-026"
+title = "kapel-wire: checks that can refuse a line start run before the session is launched"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-016, R-015. In linestart.rs: add pub struct Rejected { pub reason: String, pub event: Option<kapel_sessions::NewEvent> } and to trait Executor a method with a default body: fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> { Ok(None) } - every check that can refuse the start, run before anything is launched; Some is the number of the starting session. start_line, after the running check, calls admit first. A blank (empty or whitespace) Some counts as a refusal with the reason that an active item needs the session that started it. On a refusal: executor.start is not called, no run is queued, the refusal's event (when present) is recorded (NewEvent::into_event with core.next_seq), the unit becomes Stuck, and the result is LineStart::Failed(reason). After a successful launch nothing may refuse any more: started_by of active_started is the admitted starter, else the record's non-blank started_by, else the session number. Update the buildloop.rs test a_failed_line_start_in_a_full_run_keeps_the_other_units, which uses a blank starter to cause a late error: make it cause the refusal or failure another way that still checks that the other units go on (a blank record.started_by no longer fails; adjust what it asserts to the new behaviour, keeping a real error path if one can be caused by a stand-in). Keep the public signature of buildloop::step and keep Executor::start unchanged. Tests with stand-ins on a real journal (TestDir guard): refusal before launch (start never called, rejected event in the journal, unit stuck); blank admitted starter refused before launch; admitted starter is used."""
+
+[[unit]]
+id = "U-577"
+item = "P-026"
+title = "kapel-wire: the executor of the loop starts sessions through start_executor"
+deps = ["U-576"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-005, R-015, R-095. New module crates/kapel-wire/src/sessionexec.rs (add to lib.rs): pub trait Harness { fn request(&mut self, role: Role, unit: &str) -> Result<kapel_sessions::WorkerRequest, String>; fn launch(&mut self, started: &kapel_sessions::Started) -> Result<(), String>; } - the only thing that touches a real session, tests use stand-ins. pub struct SessionExecutor<H: Harness> with the harness, project, plan: PlanFile, rules: CodeRules, line_cap: Option<RunCap>, and the admitted start kept between the two calls; a pub fn new. It implements linestart::Executor. admit: asks the harness for the request of Role::Executor, builds the status map from kapel_journal::State::from_events(events) for the unit, calls kapel_sessions::start_executor; a refusal becomes Rejected { reason: error text, event: the refusal's session_start_rejected event }; a harness request error is a Rejected without event; on success keeps the Started and returns Some(record.started_by, or record.number when None) (a blank started_by is returned as is, start_line refuses it). start: takes the kept Started of that unit (none: Err), calls harness.launch, returns ExecutorStart { session: record, device: record.device }. Add dependencies to Cargo.toml only if needed. Tests on a real journal through start_line (TestDir guard): a good start records session_created and launches with the prompt that holds the unit; a refused one (e.g. relative folder) records session_start_rejected and never launches."""
+
+[[unit]]
+id = "U-578"
+item = "P-026"
+title = "kapel-wire: the build loop accepts a handed-in result through hand_in"
+deps = ["U-577"]
+files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/session.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-015. (1) The session_created event of a line start must name its unit: in session.rs add pub fn record_created_for(core, rec, project, unit) that sets the event's unit field, and use it in linestart.rs. (2) buildloop.rs: new Signal::HandedIn { session: String, unit: String, commit: String } (unit is what the session claims) and StepOutcome::HandedIn { unit } / StepOutcome::ResultRefused { unit, reason }. Put the logic in a new module crates/kapel-wire/src/handin.rs to keep buildloop.rs small. The session record comes from session::registry_of(core); the assigned unit is the unit of that session's session_created event, never taken from the signal; the statuses come from the journal; call kapel_sessions::hand_in with ctx.project and ctx.plan and record its event (result_handed_in or result_refused) via NewEvent::into_event, with the envelope unit left empty if hand_in leaves it empty. An unknown session, a session of another project or one without an assigned unit is a new LoopError::UnknownSession(number) and records nothing. Tests on a real journal with stand-in executors (TestDir guard): accepted, claimed other unit refused, unknown session."""
+
+[[unit]]
+id = "U-579"
+item = "P-026"
+title = "kapel-wire: an accepted result starts a reviewer through start_reviewer"
+deps = ["U-578"]
+files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-005, R-057. Add to trait Executor (linestart.rs) a method with a default body returning None: fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> - None: this executor starts no reviewers. In handin.rs, after an accepted hand-in the loop calls it once: Ok(record) records session_created of the reviewer (without a unit field: only the executor's session has an assigned unit) and adds StepOutcome::ReviewStarted { unit, session }; Err(rejected) records the rejected event when present and adds StepOutcome::ReviewRejected { unit, reason }. A refused hand-in starts no reviewer. In sessionexec.rs: SessionExecutor implements review: SessionExecutor gets the parent requirement texts (kapel_gate::reviewtask::ParentText, provided by a Harness method fn parents(&mut self, unit: &str) -> Vec<ParentText>), asks request(Role::Reviewer, unit), calls kapel_sessions::start_reviewer (refusal -> Rejected with its event), then harness.launch (its error -> Rejected without event). Tests with stand-ins on a real journal (TestDir guard): started with the review task as prompt and no write root; refused one journals session_start_rejected and launches nothing."""
+
+[[unit]]
+id = "U-580"
+item = "P-026"
+title = "kapel-wire: the build loop starts a sub-center through start_subcenter"
+deps = ["U-579"]
+files = ["crates/kapel-wire/src/subcenterstart.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-016. New module crates/kapel-wire/src/subcenterstart.rs. buildloop.rs: new Signal::StartSubcenter(SubcenterAsk) where SubcenterAsk { items: Vec<String>, areas: Vec<String>, worktree_roots: Vec<PathBuf>, line_cap: u32 } derives Debug, Clone, PartialEq, Eq; outcomes StepOutcome::SubcenterStarted { session } and StepOutcome::SubcenterRejected { reason }. Trait Executor (linestart.rs) gets a method with a default body returning None: fn subcenter(&mut self, ask: &SubcenterAsk, existing: &[Scope], events: &[Recorded]) -> Option<Result<(SessionRecord, Scope), Rejected>> (None: the step is Idle and nothing is recorded). existing = the scopes of the project's sub-centers, folded from journal events subcenter_scope {owner, items, areas}, leaving out owners whose session state in session::registry_of is terminal. On success the loop records session_created and subcenter_scope; on refusal the rejected event when present. SessionExecutor (sessionexec.rs) implements it: harness.request(Role::Center, "") gives session, system and number; Scope owner is that number; calls kapel_sessions::start_subcenter, then harness.launch with Started { record, prompt: empty, write_roots }. Tests with stand-ins on a real journal (TestDir guard): started and journalled; a second one with an overlapping item is refused from the journalled scope and journals session_start_rejected."""
