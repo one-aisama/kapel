@@ -6,6 +6,7 @@ use kapel_claude::Incoming;
 use kapel_claude::outgoing::{HookSpec, is_pre_tool_use};
 use kapel_claude::session::{Answer, Rule};
 use kapel_device::card::Os;
+use kapel_model::Role;
 use serde_json::Value;
 
 use crate::decision::{Asker, PermRequest, PermRule, to_answer};
@@ -88,11 +89,15 @@ fn restricted_launch(
     })
 }
 
-/// A worker is always restricted, also one with no write root.
+/// A started session is always restricted, also one with no write root.
 impl Started {
-    /// The launch of the session on a device of this OS.
+    /// The launch of the session on a device of this OS; the record's role decides who asks (R-006).
     pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, RootInFolder> {
-        restricted_launch(os, rules, Asker::Executor, &self.record.folder, &self.write_roots)
+        let asker = match self.record.role {
+            Role::Center => Asker::Center,
+            Role::Executor | Role::Reviewer | Role::Program | Role::Owner => Asker::Executor,
+        };
+        restricted_launch(os, rules, asker, &self.record.folder, &self.write_roots)
     }
 }
 
@@ -110,7 +115,7 @@ mod tests {
 
     use kapel_env::coderules::CodeRules;
     use kapel_gate::reviewtask::ParentText;
-    use kapel_model::{Role, UnitStatus};
+    use kapel_model::UnitStatus;
     use kapel_plan::{PlanFile, parse_plan};
     use serde_json::json;
 
