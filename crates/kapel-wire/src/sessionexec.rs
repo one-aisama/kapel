@@ -7,8 +7,9 @@ use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
+use kapel_project::systemuse::system_of_unit;
 use kapel_sessions::{
-    RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
+    NewEvent, RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
     start_subcenter,
 };
 use serde_json::json;
@@ -62,21 +63,38 @@ impl<H: Harness> SessionExecutor<H> {
         Ok(request)
     }
 
+    /// Refuses a start under a system other than the one the unit was given out under (R-135).
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn under_unit_system(&self, request: &WorkerRequest, unit: &str, events: &[Recorded]) -> Result<(), Rejected> {
+        let asked = &request.system.name;
+        let Some(required) = system_of_unit(&self.project, unit, events).filter(|required| required != asked) else {
+            return Ok(());
+        };
+        let reason = format!("unit {unit} must start under the system {required}, not {asked}");
+        let record = SessionRecord::new(request.session.clone(), request.system.clone(), request.number.clone());
+        let event = record
+            .ok()
+            .map(|record| self.rejection_event(&record, Some(unit), &reason));
+        Err(Rejected { reason, event })
+    }
+
+    /// The `session_start_rejected` event of a start refused for `reason`.
+    fn rejection_event(&self, record: &SessionRecord, unit: Option<&str>, reason: &str) -> NewEvent {
+        let mut event = created_event(record, &self.project);
+        event.kind = "session_start_rejected".into();
+        event.data = json!({"reason": reason, "session": record.number, "device": record.device});
+        if let Some(unit) = unit {
+            event.data["unit"] = unit.into();
+        }
+        event
+    }
+
     /// Launches a reviewer or sub-center; a failure carries its `session_start_rejected` event.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn launch_recorded(&mut self, started: &Started, unit: Option<&str>) -> Result<(), Rejected> {
         self.harness.launch(started).map_err(|reason| {
-            let record = &started.record;
-            let mut event = created_event(record, &self.project);
-            event.kind = "session_start_rejected".into();
-            event.data = json!({"reason": reason, "session": record.number, "device": record.device});
-            if let Some(unit) = unit {
-                event.data["unit"] = unit.into();
-            }
-            Rejected {
-                reason,
-                event: Some(event),
-            }
+            let event = Some(self.rejection_event(&started.record, unit, &reason));
+            Rejected { reason, event }
         })
     }
 
@@ -86,6 +104,7 @@ impl<H: Harness> SessionExecutor<H> {
     fn start_review(&mut self, unit: &str, events: &[Recorded]) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
         let request = self.requested(Role::Reviewer, unit)?;
+        self.under_unit_system(&request, unit, events)?;
         let unrecorded = |reason| Rejected { reason, event: None };
         let handed_in = events
             .iter()
@@ -144,6 +163,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
         let request = self.requested(Role::Executor, unit)?;
+        self.under_unit_system(&request, unit, events)?;
         let status = State::from_events(events).status(unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
         let started = start_executor(
@@ -535,6 +555,65 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             assert_eq!(event.data["reason"], "the harness did not start");
             assert_eq!(event.data.get("unit").and_then(|u| u.as_str()), unit);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn executor_and_reviewer_start_only_under_the_system_the_unit_was_given_out_under() -> R {
+        let dir = TestDir::new("sessionexec", "unit-system")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let mut append = |kind: &str, role, data| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+            let mut event = crate::base::draft(kind, role, Some("U-001"), data);
+            event.project = "p".into();
+            event.seq = core.next_seq()?;
+            core.append(event)?;
+            Ok(core.events_after(0).to_vec())
+        };
+        append("result_handed_in", Role::Executor, json!({"commit": "c1"}))?;
+        let events = append("unit_given_out", Role::Program, json!({"system": "old"}))?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let cap = RunCap::new(1)?;
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, Some(cap));
+        let admitted = executor.admit("U-001", &events).err().ok_or("admitted")?;
+        let reviewed = executor.review("U-001", &events).and_then(Result::err);
+        let reason = "unit U-001 must start under the system old, not sys";
+        for (refused, session) in [(admitted, "S-1"), (reviewed.ok_or("reviewed")?, "S-2")] {
+            assert_eq!(refused.reason, reason);
+            let event = refused.event.ok_or("no event")?;
+            assert_eq!(
+                (event.kind.as_str(), event.project.as_str()),
+                ("session_start_rejected", "p")
+            );
+            assert_eq!(event.who.session.as_deref(), Some(session));
+            assert_eq!(
+                (&event.data["reason"], &event.data["unit"]),
+                (&json!(reason), &json!("U-001"))
+            );
+        }
+        assert!(executor.start("U-001").is_err());
+        assert!(executor.harness.launched.is_empty());
+        // Given out under "sys", then the project switched: the unit still starts under "sys".
+        append("unit_given_out", Role::Program, json!({"system": "sys"}))?;
+        let events = append("project_system_switched", Role::Owner, json!({"system": "new"}))?;
+        executor.admit("U-001", &events).map_err(|refused| refused.reason)?;
+        executor.start("U-001")?;
+        let reviewed = executor.review("U-001", &events).ok_or("no reviews")?;
+        reviewed.map_err(|refused| refused.reason)?;
+        assert_eq!(executor.harness.launched.len(), 2);
         Ok(())
     }
 
