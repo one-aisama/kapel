@@ -2,6 +2,7 @@
 
 use kapel::detach::spawn_detached;
 use kapel::drive::{Driver, TURN, serve_loop};
+use kapel::stop::stop;
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::protocol::Response;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | start [--journal <path>] [--socket <path>] | status [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -29,6 +30,9 @@ enum Command {
     Status {
         socket: Option<PathBuf>,
     },
+    Stop {
+        socket: Option<PathBuf>,
+    },
 }
 
 /// Parses the arguments after the program name; the error is the usage text.
@@ -39,7 +43,7 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
-            "--journal" if name != Some("status") => journal = Some(value),
+            "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
             _ => return Err(USAGE),
         }
@@ -49,6 +53,7 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         Some("serve") => Ok(Command::Serve { journal, socket }),
         Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
+        Some("stop") => Ok(Command::Stop { socket }),
         _ => Err(USAGE),
     }
 }
@@ -202,6 +207,13 @@ fn main() {
                 2
             }
         },
+        Command::Stop { socket } => match socket.or(default_socket) {
+            Some(socket) => stop(&socket, &mut std::io::stdout()),
+            None => {
+                eprintln!("kapel stop: no home directory; pass --socket");
+                2
+            }
+        },
     };
     std::process::exit(code);
 }
@@ -241,9 +253,17 @@ mod tests {
                 socket: Some("s".into())
             })
         );
+        let stop = parse(&args(&["kapel", "stop", "--socket", "s"]));
+        assert_eq!(
+            stop,
+            Ok(Command::Stop {
+                socket: Some("s".into())
+            })
+        );
         for bad in [
             &["kapel", "nope"][..],
             &["kapel", "status", "--journal", "j"],
+            &["kapel", "stop", "--journal", "j"],
             &["kapel", "serve", "--socket"],
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE));
