@@ -229,7 +229,30 @@
 | `crates/kapel-system/src/store.rs` | The system store: saves several systems by name, with every version and its writing session (R-011, R-012). |
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
 | `crates/kapel-system/src/view.rs` | The parts of a system listed for display, each with a description and a storage location (R-084). |
+| `crates/kapel-tui/src/data/card.rs` | Data and actions of the project card (R-125). |
+| `crates/kapel-tui/src/data/devices.rs` | Data and actions of the devices (R-125). |
+| `crates/kapel-tui/src/data/harness.rs` | Data and actions of the harness (R-125). |
+| `crates/kapel-tui/src/data/mod.rs` | What the pages read and send, one trait per area (R-125). |
+| `crates/kapel-tui/src/data/newproject.rs` | Data and actions of the new project steps (R-125). |
+| `crates/kapel-tui/src/data/notices.rs` | Data and actions of the Notifications window (R-125). |
+| `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
+| `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
+| `crates/kapel-tui/src/data/sessions.rs` | Data and actions of the Sessions page (R-125). |
+| `crates/kapel-tui/src/data/systems.rs` | Data and actions of the Systems page (R-125). |
+| `crates/kapel-tui/src/data/work.rs` | Data and actions of the work area (R-125). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
+| `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
+| `crates/kapel-tui/src/sample/devices.rs` | Sample data of the devices. |
+| `crates/kapel-tui/src/sample/harness.rs` | Sample data of the harness. |
+| `crates/kapel-tui/src/sample/mod.rs` | Sample data: stand-in content for every area. |
+| `crates/kapel-tui/src/sample/newproject.rs` | Sample data of the new project steps. |
+| `crates/kapel-tui/src/sample/notices.rs` | Sample data of the Notifications window. |
+| `crates/kapel-tui/src/sample/processes.rs` | Sample data of the Processes page. |
+| `crates/kapel-tui/src/sample/projects.rs` | Sample data of the list of projects. |
+| `crates/kapel-tui/src/sample/sessions.rs` | Sample data of the Sessions page. |
+| `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
+| `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
+| `crates/kapel-tui/src/source.rs` | The data source of the pages: all area traits in one, and the offline source (R-125). |
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
