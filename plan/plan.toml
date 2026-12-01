@@ -9881,3 +9881,35 @@ files = ["crates/kapel-sessions/tests/open_answer.rs", "crates/kapel-sessions/te
 size = 70
 check = "cargo test -p kapel-sessions"
 what = """R-139, urgent: the test a_failed_send_keeps_the_request_open in tests/open_answer.rs is flaky on main (it failed 1 of 6 repeat runs of that file) and turns other units' gates red. First reproduce it by repeating the file's tests and find the real cause. Two candidates to check, neither proven: (a) Session::next() giving None only shows that the stand-in's stdout and stderr are closed, while the kernel releases the descriptors of an exiting process one by one, so the read end of its stdin may still be open and the send succeeds; (b) tests of the same binary run in parallel, and a child that another test thread is just spawning may hold a copy of the pipe's read end until it execs. Make the test deterministic without weakening it: it must still require OpenAnswerError::Session from answer_open and the same request still the oldest open one; no retries, no sleeps as the guarantee, no loop that accepts a successful send. Expected way (the same as mode "closed" of crates/kapel-claude/examples/fake_claude.rs, which uses the filedescriptor crate as a dev-dependency, same version): in its exit/closed mode the stand-in reads the initialize line, closes its own stdin explicitly, only then prints the can_use_tool request and stays alive for a bounded time (it must not outlive the test for long: the test closes the session at its end), so when the parent has received the request the read end is already closed; and the test moves into its own file tests/open_answer_failed.rs as the only test of that binary, so no other test thread spawns a process at the same time. It must also work when the tests run on Windows (no unix-only calls, no unsafe). Prove it: after the fix run the new test file at least 100 times and tests/open_answer.rs at least 50 times in a row, all green, and say in the summary the cause you confirmed (or that you could not reproduce it) and the counts."""
+
+# ---------- units added by a sub-center for item P-028: SC-65 non-blocking review notes on R-137 (R-051)
+
+[[unit]]
+id = "U-821"
+item = "P-028"
+title = "device pool test name tells that only reconnect leaves retired"
+deps = []
+files = ["crates/kapel-device/src/pool.rs"]
+size = 5
+check = "cargo test -p kapel-device"
+what = """R-137, R-051. Review note on U-743: the test retired_is_final_and_cannot_be_re_added no longer says what holds since Pool::reconnect exists. Rename it to retired_refuses_every_move_and_cannot_be_re_added. Change nothing else."""
+
+[[unit]]
+id = "U-822"
+item = "P-028"
+title = "test: a device without free cores waits as busy"
+deps = []
+files = ["crates/kapel-device/src/waitreason.rs"]
+size = 25
+check = "cargo test -p kapel-device"
+what = """Test only (R-137, R-051). Review note on U-744: only the memory path to Busy is tested. Add a test: a confirmed device admitting the project whose cores are all busy (Load busy_cores equal to the card's cores) makes fit fail with NotEnoughFreeCores, and wait_reason gives Busy."""
+
+[[unit]]
+id = "U-823"
+item = "P-028"
+title = "test: a failed journal write leaves a withdrawn device withdrawn"
+deps = []
+files = ["crates/kapel-wire/src/device.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """Test only (R-137, R-099, R-051). Review note on U-747: add a test that when the journal write of reconnect_device fails (the seq trick the other tests of device.rs use: append an event with seq u64::MAX - 1, then see that the next record fails; adjust the offset to the trick), the result is the journal error and the pool state of the device stays Retired."""
