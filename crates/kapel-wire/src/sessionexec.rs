@@ -8,8 +8,10 @@ use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_sessions::{
-    RunCap, Scope, SessionRecord, Started, WorkerRequest, start_executor, start_reviewer, start_subcenter,
+    RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
+    start_subcenter,
 };
+use serde_json::json;
 use std::collections::HashMap;
 
 /// The only thing that touches a real session.
@@ -46,26 +48,53 @@ impl<H: Harness> SessionExecutor<H> {
         }
     }
 
+    /// What the harness asks for; a blank session number is refused without an event.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn requested(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, Rejected> {
+        let unrecorded = |reason| Rejected { reason, event: None };
+        let request = self.harness.request(role, unit).map_err(unrecorded)?;
+        if request.number.trim().is_empty() {
+            return Err(unrecorded("the session number must not be blank".to_string()));
+        }
+        Ok(request)
+    }
+
+    /// Launches a reviewer or sub-center; a failure carries its `session_start_rejected` event.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn launch_recorded(&mut self, started: &Started, unit: Option<&str>) -> Result<(), Rejected> {
+        self.harness.launch(started).map_err(|reason| {
+            let record = &started.record;
+            let mut event = created_event(record, &self.project);
+            event.kind = "session_start_rejected".into();
+            event.data = json!({"reason": reason, "session": record.number, "device": record.device});
+            if let Some(unit) = unit {
+                event.data["unit"] = unit.into();
+            }
+            Rejected {
+                reason,
+                event: Some(event),
+            }
+        })
+    }
+
     /// A reviewer start that passed its checks and was launched.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn start_review(&mut self, unit: &str) -> Result<SessionRecord, Rejected> {
-        let unrecorded = |reason| Rejected { reason, event: None };
         let parents = self.harness.parents(unit);
-        let request = self.harness.request(Role::Reviewer, unit).map_err(unrecorded)?;
+        let request = self.requested(Role::Reviewer, unit)?;
         let started =
             start_reviewer(request, &self.project, unit, &self.plan, &parents).map_err(|refused| Rejected {
                 reason: refused.error.to_string(),
                 event: refused.event,
             })?;
-        self.harness.launch(&started).map_err(unrecorded)?;
+        self.launch_recorded(&started, Some(unit))?;
         Ok(started.record)
     }
 
     /// A sub-center start that passed its checks and was launched; it gets no prompt.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn launch_subcenter(&mut self, ask: &SubcenterAsk, existing: &[Scope]) -> Result<(SessionRecord, Scope), Rejected> {
-        let unrecorded = |reason| Rejected { reason, event: None };
-        let request = self.harness.request(Role::Center, "").map_err(unrecorded)?;
+        let request = self.requested(Role::Center, "")?;
         let scope = Scope {
             owner: request.number.clone(),
             items: ask.items.clone(),
@@ -90,7 +119,7 @@ impl<H: Harness> SessionExecutor<H> {
             prompt: String::new(),
             write_roots: start.write_roots,
         };
-        self.harness.launch(&started).map_err(unrecorded)?;
+        self.launch_recorded(&started, None)?;
         Ok((started.record, start.scope))
     }
 }
@@ -98,12 +127,7 @@ impl<H: Harness> SessionExecutor<H> {
 impl<H: Harness> Executor for SessionExecutor<H> {
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
-        let request = self.harness.request(Role::Executor, unit);
-        let request = request.map_err(|reason| Rejected { reason, event: None })?;
-        if request.number.trim().is_empty() {
-            let reason = "the session number must not be blank".to_string();
-            return Err(Rejected { reason, event: None });
-        }
+        let request = self.requested(Role::Executor, unit)?;
         let status = State::from_events(events).status(unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
         let started = start_executor(
@@ -177,7 +201,7 @@ item = [{ id = "P-001", title = "Item", parent = ["R-1"], wave = 1 }]
 unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, what = "one" }]
 "#;
 
-    /// Asks for a session in `folder` and keeps the prompts it launched.
+    /// Asks for a session in `folder` and keeps the prompts it launched; in a `no-launch` folder every launch fails.
     pub(crate) struct StandIn {
         pub(crate) folder: String,
         pub(crate) number: String,
@@ -202,7 +226,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                     package_version: "1.2".into(),
                 },
                 number: match role {
-                    Role::Reviewer => "S-2".into(),
+                    Role::Reviewer if !self.number.trim().is_empty() => "S-2".into(),
                     _ => self.number.clone(),
                 },
                 inputs: vec![WorkerInput::Task],
@@ -220,6 +244,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         fn launch(&mut self, started: &Started) -> Result<(), String> {
             self.launched.push(started.prompt.clone());
             self.write_roots = started.write_roots.len();
+            if self.folder.ends_with("no-launch") {
+                return Err("the harness did not start".into());
+            }
             Ok(())
         }
     }
@@ -309,6 +336,18 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             assert_eq!(refused.reason, "the session number must not be blank");
             assert!(refused.event.is_none());
             assert!(executor.start("U-001").is_err());
+            let ask = SubcenterAsk {
+                items: vec!["P-001".into()],
+                areas: Vec::new(),
+                worktree_roots: vec![std::env::temp_dir().join("wt")],
+                line_cap: 2,
+            };
+            let review = executor.review("U-001", &[]).and_then(Result::err);
+            let sub = executor.subcenter(&ask, &[], &[]).and_then(Result::err);
+            for refused in [review.ok_or("reviewed")?, sub.ok_or("started")?] {
+                assert_eq!(refused.reason, "the session number must not be blank");
+                assert!(refused.event.is_none());
+            }
             assert!(executor.harness.launched.is_empty());
         }
         Ok(())
@@ -384,6 +423,43 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         assert_eq!(outcomes.get(1), Some(&rejected));
         assert_eq!(kinds, ["result_handed_in", "session_start_rejected"]);
         assert_eq!(harness.launched.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_reviewer_or_subcenter_launch_is_refused_with_its_event() -> R {
+        let folder = std::env::temp_dir().join("no-launch").to_string_lossy().into_owned();
+        let (outcomes, kinds, harness) = hand_in_reviewed("review-unlaunched", &folder)?;
+        let rejected = StepOutcome::ReviewRejected {
+            unit: "U-001".into(),
+            reason: "the harness did not start".into(),
+        };
+        assert_eq!(outcomes.get(1), Some(&rejected));
+        assert_eq!(kinds, ["result_handed_in", "session_start_rejected"]);
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let ask = SubcenterAsk {
+            items: vec!["P-001".into()],
+            areas: Vec::new(),
+            worktree_roots: vec![std::env::temp_dir().join("wt")],
+            line_cap: 2,
+        };
+        let review = executor.review("U-001", &[]).and_then(Result::err);
+        let sub = executor.subcenter(&ask, &[], &[]).and_then(Result::err);
+        for (refused, session, unit) in [
+            (review.ok_or("reviewed")?, "S-2", Some("U-001")),
+            (sub.ok_or("started")?, "S-1", None),
+        ] {
+            let event = refused.event.ok_or("no event")?;
+            assert_eq!(
+                (event.kind.as_str(), event.project.as_str()),
+                ("session_start_rejected", "p")
+            );
+            assert_eq!(event.who.session.as_deref(), Some(session));
+            assert_eq!(event.data["reason"], "the harness did not start");
+            assert_eq!(event.data.get("unit").and_then(|u| u.as_str()), unit);
+        }
         Ok(())
     }
 
