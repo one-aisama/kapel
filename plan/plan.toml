@@ -7079,3 +7079,15 @@ files = ["crates/kapel-wire/src/gatepath.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """R-054. Part 3 of 3, tests only: the draft's test deleted_test_goes_to_rework_until_its_weakening_is_reviewed in crates/kapel-wire/src/gatepath.rs: both systems green and a commit deleting a test give Running with failed_steps ["weakened tests"]; after the unit is moved to AtGate again and codegate::record_weakening_review accepted, the same commit gives InMergeQueue."""
+
+# ---------- units added by a sub-center for item P-018: SC-33: review note of U-534 (R-051)
+
+[[unit]]
+id = "U-571"
+item = "P-018"
+title = "kapel-wire: tests for the review mark's author and text, and a red mark without failed steps"
+deps = []
+files = ["crates/kapel-wire/src/codegate.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-054, R-051 (review note on U-534). Tests only, in the tests of crates/kapel-wire/src/codegate.rs, on a real journal: (1) a weakening_review event with accepted true for the right unit and fingerprint recorded under a role other than Reviewer (for example Role::Program) does not make weakening_reviewed true; (2) record_weakening_review stores the verdict text in the event data; (3) with_code_steps on a mark whose outcome is Red but with no failed steps stays Red with failed_steps containing 'systems' (build such a mark through serde_json from the GateMark JSON shape)."""
