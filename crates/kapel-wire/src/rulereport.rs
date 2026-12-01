@@ -132,6 +132,28 @@ mod tests {
             (items[0].id.as_str(), items[0].parent.clone()),
             ("RULE-1", vec!["no-unwrap".to_string()])
         );
+        let dir = TestDir::new("rulereport", "record")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let known = vec!["no-unwrap".to_string()];
+        apply(
+            &mut core,
+            "demo",
+            &plan,
+            1,
+            &known,
+            "VIOLATED: no-unwrap | src/a.rs",
+            "reviewer-1",
+        )?;
+        let found = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .find(|e| e.kind == "rule_violated");
+        let event = found.ok_or("no rule_violated event")?;
+        assert_eq!(event.who.role, Role::Reviewer);
+        let want = json!({"rule": "no-unwrap", "place": "src/a.rs", "who": "reviewer-1", "found_by": "review"});
+        assert_eq!(event.data, Some(want));
         Ok(())
     }
 
