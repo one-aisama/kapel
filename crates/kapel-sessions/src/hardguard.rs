@@ -9,6 +9,7 @@ use kapel_device::card::Os;
 use serde_json::Value;
 
 use crate::decision::{Asker, PermRequest, PermRule, to_answer};
+use crate::folderrule::RootInFolder;
 use crate::guarded::{decide_guarded, objection};
 use crate::launchargs::launch_args;
 use crate::start::Started;
@@ -72,18 +73,25 @@ pub struct Launch {
 }
 
 /// A restricted launch: the one OS of the device decides both the arguments and the rule.
-fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, folder: &str, write_roots: &[PathBuf]) -> Launch {
-    Launch {
-        args: launch_args(os, Path::new(folder), Some(write_roots)),
+/// A folder that holds a write root gives no launch.
+fn restricted_launch(
+    os: Os,
+    rules: Vec<PermRule>,
+    asker: Asker,
+    folder: &str,
+    write_roots: &[PathBuf],
+) -> Result<Launch, RootInFolder> {
+    Ok(Launch {
+        args: launch_args(os, Path::new(folder), Some(write_roots))?,
         hooks: guard_hooks(),
         rule: session_rule(rules, asker, Some(write_roots.to_vec()), os),
-    }
+    })
 }
 
 /// A worker is always restricted, also one with no write root.
 impl Started {
     /// The launch of the session on a device of this OS.
-    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Launch {
+    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, RootInFolder> {
         restricted_launch(os, rules, Asker::Executor, &self.record.folder, &self.write_roots)
     }
 }
@@ -91,7 +99,7 @@ impl Started {
 /// A sub-center is always restricted.
 impl SubcenterStart {
     /// The launch of the session on a device of this OS.
-    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Launch {
+    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, RootInFolder> {
         restricted_launch(os, rules, Asker::Center, &self.record.folder, &self.write_roots)
     }
 }
@@ -271,7 +279,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         ];
         for (os, root, path, inside) in cases {
             let roots = [PathBuf::from(root)];
-            let mut rule = restricted_launch(os, allow_all(), Asker::Executor, root, &roots).rule;
+            let launch = restricted_launch(os, allow_all(), Asker::Executor, root, &roots).expect("launch");
+            let mut rule = launch.rule;
             let [(tool, input), ..] = uses(Path::new(path));
             let answer = rule(&callback(hook(tool, &input)));
             let expected = match &answer {
@@ -305,9 +314,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         }];
         let got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
         assert!(got.write_roots.is_empty());
-        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
+        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all()).expect("launch");
         let folder = Path::new(&got.record.folder);
-        assert_eq!(args, launch_args(Os::Linux, folder, Some(&[])));
+        assert_eq!(Ok(&args), launch_args(Os::Linux, folder, Some(&[])).as_ref());
         assert_eq!(args.first().map(String::as_str), Some("--settings"));
         let settings: Value = serde_json::from_str(&args[1]).expect("settings");
         assert_eq!(
@@ -335,7 +344,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             "{answer:?}"
         );
 
-        let mut windows = got.launch(Os::Windows, allow_all());
+        let mut windows = got.launch(Os::Windows, allow_all()).expect("launch");
         assert!(windows.args.is_empty(), "{:?}", windows.args);
         assert_eq!(windows.hooks, guard_hooks());
         let [.., (bash, command)] = uses(Path::new(r"C:\repo\a.rs"));
@@ -351,8 +360,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
         let code_rules = CodeRules::new(Vec::new()).expect("valid rules");
         let got = start_executor(request(), "p", "U-001", &plan(), &statuses, &code_rules, None).expect("started");
-        let Launch { args, hooks, .. } = got.launch(Os::Linux, allow_all());
-        let mut rule = got.launch(HOST, allow_all()).rule;
+        let Launch { args, hooks, .. } = got.launch(Os::Linux, allow_all()).expect("launch");
+        let mut rule = got.launch(HOST, allow_all()).expect("launch").rule;
         assert_eq!(hooks, guard_hooks());
         assert!(!got.write_roots.is_empty());
         let added: Vec<String> = got
@@ -365,7 +374,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             assert_eq!(args[2..], added);
             assert!(!args[1].contains("filesystem"), "{args:?}");
         } else {
-            assert!(got.launch(Os::Windows, allow_all()).args.is_empty());
+            assert!(got.launch(Os::Windows, allow_all()).expect("launch").args.is_empty());
         }
         let temp = std::env::temp_dir();
         let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
@@ -376,6 +385,22 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
             "{answer:?}"
         );
+    }
+
+    #[test]
+    fn a_started_whose_folder_holds_a_write_root_gives_no_launch() {
+        let mut req = request();
+        req.session.role = Role::Reviewer;
+        let parents = [ParentText {
+            id: "R-1".into(),
+            text: "text".into(),
+        }];
+        let mut got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
+        let folder = PathBuf::from(&got.record.folder);
+        let root = folder.join("inner");
+        got.write_roots = vec![root.clone()];
+        let refused = got.launch(HOST, allow_all()).err();
+        assert_eq!(refused, Some(RootInFolder { folder, root }));
     }
 
     #[test]
@@ -394,8 +419,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         };
         let roots = vec![root.clone()];
         let got = start_subcenter(req.session, req.system, "S-1".into(), "p", roots, &[], scope, 2).expect("started");
-        let Launch { args, hooks, .. } = got.launch(Os::Linux, allow_all());
-        let mut rule = got.launch(HOST, allow_all()).rule;
+        let Launch { args, hooks, .. } = got.launch(Os::Linux, allow_all()).expect("launch");
+        let mut rule = got.launch(HOST, allow_all()).expect("launch").rule;
         assert_eq!(hooks, guard_hooks());
         assert_eq!(args[2..], [format!("--add-dir={}", root.display())]);
         let settings: Value = serde_json::from_str(&args[1]).expect("settings");
