@@ -5973,7 +5973,7 @@ what = """New pure module hookrules.rs (R-088): the one function used for both l
 id = "U-474"
 item = "P-021"
 title = "kapel-system: live hook changes need the owner's word for security hooks"
-deps = ["U-473"]
+deps = ["U-478"]
 files = ["crates/kapel-system/src/change.rs", "crates/kapel-system/src/guard.rs", "crates/kapel-system/src/history.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/hookrules.rs"]
 size = 90
 check = "cargo test -p kapel-system"
@@ -6000,3 +6000,25 @@ files = ["crates/kapel-project/src/registry.rs", "crates/kapel-project/src/lib.r
 size = 4
 check = "cargo test -p kapel-project"
 what = """Two comments in crates/kapel-project are stale. In src/registry.rs the doc comment of registration_event says the journal writer sets seq: Journal::append keeps seq as given; word it like the step_event comment in src/steplog.rs. The crate doc in src/lib.rs names only card, registration and description: describe the crate as it is now (registration, new-project template, description, stack, structure, skeleton). Update docs/code-map.md if the gate asks for it. No code change."""
+
+# ---------- cut of U-473 by the center: over size (157 of 150). U-473 dropped; its draft is on unit/U-473.
+
+[[unit]]
+id = "U-477"
+item = "P-021"
+title = "kapel-system: class rules of a removed or kept hook"
+deps = ["U-472"]
+files = ["crates/kapel-system/src/hookrules.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """New pure module hookrules.rs (R-088): the one function used for both live hook changes and replay; follow replayguard.rs and reuse its Breach and Rule types. `pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Result<(), Breach>`, matched by hook id. This part covers removed and kept hooks only (added hooks come in the next unit): removing a security hook by Actor::Center is Rule::Refused(OwnerWordRequired); a different topic is Rule::Reshaped; every other changed aspect is judged by kapel_env::change::apply_change on the old hook viewed as an Element (any difference in part, moment or action is Change::Edit with the new body; enabled is SwitchOn/SwitchOff; class is SetClass). Keep the dead_code expectation. Tests: the first three tests of the draft with their helpers (guarded changes of a security hook refused for the center, accepted with the word, free for quality; switch on and raise free; topic change and lowering a forcing topic refused with the word). Do not take the added-hooks loop or its test."""
+
+[[unit]]
+id = "U-478"
+item = "P-021"
+title = "kapel-system: class rules of an added hook"
+deps = ["U-477"]
+files = ["crates/kapel-system/src/hookrules.rs"]
+size = 40
+check = "cargo test -p kapel-system"
+what = """R-088: hookrules::check_hooks also checks every added hook (an id not in `was`): kapel_env::class::create_element(id, ElementKind::Guard, topic, Some(class), body) gives Rule::Create on error; an added hook must be enabled, else Rule::AddedDisabled. The draft of the loop and its test is on branch unit/U-473 (`git show unit/U-473:crates/kapel-system/src/hookrules.rs`); take only the added-hooks loop and its test."""
