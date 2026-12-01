@@ -1,9 +1,12 @@
 //! Connected environments and their history, folded from the journal (R-138).
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
+
+use crate::envuse::{InUse, OpenSession, RoleUse, check_disconnect};
 
 /// Journal event kind: an environment was connected.
 pub const ENVIRONMENT_CONNECTED: &str = "environment_connected";
@@ -52,6 +55,28 @@ pub struct LinkEntry {
     pub kind: LinkKind,
     pub at_ms: u64,
 }
+
+/// Why a connect or disconnect is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkError {
+    Blank,
+    AlreadyConnected(String),
+    NotConnected(String),
+    InUse(InUse),
+}
+
+impl fmt::Display for LinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Blank => f.write_str("the environment name is blank"),
+            Self::AlreadyConnected(name) => write!(f, "environment {name} is already connected"),
+            Self::NotConnected(name) => write!(f, "environment {name} is not connected"),
+            Self::InUse(held) => held.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LinkError {}
 
 /// Which environments are connected, and every accepted link change in journal order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -103,6 +128,24 @@ impl Environments {
     pub fn history_of(&self, name: &str) -> Vec<&LinkEntry> {
         self.history.iter().filter(|entry| entry.environment == name).collect()
     }
+
+    pub fn can_connect(&self, name: &str) -> Result<(), LinkError> {
+        if name.trim().is_empty() {
+            return Err(LinkError::Blank);
+        }
+        if self.is_connected(name) {
+            return Err(LinkError::AlreadyConnected(name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// `open` holds only open sessions.
+    pub fn can_disconnect(&self, name: &str, open: &[OpenSession], uses: &[RoleUse]) -> Result<(), LinkError> {
+        if !self.is_connected(name) {
+            return Err(LinkError::NotConnected(name.to_string()));
+        }
+        check_disconnect(name, open, uses).map_err(LinkError::InUse)
+    }
 }
 
 #[cfg(test)]
@@ -145,5 +188,26 @@ mod tests {
         let times: Vec<u64> = history.iter().map(|entry| entry.at_ms).collect();
         assert_eq!(times, [1, 4, 5].map(|i: usize| events[i].at_ms()));
         assert!(folded.history_of(" ").is_empty());
+    }
+
+    #[test]
+    fn refusals() {
+        let events = recorded("refusals", vec![link_event(Connected, "x")]);
+        let folded = Environments::from_events(&events);
+        assert_eq!(folded.can_connect(" "), Err(LinkError::Blank));
+        assert_eq!(folded.can_connect("x"), Err(LinkError::AlreadyConnected("x".into())));
+        assert_eq!(folded.can_connect("y"), Ok(()));
+        let unknown = Err(LinkError::NotConnected("y".into()));
+        assert_eq!(folded.can_disconnect("y", &[], &[]), unknown);
+        let uses = [RoleUse {
+            project: "p".into(),
+            role: "executor".into(),
+            environment: "x".into(),
+            project_archived: false,
+        }];
+        let held = check_disconnect("x", &[], &uses).map_err(LinkError::InUse);
+        assert!(matches!(held, Err(LinkError::InUse(_))));
+        assert_eq!(folded.can_disconnect("x", &[], &uses), held);
+        assert_eq!(folded.can_disconnect("x", &[], &[]), Ok(()));
     }
 }
