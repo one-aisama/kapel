@@ -7457,3 +7457,15 @@ files = ["crates/kapel-core/src/core.rs"]
 size = 30
 check = "cargo test -p kapel-core"
 what = """Review note of U-574. Only the test module of crates/kapel-core/src/core.rs changes: add a test where the outer batch appends an event, an inner batch appends an event and then returns an error that the outer closure swallows, and the outer closure appends one more and returns Ok: the result is the batch-aborted error, memory and file hold none of the three, and the next single record verifies after reopen."""
+
+# ---------- units added by a sub-center for item P-020: SC-42: review notes of U-575 (R-051)
+
+[[unit]]
+id = "U-606"
+item = "P-020"
+title = "kapel-wire: ReplayError is a std error, and a failed write of a decline is tested"
+deps = []
+files = ["crates/kapel-wire/src/release.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """Review note of U-575. In crates/kapel-wire/src/release.rs: derive thiserror::Error for ReplayError with plain messages that name the event seq (and the refusal cause), and add a test that a failed journal write during a declined release leaves the channels unchanged (no correction added) and records nothing, the same way the test of the released path forces the failure."""
