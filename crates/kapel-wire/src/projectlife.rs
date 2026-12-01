@@ -54,11 +54,14 @@ pub fn switch_project_system(core: &mut Core, project: &str, who: Who, system: &
 pub struct Archived {
     pub closed_sessions: Vec<String>,
     pub left_runs: Vec<RunId>,
+    /// The units that left the merge queue unmerged.
+    pub left_queue: Vec<String>,
 }
 
 /// The owner's live archive of a project (R-134): records the archive, closes its open sessions,
 /// takes its waiting runs out of the queue and ends the lines whose executor was still working;
-/// a run with a handed-in result stays. The journal only records the closing: the caller must stop
+/// a run with a handed-in result stays. A unit in the merge queue leaves it unmerged and is running again,
+/// so after a return it enters through the gate again; the caller must drop `left_queue` from its queue. The journal only records the closing: the caller must stop
 /// the processes of `closed_sessions`.
 /// All events are one batch, and the list changes only after it succeeded.
 pub fn archive_project(
@@ -83,9 +86,18 @@ pub fn archive_project(
             core.record(event)?;
         }
         end_working_lines(core, project)?;
+        let mut left_queue = Vec::new();
+        let state = State::from_events(core.events_after(0));
+        for unit in project_units(core.events_after(0), project) {
+            if state.status(&unit) == Some(UnitStatus::InMergeQueue) {
+                leave_merge_queue(core, project, &unit)?;
+                left_queue.push(unit);
+            }
+        }
         Ok::<_, ProjectLifeError>(Archived {
             closed_sessions,
             left_runs,
+            left_queue,
         })
     })?;
     for &id in &done.left_runs {
@@ -94,14 +106,31 @@ pub fn archive_project(
     Ok(done)
 }
 
+/// Takes the unit out of the merge queue unmerged: records `queue_left` and makes the unit running, so that
+/// it goes through a new run and the gate again (R-134). The caller batches the two writes (R-099).
+pub(crate) fn leave_merge_queue(core: &mut Core, project: &str, unit: &str) -> Result<(), ProjectLifeError> {
+    let mut event = draft("queue_left", Role::Program, Some(unit), json!({}));
+    event.project = project.into();
+    core.record(event)?;
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    record_move(core, unit, UnitStatus::Running, Role::Program, &proof)?;
+    Ok(())
+}
+
+/// The units of the project, named by its run events: status events do not carry the real project.
+fn project_units(events: &[Recorded], project: &str) -> BTreeSet<String> {
+    let events = events.iter().map(Recorded::event);
+    let queued = events.filter(|e| e.kind == kind::RUN_QUEUED && e.project == project);
+    queued.filter_map(|e| e.unit.clone()).collect()
+}
+
 /// Ends the open run and the line of each unit of the project that has no result handed in since the run
 /// started: the run has no result and the unit stays running, so that it can be reworked after a return (R-091, R-016).
 fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeError> {
-    // The units come from the run events: status events do not carry the real project.
-    let events = core.events_after(0).iter().map(Recorded::event);
-    let queued = events.filter(|e| e.kind == kind::RUN_QUEUED && e.project == project);
-    let units: BTreeSet<String> = queued.filter_map(|e| e.unit.clone()).collect();
-    for unit in units {
+    for unit in project_units(core.events_after(0), project) {
         let events = core.events_after(0);
         let Some((run, device)) = open_run(events, &unit) else {
             continue;
@@ -162,6 +191,7 @@ mod tests {
     use crate::active::active_now;
     use crate::buildloop::tests::{PLAN, StandIn};
     use crate::buildloop::{Signal, StepOutcome, step};
+    use crate::gated::end_run;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::start_line;
     use crate::pick::LoopContext;
@@ -439,6 +469,56 @@ mod tests {
             let done = step(&mut core, &ctx, &mut StandIn(None), reading(), signal).map_err(|e| format!("{e:?}"))?;
             assert!(matches!(done.as_slice(), [StepOutcome::Started { .. }]), "{done:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_archive_takes_only_its_units_out_of_the_merge_queue() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("projectlife", "mergequeue")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for (project, unit) in [("p", "U-1"), ("q", "U-2")] {
+            for to in [UnitStatus::InList, UnitStatus::Running] {
+                record_move(&mut core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            start_line(&mut core, project, &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
+            end_run(&mut core, project, unit, RunOutcome::Green, UnitStatus::AtGate).map_err(|e| format!("{e:?}"))?;
+            record_move(&mut core, unit, UnitStatus::InMergeQueue, Role::Program, &proof)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+
+        let done = archive_project(&mut core, &mut RunList::default(), "p", who(Role::Owner))?;
+
+        assert_eq!(done.left_queue, ["U-1"]);
+        let events = core.events_after(0);
+        let left = events[before..].iter().map(Recorded::event);
+        let left: Vec<_> = left
+            .filter(|e| e.kind == "queue_left")
+            .map(|e| (e.project.as_str(), e.unit.as_deref()))
+            .collect();
+        assert_eq!(left, [("p", Some("U-1"))]);
+        assert!(open_run(events, "U-1").is_none());
+        let state = State::from_events(events);
+        assert_eq!(state.status("U-1"), Some(UnitStatus::Running));
+        assert_eq!(state.status("U-2"), Some(UnitStatus::InMergeQueue));
         Ok(())
     }
 }
