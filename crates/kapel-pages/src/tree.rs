@@ -31,12 +31,9 @@ fn of_project(registry: &Registry, overview: &Overview, events: &[Recorded], pro
     let rows = || overview.groups.iter().flat_map(|(_, rows)| rows);
     let pairs = own.filter_map(|e| Some((e, rows().find(|row| row.number == e.record.number)?)));
     let (done, active): (Vec<Pair>, Vec<Pair>) = pairs.partition(|(_, row)| row.group == Group::Finished);
-    let is_child = |e: &Entry| {
-        active
-            .iter()
-            .any(|(p, _)| e.record.started_by.as_ref() == Some(&p.record.number))
-    };
-    let mut roots: Vec<Pair> = active.iter().copied().filter(|(entry, _)| !is_child(entry)).collect();
+    let numbers: BTreeSet<_> = active.iter().map(|(_, row)| Some(row.number.as_str())).collect();
+    let is_root = |(entry, _): &Pair| !numbers.contains(&entry.record.started_by.as_deref());
+    let mut roots: Vec<Pair> = active.iter().copied().filter(is_root).collect();
     roots.sort_by_key(|(entry, _)| entry.record.role != Role::Center);
     let mut done: BTreeMap<&str, Pair> = done.into_iter().map(|p| (p.1.number.as_str(), p)).collect();
     // Backwards through the journal, the first event met of a session is its last: newest first.
