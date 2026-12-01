@@ -6815,3 +6815,25 @@ files = ["crates/kapel-sessions/src/startsub.rs", "crates/kapel-sessions/src/sta
 size = 90
 check = "cargo test -p kapel-sessions"
 what = """Serves R-016 (start of a sub-center, a session started by the center's session). Module crates/kapel-sessions/src/startsub.rs reusing Refused, StartError, check_guarded and refused of start.rs (make check_guarded pub(crate); do not duplicate). Extend start_subcenter with existing: &[Scope], scope: Scope, line_cap: u32 (allow too_many_arguments with a reason if the lint fires); SubcenterStart gains scope and cap: RunCap. After the earlier checks and before the roots: scope.owner equals the new session number (variant OwnerMismatch), check_new_scope (variant Scope), RunCap::new (variant ZeroCap). Tests: these three refusals, a good start returns the scope and a cap with nothing started, and the returned roots guard writes through decide_guarded (outside denied, inside allowed by an allow rule)."""
+
+# ---------- units added by a sub-center for item P-024: SC-33: review notes of U-529 and U-530 (R-051)
+
+[[unit]]
+id = "U-547"
+item = "P-024"
+title = "kapel-wire: the replayed system store keeps its unstable inputs"
+deps = []
+files = ["crates/kapel-wire/src/systemgate.rs"]
+size = 15
+check = "cargo test -p kapel-wire"
+what = """R-133, R-055, R-051 (review note on U-529). In the tests of crates/kapel-wire/src/systemgate.rs: the test that records green then red for one system and fingerprint must also, after the journal is reopened and the store rebuilt with system_store, assert that store.flaky(system) lists that fingerprint (the same as the live store), so that a replay of only the last event would fail. Tests only."""
+
+[[unit]]
+id = "U-548"
+item = "P-024"
+title = "kapel-wire: the system settle error is a real error and the module header names settling"
+deps = ["U-547"]
+files = ["crates/kapel-wire/src/systemgate.rs", "docs/code-map.md"]
+size = 35
+check = "cargo test -p kapel-wire"
+what = """R-050, R-051 (review note on U-530). In crates/kapel-wire/src/systemgate.rs: implement std::fmt::Display and std::error::Error for SystemSettleError (the required-setting case shows the RequiredSettingError text; the move case shows 'cannot record the settle: ' and the Debug text of MoveRecordError, which has no Display); extend the module's `//!` line so it also says that a unit is settled by the mark over all required systems (R-050, R-058, R-133), and rebuild docs/code-map.md. Test: the Display text of the unset-setting error is the RequiredSettingError text."""
