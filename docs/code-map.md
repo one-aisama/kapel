@@ -205,6 +205,7 @@
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
 | `crates/kapel-system/src/copy.rs` | Copying a system into a new one that names its origin (R-136, R-088). |
 | `crates/kapel-system/src/edit.rs` | Edits of one system's parts: a pure change that returns a validated copy (R-012, R-084). |
+| `crates/kapel-system/src/envlink.rs` | Connected environments and their history, folded from the journal (R-138). |
 | `crates/kapel-system/src/envuse.rs` | What refuses the disconnect of an environment: open sessions and roles that use it (R-138). |
 | `crates/kapel-system/src/feed/claude_code.rs` | Feeding a system into Claude Code: its text and hook registrations (R-130, R-132). |
 | `crates/kapel-system/src/feed/mod.rs` | The feeding layer: the only part of a system's handling that differs between harnesses (R-132). |
