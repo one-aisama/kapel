@@ -140,7 +140,7 @@
 | `crates/kapel-project/src/archive.rs` | Archive and return of a project, journaled by the owner; nothing is erased (R-134, R-044, R-099). |
 | `crates/kapel-project/src/archiveeffects.rs` | What an archive stops: give-out, open sessions and queued runs (R-134). |
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
-| `crates/kapel-project/src/connections.rs` | The checks of the list of connections of a project and its primary one (R-140). |
+| `crates/kapel-project/src/connections.rs` | The connections of a project and its primary one: the checks of a list and the event that sets it (R-140). |
 | `crates/kapel-project/src/corecheck.rs` | The stored rules core checked again against the current rules and limit (R-085). |
 | `crates/kapel-project/src/description.rs` | The project description with its four parts and unclear marks (R-023). |
 | `crates/kapel-project/src/folders.rs` | The folder browser of this machine: list, create and ensure folders (R-142). |
