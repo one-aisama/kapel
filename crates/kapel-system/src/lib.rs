@@ -5,6 +5,7 @@ pub mod change;
 pub mod content;
 pub mod copy;
 pub mod edit;
+pub mod envuse;
 pub mod feed;
 pub mod guard;
 pub mod history;
