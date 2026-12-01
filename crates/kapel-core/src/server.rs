@@ -10,7 +10,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often a client loop and the accept loop look at the stop flag.
 const POLL: Duration = Duration::from_millis(20);
@@ -77,9 +77,44 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
     Ok(())
 }
 
+/// Sets the stop flag when dropped: also when a panic of the tick unwinds and poisons the lock.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Calls `tick` at once and then every `every` until `stop` is set or the lock is poisoned; either way `stop` ends set.
+fn run_ticks(core: &Mutex<Core>, stop: &AtomicBool, every: Duration, mut tick: impl FnMut(&mut Core)) {
+    let _stop_on_exit = StopOnDrop(stop);
+    while !stop.load(Ordering::Relaxed) {
+        let Ok(mut locked) = core.lock() else { return };
+        tick(&mut locked);
+        drop(locked);
+        let rest = Instant::now();
+        while !stop.load(Ordering::Relaxed) && rest.elapsed() < every {
+            std::thread::sleep(POLL.min(every.saturating_sub(rest.elapsed())));
+        }
+    }
+}
+
 /// Serves the core on a local socket until `stop` is set, then records `core_stopped` and removes the socket.
 /// A stale socket file is replaced; one a live core answers on is `AddrInUse`.
 pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
+    serve_ticking(core, socket, stop, Duration::MAX, |_| {})
+}
+
+/// Like `serve`; once the socket is bound it also calls `tick` at once and then every `every`, with or without clients
+/// (R-010). The core is locked only during a call, and subscribers get the events a call records.
+pub fn serve_ticking(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    tick: impl FnMut(&mut Core) + Send,
+) -> io::Result<()> {
     // Not `Path::exists`: on Windows it can fail for a socket file.
     match channel::is_socket(socket) {
         Ok(false) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file")),
@@ -98,6 +133,8 @@ pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>
     let (core, stop) = (Mutex::new(core), &*stop);
     let mut result = Ok(());
     std::thread::scope(|scope| {
+        let ticked = &core;
+        scope.spawn(move || run_ticks(ticked, stop, every, tick));
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
@@ -134,8 +171,9 @@ pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<S
 mod tests {
     use super::*;
     use crate::core::TmpDir;
+    use crate::failures::guard_crashed;
+    use std::sync::mpsc::{Receiver, channel as queue};
     use std::thread::JoinHandle;
-    use std::time::Instant;
 
     type R = Result<(), Box<dyn std::error::Error>>;
     const STATE: &str = "{\"type\":\"state\"}";
@@ -145,6 +183,13 @@ mod tests {
 
     /// Starts a server on a journal that holds unit U-1.
     fn start(name: &str) -> Result<Live, Box<dyn std::error::Error>> {
+        start_with(name, serve)
+    }
+
+    fn start_with(
+        name: &str,
+        run: impl FnOnce(Core, &Path, Arc<AtomicBool>) -> io::Result<()> + Send + 'static,
+    ) -> Result<Live, Box<dyn std::error::Error>> {
         let dir = TmpDir::new("server", name)?;
         let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
         let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
@@ -152,7 +197,7 @@ mod tests {
         core.append(serde_json::from_value(unit)?)?;
         let (socket, stop) = (dir.join("s.sock"), Arc::new(AtomicBool::new(false)));
         let (s, t) = (socket.clone(), stop.clone());
-        let handle = std::thread::spawn(move || serve(core, &s, t));
+        let handle = std::thread::spawn(move || run(core, &s, t));
         let started = Instant::now();
         while !channel::is_socket(&socket).unwrap_or(false) && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
@@ -171,6 +216,79 @@ mod tests {
         let left = channel::is_socket(&live.1).map_err(|e| e.kind());
         assert_eq!(left, Err(io::ErrorKind::NotFound));
         drop(live.0);
+        Ok(())
+    }
+
+    /// Starts a server whose tick records an event and sends its seq.
+    fn start_recording(name: &str, every: Duration) -> Result<(Live, Receiver<u64>), Box<dyn std::error::Error>> {
+        let (sent, seqs) = queue();
+        let tick = move |core: &mut Core| {
+            if let Ok(rec) = core.record(guard_crashed("tick", None)) {
+                // The test may have stopped listening.
+                sent.send(rec.event().seq).ok();
+            }
+        };
+        let live = start_with(name, move |c, s, t| serve_ticking(c, s, t, every, tick))?;
+        Ok((live, seqs))
+    }
+
+    /// Connects, subscribes after `from_seq` and returns the seqs of the next `count` events; then disconnects.
+    fn read_events(socket: &Path, from_seq: u64, count: usize) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+        let mut client = channel::connect(socket)?;
+        client.set_read_timeout(Some(WAIT))?;
+        writeln!(client, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}")?;
+        writeln!(client, "{{\"type\":\"subscribe\",\"from_seq\":{from_seq}}}")?;
+        let mut seqs = Vec::new();
+        for line in BufReader::new(client).lines().skip(1).take(count) {
+            let event: serde_json::Value = serde_json::from_str(&line?)?;
+            seqs.push(event["seq"].as_u64().ok_or("not an event")?);
+        }
+        Ok(seqs)
+    }
+
+    #[test]
+    fn tick_records_repeatedly_with_no_client() -> R {
+        let (live, seqs) = start_recording("alone", Duration::from_millis(30))?;
+        let first = seqs.recv_timeout(WAIT)?;
+        assert_eq!(seqs.recv_timeout(WAIT)?, first + 1);
+        assert_eq!(seqs.recv_timeout(WAIT)?, first + 2);
+        finish(live)
+    }
+
+    #[test]
+    fn a_returning_client_sees_events_recorded_while_away() -> R {
+        let (live, seqs) = start_recording("away", Duration::from_millis(30))?;
+        seqs.recv_timeout(WAIT)?;
+        seqs.recv_timeout(WAIT)?;
+        let seen = read_events(&live.1, 0, 3)?;
+        assert_eq!(seen, [1, 2, 3]);
+        // Everything queued so far may predate the disconnect; the two after it do not.
+        while seqs.try_recv().is_ok() {}
+        seqs.recv_timeout(WAIT)?;
+        let away = seqs.recv_timeout(WAIT)?;
+        let later = read_events(&live.1, 3, usize::try_from(away - 3)?)?;
+        assert_eq!(later, (4..=away).collect::<Vec<_>>());
+        finish(live)
+    }
+
+    #[test]
+    fn stop_ends_a_server_with_an_hour_period_quickly() -> R {
+        let (live, seqs) = start_recording("hour", Duration::from_secs(3600))?;
+        seqs.recv_timeout(WAIT)?;
+        assert!(seqs.recv_timeout(Duration::from_millis(100)).is_err());
+        finish(live)
+    }
+
+    #[test]
+    fn a_refused_serve_never_ticks() -> R {
+        let dir = TmpDir::new("server", "noticks")?;
+        let file = dir.join("not-a-socket");
+        std::fs::write(&file, "data")?;
+        let mut ticks = 0;
+        let core = Core::open(&dir.join("a.jsonl"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        assert!(serve_ticking(core, &file, stop, Duration::ZERO, |_| ticks += 1).is_err());
+        assert_eq!(ticks, 0);
         Ok(())
     }
 
