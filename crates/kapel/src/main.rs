@@ -132,9 +132,13 @@ fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
     // Windows gets longer: the start goes through PowerShell, which is slow to start.
     let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
     let mut core = start_core(&std::env::current_exe()?, &args, log, deadline)?;
-    while Instant::now() < deadline && core.may_be_running() {
+    // The deadline is checked after a try: `start_core` may return at or past it with a healthy core.
+    while core.may_be_running() {
         if UnixStream::connect(socket).is_ok() {
             return Ok(core.pid);
+        }
+        if Instant::now() >= deadline {
+            break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
