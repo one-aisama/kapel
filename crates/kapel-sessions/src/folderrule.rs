@@ -12,13 +12,32 @@ pub struct RootInFolder {
     pub root: PathBuf,
 }
 
-/// A copy of a Windows path without the trailing dots and spaces of its names, `.` and `..` kept.
-/// Separators stay as written, and so does a path that is not UTF-8.
+/// A copy of a Windows path as Windows reads it: `.` and `..` are applied first, then the trailing
+/// dots and spaces of the names left are dropped, so no name disappears before a `..` removes it.
+/// The drive or share and the leading separators stay, and so does a path that is not UTF-8.
 fn trimmed(path: &Path) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path.to_path_buf();
     };
-    let pieces = text.split_inclusive(['/', '\\']).map(|piece| {
+    // The pieces `..` never removes: leading separators, then the drive, or the server and share.
+    let head = match text.as_bytes() {
+        [b'\\', b'\\', b'?', b'\\', rest @ ..] if rest.to_ascii_uppercase().starts_with(br"UNC\") => 6,
+        [b'/' | b'\\', b'/' | b'\\', ..] => 4,
+        _ => 1,
+    };
+    let mut left: Vec<&str> = Vec::new();
+    for piece in text.split_inclusive(['/', '\\']) {
+        match piece.trim_end_matches(['/', '\\']) {
+            _ if left.len() < head => left.push(piece),
+            "" | "." => {}
+            ".." if left.len() > head => {
+                left.pop();
+            }
+            ".." => {}
+            _ => left.push(piece),
+        }
+    }
+    let pieces = left.into_iter().map(|piece| {
         let name = piece.trim_end_matches(['/', '\\']);
         let kept = match name {
             "." | ".." => name,
@@ -117,6 +136,19 @@ mod tests {
         let got = check(Os::Windows, "C:/p/sub", &["C:/p/sub./wt"]);
         assert_eq!(got, refusal("C:/p/sub", "C:/p/sub./wt"));
         assert_eq!(check(Os::Linux, "/p/sub", &["/p/sub./wt"]), Ok(()));
+    }
+
+    #[test]
+    fn dot_dot_cancels_a_name_of_dots_or_spaces_before_the_trim() {
+        for folder in [
+            r"C:\p\q\...\..\r",
+            r"C:\p\q\  \..\r",
+            r"C:\p\q\r\...",
+            r"C:\p\q\r\...\x\..",
+        ] {
+            let got = check(Os::Windows, folder, &[r"C:\p\q\r\wt"]);
+            assert_eq!(got, refusal(folder, r"C:\p\q\r\wt"));
+        }
     }
 
     #[test]
