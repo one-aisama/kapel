@@ -8095,3 +8095,25 @@ files = ["crates/kapel-project/src/localproject.rs"]
 size = 80
 check = "cargo test -p kapel-project"
 what = """In localproject.rs, parse_project also refuses bad values after parsing, with an error naming the field: blank (empty or whitespace) name, plan, requirements, main_branch, units_folder, code_map (when given), env_version, role model, gate step name or run; main_branch starting with '-'; plan, requirements and code_map must be relative paths inside the project (no leading '/' or '\\', no drive prefix, no '..' component, checked on both separators so the answer is the same on Linux and Windows); required_systems empty; two gate steps with the same name; a gate timeout of 0. units_folder may be absolute or point outside the project. Table-style tests, one case per refusal."""
+
+# ---------- units added by a sub-center for item P-024: end-to-end run of kapel serve, group L
+
+[[unit]]
+id = "U-664"
+item = "P-024"
+title = "kapel-wire: the build loop answers a gate result of one system together with the review verdict (Signal::Gated)"
+deps = []
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-050, R-133, R-058. New Signal::Gated { unit: String, repo: PathBuf, base: String, commit: String, env_version: String, system: kapel_device::card::Os, gate: kapel_gate::steps::Gate, verdict: kapel_gate::review::Verdict } in buildloop.rs; Signal keeps its derives. The logic lives in a new module gated.rs; step only calls it, inside one core.batch (all-or-nothing, R-099). Order: the unit must be running with an open run, else LoopError::NotRunning and nothing recorded; the run finishes with the outcome of GateMark::from_gate(&gate, Fingerprint::of(commit, env_version)) on the run's device and the active line ends (as the Worked step does); the unit moves to AtGate by the program; the store is rebuilt with systemgate::system_store from the journal; systemgate::record_system_mark records the mark of `system`; then gatepath::settle_unit_gate settles with ctx.settings and the verdict. Settled InMergeQueue gives StepOutcome::Queued; any other settle, and CommitSettled::Waiting too, gives StepOutcome::NeedsCenter (the run is over and this loop has no other source of a further system result). New LoopError variants carry the SystemLogError and the GatePathError; an error rolls the whole batch back. Keep Signal::Worked as it is. This unit's test: one green case on a real journal and a real git repository (helpers unitdiff::tests::repository and commit), required_systems = [linux]: Next, then Gated gives Queued, the journal has system_gate_result for linux and a finished run. Further cases come in the next unit."""
+
+[[unit]]
+id = "U-665"
+item = "P-024"
+title = "kapel-wire: tests of the Gated step when red, without a result, or without required systems"
+deps = ["U-664"]
+files = ["crates/kapel-wire/src/gated.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-050, R-099, R-058. Tests only, next to the Gated step in gated.rs, reusing its fixture: a red gate step gives NeedsCenter and the unit is running again, not in the merge queue; a green gate with a rejected verdict gives NeedsCenter; a gate whose step has no exit code gives NeedsCenter, the run is finished with no result and the unit stays at the gate; with required_systems unset the signal is an error and nothing is recorded (the run stays open, the unit stays running); the same Gated signal sent a second time after a success is NotRunning and records nothing."""
