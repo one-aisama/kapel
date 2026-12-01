@@ -9,6 +9,8 @@ use serde_json::Value;
 
 use crate::decision::{Asker, PermRequest, PermRule, to_answer};
 use crate::guarded::{decide_guarded, objection};
+use crate::start::Started;
+use crate::startsub::SubcenterStart;
 
 /// The hooks a session with write roots registers: one `PreToolUse` entry for the guarded tools.
 pub fn guard_hooks() -> Vec<HookSpec> {
@@ -55,14 +57,75 @@ pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<
     })
 }
 
+/// What a caller passes to the Claude session of a worker; a worker is always restricted, also
+/// one with no write root.
+impl Started {
+    /// The hooks to register.
+    pub fn hooks(&self) -> Vec<HookSpec> {
+        guard_hooks()
+    }
+
+    /// The rule of the session.
+    pub fn rule(&self, rules: Vec<PermRule>) -> Rule {
+        session_rule(rules, Asker::Executor, Some(self.write_roots.clone()))
+    }
+}
+
+/// What a caller passes to the Claude session of a sub-center; it is always restricted.
+impl SubcenterStart {
+    /// The hooks to register.
+    pub fn hooks(&self) -> Vec<HookSpec> {
+        guard_hooks()
+    }
+
+    /// The rule of the session.
+    pub fn rule(&self, rules: Vec<PermRule>) -> Rule {
+        session_rule(rules, Asker::Center, Some(self.write_roots.clone()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::path::Path;
 
+    use kapel_env::coderules::CodeRules;
+    use kapel_gate::reviewtask::ParentText;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::{PlanFile, parse_plan};
     use serde_json::json;
 
     use super::*;
     use crate::decision::{Class, Effect};
+    use crate::start::start_executor;
+    use crate::start::tests::request;
+    use crate::startreview::start_reviewer;
+
+    const PLAN: &str = r#"
+wave = 1
+item = [{ id = "P-001", title = "Item", parent = ["R-1"], wave = 1 }]
+unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 10, what = "do one" }]
+"#;
+
+    fn plan() -> PlanFile {
+        parse_plan(PLAN).expect("plan")
+    }
+
+    fn allow_all() -> Vec<PermRule> {
+        vec![PermRule {
+            tool: "*".into(),
+            effect: Effect::Allow,
+            class: None,
+        }]
+    }
+
+    fn callback(input: Value) -> Incoming {
+        Incoming::HookCallback {
+            request_id: "q".into(),
+            callback_id: "write_guard".into(),
+            input,
+        }
+    }
 
     /// A path under the repository root of the tests, absolute on the current system.
     fn repo(rest: &str) -> PathBuf {
@@ -171,5 +234,45 @@ mod tests {
         let mut owner = rule(Effect::Ask, Some(Class::Security), Some(roots()));
         assert_eq!(owner(&ask(tool, &inside)), None);
         assert_eq!(owner(&call(hook(tool, &inside))), Some(Answer::Continue));
+    }
+
+    #[test]
+    fn a_started_reviewer_registers_the_hook_and_cannot_write() {
+        let mut req = request();
+        req.session.role = Role::Reviewer;
+        let parents = [ParentText {
+            id: "R-1".into(),
+            text: "text".into(),
+        }];
+        let got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
+        assert!(got.write_roots.is_empty());
+        assert_eq!(got.hooks(), guard_hooks());
+        let mut rule = got.rule(allow_all());
+        let path = std::env::temp_dir().join("wt").join("a.rs");
+        let [(tool, input), ..] = uses(&path);
+        let answer = rule(&callback(hook(tool, &input)));
+        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        let ask = Incoming::CanUseTool {
+            request_id: "q".into(),
+            tool_name: tool.into(),
+            input,
+        };
+        let answer = rule(&ask);
+        assert!(matches!(answer, Some(Answer::Deny(_))), "{answer:?}");
+    }
+
+    #[test]
+    fn a_started_executor_writes_only_inside_its_folder() {
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
+        let code_rules = CodeRules::new(Vec::new()).expect("valid rules");
+        let got = start_executor(request(), "p", "U-001", &plan(), &statuses, &code_rules, None).expect("started");
+        assert_eq!(got.hooks(), guard_hooks());
+        let mut rule = got.rule(allow_all());
+        let temp = std::env::temp_dir();
+        let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
+        assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
+        let [(tool, outside), ..] = uses(&temp.join("a.rs"));
+        let answer = rule(&callback(hook(tool, &outside)));
+        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
     }
 }
