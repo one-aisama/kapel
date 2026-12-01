@@ -72,13 +72,14 @@ pub fn review_requirements(
         let mut session = Session::start("sh", &args, &[], &[], rule)
             .await
             .map_err(|e| e.to_string())?;
-        let sent = session.send_user_message(&format!("{ASK}{requirements}")).await;
-        let text = match sent {
-            Ok(()) => tokio::time::timeout(timeout, result_text(&mut session))
-                .await
-                .unwrap_or_else(|_| Err("the review timed out".into())),
-            Err(e) => Err(e.to_string()),
+        let ask = format!("{ASK}{requirements}");
+        let run = async {
+            session.send_user_message(&ask).await.map_err(|e| e.to_string())?;
+            result_text(&mut session).await
         };
+        let text = tokio::time::timeout(timeout, run)
+            .await
+            .unwrap_or_else(|_| Err("the review timed out".into()));
         drop(session.close().await);
         text
     })?;
@@ -109,11 +110,11 @@ done
         )
     }
 
-    fn review(dir: &Path, name: &str, body: &str, timeout: Duration) -> Result<(bool, String), String> {
+    fn review(dir: &Path, name: &str, body: &str, text: &str, timeout: Duration) -> Result<(bool, String), String> {
         let path = dir.join(name);
         std::fs::write(&path, body).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-        review_requirements(&path.to_string_lossy(), dir, "m", Effort::Low, "R-001 a", timeout)
+        review_requirements(&path.to_string_lossy(), dir, "m", Effort::Low, text, timeout)
     }
 
     #[test]
@@ -127,10 +128,16 @@ done
             ("fail", r"VERDICT: fail\nTOOLS=", tools(false, "TOOLS=yes")),
         ];
         for (name, answer, expected) in answered {
-            assert_eq!(review(&dir, name, &script(answer), long), expected, "{name}");
+            assert_eq!(review(&dir, name, &script(answer), "R-001 a", long), expected, "{name}");
         }
-        let unreadable = review(&dir, "unreadable", &script("maybe"), long);
-        let silent = review(&dir, "silent", "#!/bin/sh\nexec sleep 30\n", Duration::from_millis(300));
+        let unreadable = review(&dir, "unreadable", &script("maybe"), "R-001 a", long);
+        let silent = review(
+            &dir,
+            "silent",
+            "#!/bin/sh\nexec sleep 30\n",
+            &"x".repeat(200_000),
+            Duration::from_millis(300),
+        );
         drop(std::fs::remove_dir_all(&dir));
         assert!(unreadable.is_err_and(|e| e.contains("no verdict")));
         assert!(silent.is_err_and(|e| e.contains("timed out")));
