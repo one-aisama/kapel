@@ -48,6 +48,7 @@ pub fn withdraw_device(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::device::rebuild_pool;
     use crate::testdir::TestDir;
     use kapel_device::fit::{Need, fit};
@@ -145,6 +146,42 @@ mod tests {
         assert_eq!(offered(&s.pool)?, [b]);
         let rebuilt = rebuild_pool(&s.cards, s.core.events_after(0));
         assert_eq!(rebuilt.state(&a), Some(PoolState::Retired));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_and_twice_withdrawn_devices_write_nothing() -> R {
+        let mut s = setup("refused")?;
+        let z = DeviceId::new("z").map_err(|e| e.to_string())?;
+        let before = s.core.events_after(0).len();
+        let unknown = withdraw_device(&mut s.core, &mut s.pool, &mut s.list, &z);
+        assert!(matches!(unknown, Err(DeviceWithdrawError::UnknownDevice)));
+        assert_eq!(s.core.events_after(0).len(), before);
+        let a = s.cards[0].id.clone();
+        withdraw_device(&mut s.core, &mut s.pool, &mut s.list, &a)?;
+        let before = s.core.events_after(0).len();
+        let twice = withdraw_device(&mut s.core, &mut s.pool, &mut s.list, &a);
+        assert!(matches!(twice, Err(DeviceWithdrawError::AlreadyWithdrawn)));
+        assert_eq!(s.core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_pool_and_list_as_before() -> R {
+        // With 0 the `device_retired` write fails; with 1 the `run_unpinned` write fails.
+        for (name, n) in [("fail-retired", 0), ("fail-unpinned", 1)] {
+            let mut s = setup(name)?;
+            let a = s.cards[0].id.clone();
+            let mut last = draft("note", Role::Program, None, json!({}));
+            last.seq = u64::MAX - n;
+            s.core.append(last)?;
+            let waiting = s.list.runs().to_vec();
+            let result = withdraw_device(&mut s.core, &mut s.pool, &mut s.list, &a);
+            assert!(matches!(result, Err(DeviceWithdrawError::Core(_))));
+            assert_eq!(s.pool.state(&a), Some(PoolState::InPool));
+            assert_eq!(s.list.runs(), waiting);
+            assert_eq!(s.list.running_on("a"), [RunId(4)]);
+        }
         Ok(())
     }
 }
