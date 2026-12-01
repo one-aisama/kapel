@@ -2,12 +2,13 @@
 
 use std::collections::HashSet;
 
+use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, State};
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 
-/// The first unit of the plan that is in the merge queue, is not held and has a hand-in of
-/// `project`, with the handed-in commit.
+/// The first unit of the plan that is in the merge queue, has not left it since, is not held and
+/// has a hand-in of `project`, with the handed-in commit.
 pub fn next_queued(
     plan: &PlanFile,
     events: &[Recorded],
@@ -18,7 +19,22 @@ pub fn next_queued(
     plan.units
         .iter()
         .filter(|unit| state.status(&unit.id) == Some(UnitStatus::InMergeQueue) && !held.contains(&unit.id))
+        .filter(|unit| !left_queue(events, &unit.id))
         .find_map(|unit| Some((unit.id.clone(), handed_in(events, project, &unit.id)?)))
+}
+
+/// Whether the latest word on `unit` and the merge queue is that it left: a withdraw can record
+/// `queue_left` and keep the status, and admission then refuses the unit (R-134).
+fn left_queue(events: &[Recorded], unit: &str) -> bool {
+    let entered = serde_json::json!(UnitStatus::InMergeQueue);
+    let of_unit = events.iter().rev().map(Recorded::event);
+    let mut of_unit = of_unit.filter(|event| event.unit.as_deref() == Some(unit));
+    let latest = of_unit.find_map(|event| {
+        let status = event.data.as_ref().and_then(|data| data.get("status"));
+        let enters = event.kind == STATUS_KIND && status == Some(&entered);
+        (enters || event.kind == "queue_left").then_some(!enters)
+    });
+    latest.unwrap_or(false)
 }
 
 /// The commit of the latest accepted hand-in of `unit`.
@@ -34,7 +50,6 @@ fn handed_in(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
 mod tests {
     use super::*;
     use kapel_core::core::Core;
-    use kapel_journal::state::STATUS_KIND;
     use serde_json::{Value, json};
 
     /// A temp folder that is removed when dropped, also when an assert fails.
@@ -95,6 +110,12 @@ mod tests {
         assert_eq!(next(&[]), picked("U-2", "two"));
         assert_eq!(next(&["U-2"]), picked("U-3", "three"));
         assert_eq!(next(&["U-2", "U-3"]), None);
+        // A `queue_left` that keeps the status hides the unit until it enters the queue again.
+        record(&mut core, "queue_left", "demo", "U-2", json!({}))?;
+        let next = |core: &Core| next_queued(&plan, core.events_after(0), "demo", &HashSet::new());
+        assert_eq!(next(&core), picked("U-3", "three"));
+        queue(&mut core, "demo", "U-2", "again")?;
+        assert_eq!(next(&core), picked("U-2", "again"));
         Ok(())
     }
 }
