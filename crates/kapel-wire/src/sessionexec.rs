@@ -45,6 +45,10 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         self.admitted = None;
         let request = self.harness.request(Role::Executor, unit);
         let request = request.map_err(|reason| Rejected { reason, event: None })?;
+        if request.number.trim().is_empty() {
+            let reason = "the session number must not be blank".to_string();
+            return Err(Rejected { reason, event: None });
+        }
         let status = State::from_events(events).status(unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
         let started = start_executor(
@@ -101,6 +105,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     /// Asks for a session in `folder` and keeps the prompts it launched.
     struct StandIn {
         folder: String,
+        number: String,
         launched: Vec<String>,
     }
 
@@ -120,7 +125,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                     name: "sys".into(),
                     package_version: "1.2".into(),
                 },
-                number: "S-1".into(),
+                number: self.number.clone(),
                 inputs: vec![WorkerInput::Task],
                 items: vec![StartItem::Rules],
             })
@@ -148,6 +153,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let harness = StandIn {
             folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
             launched: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
@@ -181,6 +187,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let harness = StandIn {
             folder: "wt".into(),
+            number: "S-1".into(),
             launched: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
@@ -194,6 +201,26 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         assert_eq!(status, Some(UnitStatus::Stuck));
         assert!(executor.start("U-001").is_err());
         assert!(executor.harness.launched.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_blank_session_number_is_refused_without_an_event_and_never_launches() -> R {
+        for number in ["", "  "] {
+            let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let harness = StandIn {
+                folder: "/wt".into(),
+                number: number.into(),
+                launched: Vec::new(),
+            };
+            let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+            let refused = executor.admit("U-001", &[]).err().ok_or("admitted")?;
+            assert_eq!(refused.reason, "the session number must not be blank");
+            assert!(refused.event.is_none());
+            assert!(executor.start("U-001").is_err());
+            assert!(executor.harness.launched.is_empty());
+        }
         Ok(())
     }
 }
