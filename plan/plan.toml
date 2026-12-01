@@ -11814,3 +11814,25 @@ files = ["crates/kapel-wire/src/creationstart.rs", "crates/kapel-wire/src/lib.rs
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-142, R-140. New module creationstart.rs: `pub fn creation_record(events: &[Recorded], project: &str, ask: CreationAsk) -> Result<SessionRecord, CreationError>` where `pub struct CreationAsk { pub number: String, pub model: String, pub effort: Effort, pub permissions: Permissions, pub system: SystemRef }`. The device and folder come from project_folders(project).primary, the connection from project_connections(project).primary, role Center, started_by None, built with SessionRecord::new and then record.connection set. CreationError: NoFolders, NoConnections, Session(SessionError). Test (the R-142 check end to end at library level): walk the draft, create_project, creation_record: the session starts on the primary connection and device in the chosen folder; recorded with session::record_created its event names the connection; refusals. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: two defects of the local run reported by the center (SC-64 reviews)
+
+[[unit]]
+id = "U-1004"
+item = "P-026"
+title = "a session is asked for under the system its unit was given out under"
+deps = ["U-877"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/harness.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-135, R-013. Defect: crates/kapel/src/harness.rs puts the project NAME into SystemRef.name, so once a project has a system (a switch), SessionExecutor::under_unit_system (kapel-wire sessionexec.rs, from U-847) refuses every executor and reviewer start. LocalHarness gets no journal events, so: the Harness trait in sessionexec.rs gets ONE default method fn unit_system(&mut self, system: Option<String>) that does nothing; SessionExecutor calls it, with kapel_project::systemuse::system_of_unit(project, unit, events), before it asks request() for an executor and for a reviewer (not for a sub-center). LocalHarness keeps the value and uses it as SystemRef.name of the next worker request, falling back to the project name when it is None; the value must not leak into the request of another unit. package_version stays env_version. Change nothing else in kapel-wire. Tests: in kapel-wire, an executor start of a unit with a recorded give-out (given_out_event) asks the harness under that system and is admitted by a harness that follows unit_system; in kapel, a request after unit_system(Some(name)) carries that name and the next one after unit_system(None) carries the project name."""
+
+[[unit]]
+id = "U-1005"
+item = "P-026"
+title = "a unit that left the queue during its merge is not held"
+deps = ["U-1004"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-134, R-041. Defect: when admit_and_move refuses with MergeAdmitError::LeftQueue (the project was archived while the merge ran), mergejob::settle answers Held and LocalFeed keeps the unit in its in-memory held set, so after the project's return this feed never merges it again. Fix: settle answers a new variant (for example Settled::Left) for LeftQueue; the feed records nothing and does not hold the unit. There is no retry loop, because leaving the queue also moves the unit out of the merge queue status (kapel_wire::projectlife leave_merge_queue); check that for the other source of queue_left (kapel_wire::withdraw) too, and if a unit can keep the merge-queue status after queue_left, make the picker (queued.rs) skip a unit whose latest word is queue_left until it enters the queue again. Test: settle of a merge whose unit left the queue gives the new variant, main does not move, and after the unit enters the queue again the feed can start its merge (nothing is held)."""
