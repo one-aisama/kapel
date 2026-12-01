@@ -6983,3 +6983,45 @@ files = ["crates/kapel-project/src/corecheck.rs"]
 size = 70
 check = "cargo test -p kapel-project"
 what = """Serves R-085 and R-095. In crates/kapel-project/src/corecheck.rs recheck_core takes code_rules: Option<&CodeRules> (None means the built-in general set, as at the Principles step) and rebuilds the core with RulesCore::for_template. Its error becomes an enum RecheckError { NoStoredPrinciples, BuiltInRulesBroken } (replacing the unit struct NoStoredPrinciples; a built-in set that cannot be loaded fails, never green; no unwrap or expect). While the Principles step is not passed it still returns Ok(None) first. Update the doc comments and the existing tests. New test: a new project whose Principles step was recorded with None, journaled, re-checked with None under the default settings, is green, and its line count equals that of the stored core (steplog::rules_core). If sample.rs needs a change, keep it minimal."""
+
+# ---------- units added by a sub-center for item P-026: SC-40: the served core drives the build loop on a schedule and starts detached from any interface (R-010, R-091)
+
+[[unit]]
+id = "U-562"
+item = "P-026"
+title = "The served core calls a scheduled step, with or without clients"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """Serves R-010. In crates/kapel-core/src/server.rs add pub fn serve_ticking(core: Core, socket: &Path, stop: Arc<AtomicBool>, every: Duration, tick: impl FnMut(&mut Core) + Send) -> io::Result<()>: exactly serve, plus one more thread inside the same thread scope that locks the core and calls tick once at start and then every `every`, until stop is set; it must notice stop within about POLL even when `every` is long (sleep in POLL steps), and release the lock between calls. The tick runs only after the socket is bound (a refused serve never ticks). serve keeps its signature and calls serve_ticking with a tick that does nothing (no duplicated server code). A poisoned lock sets stop and ends the tick thread. Subscribed clients get the events a tick records, as they get any others. Tests: with no client ever connected a tick that records an event runs repeatedly; a client that connects after some ticks, disconnects, and connects again sees events recorded while it was away; stop ends a server whose period is one hour quickly; a refused serve (a regular file as socket) never ticks. No new dependency; do not change other crates."""
+
+[[unit]]
+id = "U-563"
+item = "P-026"
+title = "Build loop driver: one scheduled turn answers the pending signals and asks for the next unit"
+deps = ["U-562"]
+files = ["crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """Serves R-010, R-091. The crate crates/kapel gets a library beside the binary: new crates/kapel/src/lib.rs (header line, `pub mod drive;`) and new module crates/kapel/src/drive.rs; path dependencies kapel-wire, kapel-plan, kapel-metrics (add others only as needed, tests may use dev-dependencies). pub trait Feed: Send { fn reading(&mut self) -> Option<kapel_plan::UsageReading>; fn signals(&mut self, core: &Core) -> Vec<kapel_wire::buildloop::Signal>; } (the usage reading and what happened since the last turn, e.g. a finished worker). pub struct Driver owning: plan PlanFile, project String, inputs GiveOutInputs, settings Settings, running_subcenters Vec<String>, executor Box<dyn Executor + Send>, feed Box<dyn Feed>, plus the private memory below; pub fn Driver::new. pub fn Driver::turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>>: only the public API of kapel_wire (do not change kapel-wire). Without a usage reading do nothing and do not take signals. Otherwise call buildloop::step for each signal of the feed in order (an error does not stop the later ones), then step with Signal::Next. A usage stop records journal events on every call, so Next is skipped when the previous Next started no unit (its outcomes held no Started and no StartFailed) and since it both the last journal seq (after that call) and the reading are unchanged; a Next that returned an error is retried. Tests with a stand-in executor and feed on a Core in a temp folder, no server: first turn starts a ready unit; a second turn with nothing new adds no event; at a usage reading of 99 the first turn records the stop and the next turns add no event; after the reading drops the unit starts; no reading adds no event and takes no signals; a failing signal is returned as an error and Next still runs. Rebuild the code map. No real sessions."""
+
+[[unit]]
+id = "U-564"
+item = "P-026"
+title = "The serving command runs the driver on a schedule; a unit advances with no client"
+deps = ["U-563"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/unattended.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel"
+what = """Serves R-010, R-091. In crates/kapel/src/drive.rs add pub const TURN: Duration (2 seconds) and pub fn serve_loop(core: Core, socket: &Path, stop: Arc<AtomicBool>, every: Duration, driver: Option<Driver>) -> io::Result<()>: with a driver it calls kapel_core::server::serve_ticking and each tick calls Driver::turn, printing every Err and every StartFailed, Refused and NeedsCenter outcome to stderr, one line each; without a driver it calls serve. In crates/kapel/src/main.rs serve_core takes the Option<Driver> and uses serve_loop with TURN; main passes None, because the product has no session launcher yet (say so in a short comment); behaviour of the existing tests stays. Test R-010's own check with stand-ins, as an integration test crates/kapel/tests/unattended.rs: serve_loop in a thread with a short period, a stand-in executor, and a feed that reports Signal::Worked (green gate mark, accepting verdict, see the tests of kapel-wire buildloop.rs for how to build them) once the unit is running, but only after a flag the test sets; a client connects, reads the state, disconnects; only then set the flag; with no client connected wait for the unit to advance; then connect a new client and see the unit in the merge queue, and check the journal has events recorded after the first client left (run finished, move to the merge queue). Add dev-dependencies as needed. Stop the server at the end, also when an assert fails. No real sessions."""
+
+[[unit]]
+id = "U-565"
+item = "P-026"
+title = "kapel start runs the core as its own detached process"
+deps = ["U-564"]
+files = ["crates/kapel/src/detach.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/detach.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """Serves R-010: a client only connects to the core and never owns it. New library module crates/kapel/src/detach.rs: pub fn spawn_detached(program: &Path, args: &[OsString], log: &Path) -> io::Result<std::process::Child>: stdin null, stdout and stderr appended to the log file; on unix std::os::unix::process::CommandExt::process_group(0), so a Ctrl-C or hangup aimed at the caller's process group does not reach the core; on Windows creation_flags(DETACHED_PROCESS 0x00000008 | CREATE_NEW_PROCESS_GROUP 0x00000200). No unsafe. In main.rs add the command `kapel start [--journal <path>] [--socket <path>]` (usage text and parse updated): if a core already answers on the socket print `kapel core is already running` and exit 0; else create the parent folders, spawn the current executable with `serve --journal <j> --socket <s>` and log file core.log in the journal's folder, then wait up to 5 seconds until the socket accepts a connection: print `kapel core started, pid <n>` and exit 0, without waiting for the child; if the child exits first or the time runs out, kill and reap it when still alive, print an error naming the log file to stderr and exit 1. Integration test crates/kapel/tests/detach.rs using env!("CARGO_BIN_EXE_kapel"): run start with paths in a temp folder (send its output to a file, not a pipe); after the command has exited, `status` on the socket exits 0, twice in a row; a second start says already running; on Linux read /proc/<pid>/stat and check the core's process group differs from the test's; a start that cannot serve (the journal path is a folder) exits 1. The test must stop the core by the printed pid also when an assert fails (a drop guard running `kill <pid>` on unix, `taskkill /F /PID <pid>` on Windows) and remove its temp folder. Keep paths of sockets short."""
