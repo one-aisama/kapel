@@ -7983,3 +7983,25 @@ files = ["crates/kapel-sessions/src/launchargs.rs", "crates/kapel-sessions/src/h
 size = 90
 check = "cargo test -p kapel-sessions"
 what = """Serves R-057. Started has public fields and can be built without a start check, so the launch itself must hold the rule of folderrule.rs. launch_args(os, folder, write_roots) becomes -> Result<Vec<String>, RootInFolder>: with Some(roots) it first calls check_folder_on(os, folder, roots), on every OS, Windows included; None is unrestricted and never refused. restricted_launch, Started::launch and SubcenterStart::launch become -> Result<Launch, RootInFolder>, so a refusal gives no arguments, no hooks and no rule and nothing can be launched. No caller outside this crate exists (check). Adapt the existing tests in launchargs.rs, hardguard.rs and tests/sandbox_launch.rs. New tests: launch_args refuses a root below the folder for Linux, macOS and Windows with a readable reason naming both paths; a Started whose folder holds a write root (build it by changing write_roots of a good start) gives Err from launch; with the fake harness of tests/sandbox_launch.rs, such a launch is refused and no process is started (the refusal comes before Session::start). Do not change start signatures or other crates."""
+
+# ---------- units added by a sub-center for item P-026: SC-48: review notes of U-652 and U-653 (R-051)
+
+[[unit]]
+id = "U-654"
+item = "P-026"
+title = "The folder rule sees through Windows trailing dots and spaces"
+deps = []
+files = ["crates/kapel-sessions/src/folderrule.rs"]
+size = 30
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-652 (R-051), serves R-057. Windows drops trailing dots and spaces of a name, so a folder written with a trailing dot on its last name while a root lies below the same folder written without the dot, passes check_folder_on today (check_write_on does not match doubtful names). Only in crates/kapel-sessions/src/folderrule.rs: for Os::Windows, in the second step only (is a root below the folder), compare copies of the folder and of each root in which trailing dots and spaces are trimmed from every name except '.' and '..' (names are split at both separators; keep the drive and the leading separators; a path that is not UTF-8 stays as written). The first step (is the folder a root or inside one) stays as it is, and the refusal reports the paths as written. Other OSes unchanged. Tests: folder with a trailing dot and with a trailing space holding a root is refused on Windows; a root with a trailing dot in a middle name below the folder is refused on Windows; the same forms pass on Linux; a separate Windows folder still passes. Do not change other files."""
+
+[[unit]]
+id = "U-655"
+item = "P-026"
+title = "Test: a sub-center launch whose folder holds a write root is refused"
+deps = []
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 25
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-653 (R-051), serves R-057. SubcenterStart::launch has no refusal test of its own. Only in the tests of crates/kapel-sessions/src/hardguard.rs: build a good sub-center start, change its write_roots to a path inside its session folder (so the folder is outside every root and holds one) and require that launch gives Err(RootInFolder) with that folder and root, for Os::Linux and Os::Windows as far as the host path form allows (use the host OS for host temp paths, as the other tests do with HOST). No product code change. Do not change other files."""
