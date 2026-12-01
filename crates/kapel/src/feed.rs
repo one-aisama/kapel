@@ -3,12 +3,14 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
 use kapel_device::card::Os;
-use kapel_journal::{Event, Who};
-use kapel_model::Role;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::{Role, UnitStatus};
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
@@ -20,6 +22,7 @@ use serde_json::{Value, json};
 use crate::drive::Feed;
 use crate::gatejob::{gate_steps, spawn_gate};
 use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
@@ -43,6 +46,9 @@ pub struct LocalFeed {
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
     finished: HashSet<String>,
+    /// The running merge with its unit, and the units whose merge is blocked.
+    merge: Option<(String, JoinHandle<Ran>)>,
+    held: HashSet<String>,
 }
 
 impl LocalFeed {
@@ -52,6 +58,8 @@ impl LocalFeed {
             reviews: Reviews::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
+            merge: None,
+            held: HashSet::new(),
         }
     }
 
@@ -105,6 +113,56 @@ impl LocalFeed {
         }
     }
 
+    /// Settles a finished merge. The next one starts only when none was running at the call:
+    /// until the loop has the signals of a settled merge, its unit still looks queued (R-041).
+    fn merges(&mut self, core: &mut Core) -> Vec<Signal> {
+        if let Some((unit, thread)) = self.merge.take() {
+            if !thread.is_finished() {
+                self.merge = Some((unit, thread));
+                return Vec::new();
+            }
+            let ran = thread.join().map_err(|_| "the merge thread panicked".to_owned());
+            match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
+                Settled::Signals(signals) => return signals,
+                Settled::Retry(why) => eprintln!("kapel: the merge of unit {unit:?} runs again: {why}"),
+                Settled::Held(why) => self.hold(core, unit, &why),
+            }
+            return Vec::new();
+        }
+        let queued = core
+            .units()
+            .into_iter()
+            .find(|unit| unit.status == Some(UnitStatus::InMergeQueue) && !self.held.contains(&unit.id));
+        let Some(unit) = queued.map(|unit| unit.id) else {
+            return Vec::new();
+        };
+        let parts = &self.parts;
+        let Some(change) = handed_in(core.events_after(0), &parts.project.name, &unit) else {
+            self.hold(core, unit, "the journal has no handed-in commit");
+            return Vec::new();
+        };
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let ask = MergeAsk {
+            repo: parts.repo.clone(),
+            folder: parts
+                .units
+                .join(format!("merge-{unit}-{}-{number}", std::process::id())),
+            main_branch: parts.project.main_branch.clone(),
+            unit: unit.clone(),
+            change,
+            code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+        };
+        let thread = spawn_merge(ask, steps(parts, &unit), parts.limiter.clone());
+        self.merge = Some((unit, thread));
+        Vec::new()
+    }
+
+    fn hold(&mut self, core: &mut Core, unit: String, why: &str) {
+        self.note(core, "merge_blocked", &unit, json!({"reason": why}));
+        self.held.insert(unit);
+    }
+
     fn note(&self, core: &mut Core, kind: &str, unit: &str, data: Value) {
         write(core, program_event(&self.parts, kind, unit, data));
     }
@@ -143,6 +201,7 @@ impl Feed for LocalFeed {
             let (steps, limiter) = (steps(parts, unit), parts.limiter.clone());
             spawn_gate(repo, units, unit.to_owned(), commit.to_owned(), steps, limiter)
         }));
+        signals.extend(self.merges(core));
         signals
     }
 
@@ -162,6 +221,15 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
             Os::Linux
         },
     }
+}
+
+/// The commit of the latest accepted hand-in of `unit`.
+fn handed_in(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
+    let mut latest = events.iter().rev().map(Recorded::event);
+    let event = latest.find(|event| {
+        event.kind == "result_handed_in" && event.project == project && event.unit.as_deref() == Some(unit)
+    })?;
+    Some(event.data.as_ref()?.get("commit")?.as_str()?.to_owned())
 }
 
 /// The gate steps of the project with the unit's check from the plan.
