@@ -7047,3 +7047,35 @@ files = ["crates/kapel-claude/src/session.rs", "crates/kapel-claude/src/outgoing
 size = 100
 check = "cargo test -p kapel-claude"
 what = """Serves R-006. First read crates/kapel-claude/src/session.rs, outgoing.rs (hook_allow, hook_deny), examples/fake_claude.rs and tests/session.rs. Add two variants to session::Answer: HookAllow(String) and HookDeny(String) (the string is the reason). Session::answer sends outgoing::hook_allow / hook_deny only for an Incoming::HookCallback whose input field hook_event_name is exactly "PreToolUse"; for any other request (can_use_tool, a hook callback of another event or without the field) it is SessionError::Mismatch and nothing is sent (fail closed: a guard must never believe it denied when the answer would be ignored); from the rule this gives RuleMismatch as today. The event name is checked in one place, next to or inside outgoing.rs where the Claude Code names live (outgoing.rs may get a small pub const or helper). Answer::Allow, Deny and Continue keep their meaning, so Allow/Deny on a hook stay Mismatch. Stand-in: in the 'hook' mode the hook_callback input carries hook_event_name "PreToolUse" and tool_name "Bash"; add a mode 'hook-post' that is the same but with hook_event_name "PostToolUse". Tests in a new file crates/kapel-claude/tests/hook_decision.rs (use tests/common for the stand-in; the stand-in echoes every input line): a rule HookDeny reaches the process as exactly the hook_deny line for q2; the same for HookAllow; on a PostToolUse callback both are Mismatch (RuleMismatch from the rule) and nothing is sent, and Continue still answers it; HookDeny on a can_use_tool request is Mismatch and nothing is sent. Existing tests stay unchanged. No other crate is changed (check that cargo build of the workspace stays green)."""
+
+# ---------- cut of U-535 by the center: over the size limit (193 lines). U-535 dropped; its draft is on unit/U-535.
+
+[[unit]]
+id = "U-568"
+item = "P-018"
+title = "kapel-wire: the gate of a unit settles on the systems mark and the code checks of its real diff"
+deps = ["U-534", "U-530"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-050, R-052, R-054, R-133. New module gatepath.rs, part 1 of 3: the product code of the draft (GateInput, GatePathError, settle_unit_gate) unchanged. Only two small tests that need no git repository and none of the draft's `Unit` helper: (a) with no required_systems setting settle_unit_gate is GatePathError::Required and the journal gets no new event; (b) with the setting set and a repo path that is an empty TestDir (not a git repository) it is GatePathError::Change and the journal gets no new event (so no gate_result). The end-to-end tests and the changes to unitdiff.rs are NOT part of this unit. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests use crate::testdir::TestDir and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+[[unit]]
+id = "U-569"
+item = "P-018"
+title = "kapel-wire: end to end, the gate path of a real commit over both systems"
+deps = ["U-568"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/unitdiff.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-050, R-133. Part 2 of 3, tests only: in the tests of crates/kapel-wire/src/gatepath.rs add the draft's `Unit` helper (make unitdiff's test helpers repository and commit pub(crate) in its test module) and two end-to-end tests: both systems green and a clean change give InMergeQueue; windows red gives Running and gate_result failed_steps ["windows: test"]. The deleted-test case is NOT part of this unit."""
+
+[[unit]]
+id = "U-570"
+item = "P-018"
+title = "kapel-wire: end to end, a deleted test goes to rework until its weakening is reviewed"
+deps = ["U-569"]
+files = ["crates/kapel-wire/src/gatepath.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-054. Part 3 of 3, tests only: the draft's test deleted_test_goes_to_rework_until_its_weakening_is_reviewed in crates/kapel-wire/src/gatepath.rs: both systems green and a commit deleting a test give Running with failed_steps ["weakened tests"]; after the unit is moved to AtGate again and codegate::record_weakening_review accepted, the same commit gives InMergeQueue."""
