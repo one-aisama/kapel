@@ -1,12 +1,15 @@
 //! The loop's executor that starts sessions through the checks of `start_executor` (R-005, R-015, R-095).
 
+use crate::buildloop::SubcenterAsk;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
-use kapel_sessions::{RunCap, SessionRecord, Started, WorkerRequest, start_executor, start_reviewer};
+use kapel_sessions::{
+    RunCap, Scope, SessionRecord, Started, WorkerRequest, start_executor, start_reviewer, start_subcenter,
+};
 use std::collections::HashMap;
 
 /// The only thing that touches a real session.
@@ -57,6 +60,39 @@ impl<H: Harness> SessionExecutor<H> {
         self.harness.launch(&started).map_err(unrecorded)?;
         Ok(started.record)
     }
+
+    /// A sub-center start that passed its checks and was launched; it gets no prompt.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn launch_subcenter(&mut self, ask: &SubcenterAsk, existing: &[Scope]) -> Result<(SessionRecord, Scope), Rejected> {
+        let unrecorded = |reason| Rejected { reason, event: None };
+        let request = self.harness.request(Role::Center, "").map_err(unrecorded)?;
+        let scope = Scope {
+            owner: request.number.clone(),
+            items: ask.items.clone(),
+            areas: ask.areas.clone(),
+        };
+        let start = start_subcenter(
+            request.session,
+            request.system,
+            request.number,
+            &self.project,
+            ask.worktree_roots.clone(),
+            existing,
+            scope,
+            ask.line_cap,
+        )
+        .map_err(|refused| Rejected {
+            reason: refused.error.to_string(),
+            event: refused.event,
+        })?;
+        let started = Started {
+            record: start.record,
+            prompt: String::new(),
+            write_roots: start.write_roots,
+        };
+        self.harness.launch(&started).map_err(unrecorded)?;
+        Ok((started.record, start.scope))
+    }
 }
 
 impl<H: Harness> Executor for SessionExecutor<H> {
@@ -104,10 +140,19 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     fn review(&mut self, unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
         Some(self.start_review(unit))
     }
+
+    fn subcenter(
+        &mut self,
+        ask: &SubcenterAsk,
+        existing: &[Scope],
+        _events: &[Recorded],
+    ) -> Option<Result<(SessionRecord, Scope), Rejected>> {
+        Some(self.launch_subcenter(ask, existing))
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::buildloop::StepOutcome;
     use crate::giveout::GiveOutInputs;
@@ -133,11 +178,11 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
 "#;
 
     /// Asks for a session in `folder` and keeps the prompts it launched.
-    struct StandIn {
-        folder: String,
-        number: String,
-        launched: Vec<String>,
-        write_roots: usize,
+    pub(crate) struct StandIn {
+        pub(crate) folder: String,
+        pub(crate) number: String,
+        pub(crate) launched: Vec<String>,
+        pub(crate) write_roots: usize,
     }
 
     impl Harness for StandIn {
@@ -150,7 +195,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                     model: "m1".into(),
                     effort: Effort::Low,
                     permissions: Permissions::Default,
-                    started_by: None,
+                    started_by: (role == Role::Center).then(|| "S-0".into()),
                 },
                 system: SystemRef {
                     name: "sys".into(),
@@ -339,6 +384,43 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         assert_eq!(outcomes.get(1), Some(&rejected));
         assert_eq!(kinds, ["result_handed_in", "session_start_rejected"]);
         assert_eq!(harness.launched.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_subcenter_launches_once_without_a_prompt_and_an_overlapping_one_is_refused() -> R {
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: std::env::temp_dir().join("wt").to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let ask = SubcenterAsk {
+            items: vec!["P-001".into()],
+            areas: Vec::new(),
+            worktree_roots: vec![std::env::temp_dir().join("wt")],
+            line_cap: 2,
+        };
+        let (record, mut scope) = executor
+            .subcenter(&ask, &[], &[])
+            .ok_or("no sub-centers")?
+            .map_err(|refused| refused.reason)?;
+        assert_eq!((record.number.as_str(), scope.owner.as_str()), ("S-1", "S-1"));
+        assert_eq!((&scope.items, &scope.areas), (&ask.items, &ask.areas));
+        assert_eq!(
+            (&executor.harness.launched, executor.harness.write_roots),
+            (&vec![String::new()], 1)
+        );
+        scope.owner = "S-9".into();
+        let outcome = executor.subcenter(&ask, &[scope], &[]).ok_or("no sub-centers")?;
+        let refused = outcome.err().ok_or("started")?;
+        assert_eq!(refused.reason, "item P-001 already belongs to S-9");
+        let kind = refused.event.map(|event| event.kind);
+        assert_eq!(kind.as_deref(), Some("session_start_rejected"));
+        assert_eq!(executor.harness.launched.len(), 1);
         Ok(())
     }
 }

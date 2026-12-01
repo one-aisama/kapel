@@ -19,6 +19,16 @@ use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_runs::run::RunId;
 use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// What the center asks for when it starts a sub-center (R-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubcenterAsk {
+    pub items: Vec<String>,
+    pub areas: Vec<String>,
+    pub worktree_roots: Vec<PathBuf>,
+    pub line_cap: u32,
+}
 
 /// What the loop is told; each signal is answered by one step.
 #[derive(Debug, Clone, PartialEq, Eq)]
