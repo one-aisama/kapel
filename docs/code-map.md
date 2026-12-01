@@ -40,6 +40,7 @@
 | `crates/kapel-device/src/ssh.rs` | An ssh target of a device and the ssh command line that reaches it (R-005, R-061). |
 | `crates/kapel-device/src/sshchild.rs` | A child process run with a time limit (R-061, R-064). |
 | `crates/kapel-device/src/sshline.rs` | The one command string that ssh hands to the shell of a device (R-061, R-133). |
+| `crates/kapel-device/src/sshrun.rs` | One command run over ssh with a time limit (R-061, R-064). |
 | `crates/kapel-device/src/vanish.rs` | The vanished device rule: heartbeat and sweep over the pool (R-063). |
 | `crates/kapel-device/src/waitreason.rs` | Why a queued run waits: all fitting devices are busy, or there is no device for it (R-137). |
 | `crates/kapel-env/src/change.rs` | Who may change a guard or check: the center, or the owner's word for security-class elements. |
