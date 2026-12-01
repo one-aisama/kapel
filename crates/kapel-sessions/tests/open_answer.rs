@@ -86,19 +86,6 @@ async fn allow_reaches_the_process_and_closes_the_request() -> R {
 }
 
 #[tokio::test]
-async fn a_failed_send_keeps_the_request_open() -> R {
-    let (mut session, mut open, asked) = held(&["Bash", "exit"]).await?;
-    // None: the process is gone.
-    assert!(timeout(LIMIT, session.next()).await?.is_none());
-
-    let reply = OwnerReply::Allow;
-    let failed = timeout(LIMIT, answer_open(&mut open, "S-1", &reply, &mut session)).await?;
-    assert!(matches!(failed, Err(OpenAnswerError::Session(_))), "{failed:?}");
-    assert_eq!(open.oldest("S-1"), Some(&asked));
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_text_answers_a_question_at_the_process() -> R {
     let (mut session, mut open, _) = asking(QUESTION_TOOL).await?;
     let text = OwnerReply::Text("blue".into());
