@@ -1,4 +1,11 @@
-//! The usage percent assumed by the local config of a run (R-039).
+//! The usage reading of a local run: a rejected rate limit, else the percent assumed by the local config (R-039).
+
+use kapel_core::core::{Core, CoreError};
+use kapel_journal::{Event, Who};
+use kapel_model::Role;
+use kapel_plan::UsageReading;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 const ASSUMED_KEY: &str = "usage_assumed_percent";
 
@@ -16,9 +23,102 @@ pub fn assumed_percent(config_text: &str) -> Result<Option<u32>, String> {
         .ok_or_else(|| format!("{ASSUMED_KEY} must be an integer from 0 to 100"))
 }
 
+/// 100 when the latest event of any limit kind since the latest core start is a rejection, else the assumed percent.
+/// With neither the reading is 0, and the journal says once per project that usage is not read.
+pub fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Result<UsageReading, CoreError> {
+    if rejected(core) {
+        return Ok(UsageReading { percent: 100 });
+    }
+    if let Some(percent) = assumed {
+        return Ok(UsageReading { percent });
+    }
+    let noted = core.events_after(0).iter().any(|r| {
+        let event = r.event();
+        event.kind == "usage_not_read" && event.project == project
+    });
+    if !noted {
+        core.record(draft(project, "usage_not_read", json!({"text": "usage not read"})))?;
+    }
+    Ok(UsageReading { percent: 0 })
+}
+
+fn rejected(core: &Core) -> bool {
+    let events = core.events_after(0);
+    let start = events.iter().rposition(|r| r.event().kind == "core_started");
+    let mut latest = BTreeMap::new();
+    for recorded in events.iter().skip(start.unwrap_or(0)) {
+        let event = recorded.event();
+        if let (true, Some(data)) = (event.kind == "rate_limit", &event.data) {
+            latest.insert(data["kind"].as_str(), data["status"].as_str());
+        }
+    }
+    latest.values().any(|status| *status == Some("rejected"))
+}
+
+/// A program event with seq 0; `Core::record` sets the seq.
+fn draft(project: &str, kind: &str, data: Value) -> Event {
+    Event {
+        seq: 0,
+        kind: kind.to_string(),
+        project: project.to_string(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: None,
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(data),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    /// A temp folder that is removed when dropped, also when an assert fails.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> std::io::Result<Self> {
+            let dir = std::env::temp_dir().join(format!("kapel-usage-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+
+        fn open(&self) -> Result<Core, CoreError> {
+            Core::open(&self.0.join("journal.jsonl"))
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    fn limit(core: &mut Core, kind: &str, status: &str) -> Result<(), CoreError> {
+        core.record(draft("p", "rate_limit", json!({"kind": kind, "status": status})))?;
+        Ok(())
+    }
+
+    fn notes(core: &Core) -> Vec<(&str, Role, Option<&Value>)> {
+        let events = core.events_after(0).iter().map(|r| r.event());
+        events
+            .filter(|e| e.kind == "usage_not_read")
+            .map(|e| (e.project.as_str(), e.who.role, e.data.as_ref()))
+            .collect()
+    }
 
     #[test]
     fn config_key_absent_or_in_range() {
@@ -37,5 +137,51 @@ mod tests {
             );
         }
         assert!(assumed_percent("not toml [").is_err());
+    }
+
+    #[test]
+    fn rejected_is_100_despite_a_later_allowed_of_another_kind() -> R {
+        let dir = Dir::new("rejected")?;
+        let mut core = dir.open()?;
+        limit(&mut core, "five_hour", "rejected")?;
+        limit(&mut core, "seven_day", "allowed")?;
+        assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 100);
+        assert_eq!(usage_reading(&mut core, "p", None)?.percent, 100);
+        assert!(notes(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_allowed_of_the_same_kind_clears_the_rejection() -> R {
+        let dir = Dir::new("cleared")?;
+        let mut core = dir.open()?;
+        limit(&mut core, "five_hour", "rejected")?;
+        limit(&mut core, "five_hour", "allowed")?;
+        assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 40);
+        assert!(notes(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejection_before_the_latest_core_start_is_not_counted() -> R {
+        let dir = Dir::new("restart")?;
+        limit(&mut dir.open()?, "five_hour", "rejected")?;
+        assert_eq!(usage_reading(&mut dir.open()?, "p", Some(40))?.percent, 40);
+        Ok(())
+    }
+
+    #[test]
+    fn not_read_is_recorded_once_per_project() -> R {
+        let dir = Dir::new("once")?;
+        let mut core = dir.open()?;
+        assert_eq!(usage_reading(&mut core, "p", None)?.percent, 0);
+        drop(core);
+        let mut core = dir.open()?;
+        assert_eq!(usage_reading(&mut core, "p", None)?.percent, 0);
+        let data = json!({"text": "usage not read"});
+        assert_eq!(notes(&core), [("p", Role::Program, Some(&data))]);
+        usage_reading(&mut core, "q", None)?;
+        assert_eq!(notes(&core).len(), 2);
+        Ok(())
     }
 }
