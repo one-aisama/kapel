@@ -210,19 +210,28 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_run_write_leaves_pool_and_list_as_before() -> R {
-        let (_dir, mut core, mut list) = setup("fail-sweep")?;
-        let mut pool = pool_ab()?;
-        let mut last = draft("note", Role::Program, None, json!({}));
-        last.seq = u64::MAX - 2;
-        core.append(last)?;
-        assert!(sweep_and_return(&mut core, &mut pool, &mut list, 1010, 100).is_err());
-        assert_eq!(kinds(&core), ["note", "device_vanished", "run_returned"]);
-        let a = DeviceId::new("a").map_err(|e| e.to_string())?;
-        assert_eq!(pool.state(&a), Some(kapel_device::PoolState::InPool));
-        assert_eq!(list.running_on("a"), [RunId(1), RunId(2)]);
-        assert_eq!(list.running_on("b"), [RunId(3)]);
-        assert!(list.runs().is_empty());
+    fn a_failed_sweep_write_leaves_pool_and_list_as_before() -> R {
+        let cases: [(&str, u64, &[&str]); 2] = [
+            ("fail-vanished", 0, &["note"]),
+            ("fail-returned", 2, &["note", "device_vanished", "run_returned"]),
+        ];
+        for (name, n, written) in cases {
+            let (_dir, mut core, mut list) = setup(name)?;
+            let mut pool = pool_ab()?;
+            let mut last = draft("note", Role::Program, None, json!({}));
+            last.seq = u64::MAX - n;
+            core.append(last)?;
+            assert!(sweep_and_return(&mut core, &mut pool, &mut list, 1010, 100).is_err());
+            assert_eq!(kinds(&core), written);
+            let a = DeviceId::new("a").map_err(|e| e.to_string())?;
+            assert_eq!(pool.state(&a), Some(kapel_device::PoolState::InPool));
+            assert_eq!(list.running_on("a"), [RunId(1), RunId(2)]);
+            assert_eq!(list.running_on("b"), [RunId(3)]);
+            assert!(list.runs().is_empty());
+            for id in [1, 2, 3] {
+                assert!(list.excluded_devices(RunId(id)).is_empty());
+            }
+        }
         Ok(())
     }
 

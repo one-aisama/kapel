@@ -156,6 +156,41 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_unit_does_not_stop_the_next_ready_one() {
+        let dir = TestDir::new("pick", "refused").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        // Both units are ready; U-1 moves to an item whose parent requirement is not known.
+        let text = PLAN
+            .replace("deps = [\"U-1\"]", "")
+            .replacen("item = \"P-1\"", "item = \"P-2\"", 1)
+            .replace(
+                "wave = 1 }]",
+                "wave = 1 }, { id = \"P-2\", title = \"t\", parent = [\"R-2\"], wave = 1 }]",
+            );
+        let plan = parse_plan(&text).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        assert_eq!(picked.unit.as_deref(), Some("U-2"));
+        let refused: Vec<_> = picked.refused.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(refused, ["U-1"]);
+        let reasons = &picked.refused[0].1;
+        assert!(reasons.iter().all(|r| r.kind != RefusalKind::UsageThreshold));
+        assert_eq!(statuses(&core)["U-1"], UnitStatus::InList);
+        assert_eq!(statuses(&core)["U-2"], UnitStatus::Running);
+    }
+
+    #[test]
     fn usage_at_stop_gives_nothing_and_records_one_usage_stop() {
         let dir = TestDir::new("pick", "usage").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();

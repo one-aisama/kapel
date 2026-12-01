@@ -147,6 +147,9 @@ mod tests {
                 kinds,
                 ["run_queued", "session_created", "run_started", "active_started"]
             );
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            let run_started = events.find(|e| e.kind == kind::RUN_STARTED).ok_or("no run_started")?;
+            assert_eq!(run_started.device.as_deref(), Some("dev-a"));
             let active = active_now(core.events_after(0));
             let line = active.first().ok_or("no active line")?;
             assert_eq!((line.kind, line.id.as_str()), (ActiveKind::Line, "1"));
