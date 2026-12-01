@@ -134,6 +134,7 @@
 | `crates/kapel-model/src/status.rs` | Unit and plan item statuses: the closed lists of R-040 with machine names and English labels. |
 | `crates/kapel-pages/src/connect.rs` | The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138). |
 | `crates/kapel-pages/src/lib.rs` | Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125). |
+| `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
 | `crates/kapel-pages/src/projects.rs` | The rows of the projects page, folded from the journal (R-127, R-134, R-135). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
