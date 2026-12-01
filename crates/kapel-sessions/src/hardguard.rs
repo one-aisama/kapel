@@ -26,6 +26,21 @@ pub fn guard_hooks() -> Vec<HookSpec> {
 /// The answer to the input of a hook callback: a hook deny for a guard objection or a missing
 /// tool name, otherwise continue. Never a hook allow, so the permission rules still apply.
 pub fn answer_hook(input: &Value, roots: &[PathBuf], boundary: BashBoundary) -> Answer {
+    let tool = input.get("tool_name").and_then(Value::as_str);
+    answer_hook_on(path_os(boundary, tool), input, roots)
+}
+
+/// The path OS for a caller that names only a boundary; a launch passes the device OS instead.
+/// The lexical Bash check exists only for Windows; file paths keep the OS Kapel runs on.
+fn path_os(boundary: BashBoundary, tool: Option<&str>) -> Os {
+    match boundary {
+        BashBoundary::Lexical if cfg!(windows) || tool == Some("Bash") => Os::Windows,
+        BashBoundary::Sandbox | BashBoundary::Lexical => Os::Linux,
+    }
+}
+
+/// [`answer_hook`] by the rules of the OS of the session's device.
+fn answer_hook_on(os: Os, input: &Value, roots: &[PathBuf]) -> Answer {
     if !is_pre_tool_use(input) {
         return Answer::Continue;
     }
@@ -33,7 +48,7 @@ pub fn answer_hook(input: &Value, roots: &[PathBuf], boundary: BashBoundary) -> 
         return Answer::HookDeny("write guard: hook input has no string tool_name".into());
     };
     let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
-    match objection(tool, tool_input, roots, boundary) {
+    match objection(tool, tool_input, roots, os) {
         Some(why) => Answer::HookDeny(why),
         None => Answer::Continue,
     }
@@ -47,6 +62,16 @@ pub fn session_rule(
     write_roots: Option<Vec<PathBuf>>,
     boundary: BashBoundary,
 ) -> Rule {
+    rule_on(move |tool| path_os(boundary, tool), rules, asker, write_roots)
+}
+
+/// [`session_rule`] with the path OS of each tool use given by `os_of`.
+fn rule_on(
+    os_of: impl Fn(Option<&str>) -> Os + Send + 'static,
+    rules: Vec<PermRule>,
+    asker: Asker,
+    write_roots: Option<Vec<PathBuf>>,
+) -> Rule {
     Box::new(move |incoming| match incoming {
         Incoming::CanUseTool { tool_name, input, .. } => {
             let req = PermRequest {
@@ -55,10 +80,10 @@ pub fn session_rule(
                 asker,
             };
             let roots = write_roots.as_deref();
-            to_answer(&decide_guarded(&rules, &req, roots, boundary))
+            to_answer(&decide_guarded(&rules, &req, roots, os_of(Some(tool_name))))
         }
         Incoming::HookCallback { input, .. } => Some(match &write_roots {
-            Some(roots) => answer_hook(input, roots, boundary),
+            Some(roots) => answer_hook_on(os_of(input.get("tool_name").and_then(Value::as_str)), input, roots),
             None => Answer::Continue,
         }),
         _ => None,
@@ -75,13 +100,12 @@ pub struct Launch {
     pub rule: Rule,
 }
 
-/// A restricted launch: the OS gives one boundary for both the arguments and the rule.
+/// A restricted launch: the one OS of the device decides both the arguments and the rule.
 fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, folder: &str, write_roots: &[PathBuf]) -> Launch {
-    let boundary = BashBoundary::of(os);
     Launch {
         args: launch_args(os, Path::new(folder), Some(write_roots)),
         hooks: guard_hooks(),
-        rule: session_rule(rules, asker, Some(write_roots.to_vec()), boundary),
+        rule: rule_on(move |_| os, rules, asker, Some(write_roots.to_vec())),
     }
 }
 
@@ -145,6 +169,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         }
     }
 
+    /// The OS of the tests that use real host paths.
+    const HOST: Os = if cfg!(windows) { Os::Windows } else { Os::Linux };
+
     /// A path under the repository root of the tests, absolute on the current system.
     fn repo(rest: &str) -> PathBuf {
         Path::new(if cfg!(windows) { r"C:\repo" } else { "/repo" }).join(rest)
@@ -189,12 +216,17 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
 
     #[test]
     fn outside_is_denied_and_inside_continues() {
-        for (tool, input) in uses(&repo("a.rs")) {
-            assert_denied(&hook(tool, &input), "path is outside the worktrees");
+        let roots = [PathBuf::from(r"C:\repo\wt")];
+        let answer = |tool, input| answer_hook_on(Os::Windows, &hook(tool, &input), &roots);
+        for (tool, input) in uses(Path::new(r"C:\repo\a.rs")) {
+            let got = answer(tool, input);
+            assert!(
+                matches!(&got, Answer::HookDeny(m) if m.contains("path is outside the worktrees")),
+                "{tool}: {got:?}"
+            );
         }
-        for (tool, input) in uses(&repo("wt/a.rs")) {
-            let got = answer_hook(&hook(tool, &input), &roots(), BashBoundary::Lexical);
-            assert_eq!(got, Answer::Continue, "{tool}");
+        for (tool, input) in uses(Path::new(r"C:\repo\wt\a.rs")) {
+            assert_eq!(answer(tool, input), Answer::Continue, "{tool}");
         }
     }
 
@@ -257,6 +289,29 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     }
 
     #[test]
+    fn another_letter_case_is_inside_only_on_a_windows_device() {
+        let cases = [
+            (Os::Windows, r"C:\repo\wt", r"c:\REPO\Wt\a.rs", true),
+            (Os::Linux, "/repo/wt", "/repo/wt/a.rs", true),
+            (Os::Linux, "/repo/wt", "/repo/Wt/a.rs", false),
+        ];
+        for (os, root, path, inside) in cases {
+            let roots = [PathBuf::from(root)];
+            let mut rule = restricted_launch(os, allow_all(), Asker::Executor, root, &roots).rule;
+            let [(tool, input), ..] = uses(Path::new(path));
+            let answer = rule(&callback(hook(tool, &input)));
+            assert_eq!(answer == Some(Answer::Continue), inside, "{os:?} {path}: {answer:?}");
+            let ask = Incoming::CanUseTool {
+                request_id: "q".into(),
+                tool_name: tool.into(),
+                input,
+            };
+            let answer = rule(&ask);
+            assert_eq!(answer == Some(Answer::Allow), inside, "{os:?} {path}: {answer:?}");
+        }
+    }
+
+    #[test]
     fn a_started_reviewer_registers_the_hook_and_cannot_write() {
         let mut req = request();
         req.session.role = Role::Reviewer;
@@ -288,6 +343,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let mut windows = got.launch(Os::Windows, allow_all());
         assert!(windows.args.is_empty(), "{:?}", windows.args);
         assert_eq!(windows.hooks, guard_hooks());
+        let [.., (bash, command)] = uses(Path::new(r"C:\repo\a.rs"));
         let answer = (windows.rule)(&callback(hook(bash, &command)));
         assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
     }
@@ -297,7 +353,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
         let code_rules = CodeRules::new(Vec::new()).expect("valid rules");
         let got = start_executor(request(), "p", "U-001", &plan(), &statuses, &code_rules, None).expect("started");
-        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
+        let Launch { args, hooks, .. } = got.launch(Os::Linux, allow_all());
+        let mut rule = got.launch(HOST, allow_all()).rule;
         assert_eq!(hooks, guard_hooks());
         assert!(!got.write_roots.is_empty());
         let added: Vec<String> = got
@@ -336,7 +393,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         };
         let roots = vec![root.clone()];
         let got = start_subcenter(req.session, req.system, "S-1".into(), "p", roots, &[], scope, 2).expect("started");
-        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
+        let Launch { args, hooks, .. } = got.launch(Os::Linux, allow_all());
+        let mut rule = got.launch(HOST, allow_all()).rule;
         assert_eq!(hooks, guard_hooks());
         assert_eq!(args[2..], [format!("--add-dir={}", root.display())]);
         let settings: Value = serde_json::from_str(&args[1]).expect("settings");

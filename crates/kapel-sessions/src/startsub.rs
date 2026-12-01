@@ -80,12 +80,12 @@ mod tests {
     use super::*;
     use crate::decision::{Asker, Decision, Effect, PermRequest, PermRule};
     use crate::guarded::decide_guarded;
-    use crate::launchargs::BashBoundary;
     use crate::params::Permissions;
     use crate::record::SessionError;
     use crate::runcap::ZeroCap;
     use crate::scope::Overlap;
     use crate::start::tests::request;
+    use kapel_device::card::Os;
 
     /// The session and roots of a good start; each test spoils one of them.
     fn good() -> (NewSession, Vec<PathBuf>) {
@@ -188,13 +188,15 @@ mod tests {
             effect: Effect::Allow,
             class: None,
         }];
+        // The roots come from the host temp dir, so the device has the host's OS.
+        let host = if cfg!(windows) { Os::Windows } else { Os::Linux };
         let write = |path: PathBuf| {
             let req = PermRequest {
                 tool_name: "Write".into(),
                 input: serde_json::json!({ "file_path": path }),
                 asker: Asker::Center,
             };
-            decide_guarded(&rules, &req, Some(&got.write_roots), BashBoundary::Lexical)
+            decide_guarded(&rules, &req, Some(&got.write_roots), host)
         };
         let outside = write(std::env::temp_dir().join("a.rs"));
         assert!(matches!(outside, Decision::Deny { reason } if reason.starts_with("write guard: ")));
