@@ -7905,3 +7905,35 @@ files = ["crates/kapel/src/detach.rs", "crates/kapel/src/main.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """Serves R-010. Review note of U-639: after reading the core's pid, start_core retries removing the answer file for up to 5 s regardless of the start deadline; when the pid is read near the deadline and the file stays held, launch in main.rs finds its deadline passed and kills a healthy core. First read launch and start_core. Fix so that after a valid pid was collected there is always time left to see the core's socket: e.g. the collected marker already tells the relay, so limit the retry to a short part of the time left before the deadline (never beyond it, zero when none is left) and make sure launch tries to connect at least once after start_core returns, also when the deadline has passed; keep killing a core that really does not bind. Put the retry limit in a small pure function and unit-test it (much time left, little, none). Also add the missing test of remove_retrying: a file already gone counts as removed (one call). Tests never set process environment variables; no temp file or child left, also after a failed assert. No unsafe code, no new dependency. You may run wincheck.sh test -p kapel (the Windows check script next to kcargo.sh; exit 78 means busy). Do not change other crates."""
+
+# ---------- units added by a sub-center for item P-026: SC-47: review notes of U-631 to U-634 (R-051)
+
+[[unit]]
+id = "U-647"
+item = "P-026"
+title = "kapel-sessions: a drive or backslash path glued to a short option is checked for a Windows device"
+deps = ["U-636"]
+files = ["crates/kapel-sessions/src/bashguard.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-633 (R-057, R-051). bashguard.rs looks for a path glued to a short option only by the starts '/', '~', $HOME, '..' and './', so for a Windows device `tool -oC:\\other\\a`, `tool -o\\other\\a` and `tool -o..\\x` pass unchecked. For Os::Windows the glued text also counts as a path when it starts with a backslash, with a drive letter followed by ':' and a separator, or with '.\\'; Linux and Macos are unchanged. Tests on any host: the three commands are refused for Windows (Outside, Outside, Escape) with root C:\\repo; a glued path inside the root passes; `cc -Isrc\\include` passes."""
+
+[[unit]]
+id = "U-648"
+item = "P-026"
+title = "kapel-sessions: tests of a '..' escape below a worktree root for both device OSes"
+deps = ["U-647"]
+files = ["crates/kapel-sessions/src/writeguard.rs"]
+size = 30
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-631 (R-057, R-051). In writeguard.rs add tests of check_write_on that run on any host: for Os::Linux a path climbing with '..' from inside a root to outside it is Outside and a prefix sibling of the root is Outside (if a test that does not depend on the host already covers a case, do not repeat it); for Os::Windows the same with Windows path texts. Tests only."""
+
+[[unit]]
+id = "U-649"
+item = "P-026"
+title = "kapel-sessions: guard tests require an explicit deny"
+deps = ["U-648"]
+files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/guarded.rs", "crates/kapel-sessions/src/launchargs.rs"]
+size = 50
+check = "cargo test -p kapel-sessions"
+what = """Review notes of U-632 and U-634 (R-057, R-051). Tests only. In the guard tests of hardguard.rs and guarded.rs: the cases that expect a refusal require the explicit deny (Answer::HookDeny with a reason starting 'write guard: ', or the deny answer of the permission request), not only 'not allowed'; this includes the outside cases of outside_is_denied_and_inside_continues and the not-inside cases of the letter case test. The reviewer launch test in hardguard.rs asserts the denyWrite value in the settings JSON itself instead of only comparing with launch_args. In launchargs.rs the denied-folder case also runs for Os::Macos."""
