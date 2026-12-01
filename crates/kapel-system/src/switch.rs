@@ -1,8 +1,9 @@
 //! Switching a guard or check of one system off or on as a recorded change (R-089, R-088).
 
-use kapel_env::change::{Actor, Change, ChangeError as ClassError, apply_change};
+use kapel_env::change::{Actor, Change, ChangeError as ClassError};
 
-use crate::change::{ChangeError, record_owner_word, save};
+use crate::change::ChangeError;
+use crate::guard::GuardError;
 use crate::record::{Author, SystemEvent};
 use crate::store::SystemStore;
 
@@ -33,26 +34,25 @@ impl SystemStore {
         why: &str,
         author: &Author,
     ) -> Result<SystemEvent, SwitchError> {
-        let entry = self.entries.get_mut(name);
-        let entry = entry.ok_or_else(|| SwitchError::UnknownName(name.into()))?;
-        if entry.archived {
-            return Err(SwitchError::Archived);
-        }
-        if why.trim().is_empty() {
-            return Err(SwitchError::BlankWhy);
-        }
-        let mut changed = entry.system.clone();
-        let element = changed.package.elements.iter_mut().find(|e| e.id == element_id);
-        let element = element.ok_or_else(|| SwitchError::UnknownElement(element_id.into()))?;
         let change = if enabled { Change::SwitchOn } else { Change::SwitchOff };
-        let next = apply_change(element, change, actor).map_err(SwitchError::Refused)?;
-        if next == *element {
-            return Err(SwitchError::NoChange);
+        let result = self.change_guard(name, element_id, change, actor, why, author);
+        result.map_err(translate)
+    }
+}
+
+fn translate(error: GuardError) -> SwitchError {
+    match error {
+        GuardError::System(ChangeError::UnknownName(name)) => SwitchError::UnknownName(name),
+        GuardError::System(ChangeError::Archived) => SwitchError::Archived,
+        GuardError::System(ChangeError::BlankWhy) => SwitchError::BlankWhy,
+        GuardError::System(error) => SwitchError::Save(error),
+        GuardError::UnknownElement(id) => SwitchError::UnknownElement(id),
+        GuardError::NoChange => SwitchError::NoChange,
+        GuardError::Refused(error) => SwitchError::Refused(error),
+        // Only adding an element gives these; changing one never does.
+        other @ (GuardError::Create(_) | GuardError::Disabled | GuardError::Invalid(_)) => {
+            SwitchError::Save(ChangeError::Record(format!("{other:?}")))
         }
-        *element = next;
-        let mut event = save(entry, changed, why, author).map_err(SwitchError::Save)?;
-        record_owner_word(&mut event, actor);
-        Ok(event)
     }
 }
 
