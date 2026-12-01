@@ -8,6 +8,7 @@ pub mod gatejob;
 pub mod harness;
 pub mod host;
 pub mod mergejob;
+mod reviewjournal;
 pub mod sessiontask;
 pub mod stop;
 pub mod turns;
