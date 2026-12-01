@@ -18,6 +18,7 @@ pub enum MapState {
 }
 
 /// Every `.rs` file under `root/crates/*/src`, sorted by path; symbolic links are not followed.
+/// Crate folders, folders and files whose names start with a dot are skipped.
 /// A missing `crates` folder gives an empty list.
 pub fn collect_sources(root: &Path) -> io::Result<Vec<SourceFile>> {
     let mut files = Vec::new();
@@ -28,7 +29,7 @@ pub fn collect_sources(root: &Path) -> io::Result<Vec<SourceFile>> {
     };
     for entry in crates {
         let entry = entry?;
-        if !entry.file_type()?.is_dir() {
+        if entry.file_name().as_encoded_bytes().starts_with(b".") || !entry.file_type()?.is_dir() {
             continue;
         }
         let src = entry.path().join("src");
@@ -46,6 +47,9 @@ pub fn collect_sources(root: &Path) -> io::Result<Vec<SourceFile>> {
 fn walk(root: &Path, dir: &Path, files: &mut Vec<SourceFile>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
+        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
         let kind = entry.file_type()?;
         let path = entry.path();
         if kind.is_dir() {
@@ -215,6 +219,27 @@ mod tests {
             "crates/zeta/src/lib.rs",
         ];
         assert_eq!(paths(&root)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn dot_names_are_not_collected() -> io::Result<()> {
+        let root = TestRoot::new("dots", "//! Demo.\n")?;
+        for file in [".hidden/src/lib.rs", "demo/src/.folder/inner.rs", "demo/src/.hidden.rs"] {
+            let path = root.0.join("crates").join(file);
+            fs::create_dir_all(path.with_file_name(""))?;
+            fs::write(path, "fn demo() {}\n")?;
+        }
+        assert_eq!(paths(&root)?, ["crates/demo/src/lib.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn crates_as_a_regular_file_is_an_error() -> io::Result<()> {
+        let root = TestRoot::new("cratesfile", "//! Demo.\n")?;
+        fs::remove_dir_all(root.0.join("crates"))?;
+        fs::write(root.0.join("crates"), "")?;
+        assert!(collect_sources(&root.0).is_err());
         Ok(())
     }
 
