@@ -5,6 +5,7 @@ use kapel_env::change::{Actor, Change};
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 use kapel_system::change::ChangeError;
+use kapel_system::copy::CopyError;
 use kapel_system::edit::Edit;
 use kapel_system::guard::GuardError;
 use kapel_system::record::{Author, SystemEvent};
@@ -58,7 +59,7 @@ pub fn check_owner_word(
         return Err(CitedWordError::OtherSubject);
     }
     let used = events.iter().map(Recorded::event).any(|e| {
-        matches!(e.kind.as_str(), "system_created" | "system_changed")
+        may_cite(e)
             && e.data
                 .as_ref()
                 .is_some_and(|data| data["owner_word"].as_str() == Some(reference))
@@ -67,6 +68,14 @@ pub fn check_owner_word(
         return Err(CitedWordError::AlreadyUsed);
     }
     Ok(())
+}
+
+/// The system events that can carry a cited owner word.
+fn may_cite(event: &Event) -> bool {
+    matches!(
+        event.kind.as_str(),
+        "system_created" | "system_changed" | "system_copied"
+    )
 }
 
 /// Why the systems in the journal cannot be trusted.
@@ -84,7 +93,7 @@ pub enum JournalSystemsError {
 /// the project of the citing event: systems are Kapel-wide, in one journal (R-021, R-099).
 pub fn systems_from_journal(events: &[Recorded]) -> Result<SystemStore, JournalSystemsError> {
     for (index, event) in events.iter().map(Recorded::event).enumerate() {
-        if !matches!(event.kind.as_str(), "system_created" | "system_changed") {
+        if !may_cite(event) {
             continue;
         }
         let Some(data) = &event.data else { continue };
@@ -114,6 +123,7 @@ pub enum LiveError {
     /// The system events already in the journal cannot be trusted.
     History(JournalSystemsError),
     Create(StoreError),
+    Copy(CopyError),
     Change(ChangeError),
     Guard(GuardError),
     Journal(CoreError),
@@ -125,6 +135,14 @@ pub fn create_system(core: &mut Core, asked: Asked, system: System) -> Result<()
     record_checked(core, asked, &name, |store| {
         let made = store.create_with(system, asked.actor, asked.author);
         made.map_err(LiveError::Create)
+    })
+}
+
+/// Copies the source system under the new name and records it; a cited word is about the copy (R-088, R-136).
+pub fn copy_system(core: &mut Core, asked: Asked, source: &str, new_name: &str) -> Result<(), LiveError> {
+    record_checked(core, asked, new_name, |store| {
+        let made = store.copy_system(source, new_name, asked.actor, asked.author);
+        made.map_err(LiveError::Copy)
     })
 }
 
@@ -326,7 +344,7 @@ mod tests {
             (record(word(ban, yes, "other", "web"))?, Err(OtherSubject)),
             (record(word(ban, yes, "kapel", "cli"))?, Err(OtherSubject)),
         ];
-        for kind in ["system_created", "system_changed"] {
+        for kind in ["system_created", "system_changed", "system_copied"] {
             let used = record(good())?;
             record(citation(kind, &used))?;
             rows.push((used, Err(AlreadyUsed)));
@@ -460,6 +478,87 @@ mod tests {
             let refused = JournalSystemsError::Word { seq, error: expected };
             assert_eq!(got, Err(refused), "{name}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn forged_copy_citations_are_refused_with_the_event_seq() -> Result<(), Box<dyn std::error::Error>> {
+        use CitedWordError::{AlreadyUsed, NoRecord, OtherSubject};
+        for (name, expected) in [
+            ("copy-missing", NoRecord),
+            ("copy-foreign", OtherSubject),
+            ("copy-used", AlreadyUsed),
+        ] {
+            let dir = TestDir::new("systemword", name)?;
+            let (mut core, author) = journal(&dir)?;
+            let target = if name == "copy-foreign" { "web" } else { "docs" };
+            let yes = Some(Verdict::Yes);
+            let said = core.record(word(WordKind::SecurityBan, yes, "kapel", target))?;
+            let cited = if name == "copy-missing" {
+                "J-999".to_string()
+            } else {
+                format!("J-{}", said.event().seq)
+            };
+            let mut store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+            let draft = store.copy_system("web", "docs", &Actor::Center, &author);
+            let mut event = draft.map_err(|e| format!("{e:?}"))?.into_event(0, "kapel");
+            event.data.as_mut().ok_or("no data")?["owner_word"] = json!(cited);
+            event.seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+            let mut seq = core.record(event.clone())?.event().seq;
+            if name == "copy-used" {
+                systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+                seq = core.record(event)?.event().seq;
+            }
+            let got = systems_from_journal(core.events_after(0));
+            let refused = JournalSystemsError::Word { seq, error: expected };
+            assert_eq!(got, Err(refused), "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn switched_off_security_is_copied_live_only_with_a_word_about_the_copy() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("systemword", "copy-live")?;
+        let path = dir.join("j.jsonl");
+        let (mut core, author) = journal(&dir)?;
+        let center = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let mut said = |project: &str, target: &str| {
+            let yes = word(WordKind::SecurityBan, Some(Verdict::Yes), project, target);
+            let seq = core.record(yes)?.event().seq;
+            Actor::owner_word(&format!("J-{seq}")).ok_or_else(|| Box::<dyn std::error::Error>::from("no word"))
+        };
+        let off_word = said("kapel", "web")?;
+        let about_source = said("kapel", "web")?;
+        let elsewhere = said("other", "docs")?;
+        let proper = said("kapel", "docs")?;
+        let by = |actor| Asked { actor, ..center };
+        let switched = change_system_guard(&mut core, by(&off_word), "web", "secrets", Change::SwitchOff, "noisy");
+        switched.map_err(|e| format!("{e:?}"))?;
+        let before = std::fs::read(&path)?;
+        let got = copy_system(&mut core, center, "web", "docs");
+        let required = CopyError::Refused(StoreError::OwnerWordRequired("secrets".into()));
+        assert!(matches!(&got, Err(LiveError::Copy(e)) if *e == required), "{got:?}");
+        for actor in [&about_source, &elsewhere] {
+            let got = copy_system(&mut core, by(actor), "web", "docs");
+            let foreign = CitedWordError::OtherSubject;
+            assert!(matches!(got, Err(LiveError::Word(e)) if e == foreign), "{got:?}");
+        }
+        assert_eq!(std::fs::read(&path)?, before);
+        copy_system(&mut core, by(&proper), "web", "docs").map_err(|e| format!("{e:?}"))?;
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        assert!(store.get("docs").is_some());
+        let on = change_system_guard(&mut core, center, "docs", "secrets", Change::SwitchOn, "back");
+        on.map_err(|e| format!("{e:?}"))?;
+        let before = std::fs::read(&path)?;
+        let again = change_system_guard(&mut core, by(&proper), "docs", "secrets", Change::SwitchOff, "again");
+        let used = CitedWordError::AlreadyUsed;
+        assert!(matches!(again, Err(LiveError::Word(e)) if e == used), "{again:?}");
+        assert_eq!(std::fs::read(&path)?, before);
         Ok(())
     }
 }
