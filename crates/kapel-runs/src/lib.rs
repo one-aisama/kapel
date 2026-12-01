@@ -1,5 +1,6 @@
 //! Kapel runs: run kinds and strict requirements.
 
+pub mod cleanup;
 pub mod device;
 pub mod failures;
 pub mod flaky;
