@@ -8005,3 +8005,15 @@ files = ["crates/kapel-sessions/src/hardguard.rs"]
 size = 25
 check = "cargo test -p kapel-sessions"
 what = """Review note of U-653 (R-051), serves R-057. SubcenterStart::launch has no refusal test of its own. Only in the tests of crates/kapel-sessions/src/hardguard.rs: build a good sub-center start, change its write_roots to a path inside its session folder (so the folder is outside every root and holds one) and require that launch gives Err(RootInFolder) with that folder and root, for Os::Linux and Os::Windows as far as the host path form allows (use the host OS for host temp paths, as the other tests do with HOST). No product code change. Do not change other files."""
+
+# ---------- units added by a sub-center for item P-026: SC-48: review note of U-654 (R-051)
+
+[[unit]]
+id = "U-656"
+item = "P-026"
+title = "The folder rule leaves verbatim Windows paths as written"
+deps = []
+files = ["crates/kapel-sessions/src/folderrule.rs"]
+size = 20
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-654 (R-051), serves R-057. Windows neither trims names nor splits at '/' in a verbatim path (the prefix of two backslashes, a question mark and a backslash), but the trimmed copy in crates/kapel-sessions/src/folderrule.rs does both, so in a contrived case (a verbatim folder with '/' inside a name followed by '..' names) a folder that was refused before U-654 now passes. Change only folderrule.rs: a verbatim path is returned unchanged by the trimming step. Remove prefix handling that becomes unused. Tests (Windows rules, raw strings): a verbatim folder holding a verbatim root is still refused; that contrived case (folder: verbatim prefix, then C:, q, then the single piece x/.. , then .. , then p separated by backslashes; root: verbatim prefix, C:, q, p, wt) is refused. Verify the second test fails without the fix. Do not change other files."""
