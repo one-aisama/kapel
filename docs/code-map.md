@@ -213,6 +213,7 @@
 | `crates/kapel-system/src/history.rs` | The package history of one system listed for display, one row per saved version (R-084). |
 | `crates/kapel-system/src/hookrules.rs` | The class rules of a hook change, one check for live changes and replay (R-088). |
 | `crates/kapel-system/src/lib.rs` | Kapel system: the harness-neutral parts a system consists of. |
+| `crates/kapel-system/src/lifehistory.rs` | The history of one system's life read from the journal: creation, changes, copies, archive (R-136, R-084). |
 | `crates/kapel-system/src/record.rs` | Author and journal record of a system change: a session writes systems, not Kapel (R-011, R-012). |
 | `crates/kapel-system/src/replay.rs` | The store rebuilt from its journal events, refusing any broken one (R-012, R-099). |
 | `crates/kapel-system/src/replayguard.rs` | The guard class rules checked again on a replayed system change (R-088). |
