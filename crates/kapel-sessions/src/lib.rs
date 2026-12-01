@@ -4,6 +4,7 @@ pub mod assigned;
 pub mod bashguard;
 pub mod capcheck;
 pub mod decision;
+pub mod folderrule;
 pub mod guarded;
 pub mod hardguard;
 pub mod launchargs;
@@ -31,6 +32,7 @@ pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_e
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };
+pub use folderrule::{RootInFolder, check_folder_on};
 pub use guarded::decide_guarded;
 pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
 pub use launchargs::launch_args;

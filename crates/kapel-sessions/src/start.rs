@@ -1,6 +1,7 @@
 //! Worker start checks with a journalled refusal; executor start with its starting prompt (R-095, R-015, R-005, R-016).
 
 use crate::assigned::{TaskRefusal, given_out};
+use crate::folderrule::RootInFolder;
 use crate::params::{Permissions, SystemRef};
 use crate::record::{NewSession, SessionError, SessionRecord};
 use crate::runcap::{CapReached, RunCap, ZeroCap};
@@ -65,6 +66,8 @@ pub enum StartError {
     NoStarter,
     #[error("worktree root is not absolute: {0}")]
     RelativeRoot(PathBuf),
+    #[error(transparent)]
+    RootInFolder(RootInFolder),
     #[error("the scope owner {0} is not the new session")]
     OwnerMismatch(String),
     #[error(transparent)]
