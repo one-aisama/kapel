@@ -8151,3 +8151,15 @@ files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/gated.rs",
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-015, R-091. New Signal::NoHandIn { unit: String }: the executor's turn ended with no commit. The unit must be running with an open run, else LoopError::NotRunning and nothing recorded. In one core.batch: the open run finishes with RunOutcome::NoResult on its device, the active line ends, the unit moves to Stuck by the program; the outcome is StepOutcome::NeedsCenter. Reuse what the Worked and Gated steps already do to end a run (one shared helper rather than a third copy); the logic may live in gated.rs to keep buildloop.rs small. Test: Next, then NoHandIn gives NeedsCenter, status Stuck, run finished with no result, no active line; a second NoHandIn is NotRunning and records nothing."""
+
+# ---------- units added by a sub-center for item P-005: SC-51: end-to-end run, group D
+
+[[unit]]
+id = "U-669"
+item = "P-005"
+title = "Reviewer facts from the journal make the verdict"
+deps = []
+files = ["crates/kapel-wire/src/reviewfacts.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New module reviewfacts.rs in kapel-wire (R-057): `unit_verdict(events: &[kapel_journal::Recorded], project: &str, unit: &str, commit: &str, env_version: &str, reviewer: &str, accepted: bool, text: &str) -> Result<kapel_gate::review::Verdict, FactsError>`. Facts come only from the journal: commit_at and executor_session from the LATEST event of kind result_handed_in of this project with data.unit == unit and data.commit == commit (data.session is the executor); none -> FactsError::NoHandIn. reviewer_started_at = seq of the session_created event of this project whose data.number == reviewer, event.unit == unit if the event names one (check what created_event/SessionExecutor::start_review record and require exactly what they give), and data.role is reviewer; none -> FactsError::NoReviewer. history_items = 0. Then Verdict::record(&facts, Fingerprint::of(commit, env_version), accepted, text); NotFresh -> FactsError::NotFresh(e). Records nothing. See kapel-reqs/src/freshness.rs for the same idea on requirements and kapel-sessions/src/assigned.rs for the hand-in data. Tests with a Core journal (testdir::TestDir): a reviewer created after the hand-in gives a verdict with that fingerprint, accepted and text; created before the hand-in -> NotFresh(StartedBeforeCommit); the executor's own number is not accepted as reviewer; unknown reviewer, other project and a commit never handed in are refused."""
