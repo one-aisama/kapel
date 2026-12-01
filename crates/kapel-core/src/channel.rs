@@ -33,13 +33,9 @@ pub fn is_socket(path: &Path) -> io::Result<bool> {
 /// a failed query is an error, never a guess.
 #[cfg(windows)]
 fn has_socket_tag(path: &Path) -> io::Result<bool> {
-    let mut fsutil = std::process::Command::new("fsutil.exe");
-    let query = fsutil.args(["reparsepoint", "query"]).arg(path).output()?;
-    if !query.status.success() {
-        return Err(io::Error::other("fsutil cannot read the reparse tag"));
-    }
+    let args = ["reparsepoint".as_ref(), "query".as_ref(), path.as_os_str()];
+    let text = crate::channel_acl::system_tool("fsutil.exe", args)?;
     // The first line gives the tag; its words follow the system language, the hex number does not.
-    let text = String::from_utf8_lossy(&query.stdout);
     Ok(text.lines().next().is_some_and(|line| line.contains("0x80000023")))
 }
 
