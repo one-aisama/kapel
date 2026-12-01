@@ -12,6 +12,7 @@ pub mod centercase;
 pub mod centerfacts;
 pub mod centerplan;
 pub mod codegate;
+pub mod connectionlife;
 pub mod connlimit;
 pub mod counter;
 pub mod device;
