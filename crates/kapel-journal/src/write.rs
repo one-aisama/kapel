@@ -35,26 +35,53 @@ fn now_ms() -> u64 {
     u64::try_from(ms).unwrap_or(u64::MAX)
 }
 
-/// Makes the file end with a newline and returns the fingerprint of its last complete line.
-/// A last record without its newline gets one; an unparsable fragment is cut off.
+/// Splits the last line (without its newline) off the bytes: what is before it, and the line.
+fn split_last(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    if data.is_empty() {
+        return None;
+    }
+    let body = data.strip_suffix(b"\n").unwrap_or(data);
+    let start = body.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let (before, line) = body.split_at(start);
+    Some((before, line))
+}
+
+/// Fingerprint of the last line (`GENESIS` when there is none).
+fn last_fingerprint(data: &[u8]) -> String {
+    match split_last(data) {
+        Some((_, line)) if !line.is_empty() => chain::fingerprint(line),
+        _ => chain::GENESIS.to_owned(),
+    }
+}
+
+/// Drops the lines of an unfinished batch from the end. A line that breaks the chain is kept,
+/// so that reading still reports it.
+fn without_unfinished_batch(mut data: &[u8]) -> &[u8] {
+    while let Some((before, line)) = split_last(data) {
+        match parse_line(line) {
+            Ok((prev, true, _)) if prev == last_fingerprint(before) => data = before,
+            _ => break,
+        }
+    }
+    data
+}
+
+/// Cuts an unparsable last fragment and an unfinished batch, makes the file end with a newline
+/// and returns the fingerprint of its last line.
 fn repair_tail(file: &mut File, data: &[u8]) -> Result<String, JournalError> {
     let cut = data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
     let (head, tail) = data.split_at(cut);
-    if !tail.is_empty() {
-        if parse_line(tail).is_ok() {
-            file.seek(SeekFrom::End(0))?;
-            file.write_all(b"\n")?;
-            file.sync_data()?;
-            return Ok(chain::fingerprint(tail));
-        }
-        file.set_len(u64::try_from(cut).unwrap_or(u64::MAX))?;
+    let whole = if parse_line(tail).is_ok() { data } else { head };
+    let kept = without_unfinished_batch(whole);
+    if kept.len() < data.len() {
+        file.set_len(u64::try_from(kept.len()).unwrap_or(u64::MAX))?;
+        file.sync_data()?;
+    } else if !kept.is_empty() && !kept.ends_with(b"\n") {
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(b"\n")?;
         file.sync_data()?;
     }
-    let body = head.strip_suffix(b"\n").unwrap_or(head);
-    Ok(match body.rsplit(|b| *b == b'\n').next() {
-        Some(line) if !line.is_empty() => chain::fingerprint(line),
-        _ => chain::GENESIS.to_owned(),
-    })
+    Ok(last_fingerprint(kept))
 }
 
 impl Journal {
@@ -130,7 +157,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let rows: Vec<_> = text
             .lines()
-            .map(|l| parse_stored(&chain::detach(l).unwrap().1).unwrap())
+            .map(|l| parse_stored(&chain::detach(l).unwrap().2).unwrap())
             .collect();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].event().seq, rows[1].event().seq), (1, 2));

@@ -15,23 +15,27 @@ pub enum ReadError {
     Chain { line: usize },
 }
 
-/// Result of reading: events in file order and whether a torn last line was skipped.
+/// Result of reading: events in file order and whether a torn end of the file was skipped.
 #[derive(Debug)]
 pub struct ReadOutcome {
     pub events: Vec<Recorded>,
-    /// The last line had no newline and could not be parsed (power loss while writing).
+    /// Power loss while writing: the last line had no newline and could not be parsed, or the
+    /// file ends inside a batch.
     pub torn_tail: bool,
 }
 
-pub(crate) fn parse_line(bytes: &[u8]) -> Result<(String, Recorded), String> {
+/// Parses a stored line: its `prev` fingerprint, its `more` flag and the event.
+pub(crate) fn parse_line(bytes: &[u8]) -> Result<(String, bool, Recorded), String> {
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let (prev, rest) = chain::detach(text)?;
-    Ok((prev, parse_stored(&rest).map_err(|e| e.to_string())?))
+    let (prev, more, rest) = chain::detach(text)?;
+    let recorded = parse_stored(&rest).map_err(|e| e.to_string())?;
+    Ok((prev, more, recorded))
 }
 
 /// Reads every event. A torn last line (no newline, unparsable) is skipped and flagged;
 /// any other unparsable line is an error with its 1-based number. Each line must carry the
 /// fingerprint of the line before it; the first line whose fingerprint differs is `Chain`.
+/// A batch whose last line (the one without `more`) is missing gives no events and is flagged.
 pub fn read_all(path: &Path) -> Result<ReadOutcome, ReadError> {
     let data = std::fs::read(path)?;
     let ends_with_newline = data.last() == Some(&b'\n');
@@ -46,16 +50,25 @@ pub fn read_all(path: &Path) -> Result<ReadOutcome, ReadError> {
     let lines: Vec<&[u8]> = body.split(|b| *b == b'\n').collect();
     let last = lines.len();
     let mut expected = chain::GENESIS.to_owned();
+    // Number of events up to the end of the last finished batch or single line.
+    let mut finished = 0;
     for (i, bytes) in lines.into_iter().enumerate() {
         match parse_line(bytes) {
-            Ok((prev, _)) if prev != expected => return Err(ReadError::Chain { line: i + 1 }),
-            Ok((_, rec)) => {
+            Ok((prev, ..)) if prev != expected => return Err(ReadError::Chain { line: i + 1 }),
+            Ok((_, more, rec)) => {
                 expected = chain::fingerprint(bytes);
                 out.events.push(rec);
+                if !more {
+                    finished = out.events.len();
+                }
             }
             Err(_) if i + 1 == last && !ends_with_newline => out.torn_tail = true,
             Err(reason) => return Err(ReadError::Corrupt { line: i + 1, reason }),
         }
+    }
+    if finished < out.events.len() {
+        out.events.truncate(finished);
+        out.torn_tail = true;
     }
     Ok(out)
 }
@@ -168,6 +181,89 @@ mod tests {
         written(&p, 2);
         Journal::open(&p).unwrap().append(ev(3)).unwrap();
         assert_eq!(read_all(&p).unwrap().events.len(), 3);
+    }
+
+    /// Appends hand-written lines after the file's content, one per `more` flag.
+    fn batch_lines(p: &Path, first_seq: u64, flags: &[bool]) -> String {
+        let mut text = std::fs::read_to_string(p).unwrap();
+        for (seq, more) in (first_seq..).zip(flags) {
+            let prev = text.lines().last().map(|l| chain::fingerprint(l.as_bytes()));
+            let rec = Recorded::stamp(ev(seq), 5);
+            let value = serde_json::to_value(rec).unwrap();
+            let mut json = chain::attach(value, &prev.unwrap_or_default());
+            if *more {
+                json["more"] = true.into();
+            }
+            text.push_str(&format!("{json}\n"));
+        }
+        std::fs::write(p, &text).unwrap();
+        text
+    }
+
+    fn seqs(out: &ReadOutcome) -> Vec<u64> {
+        out.events.iter().map(|r| r.event().seq).collect()
+    }
+
+    #[test]
+    fn unfinished_batch_is_dropped_and_cut_before_the_next_append() {
+        for (name, cut_newline, fragment) in [
+            ("plain", false, ""),
+            ("nonl", true, ""),
+            ("frag", false, "{\"at_ms\":5,\"se"),
+        ] {
+            let (_dir, p) = file(name);
+            written(&p, 2);
+            let mut text = batch_lines(&p, 3, &[true, true]);
+            if cut_newline {
+                text.pop();
+            }
+            std::fs::write(&p, text + fragment).unwrap();
+            let out = read_all(&p).unwrap();
+            assert_eq!((seqs(&out), out.torn_tail), (vec![1, 2], true), "{name}");
+            Journal::open(&p).unwrap().append(ev(5)).unwrap();
+            let out = read_all(&p).unwrap();
+            assert_eq!((seqs(&out), out.torn_tail), (vec![1, 2, 5], false), "{name}");
+        }
+    }
+
+    #[test]
+    fn unfinished_batch_alone_leaves_an_empty_journal() {
+        let (_dir, p) = file("alone");
+        written(&p, 0);
+        batch_lines(&p, 1, &[true, true]);
+        Journal::open(&p).unwrap().append(ev(3)).unwrap();
+        assert_eq!(seqs(&read_all(&p).unwrap()), [3]);
+    }
+
+    #[test]
+    fn finished_batch_reads_whole_with_or_without_the_last_newline() {
+        let (_dir, p) = file("finished");
+        written(&p, 1);
+        let text = batch_lines(&p, 2, &[true, true, false]);
+        for content in [text.as_str(), text.trim_end()] {
+            std::fs::write(&p, content).unwrap();
+            let out = read_all(&p).unwrap();
+            assert_eq!((seqs(&out), out.torn_tail), (vec![1, 2, 3, 4], false));
+            drop(Journal::open(&p).unwrap());
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn broken_chain_in_an_unfinished_batch_stays_after_reopen() {
+        let (_dir, p) = file("batchchain");
+        written(&p, 2);
+        batch_lines(&p, 3, &[true, true]);
+        rewrite(&p, |l| drop(l.remove(1)));
+        for content_has_newline in [true, false] {
+            let mut text = std::fs::read_to_string(&p).unwrap();
+            if !content_has_newline {
+                text.pop();
+            }
+            std::fs::write(&p, text).unwrap();
+            drop(Journal::open(&p).unwrap());
+            assert!(matches!(read_all(&p), Err(ReadError::Chain { line: 2 })));
+        }
     }
 
     #[test]
