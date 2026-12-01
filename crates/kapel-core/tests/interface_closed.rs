@@ -107,6 +107,16 @@ fn event_seq(reader: &mut impl BufRead) -> R<u64> {
     }
 }
 
+/// Records one owner command through a client of its own; returns the seq the core acked.
+fn command(socket: &Path) -> R<u64> {
+    let pause = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+    let lines = request(socket, pause, WAIT)?;
+    match reply(&mut lines.get(1).ok_or("no command reply")?.as_bytes())? {
+        Response::Ack { seq } => Ok(seq),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
 fn still_serving(live: &Live) -> R {
     sleep(SETTLE);
     assert!(!live.server.is_finished(), "the server ended");
@@ -150,10 +160,7 @@ fn a_subscriber_dropped_without_goodbye_stops_nothing() -> R {
     drop(subscriber);
     sleep(SETTLE);
     // A new event: the one the dropped subscriber was waiting for.
-    let pause = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
-    let lines = request(&live.socket, pause, WAIT)?;
-    let ack = reply(&mut lines.get(1).ok_or("no command reply")?.as_bytes())?;
-    assert_eq!(ack, Response::Ack { seq: 4 });
+    assert_eq!(command(&live.socket)?, 4);
     still_serving(&live)?;
     finish(live)
 }
@@ -166,5 +173,47 @@ fn a_client_dropped_in_the_middle_of_a_line_stops_nothing() -> R {
     sleep(SETTLE);
     drop(half);
     still_serving(&live)?;
+    finish(live)
+}
+
+#[test]
+fn a_dead_subscriber_with_unread_events_does_not_block_the_core() -> R {
+    let live = start("unread")?;
+    // From here on it reads nothing: the history and every later event stay unread.
+    let subscriber = client(&live.socket, "{\"type\":\"subscribe\",\"from_seq\":0}\n")?;
+    for seq in 4..=8 {
+        assert_eq!(command(&live.socket)?, seq);
+    }
+    // The server sends them to the subscriber before it dies.
+    sleep(SETTLE);
+    drop(subscriber);
+    for seq in 9..=13 {
+        assert_eq!(command(&live.socket)?, seq);
+    }
+    still_serving(&live)?;
+    finish(live)
+}
+
+#[test]
+fn a_later_client_gets_every_event_recorded_while_no_client_was_there() -> R {
+    let live = start("later")?;
+    let mut first = client(&live.socket, "{\"type\":\"subscribe\",\"from_seq\":0}\n")?;
+    for seq in 1..=3 {
+        assert_eq!(event_seq(&mut first)?, seq);
+    }
+    drop(first);
+    sleep(SETTLE);
+    // No subscriber is there; each command's sender is gone as soon as it has its ack.
+    for seq in 4..=8 {
+        assert_eq!(command(&live.socket)?, seq);
+    }
+    let mut later = client(&live.socket, "{\"type\":\"subscribe\",\"from_seq\":3}\n")?;
+    for seq in 4..=8 {
+        assert_eq!(event_seq(&mut later)?, seq);
+    }
+    // The stream goes on from there: nothing twice, nothing skipped.
+    assert_eq!(command(&live.socket)?, 9);
+    assert_eq!(event_seq(&mut later)?, 9);
+    drop(later);
     finish(live)
 }
