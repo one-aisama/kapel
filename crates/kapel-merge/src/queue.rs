@@ -86,7 +86,8 @@ impl Queue {
     }
 
     /// Admit a checked stack; only a green check on the current head and an exact prefix merges.
-    pub fn admit(&mut self, check: &Check, green: bool) -> Result<Admitted, AdmitError> {
+    /// Outside the crate the way in is [`crate::mapqueue::admit_fresh_map`].
+    pub(crate) fn admit(&mut self, check: &Check, green: bool) -> Result<Admitted, AdmitError> {
         self.validate(check)?;
         if !green {
             return Ok(Admitted { merged: Vec::new() });
