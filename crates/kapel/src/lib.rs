@@ -11,6 +11,7 @@ pub mod host;
 pub mod localconfig;
 mod localos;
 pub mod mergejob;
+pub mod ownerstops;
 pub mod projectfiles;
 pub mod queued;
 pub mod recover;
