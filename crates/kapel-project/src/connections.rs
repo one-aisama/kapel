@@ -1,6 +1,14 @@
-//! The checks of the list of connections of a project and its primary one (R-140).
+//! The connections of a project and its primary one: the checks of a list and the event that sets it (R-140).
 
+use crate::registry::registry;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
+use kapel_system::connection::Connections;
+use serde_json::json;
 use std::fmt;
+
+/// The kind of the event of a listing, with data `{connections, primary}`.
+pub const CONNECTIONS_SET: &str = "project_connections_set";
 
 /// The connections of one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,10 +63,49 @@ pub fn check_list(known: &[&str], connections: &[String], primary: &str) -> Resu
     Ok(())
 }
 
+/// The event of the owner's listing with `seq` 0, for the caller to append.
+pub fn set_connections(
+    project: &str,
+    events: &[Recorded],
+    who: Who,
+    connections: &[String],
+    primary: &str,
+) -> Result<Event, ConnectionsError> {
+    if !registry(events).iter().any(|reg| reg.card.name == project) {
+        return Err(ConnectionsError::NotRegistered);
+    }
+    if who.role != Role::Owner {
+        return Err(ConnectionsError::NotOwner);
+    }
+    let added = Connections::from_events(events);
+    let known: Vec<&str> = added.list().iter().map(|c| c.name.as_str()).collect();
+    check_list(&known, connections, primary)?;
+    Ok(Event {
+        seq: 0,
+        kind: CONNECTIONS_SET.to_string(),
+        project: project.to_string(),
+        who,
+        unit: None,
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(json!({"connections": connections, "primary": primary})),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card::{ProjectCard, ProjectKind, Registration};
+    use crate::registry::registration_event;
     use ConnectionsError::{NoneListed, NotOwner, NotRegistered, PrimaryNotListed, Repeated, Unknown};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::{Journal, read_all};
+    use kapel_system::connection::{Connection, added_event};
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(ToString::to_string).collect()
@@ -114,5 +161,71 @@ mod tests {
     #[test]
     fn a_list_of_known_connections_with_a_listed_primary_is_accepted() {
         assert_eq!(check_list(&["a", "b", "c"], &names(&["b", "a"]), "a"), Ok(()));
+    }
+
+    fn who(role: Role) -> Who {
+        Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        }
+    }
+
+    /// A journal with the registered project "p" and the connections "a" and "b", read back.
+    fn journaled(test: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let card = ProjectCard {
+            number: 1,
+            name: "p".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let registration = Registration { card, package };
+        let path = std::env::temp_dir().join(format!("kapel-project-connections-{}-{test}", std::process::id()));
+        let mut journal = Journal::open(&path)?;
+        journal.append(registration_event(&registration, who(Role::Owner))?)?;
+        for name in ["a", "b"] {
+            journal.append(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: name.into(),
+                device: "d1".into(),
+            }))?;
+        }
+        let events = read_all(&path)?.events;
+        std::fs::remove_file(&path)?;
+        Ok(events)
+    }
+
+    #[test]
+    fn only_the_owner_sets_the_connections_of_a_registered_project() -> Result<(), Box<dyn std::error::Error>> {
+        let events = journaled("refused")?;
+        let refusals = [("r", Role::Center, NotRegistered), ("p", Role::Center, NotOwner)];
+        for (project, role, error) in refusals {
+            // The empty list shows that these refusals come before the checks of the list.
+            let refused = set_connections(project, &events, who(role), &[], "a");
+            assert_eq!(refused, Err(error));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_event_lists_connections_known_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
+        let events = journaled("set")?;
+        let set = |list: &[&str]| set_connections("p", &events, who(Role::Owner), &names(list), "a");
+        assert_eq!(set(&["a", "c"]), Err(Unknown("c".into())));
+        let event = set(&["b", "a"])?;
+        assert_eq!(
+            (event.seq, event.kind.as_str(), event.project.as_str()),
+            (0, "project_connections_set", "p")
+        );
+        assert_eq!(event.who, who(Role::Owner));
+        assert_eq!(event.data, Some(json!({"connections": ["b", "a"], "primary": "a"})));
+        Ok(())
     }
 }
