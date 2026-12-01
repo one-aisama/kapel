@@ -9,8 +9,9 @@ use kapel_core::core::Core;
 use kapel_device::card::Os;
 use kapel_gate::reviewtask::parse_verdict;
 use kapel_gate::steps::Gate;
-use kapel_journal::{Event, Recorded, Who};
+use kapel_journal::{Event, Who};
 use kapel_model::Role;
+use kapel_runs::local::GateRun;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::reviewfacts::unit_verdict;
 
@@ -27,7 +28,7 @@ pub struct ReviewCtx<'a> {
 struct Pending {
     commit: String,
     base: String,
-    thread: Option<JoinHandle<Gate>>,
+    thread: Option<JoinHandle<GateRun>>,
     gate: Option<Gate>,
     /// The reviewer's number, whether it passed the commit, and its reasons.
     answer: Option<(String, bool, String)>,
@@ -78,11 +79,11 @@ impl Reviews {
         &mut self,
         core: &mut Core,
         ctx: &ReviewCtx,
-        spawn: &mut dyn FnMut(&str, &str) -> JoinHandle<Gate>,
+        spawn: &mut dyn FnMut(&str, &str) -> JoinHandle<GateRun>,
     ) -> Vec<Signal> {
         let mut signals = Vec::new();
         for (unit, mut review) in take(&mut self.pending) {
-            match review.step(core.events_after(0), ctx, &unit, spawn) {
+            match review.step(core, ctx, &unit, spawn) {
                 Ok(Some(signal)) => signals.push(signal),
                 Ok(None) => {
                     self.pending.insert(unit, review);
@@ -98,19 +99,26 @@ impl Pending {
     /// The Gated signal once gate and answer are both there; an error ends the review without one.
     fn step(
         &mut self,
-        events: &[Recorded],
+        core: &mut Core,
         ctx: &ReviewCtx,
         unit: &str,
-        spawn: &mut dyn FnMut(&str, &str) -> JoinHandle<Gate>,
+        spawn: &mut dyn FnMut(&str, &str) -> JoinHandle<GateRun>,
     ) -> Result<Option<Signal>, String> {
-        if !accepted_hand_in(events, ctx.project, unit, &self.commit)? {
+        if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
             return Ok(None);
         }
         if self.gate.is_none() {
             match self.thread.take() {
                 None => self.thread = Some(spawn(unit, &self.commit)),
                 Some(thread) if thread.is_finished() => {
-                    self.gate = Some(thread.join().map_err(|_| "the gate thread panicked")?);
+                    let run = thread.join().map_err(|_| "the gate thread panicked")?;
+                    if let Some(output) = run.prepare_output {
+                        let data = serde_json::json!({"output": output, "gate": "unit"});
+                        let mut event = program_event(ctx, "prepare_failed", unit, data);
+                        event.commit = Some(self.commit.clone());
+                        record(core, event);
+                    }
+                    self.gate = Some(run.gate);
                 }
                 running => self.thread = running,
             }
@@ -120,7 +128,7 @@ impl Pending {
         };
         let (project, env_version) = (ctx.project, ctx.env_version);
         let verdict = unit_verdict(
-            events,
+            core.events_after(0),
             project,
             unit,
             &self.commit,
@@ -145,9 +153,15 @@ impl Pending {
 
 /// Records why the review of a unit ended without a gate result, and sends the unit to the center.
 fn failed(core: &mut Core, ctx: &ReviewCtx, unit: &str, reason: &str) -> Signal {
-    let event = Event {
+    let data = serde_json::json!({"reason": reason});
+    record(core, program_event(ctx, "review_failed", unit, data));
+    Signal::NoHandIn { unit: unit.to_owned() }
+}
+
+fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Value) -> Event {
+    Event {
         seq: 0,
-        kind: "review_failed".to_owned(),
+        kind: kind.to_owned(),
         project: ctx.project.to_owned(),
         who: Who {
             role: Role::Program,
@@ -163,19 +177,23 @@ fn failed(core: &mut Core, ctx: &ReviewCtx, unit: &str, reason: &str) -> Signal 
         package_version: None,
         outcome: None,
         cause: None,
-        data: Some(serde_json::json!({"reason": reason})),
-    };
-    // A journal fault stays set in the core; the unit still goes to the center.
-    if let Err(error) = core.record(event) {
-        eprintln!("kapel: the failed review of unit {unit:?} is not recorded: {error}");
+        data: Some(data),
     }
-    Signal::NoHandIn { unit: unit.to_owned() }
+}
+
+/// A journal fault stays set in the core; the review goes on.
+fn record(core: &mut Core, event: Event) {
+    let (kind, unit) = (event.kind.clone(), event.unit.clone());
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: {kind} of unit {unit:?} is not recorded: {error}");
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use kapel_gate::steps::StepResult;
+    use kapel_journal::Recorded;
     use serde_json::{Value, json};
     use std::error::Error;
     use std::path::PathBuf;
@@ -227,6 +245,13 @@ mod tests {
         }
     }
 
+    fn green_run() -> GateRun {
+        GateRun {
+            gate: green(),
+            prepare_output: None,
+        }
+    }
+
     fn handed_in() -> Reviews {
         let mut reviews = Reviews::default();
         reviews.handed_in("U-1", "c1", "b0");
@@ -239,7 +264,7 @@ mod tests {
         let mut spawned = Vec::new();
         let mut spawn = |unit: &str, commit: &str| {
             spawned.push(format!("{unit} {commit}"));
-            std::thread::spawn(green)
+            std::thread::spawn(green_run)
         };
         assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
         assert!(reviews.pending["U-1"].thread.is_none());
@@ -263,6 +288,47 @@ mod tests {
         );
         assert_eq!(spawned, ["U-1 c1"]);
         assert!(reviews.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_prepare_is_recorded_once_and_only_with_its_output() -> R {
+        for (label, output) in [("prepare", Some("no network")), ("silent", None)] {
+            let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
+            temp.hand_in()?;
+            let mut spawn = |_: &str, _: &str| {
+                let prepare_output = output.map(str::to_owned);
+                std::thread::spawn(|| GateRun {
+                    gate: green(),
+                    prepare_output,
+                })
+            };
+            while reviews.pending["U-1"].gate.is_none() {
+                reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+                std::thread::yield_now();
+            }
+            // A later pass of the same review, still without an answer, records nothing more.
+            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            let events = temp.1.events_after(0).iter().map(Recorded::event);
+            let got: Vec<_> = events
+                .filter(|event| event.kind == "prepare_failed")
+                .map(|e| {
+                    (
+                        e.who.role,
+                        e.project.as_str(),
+                        e.unit.as_deref(),
+                        e.commit.as_deref(),
+                        &e.data,
+                    )
+                })
+                .collect();
+            let data = output.map(|output| Some(json!({"output": output, "gate": "unit"})));
+            let want: Vec<_> = data
+                .iter()
+                .map(|data| (Role::Program, "p", Some("U-1"), Some("c1"), data))
+                .collect();
+            assert_eq!(got, want);
+        }
         Ok(())
     }
 
@@ -292,7 +358,7 @@ mod tests {
         let (mut temp, mut reviews) = (Temp::new("rejected")?, handed_in());
         temp.hand_in()?;
         temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
-        let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _| std::thread::spawn(green));
+        let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _| std::thread::spawn(green_run));
         assert_eq!(signals, [Signal::NoHandIn { unit: "U-1".into() }]);
         Ok(())
     }
