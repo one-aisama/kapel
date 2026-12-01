@@ -36,6 +36,7 @@
 | `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and the device probe plan. |
 | `crates/kapel-device/src/pool.rs` | Device pool: states and the in-memory registry of devices (R-060, R-062). |
 | `crates/kapel-device/src/probe.rs` | Device probe plan (commands per OS as data) and parsing of what a device printed (R-062). |
+| `crates/kapel-device/src/silent.rs` | A withdrawn device that goes silent while its runs are going is reported lost (R-063, R-137). |
 | `crates/kapel-device/src/vanish.rs` | The vanished device rule: heartbeat and sweep over the pool (R-063). |
 | `crates/kapel-device/src/waitreason.rs` | Why a queued run waits: all fitting devices are busy, or there is no device for it (R-137). |
 | `crates/kapel-env/src/change.rs` | Who may change a guard or check: the center, or the owner's word for security-class elements. |
