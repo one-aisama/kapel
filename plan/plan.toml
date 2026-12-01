@@ -7583,3 +7583,15 @@ files = ["crates/kapel-sessions/src/bashguard.rs"]
 size = 25
 check = "cargo test -p kapel-sessions"
 what = """Serves R-057, R-051 (review note of U-614). First read crates/kapel-sessions/src/bashguard.rs. Leading '@' and '{' are removed only from a whole word, so curl -d@/etc/a and -o{/etc/a,b} still pass. Remove them also from the text glued to a short option before it is tested for a path: -d@/etc/a and -o{/etc/a,b} are Outside on /etc/a, -d@~/a is Home; -d@data.json and -I./a still pass. Add tests for these; existing tests stay unchanged."""
+
+# ---------- units added by a sub-center for item P-026: SC-44: second review notes of the hard write guard (R-051)
+
+[[unit]]
+id = "U-617"
+item = "P-026"
+title = "kapel-sessions: the sub-center guard test tells its write roots from its session folder"
+deps = []
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 20
+check = "cargo test -p kapel-sessions"
+what = """Serves R-016, R-051 (review note of U-615). First read the test a_started_subcenter_writes_only_inside_its_roots in crates/kapel-sessions/src/hardguard.rs. The worktree root it passes equals the session folder of request(), so it would still pass if the rule took the session folder instead of write_roots. Use a root that differs from the session folder (for example a sibling folder under the temp dir) and also assert that a write inside the session folder but outside the root is refused by the hook. Test code only."""
