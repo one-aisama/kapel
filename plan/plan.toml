@@ -12448,3 +12448,15 @@ files = ["crates/kapel/src/serve.rs", "docs/code-map.md"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-138. build_driver calls kapel_wire::envlife::record_first_connections(core) once, so that a later disconnect is not refused as NotConnected; it records nothing for an environment that has any link history. Test: building the driver twice records the connected event once."""
+
+# ---------- units added by a sub-center for item P-005: SC-71 urgent: the store lock outlives its drop while a forked child holds a copy of the handle (flaky gate test)
+
+[[unit]]
+id = "U-1062"
+item = "P-005"
+title = "Store lock is released at drop even when a child holds a copy of the handle"
+deps = []
+files = ["crates/kapel-runs/src/storeuse.rs", "crates/kapel-runs/src/local.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """R-077, urgent: local::tests::a_gate_locks_its_store_and_marks_its_build is flaky (assertion try_lock_for_removal() is some, after the gate) and reddens other gates. Cause to PROVE: a file lock of the standard library belongs to the open file description. Rust already opens files close-on-exec, but between fork and exec a child spawned by ANOTHER thread of the process holds a duplicate of the descriptor; when the gate then only closes its handle, the lock stays until that child execs. This is a product defect too (a lock outlives the gate). FIX in storeuse.rs: lock_in_use and try_lock_for_removal return a guard type (such as pub struct StoreLock holding the File, must_use) whose Drop calls File::unlock explicitly, which releases the lock for every duplicate of the descriptor; adjust local.rs (the InUse type) and other users. PROVE FIRST with a deterministic test in storeuse.rs: take a lock, make a duplicate of the underlying file with try_clone (it shares the open file description exactly like the forked child), drop the guard while the duplicate is still alive, and assert that try_lock_for_removal() gives the lock; do it for the shared and for the removal lock. Show that this test fails without the explicit unlock (temporarily remove the Drop body) and passes with it. Do not weaken any assertion: no retries and no sleeps in the existing tests. Then run the whole kapel-runs tests with default parallel threads at least 100 times in a row with 0 failures (all heavy runs through the run limiter as for the gate; build once, then you may run the test binary in a loop, in batches short enough for your command time limit) and state the counts you observed in your final report."""
