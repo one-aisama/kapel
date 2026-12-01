@@ -9295,3 +9295,32 @@ files = ["crates/kapel-wire/src/unitdiff.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-052, R-056. unitdiff.rs reads the diff lossily (String::from_utf8_lossy in the git runner) and calls parse_diff. Make read_unit_diff pass the raw bytes of `git diff` to kapel_code::diff::parse_diff_bytes, so a diff that is not valid UTF-8 is UnitDiffError::Diff, never a silently changed diff. Split the private git runner so it returns bytes; the other uses (merge-base, show, test helpers) may keep a text form. Public signatures stay. Test in a temp repository: a committed file with the bytes 0xff 0xfe in a text line gives the Diff error naming `diff is not valid UTF-8`."""
+
+# Item added by a sub-center for the center: SC-64: a project is archived, not erased (R-134)
+[[item]]
+id = "P-032"
+title = "A project is archived, not erased"
+parent = ["R-134"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-032: SC-64: a project is archived, not erased (R-134)
+
+[[unit]]
+id = "U-769"
+item = "P-032"
+title = "kapel-project: archive and return of a project in the journal"
+deps = []
+files = ["crates/kapel-project/src/archive.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-134, R-044, R-099. New module archive.rs. `pub fn archived(project, events: &[Recorded]) -> bool` folds the events of kinds project_archived and project_returned: only events of that project (event.project), written by who.role Owner, after the project's registration count; an archive of an archived project or a return of one that is not archived changes nothing. `pub fn archive_project(project, events, who: Who) -> Result<Event, ArchiveError>` and `pub fn return_project(project, events, who) -> Result<Event, ArchiveError>` build the event (seq 0, as registry::registration_event does) for the caller to append; ArchiveError: NotRegistered, NotOwner (who.role is not Owner), AlreadyArchived, NotArchived. Nothing is erased: registry() still lists an archived project. Tests: archive, return and archive again through a journal; each refusal; a forged event of another role and one before the registration are ignored; the registry still lists the project."""
+
+[[unit]]
+id = "U-770"
+item = "P-032"
+title = "kapel-project: what an archive stops: give-out, open sessions, queued runs"
+deps = ["U-769"]
+files = ["crates/kapel-project/src/archiveeffects.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-134. New module archiveeffects.rs, pure functions the build loop calls (do not touch other crates; kapel-runs becomes a dependency of kapel-project). `gives_out(project, events) -> bool`: false while the project is archived. `closing_events(project, events) -> Vec<NewEvent>` (NewEvent of kapel-sessions): empty unless the project is archived; otherwise one event per session of that project in Registry::from_events whose state is not terminal, in list order, with who.session set to the session number and role Program, so that after appending them the registry shows each of them in a terminal state: kind session_dropped for a started session, kind session_start_rejected for one with no state yet; data says the cause is the archive of the project (look at kapel-sessions record and capcheck for the shape of these events). `runs_to_leave(project, events, queued: &[kapel_runs::list::Run]) -> Vec<RunId>`: empty unless archived; otherwise the ids of the waiting runs whose ProjectId is the project, in queue order (the caller passes RunList::runs() and cancels each id; runs already started are not in that list). Tests with two projects, each with sessions (working, not started, finished) and queued runs: only the archived project's are returned; the appended closing events leave no open session and no registry anomaly; after the return gives_out is true and the lists are empty."""
