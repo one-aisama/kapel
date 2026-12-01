@@ -30,6 +30,7 @@ pub mod rolemodel;
 pub mod run;
 pub mod runevents;
 pub mod session;
+pub mod sessionexec;
 pub mod settingslog;
 pub mod skeletongate;
 pub mod status;
