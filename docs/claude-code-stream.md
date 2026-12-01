@@ -77,3 +77,7 @@ A plain `sleep 60` is blocked by Claude Code itself before it runs ("standalone 
 - Running without `--setting-sources=` (device settings and permissions may allow tools without asking the program).
 - A full character-by-character comparison of the capability list between the two Claude Code versions.
 - Complex quoted arguments through `cmd` on Windows; only simple arguments were tried.
+
+## Answering a question (AskUserQuestion)
+
+Live check (2026-12-01, Claude Code 2.1.333, model haiku, `--permission-prompt-tool stdio`, `--setting-sources=`): the question arrives as `can_use_tool` with `tool_name: AskUserQuestion` and the input `{"questions":[{"question","header","options":[{"label","description"}],"multiSelect"}]}`. The program answered `{"behavior":"allow","updatedInput":{"questions":<the same questions>,"answers":{"<question text>":"blue"}}}`. The tool result came back as `The user answered: "Which colour do you prefer?"="blue". …` and the model's final text was `CHOSEN=blue`. The answer value is a label of an option or the owner's own text; for a multi-select question an array of labels (or labels joined with ", ").
