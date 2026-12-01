@@ -3,7 +3,7 @@
 use super::body::body;
 use super::hit::Hit;
 use super::view::View;
-use super::widgets::{put, rule, width};
+use super::widgets::{hint_lines, put, put_spans, rule, spans_width, width};
 use super::window::{frame, window_rect};
 use crate::theme;
 use ratatui::buffer::Buffer;
@@ -79,6 +79,17 @@ pub fn render(
         rule(buf, inner_x, y + 1, inner_w);
         y += 2;
     }
+    // Hints on the last inner rows, centred; the last line is the lowest.
+    let hy = bottom.saturating_sub(1);
+    for (i, line) in hint_lines(&view.hints, fr.content_w()).iter().rev().enumerate() {
+        let ly = hy.saturating_sub(u16::try_from(i).unwrap_or(u16::MAX));
+        if ly <= y {
+            break;
+        }
+        let w = spans_width(line);
+        put_spans(buf, r.x + r.width.saturating_sub(w) / 2, ly, line, w);
+        marks.hints_y = Some(hy);
+    }
     // The last content row is five rows above the bottom border.
     let height = bottom.saturating_sub(4).saturating_sub(y);
     let area = Rect::new(inner_x, y, inner_w, height);
@@ -132,5 +143,21 @@ mod tests {
         let plain = drawn(100, &View::default()).0.win;
         assert!(plain.is_some());
         assert_eq!(drawn(100, &tabbed).0.win, plain);
+    }
+
+    #[test]
+    fn hints_are_centred_at_the_bottom() {
+        let view = View {
+            hints: crate::draw::view::hints(&[("Enter", "open"), ("Esc", "back")]),
+            ..View::default()
+        };
+        let (marks, _, lines) = drawn(100, &view);
+        let (win, hy) = (marks.win.expect("window"), marks.hints_y.expect("hints row"));
+        let line: Vec<char> = lines[usize::from(hy)].chars().collect();
+        let first = line.iter().position(|c| *c == 'E').expect("first hint");
+        let last = line.iter().rposition(|c| *c != ' ' && *c != '│').expect("last hint");
+        let (left, right) = (first - usize::from(win.x), usize::from(win.right()) - 1 - last);
+        assert!(left.abs_diff(right) <= 1);
+        assert_eq!(hy, win.bottom() - 2);
     }
 }
