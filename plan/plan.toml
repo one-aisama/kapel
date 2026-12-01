@@ -5890,3 +5890,25 @@ files = ["crates/kapel-core/src/channel.rs"]
 size = 15
 check = "cargo test -p kapel-core"
 what = """R-133. Review note of U-395: the test `connect_is_admitted_and_the_next_line_arrives_whole` in crates/kapel-core/src/channel.rs writes its line after admit has returned, so it cannot fail if admit reads more than the key. Send the line right after connect, before accept and admit (with the write timeout set before writing), then admit and read the line, which must arrive whole. Tests only, on both systems. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+# ---------- units added by a sub-center for item P-024: review notes of U-442 and U-443: two untested cases of list settings
+
+[[unit]]
+id = "U-467"
+item = "P-024"
+title = "Tests: empty and blank refused on a list never set"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 20
+check = "cargo test -p kapel-metrics"
+what = """R-106. Tests only, in the tests module of crates/kapel-metrics/src/settings.rs, no product code change. English only. On default Settings (the list never set), change_list refuses an empty list with EmptyList and a list with a blank item with BlankItem; after each refusal the whole Settings value equals the one before (get_list stays None, histories empty). Reuse the existing helpers of the module."""
+
+[[unit]]
+id = "U-468"
+item = "P-024"
+title = "Tests: replay refuses an unknown list name before comparing was"
+deps = ["U-467"]
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 20
+check = "cargo test -p kapel-metrics"
+what = """R-106. Tests only, in the tests module of crates/kapel-metrics/src/settings.rs, no product code change. English only. A ListChange with a name not in LIST_SETTINGS and a NON-empty `was` given to replay_lists is refused with UnknownName, not with ListWasMismatch (the existing unknown-name test uses an empty `was`, which change_list would refuse anyway). Reuse the existing helpers of the module."""
