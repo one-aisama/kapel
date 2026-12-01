@@ -153,6 +153,7 @@
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
+| `crates/kapel-runs/src/local.rs` | Local runner: the run limiter read from the text of the local machine config (R-053). |
 | `crates/kapel-runs/src/order.rs` | Pure ordering of waiting runs by kind, project share and aging (R-066). |
 | `crates/kapel-runs/src/outcome.rs` | Starting and ending a run: green and red leave the list, no result returns it to waiting (R-064). |
 | `crates/kapel-runs/src/parts.rs` | Splits a long suite into parts that each fit a time limit (R-071). |

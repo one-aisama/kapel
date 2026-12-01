@@ -3,6 +3,7 @@
 pub mod device;
 pub mod flaky;
 pub mod list;
+pub mod local;
 pub mod order;
 pub mod outcome;
 pub mod parts;
