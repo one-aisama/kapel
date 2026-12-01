@@ -1,5 +1,6 @@
 //! Harness-neutral content of a system: parts, hooks and the moments they run at.
 
+use kapel_env::class::{Class, Topic};
 use serde::{Deserialize, Serialize};
 
 /// One element of a system. A sequence of steps is a `Vec<Part>`; its order is the sequence.
@@ -62,6 +63,8 @@ pub struct Hook {
     pub moment: Moment,
     pub action: ActionKind,
     pub enabled: bool,
+    pub class: Class,
+    pub topic: Topic,
 }
 
 #[cfg(test)]
@@ -79,6 +82,8 @@ mod tests {
             moment: Moment::AfterAction,
             action: ActionKind::ChangeFile,
             enabled: true,
+            class: Class::Quality,
+            topic: Topic::Other,
         }
     }
 
@@ -93,6 +98,15 @@ mod tests {
         let mut value = serde_json::to_value(hook()).unwrap();
         value["moment"] = "whenever".into();
         assert!(serde_json::from_value::<Hook>(value).is_err());
+    }
+
+    #[test]
+    fn hook_without_class_or_topic_is_rejected() {
+        for field in ["class", "topic"] {
+            let mut value = serde_json::to_value(hook()).unwrap();
+            value.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Hook>(value).is_err(), "{field}");
+        }
     }
 
     #[test]

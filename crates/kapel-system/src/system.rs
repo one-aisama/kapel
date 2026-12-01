@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use kapel_env::class::{Class, Element, ElementKind, Topic};
+use kapel_env::class::{Class, CreateError, Element, ElementKind, Topic, create_element};
 use kapel_env::package::{Package, PackageError, Version};
 use serde::{Deserialize, Serialize};
 
@@ -32,10 +32,16 @@ pub enum SystemError {
     Part(PartError),
     DuplicateId(String),
     Package(PackageError),
+    /// A hook that breaks the class rules (R-088).
+    Hook {
+        id: String,
+        error: CreateError,
+    },
 }
 
 impl System {
-    /// Checks the name, every part, ids unique across all sections and package elements, then the package.
+    /// Checks the name, every part, ids unique across all sections and package elements,
+    /// the class rules of every hook, then the package.
     /// A system may have no guard or check (R-011); its docs are checked all the same.
     pub fn validate(&self) -> Result<(), SystemError> {
         if self.name.trim().is_empty() {
@@ -58,6 +64,11 @@ impl System {
         }
         if let Some(element) = self.package.elements.iter().find(|e| !ids.insert(&e.id)) {
             return Err(SystemError::DuplicateId(element.id.clone()));
+        }
+        for hook in &self.hooks {
+            let (id, body) = (&hook.part.id, &hook.part.body);
+            create_element(id, ElementKind::Guard, hook.topic, Some(hook.class), body)
+                .map_err(|error| SystemError::Hook { id: id.clone(), error })?;
         }
         if !self.package.elements.is_empty() {
             return self.package.validate().map_err(SystemError::Package);
@@ -109,6 +120,8 @@ mod tests {
                 moment: Moment::AfterAction,
                 action: ActionKind::ChangeFile,
                 enabled: true,
+                class: Class::Quality,
+                topic: Topic::Other,
             }],
             watchers: vec![],
             counters: vec![],
@@ -149,6 +162,47 @@ mod tests {
             field: "location".into(),
         };
         assert_eq!(s.validate(), Err(SystemError::Part(error)));
+    }
+
+    fn classed(topic: Topic, class: Class) -> Result<(), SystemError> {
+        let mut s = system();
+        (s.hooks[0].topic, s.hooks[0].class) = (topic, class);
+        s.validate()
+    }
+
+    fn refused(error: CreateError) -> Result<(), SystemError> {
+        let id = "format".into();
+        Err(SystemError::Hook { id, error })
+    }
+
+    #[test]
+    fn forcing_hook_topics_are_security_only() {
+        for topic in [
+            Topic::Secrets,
+            Topic::DataDeletion,
+            Topic::OutboundNetwork,
+            Topic::AccessRights,
+        ] {
+            let error = CreateError::SecurityTopicNotQuality;
+            assert_eq!(classed(topic, Class::Quality), refused(error));
+            assert_eq!(classed(topic, Class::Security), Ok(()));
+        }
+    }
+
+    #[test]
+    fn other_hook_topic_accepts_both_classes() {
+        for class in [Class::Quality, Class::Security] {
+            assert_eq!(classed(Topic::Other, class), Ok(()));
+        }
+    }
+
+    #[test]
+    fn blank_hook_body_is_refused() {
+        for blank in ["", " \t\n"] {
+            let mut s = system();
+            s.hooks[0].part.body = blank.into();
+            assert_eq!(s.validate(), refused(CreateError::EmptyText));
+        }
     }
 
     #[test]

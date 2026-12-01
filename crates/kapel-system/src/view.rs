@@ -139,6 +139,8 @@ mod tests {
             moment: Moment::TurnEnd,
             action: ActionKind::Any,
             enabled,
+            class: Class::Quality,
+            topic: Topic::Other,
         }
     }
 
