@@ -9,7 +9,7 @@ use crate::writeguard::check_write_on;
 
 /// What holds the Bash writes of a session inside its write roots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BashBoundary {
+pub(crate) enum BashBoundary {
     /// The Claude Code Bash sandbox.
     Sandbox,
     /// The lexical Bash check: native Windows has no sandbox.
@@ -18,7 +18,7 @@ pub enum BashBoundary {
 
 impl BashBoundary {
     /// The boundary a device of this OS gives.
-    pub fn of(os: Os) -> Self {
+    pub(crate) fn of(os: Os) -> Self {
         match os {
             Os::Linux | Os::Macos => Self::Sandbox,
             Os::Windows => Self::Lexical,
