@@ -2,6 +2,7 @@
 
 use kapel::detach::{RELAY, relay, start_core};
 use kapel::drive::{Driver, TURN, serve_loop};
+use kapel::serve::local_driver;
 use kapel::stop::stop;
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -22,6 +23,8 @@ enum Command {
     Serve {
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
+        /// The folder of the project whose build loop the core runs.
+        project: Option<PathBuf>,
     },
     Start {
         journal: Option<PathBuf>,
@@ -41,18 +44,23 @@ enum Command {
 fn parse(args: &[String]) -> Result<Command, &'static str> {
     let mut rest = args.iter().skip(1).map(String::as_str);
     let name = rest.next();
-    let (mut journal, mut socket) = (None, None);
+    let (mut journal, mut socket, mut project) = (None, None, None);
     while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
             "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
+            "--project" if name == Some("serve") => project = Some(value),
             _ => return Err(USAGE),
         }
     }
     match name {
         None | Some("--version") if rest.next().is_none() => Ok(Command::Version),
-        Some("serve") => Ok(Command::Serve { journal, socket }),
+        Some("serve") => Ok(Command::Serve {
+            journal,
+            socket,
+            project,
+        }),
         Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
         Some("stop") => Ok(Command::Stop { socket }),
@@ -86,15 +94,24 @@ fn unix_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)
     Some((data.join("kapel/journal.jsonl"), runtime.join("kapel/core.sock")))
 }
 
-/// Opens the core on `journal` and serves it on `socket` until `stop` is set, turning the driver if there is one.
-fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>, driver: Option<Driver>) -> Result<(), String> {
+/// Makes the driver on the opened core, so what it journals is in the served journal.
+type DriverBuilder = Box<dyn FnOnce(&mut Core) -> Result<Driver, String>>;
+
+/// Opens the core on `journal` and serves it on `socket` until `stop` is set, turning the driver if one is built.
+fn serve_core(
+    journal: &Path,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    build: Option<DriverBuilder>,
+) -> Result<(), String> {
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     if UnixStream::connect(socket).is_ok() {
         return Err(format!("a core is already running on {}", socket.display()));
     }
-    let core = Core::open(journal).map_err(|e| e.to_string())?;
+    let mut core = Core::open(journal).map_err(|e| e.to_string())?;
+    let driver = build.map(|build| build(&mut core)).transpose()?;
     serve_loop(core, socket, stop, TURN, driver).map_err(|e| e.to_string())
 }
 
@@ -184,16 +201,21 @@ fn main() {
             println!("kapel {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        Command::Serve { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
-            // No driver: the product has no session launcher yet.
-            (Some(journal), Some(socket)) => serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), None)
-                .map_or_else(
+        Command::Serve {
+            journal,
+            socket,
+            project,
+        } => match (journal.or(default_journal), socket.or(default_socket)) {
+            (Some(journal), Some(socket)) => {
+                let build = project.map(|dir| -> DriverBuilder { Box::new(|core| local_driver(core, dir)) });
+                serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build).map_or_else(
                     |e| {
                         eprintln!("kapel serve: {e}");
                         1
                     },
                     |()| 0,
-                ),
+                )
+            }
             _ => {
                 eprintln!("kapel serve: no home directory; pass --journal and --socket");
                 2
@@ -242,7 +264,8 @@ mod tests {
             parse(&args(&["kapel", "serve"])),
             Ok(Command::Serve {
                 journal: None,
-                socket: None
+                socket: None,
+                project: None
             })
         );
         let flags = parse(&args(&["kapel", "serve", "--journal", "j", "--socket", "s"]));
@@ -250,7 +273,17 @@ mod tests {
             flags,
             Ok(Command::Serve {
                 journal: Some("j".into()),
-                socket: Some("s".into())
+                socket: Some("s".into()),
+                project: None
+            })
+        );
+        let project = parse(&args(&["kapel", "serve", "--project", "d"]));
+        assert_eq!(
+            project,
+            Ok(Command::Serve {
+                journal: None,
+                socket: None,
+                project: Some("d".into())
             })
         );
         let status = parse(&args(&["kapel", "status", "--socket", "s"]));
@@ -272,6 +305,8 @@ mod tests {
             &["kapel", "status", "--journal", "j"],
             &["kapel", "stop", "--journal", "j"],
             &["kapel", "serve", "--socket"],
+            &["kapel", "status", "--project", "d"],
+            &["kapel", "start", "--project", "d"],
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE));
         }

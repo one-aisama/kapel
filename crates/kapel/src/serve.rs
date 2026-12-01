@@ -1,5 +1,6 @@
 //! `kapel serve`: the build driver of a project folder (R-010, R-106, R-133).
 
+use crate::devcheck::check_local_device;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
@@ -23,6 +24,21 @@ pub struct ServeOptions {
     /// The text of the local machine config.
     pub config_text: String,
     pub claude: String,
+}
+
+/// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
+pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String> {
+    if cfg!(windows) {
+        return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
+    }
+    let claude = "claude";
+    check_local_device(claude, &load_project(&project)?.file.name)?;
+    let options = ServeOptions {
+        project,
+        config_text: local_config_text(&|name| std::env::var(name).ok())?,
+        claude: claude.to_string(),
+    };
+    build_driver(core, options)
 }
 
 /// Builds the driver of the project folder; journals the file's required systems when the journal's differ.
