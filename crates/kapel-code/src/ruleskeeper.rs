@@ -143,6 +143,17 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_rule_under_a_taken_name_gets_only_the_refusals_of_admit() {
+        let two = [found("a", "1"), found("a", "2")];
+        let old = rule(Some("lint"));
+        let mut keeper = RulesKeeper::default();
+        assert_eq!(keeper.offer(old.clone(), &two), Ok(()));
+        let refused = keeper.offer(rule(None), &two);
+        assert_eq!(refused, Err(vec![Refusal::NotMechanical]));
+        assert_eq!(keeper.rules().collect::<Vec<_>>(), [&old]);
+    }
+
+    #[test]
     fn a_rule_without_a_check_is_offered_refused_and_not_kept() {
         let mut keeper = RulesKeeper::default();
         let refused = keeper.offer(rule(None), &[found("a", "1"), found("a", "2")]);
