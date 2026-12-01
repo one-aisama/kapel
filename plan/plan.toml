@@ -6145,3 +6145,25 @@ files = ["crates/kapel-core/src/server.rs", "crates/kapel-core/src/channel.rs"]
 size = 90
 check = "cargo test -p kapel-core"
 what = """Serves R-133. A Windows run of the whole workspace went red: server::tests::two_clients_at_once_both_get_answers failed with Os error 10054 ConnectionReset (the test alone passed repeatedly; kapel-core had not changed since a green run). serve_client in crates/kapel-core/src/server.rs polls every client with set_read_timeout(20 ms) so that it can see the stop flag and push events. Likely cause (not reproduced, stated as such): the Windows socket documentation says that after a blocking send or receive times out (SO_RCVTIMEO) the socket state is indeterminate and data may be lost; here every idle client, like the first one of that test, times out 50 times a second. Fix in the server, not in the test: serve_client must not use a receive timeout for polling. Read in non-blocking mode (WouldBlock: nothing to read, then sleep POLL before the next round; keep a partial line across rounds; bytes already buffered must be handled without sleeping, one line per round as today), and switch the stream to blocking mode with WRITE_TIMEOUT for the writes, back to non-blocking before the next read (the reader is a clone of the same socket, so the mode is shared; one thread uses both). Also check the other ways the server can close a connection with unread bytes (which makes the peer see a reset): the accept loop and channel::admit (Windows: the accepted socket inherits non-blocking mode; admit reads the key with a receive timeout and a 2 s deadline; a deadline that is too short under load drops the client). If admit's use of a receive timeout has the same problem, make it poll non-blocking against its deadline too, with a deadline of 10 s, keeping every refusal it has today; do not let one slow client block the accept loop (admit already runs in the client's thread). The existing tests must stay unchanged and pass. Add a server test: an idle admitted client stays connected for 500 ms (many poll rounds), then sends hello and state in two writes with a pause in the middle of a line, and gets both answers; and one with several clients (8) requesting at once, all answered. On Linux behaviour must stay the same. Do not change other crates or the protocol."""
+
+# ---------- cut of U-356 by the center: over size: 162 added code lines after rustfmt, limit 150. U-356 dropped; its draft is on unit/U-356.
+
+[[unit]]
+id = "U-490"
+item = "P-016"
+title = "Build loop: two dependent units run from give-out to done with no center"
+deps = ["U-355"]
+files = ["crates/kapel-wire/tests/loop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-091: one end-to-end test of the build loop in crates/kapel-wire/tests/loop.rs, using only the public API of kapel-wire (start the file with a //! purpose line). TestDir exists only for unit tests of the crate, so the file has its own small temp folder guard that removes the folder on drop; the dev-dependencies it needs are already normal dependencies. Plan: U-1, and U-2 depending on U-1; write the plan text COMPACTLY (inline tables on a few lines, as in the tests of buildloop.rs) because the whole file must stay clearly under 150 code lines (target about 130; the draft was 162). Drive both units only through step: Next, Worked (green, accepted), Merged with codemap_built true, FullRun green (this starts U-2), then the same three for U-2. Compare every step's outcomes in full (so a NeedsCenter cannot appear unnoticed) and assert that both units are done in the journal. Leave out the metric assertions and the journal reopen: the next unit adds them. If product code must change for this to pass, make the smallest fix and name it in the summary. No real agent session."""
+
+[[unit]]
+id = "U-491"
+item = "P-016"
+title = "Build loop end to end: the metrics see both runs and the journal reopens"
+deps = ["U-490"]
+files = ["crates/kapel-wire/tests/loop.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-091: extend the end-to-end test in crates/kapel-wire/tests/loop.rs after both units are done: kapel_metrics::run_times gives two runs, each started and finished; run_spans gives two closed spans on the stand-in device; codemap_times for the project gives two builds and two merges and code_map_staleness is 0; finished_runs names the project twice; the journal reopens (Core::open on the same file, after dropping the first core) with the same statuses. If product code must change for this to pass, make the smallest fix and name it in the summary. No real agent session."""
