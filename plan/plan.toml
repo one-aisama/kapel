@@ -6915,3 +6915,15 @@ files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/src/start
 size = 40
 check = "cargo test -p kapel-sessions"
 what = """Non-blocking review note of the P-026 units (R-051). Change nothing else; do not change other crates; no existing check may be weakened. Tests only. (1) The stream.rs test for harness_session must also assert that exactly the expected number of events came out, so that an unparsed line cannot make it pass empty. (2) start.rs tests have two helpers doing the same assertion (assert_event repeats assert_refused): keep one. (3) Add through start_executor: a unit that is in the plan but not running is refused with StartError::Task and the event."""
+
+# ---------- units added by a sub-center for item P-021: SC-34: review notes of U-539 and U-540 (R-051)
+
+[[unit]]
+id = "U-556"
+item = "P-021"
+title = "the live path of system changes replays the journal through the word check"
+deps = []
+files = ["crates/kapel-wire/src/systemword.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-021, R-099 (review notes of U-539 and U-540). In kapel-wire systemword.rs: record_checked rebuilds the store with plain kapel_system::replay::replay, so a journal with a forged owner_word citation is accepted by the live path. Make it rebuild through systems_from_journal. Systems are Kapel-wide (one journal), so systems_from_journal must check each cited word against the project field of the citing event itself, not one project given by the caller: drop its project parameter. Keep a distinct LiveError for a refused history. Tests on a real journal in a TestDir: after a forged system_changed event, create_system and change_system are refused and the journal is unchanged; a correct history that cites words under two different projects replays."""
