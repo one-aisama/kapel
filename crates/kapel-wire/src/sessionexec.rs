@@ -254,7 +254,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
             let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
             let harness = StandIn {
-                folder: "/wt".into(),
+                folder: std::env::temp_dir().join("wt").to_string_lossy().into_owned(),
                 number: number.into(),
                 launched: Vec::new(),
                 write_roots: 0,
@@ -316,7 +316,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
 
     #[test]
     fn an_accepted_result_starts_a_reviewer_with_the_review_task_and_no_write_root() -> R {
-        let (outcomes, kinds, mut harness) = hand_in_reviewed("review", "/wt")?;
+        let folder = std::env::temp_dir().join("wt").to_string_lossy().into_owned();
+        let (outcomes, kinds, mut harness) = hand_in_reviewed("review", &folder)?;
         let started = StepOutcome::ReviewStarted {
             unit: "U-001".into(),
             session: "S-2".into(),
