@@ -8,6 +8,7 @@ use kapel_model::Role;
 use serde_json::{Value, from_value, to_value};
 
 const KIND: &str = "setting_changed";
+pub(crate) const CORE_LIMIT: &str = "rules_core_limit";
 const LIST_KIND: &str = "list_setting_changed";
 
 /// Why a setting change was not made or the settings were not rebuilt.
@@ -20,6 +21,9 @@ pub enum SettingsLogError {
     /// The data of a change cannot be written, or the data of a record does not parse.
     #[error("bad data of a setting change: {0}")]
     Data(#[from] serde_json::Error),
+    /// The limit of the rules core changes only through `rulescheck::change_core_limit` (R-085).
+    #[error("rules_core_limit is changed only together with a re-check of the rules core")]
+    NeedsRecheck,
 }
 
 fn append(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), CoreError> {
@@ -29,8 +33,27 @@ fn append(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(),
 }
 
 /// Changes one value and journals it; the caller's settings change only after the write succeeded.
+/// `rules_core_limit` is refused: its change must re-check the rules core.
 #[allow(clippy::too_many_arguments, reason = "the five fields of a change and where it goes")]
 pub fn change_setting(
+    core: &mut Core,
+    settings: &mut Settings,
+    project: &str,
+    name: &str,
+    new: u64,
+    who: &str,
+    why: &str,
+    at_ms: u64,
+) -> Result<(), SettingsLogError> {
+    if name == CORE_LIMIT {
+        return Err(SettingsLogError::NeedsRecheck);
+    }
+    write_setting(core, settings, project, name, new, who, why, at_ms)
+}
+
+/// The writing part of a value change, for any name.
+#[allow(clippy::too_many_arguments, reason = "the five fields of a change and where it goes")]
+pub(crate) fn write_setting(
     core: &mut Core,
     settings: &mut Settings,
     project: &str,
@@ -126,6 +149,17 @@ mod tests {
         let list = change_list_setting(&mut core, &mut s, "p", "required_systems", &[], "owner", "none", 2);
         assert!(matches!(value, Err(SettingsLogError::Settings(_))));
         assert!(matches!(list, Err(SettingsLogError::Settings(_))));
+        assert_eq!((s, core.events_after(0).len()), (Settings::default(), before));
+        Ok(())
+    }
+
+    #[test]
+    fn change_setting_refuses_the_rules_core_limit() -> R {
+        let (_dir, mut core) = open("corelimit")?;
+        let mut s = Settings::default();
+        let before = core.events_after(0).len();
+        let refused = change_setting(&mut core, &mut s, "p", CORE_LIMIT, 150, "center", "shorter", 1);
+        assert!(matches!(refused, Err(SettingsLogError::NeedsRecheck)));
         assert_eq!((s, core.events_after(0).len()), (Settings::default(), before));
         Ok(())
     }
