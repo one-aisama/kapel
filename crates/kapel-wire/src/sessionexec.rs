@@ -2,6 +2,7 @@
 
 use crate::buildloop::SubcenterAsk;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
+use crate::sessionconn::on_connection;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
@@ -78,9 +79,10 @@ impl<H: Harness> SessionExecutor<H> {
         };
         let reason = format!("unit {unit} must start under the system {required}, not {asked}");
         let record = SessionRecord::new(request.session.clone(), request.system.clone(), request.number.clone());
-        let event = record
-            .ok()
-            .map(|record| self.rejection_event(&record, Some(unit), &reason));
+        let event = record.ok().map(|mut record| {
+            on_connection(&mut record, &self.project, events);
+            self.rejection_event(&record, Some(unit), &reason)
+        });
         Err(Rejected { reason, event })
     }
 
@@ -89,6 +91,9 @@ impl<H: Harness> SessionExecutor<H> {
         let mut event = created_event(record, &self.project);
         event.kind = "session_start_rejected".into();
         event.data = json!({"reason": reason, "session": record.number, "device": record.device});
+        if let Some(connection) = &record.connection {
+            event.data["connection"] = connection.as_str().into();
+        }
         if let Some(unit) = unit {
             event.data["unit"] = unit.into();
         }
@@ -122,20 +127,26 @@ impl<H: Harness> SessionExecutor<H> {
         let commit = commit.ok_or_else(|| unrecorded(format!("unit {unit} has no handed-in commit")))?;
         let base = self.harness.base(unit).filter(|base| !base.trim().is_empty());
         let base = base.ok_or_else(|| unrecorded(format!("the base of unit {unit} is not known")))?;
-        let started =
+        let mut started =
             start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, commit).map_err(|refused| {
                 Rejected {
                     reason: refused.error.to_string(),
                     event: refused.event,
                 }
             })?;
+        on_connection(&mut started.record, &self.project, events);
         self.launch_recorded(&started, Some(unit))?;
         Ok(started.record)
     }
 
     /// A sub-center start that passed its checks and was launched; it gets no prompt.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
-    fn launch_subcenter(&mut self, ask: &SubcenterAsk, existing: &[Scope]) -> Result<(SessionRecord, Scope), Rejected> {
+    fn launch_subcenter(
+        &mut self,
+        ask: &SubcenterAsk,
+        existing: &[Scope],
+        events: &[Recorded],
+    ) -> Result<(SessionRecord, Scope), Rejected> {
         let request = self.requested(Role::Center, "")?;
         let scope = Scope {
             owner: request.number.clone(),
@@ -156,11 +167,12 @@ impl<H: Harness> SessionExecutor<H> {
             reason: refused.error.to_string(),
             event: refused.event,
         })?;
-        let started = Started {
+        let mut started = Started {
             record: start.record,
             prompt: String::new(),
             write_roots: start.write_roots,
         };
+        on_connection(&mut started.record, &self.project, events);
         self.launch_recorded(&started, None)?;
         Ok((started.record, start.scope))
     }
@@ -174,7 +186,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         self.under_unit_system(&request, unit, events)?;
         let status = State::from_events(events).status(unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
-        let started = start_executor(
+        let mut started = start_executor(
             request,
             &self.project,
             unit,
@@ -187,6 +199,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             reason: refused.error.to_string(),
             event: refused.event,
         })?;
+        on_connection(&mut started.record, &self.project, events);
         let record = &started.record;
         let starter = record.started_by.clone().unwrap_or_else(|| record.number.clone());
         self.admitted = Some((unit.to_string(), started));
@@ -218,9 +231,9 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         &mut self,
         ask: &SubcenterAsk,
         existing: &[Scope],
-        _events: &[Recorded],
+        events: &[Recorded],
     ) -> Option<Result<(SessionRecord, Scope), Rejected>> {
-        Some(self.launch_subcenter(ask, existing))
+        Some(self.launch_subcenter(ask, existing, events))
     }
 }
 
@@ -250,7 +263,7 @@ pub(crate) mod tests {
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    const PLAN: &str = r#"
+    pub(crate) const PLAN: &str = r#"
 wave = 1
 item = [{ id = "P-001", title = "Item", parent = ["R-1"], wave = 1 }]
 unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, what = "one" }]
