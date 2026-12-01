@@ -4,6 +4,7 @@ pub mod assigned;
 pub mod capcheck;
 pub mod decision;
 pub mod guarded;
+pub mod outside;
 pub mod params;
 pub mod record;
 pub mod registry;
@@ -27,6 +28,7 @@ pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };
 pub use guarded::decide_guarded;
+pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
