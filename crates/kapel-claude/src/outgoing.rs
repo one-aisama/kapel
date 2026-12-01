@@ -86,17 +86,18 @@ fn hook_decision(request_id: &str, decision: &str, reason: &str) -> String {
 
 /// Answer to a `PreToolUse` `hook_callback`: allow the tool call, with a reason.
 ///
-/// The shape follows the Claude Code hook output format and is not verified by a
-/// live run yet. An allow from a hook may let the call run without a
-/// `can_use_tool` request.
+/// The shape follows the Claude Code hook output format. The allow answer is not
+/// verified by a live run (see "Not verified" in `docs/claude-code-stream.md`):
+/// an allow from a hook may let the call run without a `can_use_tool` request.
 pub fn hook_allow(request_id: &str, reason: &str) -> String {
     hook_decision(request_id, "allow", reason)
 }
 
 /// Answer to a `PreToolUse` `hook_callback`: deny the tool call, with a reason.
 ///
-/// The shape follows the Claude Code hook output format and is not verified by a
-/// live run yet.
+/// The shape is verified by a live run (`docs/claude-code-stream.md`, section
+/// "Hooks"): a deny stops the call before any permission request, also a
+/// pre-approved write and a shell command.
 pub fn hook_deny(request_id: &str, reason: &str) -> String {
     hook_decision(request_id, "deny", reason)
 }
