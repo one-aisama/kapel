@@ -1,5 +1,7 @@
 //! Added and removed lines of a unified diff as printed by `git diff` (R-052, R-056).
 
+use std::error::Error;
+use std::fmt;
 use std::str::Lines;
 
 /// The changed lines of one file; a missing side (`/dev/null`) has no path.
@@ -24,6 +26,14 @@ pub struct DiffError {
     pub line: usize,
     pub reason: &'static str,
 }
+
+impl fmt::Display for DiffError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "diff line {}: {}", self.line, self.reason)
+    }
+}
+
+impl Error for DiffError {}
 
 /// The next line number and the lines still expected on one side of a hunk.
 struct Side {
@@ -202,5 +212,12 @@ mod tests {
         assert_eq!((bad.line, bad.reason), (3, "malformed hunk header"));
         let cut = failure("@@ -1 +1,2 @@\n-a\n+b\n");
         assert_eq!((cut.line, cut.reason), (3, "truncated hunk"));
+    }
+
+    #[test]
+    fn error_text_names_the_diff_line_and_reason() {
+        let cut = parse_diff("--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b\n").unwrap_err();
+        let error: &dyn Error = &cut;
+        assert_eq!(error.to_string(), "diff line 3: truncated hunk");
     }
 }
