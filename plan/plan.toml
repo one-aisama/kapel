@@ -11579,7 +11579,7 @@ what = """R-124, R-139: new module crates/kapel-pages/src/notices.rs. `pub fn no
 id = "U-982"
 item = "P-037"
 title = "Pages backend: every page query answered, with a Live hook for what the journal does not hold"
-deps = ["U-977", "U-978", "U-1145", "U-980", "U-981"]
+deps = ["U-1163", "U-978", "U-1145", "U-980", "U-981"]
 files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -13536,3 +13536,25 @@ files = ["crates/kapel-wire/src/weakreview.rs", "crates/kapel-wire/src/buildloop
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-054, R-057. Add Signal::WeakeningReview { unit, commit, findings: Vec<String> } to buildloop.rs; keep the step's code in a new module kapel-wire/src/weakreview.rs: it refuses an archived project, calls the executor's weakening_review, on success records the session as created (as handin.rs does) and then a program event weakening_review_started with unit, commit and data {"session": number, "commit": commit}, outcome ReviewStarted; on a rejection (or None) records the rejection event if any and gives ReviewRejected. Tests: a started review records both events; a rejected one records session_start_rejected. Draft: the dropped unit's code is on branch unit/U-1132 (`git show unit/U-1132:<path>`); take only this part."""
+
+# ---------- cut of U-977 by the center: over the size limit (189 lines, limit 150). U-977 dropped; its draft is on unit/U-977.
+
+[[unit]]
+id = "U-1162"
+item = "P-037"
+title = "TUI project card data: the state tab"
+deps = ["U-976"]
+files = ["crates/kapel-pages/src/card.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-127: new module crates/kapel-pages/src/card.rs (kapel-metrics as dependency). `pub fn project_state(events, project, now_ms) -> kapel_link::ProjectState`: sessions = tree::project_sessions(..).active; tokens = sums of data.tokens of the project's tokens_used events (kapel_metrics::kind::TOKENS_USED) grouped by who.model's value, sorted by model; a model of the project's sessions without any report is listed with tokens None; events without a model value go under "unknown"; keep the token sums in a helper `pub(crate) fn token_sums(events, project) -> Vec<ModelTokens>` for the information tab. units = counts per unit status (serde name) of the distinct units named by the project's run_queued events, statuses sorted by name, units without status left out. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: units and tokens of one project; another project's events do not show."""
+
+[[unit]]
+id = "U-1163"
+item = "P-037"
+title = "TUI project card data: the information tab"
+deps = ["U-1162"]
+files = ["crates/kapel-pages/src/card.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-127: crates/kapel-pages/src/card.rs gains `pub fn project_info(events, project, now_ms) -> kapel_link::ProjectInfo`: folders = distinct (device, folder) of the project's session records in list order; repository None; center_models = distinct models of its Center sessions; tokens = token_sums; limit = the last rate_limit event with who.session among the project's sessions or event.project == project: status = data.status, resets_at = data.resets_at as u64. Clippy: no needless borrows in the tests. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: two sessions, token events and a rate limit give each part. Draft: the dropped unit's code is on branch unit/U-977 (`git show unit/U-977:crates/kapel-pages/src/card.rs`); take only this part."""
