@@ -16,9 +16,15 @@ pub enum MapState {
 }
 
 /// Every `.rs` file under `root/crates/*/src`, sorted by path; symbolic links are not followed.
+/// A missing `crates` folder gives an empty list.
 pub fn collect_sources(root: &Path) -> io::Result<Vec<SourceFile>> {
     let mut files = Vec::new();
-    for entry in fs::read_dir(root.join("crates"))? {
+    let crates = match fs::read_dir(root.join("crates")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(error),
+    };
+    for entry in crates {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
@@ -207,6 +213,22 @@ mod tests {
         fs::create_dir_all(&linked)?;
         symlink(&outside, linked.join("src"))?;
         assert_eq!(paths(&root)?, ["crates/demo/src/lib.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn root_without_crates_gives_an_empty_map() -> io::Result<()> {
+        let root = TestRoot::new("nocrates", "//! Demo.\n")?;
+        fs::remove_dir_all(root.0.join("crates"))?;
+        assert_eq!(paths(&root)?, Vec::<String>::new());
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Fresh);
+        let expected = "# Code map — built by `tools/bm codemap` from module headers; do not edit by hand\n\
+                        \n\
+                        | File | Purpose |\n\
+                        |---|---|\n\
+                        \n";
+        assert_eq!(fs::read_to_string(root.map())?, expected);
         Ok(())
     }
 
