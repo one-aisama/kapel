@@ -1,7 +1,7 @@
 //! The plan item of the owner's remark, placed by the center under the remark or a version (R-033, R-031).
 
 use kapel_merge::version::{Channels, Version};
-use kapel_model::Role;
+use kapel_model::{ItemStatus, Role};
 use kapel_plan::Item;
 
 const REMARK: &str = "remark:";
@@ -31,7 +31,7 @@ pub struct Placing<'a> {
     pub parent: Parent<'a>,
 }
 
-/// Why the parent was not written or the item was not placed.
+/// Why the parent was not written, the item was not placed or not discarded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     UnknownRemark,
@@ -39,6 +39,7 @@ pub enum Refusal {
     NotCenter,
     EmptyId,
     EmptyTitle,
+    RemarkItem,
 }
 
 fn blank(value: &str) -> bool {
@@ -93,6 +94,22 @@ pub fn is_remark_item(item: &Item) -> bool {
         let version = parent.strip_prefix(VERSION);
         remark || version.is_some_and(|number| number.parse::<Version>().is_ok())
     })
+}
+
+/// Check of a requested status: a remark item is not dropped (R-033).
+pub fn check_status(item: &Item, status: ItemStatus) -> Result<(), Refusal> {
+    if status == ItemStatus::Dropped && is_remark_item(item) {
+        return Err(Refusal::RemarkItem);
+    }
+    Ok(())
+}
+
+/// Check of a rejection 'without a parent': a remark item is not rejected (R-033).
+pub fn check_reject_without_parent(item: &Item) -> Result<(), Refusal> {
+    if is_remark_item(item) {
+        return Err(Refusal::RemarkItem);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -219,5 +236,37 @@ mod tests {
             assert!(!is_remark_item(&item(&[other])), "{other}");
         }
         assert!(!is_remark_item(&item(&[])));
+    }
+
+    #[test]
+    fn a_remark_item_is_not_dropped() {
+        for parent in ["remark:7", "version:0.1.0"] {
+            let refused = check_status(&item(&[parent]), ItemStatus::Dropped);
+            assert_eq!(refused, Err(Refusal::RemarkItem), "{parent}");
+        }
+    }
+
+    #[test]
+    fn other_statuses_and_other_items_pass_the_status_check() {
+        use ItemStatus::{Coarse, Detailed, Done, Dropped, InProgress, Postponed};
+        for status in [Coarse, Detailed, InProgress, Done, Postponed] {
+            assert_eq!(check_status(&item(&["remark:7"]), status), Ok(()), "{status:?}");
+        }
+        assert_eq!(check_status(&item(&["R-033"]), Dropped), Ok(()));
+    }
+
+    #[test]
+    fn a_remark_item_is_not_rejected_as_without_a_parent() {
+        for parent in ["remark:7", "version:0.1.0"] {
+            let refused = check_reject_without_parent(&item(&[parent]));
+            assert_eq!(refused, Err(Refusal::RemarkItem), "{parent}");
+        }
+    }
+
+    #[test]
+    fn another_item_may_be_rejected_as_without_a_parent() {
+        for other in [item(&["R-033"]), item(&[])] {
+            assert_eq!(check_reject_without_parent(&other), Ok(()));
+        }
     }
 }
