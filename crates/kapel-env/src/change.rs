@@ -13,9 +13,9 @@ pub enum Actor {
 }
 
 impl Actor {
-    /// Builds the owner's word; an empty journal reference is refused.
+    /// Builds the owner's word; a blank journal reference is refused.
     pub fn owner_word(reference: &str) -> Option<Actor> {
-        (!reference.is_empty()).then(|| Actor::OwnerWord {
+        (!is_blank_text(reference)).then(|| Actor::OwnerWord {
             reference: reference.into(),
         })
     }
@@ -165,8 +165,19 @@ mod tests {
     }
 
     #[test]
-    fn empty_reference_is_none() {
-        assert_eq!(Actor::owner_word(""), None);
+    fn blank_reference_is_none() {
+        for blank in ["", "   ", "\t\n", "\u{a0}"] {
+            assert_eq!(Actor::owner_word(blank), None);
+        }
+    }
+
+    #[test]
+    fn surrounding_whitespace_in_reference_is_stored_unchanged() {
+        let reference = " \tJ-7\u{a0}\n";
+        let expected = Actor::OwnerWord {
+            reference: reference.into(),
+        };
+        assert_eq!(Actor::owner_word(reference), Some(expected));
     }
 
     #[test]
