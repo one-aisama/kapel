@@ -9348,3 +9348,42 @@ files = ["crates/kapel-wire/src/systemgate.rs"]
 size = 20
 check = "cargo test -p kapel-wire"
 what = """R-133. In crates/kapel-wire/src/systemgate.rs the function parse lists [Os::Linux, Os::Windows, Os::Macos] by hand; use kapel_device::card::Os::ALL. Replace any other hand-written list of all operating systems in kapel-wire (tests included) the same way. No behaviour change; the existing tests keep passing."""
+
+# Item added by a sub-center for the center: SC-64: the project's system (R-135)
+[[item]]
+id = "P-033"
+title = "The project's system: switched by the owner, followed from the next give-out"
+parent = ["R-135"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-033: SC-64: the project's system (R-135)
+
+[[unit]]
+id = "U-773"
+item = "P-033"
+title = "kapel-project: the owner switches the system of a project"
+deps = ["U-758", "U-770"]
+files = ["crates/kapel-project/src/projectsystem.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-135, R-136. New module projectsystem.rs (kapel-system becomes a dependency of kapel-project). Event kind project_system_switched with data {system, from} (from is null for the first one). `current_system(project, events) -> Option<String>`: the system of the last such event of this project that counts: written by role Owner, after the registration, with a readable non-blank name. `switch_system(project, events, who, system: &str, store: &SystemStore) -> Result<Event, SwitchError>` builds the event (seq 0) for the caller to append; SwitchError: NotRegistered, NotOwner, UnknownSystem, ArchivedSystem (Entry::is_archived), Unchanged. An archived project may switch its system. Tests: first switch and a second one through a journal; another project keeps its own; each refusal; a forged event of another role is ignored."""
+
+[[unit]]
+id = "U-774"
+item = "P-033"
+title = "kapel-project: the system a unit works under, and the projects that use a system"
+deps = ["U-773"]
+files = ["crates/kapel-project/src/systemuse.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-135, R-136. New module systemuse.rs. `system_of_unit(project, unit, events: &[Recorded]) -> Option<String>`: the system the project had at the unit's latest give-out, that is current_system over the events before the latest status event of this project and unit that moved it from in_list to running (a status event has kind kapel_journal::state::STATUS_KIND and data.status; the previous status is the one of the unit's previous status event of the project). Later moves back to running within the same give-out (rework) do not change it. None when the unit was never given out or the project had no system then. So a unit given out before a switch finishes under the old system and the next give-out follows the new one. `users_of(system, events) -> Vec<String>`: the names of the registered projects that are not archived and whose current_system is it, in registry order; this is the list SystemStore::archive takes. Tests: one unit at work, switch, its system stays and the next unit gets the new one; a unit dropped to in_list again and given out anew gets the new one; users_of leaves out archived and switched-away projects; archiving a system used by one project is refused with its name and done after the switch (through SystemStore::archive)."""
+
+[[unit]]
+id = "U-775"
+item = "P-033"
+title = "kapel-project: a project does not return onto an archived system"
+deps = ["U-774"]
+files = ["crates/kapel-project/src/archive.rs", "crates/kapel-project/src/projectsystem.rs", "crates/kapel-project/src/systemuse.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-134, R-136: a system is archived only when no project outside the archive is built by it, so a return must not break that. Give return_project (added earlier in this item set; no other crate calls it yet) a `store: &SystemStore` argument and a new ArchiveError::SystemArchived(name) refusal when the project's current_system is archived in the store (an archived project first switches to another system). A project without a system, or with one the store does not know, returns as before. Update the callers in this crate. Tests: refused with the system's name, then switch and return works."""
