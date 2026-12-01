@@ -54,8 +54,29 @@ pub struct RoleSetting {
 pub enum ProjectFileError {
     /// Not a project file; carries the toml message.
     Toml(toml::de::Error),
-    /// A value of the named field is refused.
-    Value { field: &'static str, problem: &'static str },
+    /// A value of the named field is refused; `step` is set for a gate field.
+    Value {
+        field: &'static str,
+        step: Option<StepRef>,
+        problem: &'static str,
+    },
+}
+
+/// Which gate step a refused value belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepRef {
+    Name(String),
+    /// In the list, starting at 1; for a step whose name is blank.
+    Position(usize),
+}
+
+impl std::fmt::Display for StepRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Name(name) => write!(f, "step {name:?}"),
+            Self::Position(position) => write!(f, "step {position}"),
+        }
+    }
 }
 
 impl std::fmt::Display for ProjectFileError {
@@ -63,7 +84,13 @@ impl std::fmt::Display for ProjectFileError {
         write!(f, ".kapel/project.toml: ")?;
         match self {
             Self::Toml(error) => write!(f, "{error}"),
-            Self::Value { field, problem } => write!(f, "{field}: {problem}"),
+            Self::Value { field, step, problem } => {
+                write!(f, "{field}")?;
+                if let Some(step) = step {
+                    write!(f, " ({step})")?;
+                }
+                write!(f, ": {problem}")
+            }
         }
     }
 }
@@ -78,7 +105,13 @@ pub fn parse_project(text: &str) -> Result<LocalProject, ProjectFileError> {
 }
 
 fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
-    let refuse = |field, problem| Err(ProjectFileError::Value { field, problem });
+    let refuse = |field, problem| {
+        Err(ProjectFileError::Value {
+            field,
+            step: None,
+            problem,
+        })
+    };
     let code_map = project.code_map.as_deref();
     let mut texts = vec![
         ("name", project.name.as_str()),
@@ -91,9 +124,6 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         ("roles.reviewer.model", &project.roles.reviewer.model),
     ];
     texts.extend(code_map.map(|path| ("code_map", path)));
-    for step in &project.gate {
-        texts.extend([("gate.name", step.name.as_str()), ("gate.run", &step.run)]);
-    }
     if let Some((field, _)) = texts.iter().find(|(_, value)| value.trim().is_empty()) {
         return refuse(field, "is blank");
     }
@@ -113,13 +143,31 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
     if project.required_systems.is_empty() {
         return refuse("required_systems", "is empty");
     }
+    check_steps(&project.gate)
+}
+
+fn check_steps(steps: &[GateStep]) -> Result<(), ProjectFileError> {
+    let refuse = |field, step, problem| {
+        Err(ProjectFileError::Value {
+            field,
+            step: Some(step),
+            problem,
+        })
+    };
     let mut names = std::collections::HashSet::new();
-    for step in &project.gate {
+    for (index, step) in steps.iter().enumerate() {
+        if step.name.trim().is_empty() {
+            return refuse("gate.name", StepRef::Position(index + 1), "is blank");
+        }
+        let named = || StepRef::Name(step.name.clone());
+        if step.run.trim().is_empty() {
+            return refuse("gate.run", named(), "is blank");
+        }
         if !names.insert(&step.name) {
-            return refuse("gate.name", "is used by two steps");
+            return refuse("gate.name", named(), "is used by two steps");
         }
         if step.timeout == 0 {
-            return refuse("gate.timeout", "is 0");
+            return refuse("gate.timeout", named(), "is 0");
         }
     }
     Ok(())
@@ -199,6 +247,17 @@ effort = "high"
         Ok(())
     }
 
+    #[test]
+    fn absent_gate_and_code_map_are_empty_and_none() -> Result<(), ProjectFileError> {
+        let (top, rest) = FULL.split_once("[[gate]]").unwrap_or_default();
+        let roles = &rest[rest.find("[roles.executor]").unwrap_or_default()..];
+        let top = top.replace("code_map = \"docs/code-map.md\"\n", "");
+        let project = parse_project(&format!("{top}{roles}"))?;
+        assert_eq!(project.gate, Vec::new());
+        assert_eq!(project.code_map, None);
+        Ok(())
+    }
+
     fn refused(from: &str, to: &str, message: &str) {
         assert!(FULL.contains(from), "{from}");
         let result = parse_project(&FULL.replacen(from, to, 1));
@@ -236,8 +295,9 @@ effort = "high"
             ("env_version = \"3\"", "env_version"),
             ("model = \"model-a\"", "roles.executor.model"),
             ("model = \"model-b\"", "roles.reviewer.model"),
-            ("name = \"fmt\"", "gate.name"),
-            ("run = \"cargo test\"", "gate.run"),
+            ("name = \"fmt\"", "gate.name (step 1)"),
+            ("name = \"test\"", "gate.name (step 2)"),
+            ("run = \"cargo test\"", "gate.run (step \"test\")"),
         ] {
             let key = from.split(' ').next().unwrap_or_default();
             let blank = if field == "name" { "" } else { "  " };
@@ -262,8 +322,13 @@ effort = "high"
             ),
             ("\"docs/code-map.md\"", r"'docs\..\map.md'", "code_map", outside),
             ("[\"linux\", \"windows\"]", "[]", "required_systems", "is empty"),
-            ("name = \"test\"", "name = \"fmt\"", "gate.name", "is used by two steps"),
-            ("timeout = 600", "timeout = 0", "gate.timeout", "is 0"),
+            (
+                "name = \"test\"",
+                "name = \"fmt\"",
+                "gate.name (step \"fmt\")",
+                "is used by two steps",
+            ),
+            ("timeout = 600", "timeout = 0", "gate.timeout (step \"test\")", "is 0"),
         ] {
             refused(from, to, &format!(": {field}: {problem}"));
         }
