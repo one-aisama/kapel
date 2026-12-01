@@ -1,6 +1,6 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
-use kapel::detach::spawn_detached;
+use kapel::detach::{RELAY, relay, start_core};
 use kapel::drive::{Driver, TURN, serve_loop};
 use kapel::stop::stop;
 use kapel_core::channel::UnixStream;
@@ -33,6 +33,8 @@ enum Command {
     Stop {
         socket: Option<PathBuf>,
     },
+    /// Hidden: how `start` launches the core on Windows.
+    Relay,
 }
 
 /// Parses the arguments after the program name; the error is the usage text.
@@ -54,6 +56,7 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
         Some("stop") => Ok(Command::Stop { socket }),
+        Some(RELAY) => Ok(Command::Relay),
         _ => Err(USAGE),
     }
 }
@@ -114,7 +117,7 @@ fn start(journal: &Path, socket: &Path) -> i32 {
     }
 }
 
-/// Spawns `serve` and waits for its socket; a child that does not get there is killed and reaped.
+/// Starts `serve` and waits for its socket; a core that does not get there is killed.
 fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir)?;
@@ -126,17 +129,16 @@ fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
         "--socket".into(),
         socket.into(),
     ];
-    let mut child = spawn_detached(&std::env::current_exe()?, &args, log)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+    // Windows gets longer: the start goes through PowerShell, which is slow to start.
+    let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
+    let mut core = start_core(&std::env::current_exe()?, &args, log, deadline)?;
+    while Instant::now() < deadline && core.may_be_running() {
         if UnixStream::connect(socket).is_ok() {
-            return Ok(child.id());
+            return Ok(core.pid);
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Both fail harmlessly on a child that has already exited and been reaped.
-    drop(child.kill());
-    drop(child.wait());
+    core.kill();
     Err(std::io::Error::other("the core did not start"))
 }
 
@@ -207,6 +209,7 @@ fn main() {
                 2
             }
         },
+        Command::Relay => relay().map_or(1, |()| 0),
         Command::Stop { socket } => match socket.or(default_socket) {
             Some(socket) => stop(&socket, &mut std::io::stdout()),
             None => {
