@@ -7379,3 +7379,15 @@ files = ["crates/kapel-sessions/examples/fake_hooked.rs", "crates/kapel-sessions
 size = 100
 check = "cargo test -p kapel-sessions"
 what = """Serves R-057. First read crates/kapel-claude/examples/fake_claude.rs, tests/hook_decision.rs and tests/common/mod.rs, and crates/kapel-sessions/src/hardguard.rs. The stand-in of kapel-claude is not built by tests of this crate, so add a minimal one: examples/fake_hooked.rs (starts with a //! line): argument 1 is the JSON of a hook input; it prints a system init line like fake_claude, echoes every input line, and after the first one also prints a control_request with subtype hook_callback, request_id q2, callback_id write_guard and that input. dev-dependencies: tokio (same version, features as the tests need: rt, macros, time). tests/guard_session.rs: through kapel_claude Session::start with guard_hooks() and session_rule(allow-everything rule, Asker::Executor, Some(roots)): the initialize line the process receives registers the PreToolUse hook; a Write outside the roots and a Bash command naming an outside path reach the process as exactly outgoing::hook_deny(q2, reason) (compare parsed lines; the reason is the one answer_hook gives); a Write inside the roots reaches it as exactly outgoing::hook_continue(q2). Every wait has a timeout; close the session."""
+
+# ---------- units added by a sub-center for item P-022: SC-44: the merge admits only through the fresh map check (R-076)
+
+[[unit]]
+id = "U-599"
+item = "P-022"
+title = "kapel-merge: Queue::admit is visible only inside the crate"
+deps = []
+files = ["crates/kapel-merge/src/queue.rs", "crates/kapel-merge/src/mapqueue.rs"]
+size = 10
+check = "cargo test -p kapel-merge"
+what = """Serves R-076. No caller outside the crate uses Queue::admit any more: the merge admits a unit only through the fresh code map check (mapqueue::admit_fresh_map). Make Queue::admit pub(crate). The doc comment of admit_fresh_map links to [`Queue::admit`]; a public doc must not link to a crate-private item, so reword it without a link. Say in the doc comment of admit that outside the crate the way in is admit_fresh_map. Change nothing else; the whole workspace must still build."""
