@@ -4,6 +4,7 @@ mod claudeargs;
 pub mod detach;
 pub mod devcheck;
 pub mod drive;
+pub mod gatejob;
 pub mod harness;
 pub mod host;
 pub mod sessiontask;
