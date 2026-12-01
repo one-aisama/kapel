@@ -1,6 +1,7 @@
 //! The re-check of a stored rules core is journaled (R-085, R-106, R-099).
 
 use crate::base::draft;
+use crate::settingslog::{CORE_LIMIT, SettingsLogError, write_setting};
 use kapel_core::core::{Core, CoreError};
 use kapel_env::rulescore::CoreCheck;
 use kapel_metrics::Settings;
@@ -19,6 +20,9 @@ pub enum RulesCheckError {
     Recheck(RecheckError),
     #[error(transparent)]
     Core(#[from] CoreError),
+    /// The change of the limit was refused or not written.
+    #[error(transparent)]
+    Setting(#[from] SettingsLogError),
 }
 
 /// The entry point to call when the code rules change: checks the project's stored rules core again
@@ -41,9 +45,40 @@ pub fn recheck_rules_core(
     checked.map_err(RulesCheckError::Recheck)
 }
 
+/// Changes `rules_core_limit` and re-checks the stored rules core in one batch (R-085, R-106).
+/// A failed re-check keeps the change and its red record, and the settings hold the new value;
+/// a refused change or a failed write records nothing and leaves the settings as before.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the fields of a change, where it goes and the own rules"
+)]
+pub fn change_core_limit(
+    core: &mut Core,
+    settings: &mut Settings,
+    project: &str,
+    new: u64,
+    who: &str,
+    why: &str,
+    at_ms: u64,
+    own_rules: Option<OwnRules>,
+) -> Result<Option<CoreCheck>, RulesCheckError> {
+    let mut next = settings.clone();
+    let checked = core.batch(|core| {
+        write_setting(core, &mut next, project, CORE_LIMIT, new, who, why, at_ms)?;
+        match recheck_rules_core(core, project, own_rules, &next) {
+            // Passed on as a value: an `Err` here would roll both records back.
+            Err(RulesCheckError::Recheck(error)) => Ok(Err(error)),
+            other => other.map(Ok),
+        }
+    })?;
+    *settings = next;
+    checked.map_err(RulesCheckError::Recheck)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settingslog::settings_from_events;
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
@@ -138,6 +173,72 @@ mod tests {
         assert!(matches!(checked, Err(RulesCheckError::Recheck(e)) if e == error));
         let expected = json!({ "red": true, "error": "NoStoredPrinciples" });
         assert_eq!(checks(&core), vec![Some(expected)]);
+        Ok(())
+    }
+
+    #[test]
+    fn lowering_the_limit_records_the_change_and_a_red_check() -> R {
+        let (dir, mut core) = open("lower")?;
+        let data = json!({ "step": Step::Principles, "core": "kept", "principles": ["tests first"] });
+        pass_principles(&mut core, data)?;
+        let mut s = Settings::default();
+        let before = core.events_after(0).len();
+        let checked = change_core_limit(&mut core, &mut s, "p", 1, "center", "shorter", 1, None)?;
+        assert!(checked.is_some_and(|c| c.is_red() && c.limit == 1));
+        drop(core);
+        let core = Core::open(&dir.join("j.jsonl"))?;
+        let added = core
+            .events_after(0)
+            .iter()
+            .skip(before)
+            .map(|r| r.event().kind.as_str());
+        let added: Vec<&str> = added.take(2).collect();
+        assert_eq!(added, ["setting_changed", KIND]);
+        assert!(matches!(checks(&core).as_slice(), [Some(d)] if d["red"] == true));
+        assert_eq!(settings_from_events(core.events_after(0), "p")?, s);
+        assert_eq!(s.get(CORE_LIMIT), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_limit_change_records_nothing() -> R {
+        let (_dir, mut core) = open("refused")?;
+        pass_principles(&mut core, json!({ "step": Step::Principles }))?;
+        let mut s = Settings::default();
+        let before = core.events_after(0).len();
+        for (new, who, why) in [(200, "center", "same"), (1, "", "why"), (1, "center", " ")] {
+            let refused = change_core_limit(&mut core, &mut s, "p", new, who, why, 1, None);
+            assert!(matches!(
+                refused,
+                Err(RulesCheckError::Setting(SettingsLogError::Settings(_)))
+            ));
+        }
+        assert_eq!((s, core.events_after(0).len()), (Settings::default(), before));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_recheck_keeps_the_change_and_its_red_record() -> R {
+        let (dir, mut core) = open("changed-unkept")?;
+        pass_principles(&mut core, json!({ "step": Step::Principles }))?;
+        let mut s = Settings::default();
+        let before = core.events_after(0).len();
+        let checked = change_core_limit(&mut core, &mut s, "p", 150, "center", "shorter", 1, None);
+        let error = RecheckError::NoStoredPrinciples;
+        assert!(matches!(checked, Err(RulesCheckError::Recheck(e)) if e == error));
+        drop(core);
+        let core = Core::open(&dir.join("j.jsonl"))?;
+        let added = core
+            .events_after(0)
+            .iter()
+            .skip(before)
+            .map(|r| r.event().kind.as_str());
+        let added: Vec<&str> = added.take(2).collect();
+        assert_eq!(added, ["setting_changed", KIND]);
+        let expected = json!({ "red": true, "error": "NoStoredPrinciples" });
+        assert_eq!(checks(&core), vec![Some(expected)]);
+        assert_eq!(settings_from_events(core.events_after(0), "p")?, s);
+        assert_eq!(s.get(CORE_LIMIT), Some(150));
         Ok(())
     }
 }
