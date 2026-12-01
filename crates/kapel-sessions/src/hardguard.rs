@@ -305,8 +305,13 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             .iter()
             .map(|r| format!("--add-dir={}", r.display()))
             .collect();
-        assert_eq!(args[2..], added);
-        assert!(!args[1].contains("filesystem"), "{args:?}");
+        // The folder comes from the host temp dir: only a unix host gives a Linux launch an absolute path.
+        if cfg!(unix) {
+            assert_eq!(args[2..], added);
+            assert!(!args[1].contains("filesystem"), "{args:?}");
+        } else {
+            assert!(got.launch(Os::Windows, allow_all()).args.is_empty());
+        }
         let temp = std::env::temp_dir();
         let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
