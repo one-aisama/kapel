@@ -6659,3 +6659,15 @@ files = ["crates/kapel-wire/src/release.rs", "crates/kapel-wire/src/lib.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-042. New module release.rs in kapel-wire: release_version(core, project, &mut kapel_merge::version::Channels, word: Option<&kapel_merge::version::Word>, &Version) applies Channels::release to a clone of the channels; when it answers Released it appends one event first (kind version_released, role Program, data {project, version} with the version as text, the envelope project set too) and only after the write succeeded replaces the caller's channels; a Declined answer commits the clone with no event (no declined event is defined); a refusal by release changes nothing and records nothing; a failed write leaves the channels as before. Tests on a real journal in a TestDir: released (event read back after reopen), refused without a word, declined writes no event, failed write (note with seq u64::MAX trick as in run.rs tests)."""
+
+# ---------- units added by a sub-center for item P-019: SC-31: non-blocking review notes of U-512 and U-513 (R-051)
+
+[[unit]]
+id = "U-537"
+item = "P-019"
+title = "kapel-project: the core re-check fails closed on stored principles with no principle"
+deps = ["U-513"]
+files = ["crates/kapel-project/src/corecheck.rs"]
+size = 55
+check = "cargo test -p kapel-project"
+what = """R-085, review notes of U-512 and U-513 (R-051). In module corecheck: when the Principles step is passed and the kept principles hold no non-blank item (an empty list, or only blank strings), recheck_core returns Err(NoStoredPrinciples) instead of rebuilding a core from the general rules alone: record() never writes such an event, because the step needs a principle, so the core cannot be rebuilt from it and must not look green. Update the doc comment of NoStoredPrinciples. Tests: Err for a passed Principles event whose data has an empty list and for one with only blank strings; a principle list with one blank and one real item is still checked; recheck_core is Ok(None) for a second REGISTERED new project that has no step events while "p" has passed the step (and steplog::principles gives None for it)."""
