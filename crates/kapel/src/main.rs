@@ -1,5 +1,6 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
+use kapel::detach::spawn_detached;
 use kapel::drive::{Driver, TURN, serve_loop};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
@@ -9,15 +10,19 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | status [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | start [--journal <path>] [--socket <path>] | status [--socket <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 enum Command {
     Version,
     Serve {
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
+    Start {
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
     },
@@ -31,10 +36,10 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     let mut rest = args.iter().skip(1).map(String::as_str);
     let name = rest.next();
     let (mut journal, mut socket) = (None, None);
-    while let Some(flag) = rest.next().filter(|_| matches!(name, Some("serve" | "status"))) {
+    while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
-            "--journal" if name == Some("serve") => journal = Some(value),
+            "--journal" if name != Some("status") => journal = Some(value),
             "--socket" => socket = Some(value),
             _ => return Err(USAGE),
         }
@@ -42,6 +47,7 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     match name {
         None | Some("--version") if rest.next().is_none() => Ok(Command::Version),
         Some("serve") => Ok(Command::Serve { journal, socket }),
+        Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
         _ => Err(USAGE),
     }
@@ -82,6 +88,51 @@ fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>, driver: Opti
     }
     let core = Core::open(journal).map_err(|e| e.to_string())?;
     serve_loop(core, socket, stop, TURN, driver).map_err(|e| e.to_string())
+}
+
+/// Makes sure a core answers on `socket`, starting a detached one if none does; exit code 1 when it cannot.
+fn start(journal: &Path, socket: &Path) -> i32 {
+    if UnixStream::connect(socket).is_ok() {
+        println!("kapel core is already running");
+        return 0;
+    }
+    let log = journal.with_file_name("core.log");
+    match launch(journal, socket, &log) {
+        Ok(pid) => {
+            println!("kapel core started, pid {pid}");
+            0
+        }
+        Err(e) => {
+            eprintln!("kapel start: {e}; see {}", log.display());
+            1
+        }
+    }
+}
+
+/// Spawns `serve` and waits for its socket; a child that does not get there is killed and reaped.
+fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
+    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let args = [
+        "serve".into(),
+        "--journal".into(),
+        journal.into(),
+        "--socket".into(),
+        socket.into(),
+    ];
+    let mut child = spawn_detached(&std::env::current_exe()?, &args, log)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+        if UnixStream::connect(socket).is_ok() {
+            return Ok(child.id());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Both fail harmlessly on a child that has already exited and been reaped.
+    drop(child.kill());
+    drop(child.wait());
+    Err(std::io::Error::other("the core did not start"))
 }
 
 /// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when no core answers.
@@ -134,6 +185,13 @@ fn main() {
                 ),
             _ => {
                 eprintln!("kapel serve: no home directory; pass --journal and --socket");
+                2
+            }
+        },
+        Command::Start { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
+            (Some(journal), Some(socket)) => start(&journal, &socket),
+            _ => {
+                eprintln!("kapel start: no home directory; pass --journal and --socket");
                 2
             }
         },
