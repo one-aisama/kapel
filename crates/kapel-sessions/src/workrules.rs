@@ -1,4 +1,4 @@
-//! Built-in permission rules of executor and reviewer sessions (R-006, R-057, R-088).
+//! Built-in permission rules of executor, reviewer and center sessions (R-006, R-057, R-088).
 
 use crate::decision::{Class, Effect, PermRule};
 
@@ -26,6 +26,11 @@ pub fn executor_rules() -> Vec<PermRule> {
 /// Rules of a reviewer session: no file writing tool (R-057).
 pub fn reviewer_rules() -> Vec<PermRule> {
     worker_rules(&["Read", "Glob", "Grep", "Bash"])
+}
+
+/// Rules of a center session of the product: it only reads, so no Bash and no file writing tool (R-014).
+pub fn center_rules() -> Vec<PermRule> {
+    worker_rules(&["Read", "Glob", "Grep"])
 }
 
 #[cfg(test)]
@@ -70,6 +75,18 @@ mod tests {
     fn reviewer_allow_set_is_exact() {
         let expected = ["Read", "Glob", "Grep", "Bash"];
         assert_eq!(allowed(&reviewer_rules()), expected);
+    }
+
+    #[test]
+    fn center_allow_set_is_exact() {
+        assert_eq!(allowed(&center_rules()), ["Read", "Glob", "Grep"]);
+        let denied: Vec<_> = center_rules()
+            .into_iter()
+            .filter(|r| !matches!(r.effect, Effect::Allow))
+            .map(|r| (r.tool, r.effect, r.class))
+            .collect();
+        let network = |tool: &str| (tool.to_string(), Effect::Deny, Some(Class::Security));
+        assert_eq!(denied, [network("WebFetch"), network("WebSearch")]);
     }
 
     #[test]

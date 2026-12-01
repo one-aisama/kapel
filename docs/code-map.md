@@ -194,6 +194,7 @@
 | `crates/kapel-sessions/src/runcap.rs` | Cap of line runs of a sub-center: counts starts and refuses past the cap (R-016). |
 | `crates/kapel-sessions/src/scope.rs` | Sub-center scopes: items and path areas of two sub-centers never overlap (R-016). |
 | `crates/kapel-sessions/src/start.rs` | Worker start checks with a journalled refusal; executor start with its starting prompt (R-095, R-015, R-005, R-016). |
+| `crates/kapel-sessions/src/startcenter.rs` | Center start: the center session of the product only reads and decides, with no write root (R-014, R-006, R-005). |
 | `crates/kapel-sessions/src/startreview.rs` | Reviewer start: the review task and the range under review are the starting prompt (R-005, R-057, R-058). |
 | `crates/kapel-sessions/src/startset.rs` | Session start set: a session receives the project's system and nothing else (R-005). |
 | `crates/kapel-sessions/src/startsub.rs` | Sub-center start: a guarded session started by the center's session, with absolute write roots (R-016). |
@@ -202,7 +203,7 @@
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
 | `crates/kapel-sessions/src/wake.rs` | Decision for a waiting session: wake before the cache expires, or end and start fresh (R-091). |
 | `crates/kapel-sessions/src/workerinput.rs` | Worker start input: an executor or reviewer gets the task and not the owner's conversation (R-005). |
-| `crates/kapel-sessions/src/workrules.rs` | Built-in permission rules of executor and reviewer sessions (R-006, R-057, R-088). |
+| `crates/kapel-sessions/src/workrules.rs` | Built-in permission rules of executor, reviewer and center sessions (R-006, R-057, R-088). |
 | `crates/kapel-sessions/src/workway.rs` | Way of work chosen per model: how prepare tasks are cut and how big a unit may be (R-013). |
 | `crates/kapel-sessions/src/writeguard.rs` | Write guard: a sub-center writes only inside its worktrees (R-016). |
 | `crates/kapel-system/src/archive.rs` | Archiving a system, refused while a project outside the archive is built by it (R-136). |
