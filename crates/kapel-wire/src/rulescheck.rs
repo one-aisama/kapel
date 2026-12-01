@@ -218,6 +218,27 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_of_the_limit_leaves_settings_and_journal() -> R {
+        let (dir, mut core) = open("failed-write")?;
+        let data = json!({ "step": Step::Principles, "core": "kept", "principles": ["tests first"] });
+        pass_principles(&mut core, data)?;
+        let mut last = draft("note", Role::Program, None, json!({}));
+        last.seq = u64::MAX;
+        core.append(last)?;
+        let mut s = Settings::default();
+        let before = core.events_after(0).len();
+        let stored = std::fs::read(dir.join("j.jsonl"))?;
+        let checked = change_core_limit(&mut core, &mut s, "p", 150, "center", "shorter", 1, None);
+        assert!(matches!(
+            checked,
+            Err(RulesCheckError::Setting(SettingsLogError::Core(_)))
+        ));
+        assert_eq!((s, core.events_after(0).len()), (Settings::default(), before));
+        assert_eq!(std::fs::read(dir.join("j.jsonl"))?, stored);
+        Ok(())
+    }
+
+    #[test]
     fn a_failed_recheck_keeps_the_change_and_its_red_record() -> R {
         let (dir, mut core) = open("changed-unkept")?;
         pass_principles(&mut core, json!({ "step": Step::Principles }))?;
