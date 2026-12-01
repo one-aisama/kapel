@@ -1,4 +1,4 @@
-//! The store rebuilt from its journal events, refusing any broken one (R-012, R-099).
+//! The store rebuilt from its journal events, refusing any broken one (R-012, R-099, R-136).
 
 use kapel_env::change::Actor;
 use serde::Deserialize;
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(forcing, Err(ReplayError { seq: 2, fault }));
     }
 
-    /// "web" at version 2 with its security guard off, copied by the owner's word, then the copy changed.
+    /// "web" at version 3 with its security guard off, copied by the owner's word, then the copy changed.
     fn copied_by_word() -> (SystemStore, Vec<Event>) {
         let (mut store, mut events) = built();
         let owner = Actor::owner_word("J-8").unwrap();
