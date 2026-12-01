@@ -62,8 +62,16 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
         }
         Incoming::HookCallback { callback_id, .. } => vec![ev("hook_callback", json!({"callback_id": callback_id}))],
         Incoming::Turn(Turn::CompactBoundary) => vec![ev("compaction", json!({}))],
-        Incoming::Turn(Turn::RateLimit { kind, status, .. }) => {
-            vec![ev("rate_limit", json!({"kind": kind, "status": status}))]
+        Incoming::Turn(Turn::RateLimit {
+            kind,
+            status,
+            resets_at,
+        }) => {
+            let mut data = json!({"kind": kind, "status": status});
+            if let (Some(t), Some(o)) = (resets_at, data.as_object_mut()) {
+                o.insert("resets_at".into(), json!(t));
+            }
+            vec![ev("rate_limit", data)]
         }
         Incoming::Turn(Turn::Message {
             role,
@@ -217,6 +225,22 @@ pub(crate) mod tests {
         assert_eq!(evs[1].data["callback_id"], "c1");
         assert_eq!(evs[3].data["kind"], "k");
         assert_eq!(evs[3].data["status"], "ok");
+    }
+
+    #[test]
+    fn rate_limit_carries_the_reset_time_only_when_known() {
+        let evs = kinds(&[
+            json!({"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "k", "status": "rejected", "resetsAt": 1_796_504_400_u64}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "k", "status": "rejected"}}),
+        ]);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].data["resets_at"], json!(1_796_504_400_u64));
+        assert_eq!(evs[1].data.get("resets_at"), None);
+        for e in &evs {
+            assert_eq!(e.kind, "rate_limit");
+            assert_eq!(e.data["kind"], "k");
+            assert_eq!(e.data["status"], "rejected");
+        }
     }
 
     #[test]
