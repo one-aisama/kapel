@@ -12208,3 +12208,45 @@ files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lifecycle.rs"
 size = 35
 check = "cargo test -p kapel-pages"
 what = """R-134: crates/kapel-pages/src/live.rs: Live gains `fn left_queue(&mut self, units: &[String])` (default does nothing; doc: units the archive took out of the merge queue unmerged, the driver must drop them from its queue). lifecycle.rs: archive calls live.left_queue(&archived.left_queue) after live.close_sessions. Test: archiving a project with a unit in the merge queue tells a stand-in Live that unit."""
+
+# ---------- units added by a sub-center for item P-034: SC-77 follow-ups: no system archive while a unit is at work; the gate applies the system's checks
+
+[[unit]]
+id = "U-1040"
+item = "P-034"
+title = "the units still at work under a system"
+deps = []
+files = ["crates/kapel-project/src/systemuse.rs"]
+size = 65
+check = "cargo test -p kapel-project"
+what = """R-135, R-136. A system must not be archived while a unit given out under it is still at work, even after the project switched systems (center decision). In crates/kapel-project/src/systemuse.rs add `pub fn units_at_work(system: &str, events: &[Recorded]) -> Vec<String>`: every (project, unit) pair that has a give-out record (unit_given_out by the program) whose LATEST recorded system is `system` (use the same rule as system_of_unit), whose unit status is not InList, Done or Dropped (and is known), and whose project is not archived (kapel_project::archive::archived; an archived project does not block, the same as users_of). Status is read with kapel_journal::State::status(unit), by unit id, as the other readers do today. The answer names each as "<project>/<unit>", sorted, no repeats. Tests on a real journal like the existing test: a running unit given out under web is named also after the project switched to docs; a unit in the merge queue and a merged one are named; a done, a dropped and a back-in-list unit are not; a unit given out again under docs counts for docs only; an archived project's units are not named."""
+
+[[unit]]
+id = "U-1041"
+item = "P-034"
+title = "a system with a unit at work is not archived"
+deps = ["U-1040"]
+files = ["crates/kapel-system/src/archive.rs", "crates/kapel-wire/src/systemlife.rs", "crates/kapel-wire/src/lifecycle_system_tests.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-136, R-135. Center decision: a system is not archived while a unit given out under it is still at work, even after the project switched systems; the refusal names the units. kapel-system archive.rs: ArchiveError gains the variant UnitsAtWork(Vec<String>) (the units, as "<project>/<unit>"); SystemStore::archive keeps its signature and does not produce it (units are known only from the journal; replay does not check it). kapel-wire systemlife.rs archive_system: with kapel_project::systemuse::units_at_work(name, events); the existing refusals keep their order and win (unknown name, already archived, InUse by projects); only when the store would accept and the list is not empty, the answer is LiveError::Archive(ArchiveError::UnitsAtWork(list)) and nothing is recorded (do it inside the closure of record_checked, after store.archive succeeded, so a refusal records nothing). Tests in kapel-wire (lifecycle_system_tests.rs, real journal): after a switch away, archive of the old system with its unit still running is refused, names shop/U-1 and leaves the journal bytes unchanged; once that unit is done the archive passes. If an existing test archives a system whose unit is still at work, finish that unit first; do not weaken any assertion."""
+
+[[unit]]
+id = "U-1042"
+item = "P-034"
+title = "the checks of the system a unit works under"
+deps = []
+files = ["crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-135, R-084, R-053. The gate has to apply the checks of the project's Kapel system; this unit finds them. New module crates/kapel-wire/src/systemchecks.rs: `pub struct SystemCheck { pub id: String, pub script: String }` (derive Debug, Clone, PartialEq, Eq) and `pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SystemChecksError>`. The system is the one the unit was GIVEN OUT under (kapel_project::systemuse::system_of_unit): a unit at work finishes under the old system after a switch; no record (the project had no system at the give-out) gives an empty list. The content is the CURRENT content of that system from crate::systemword::systems_from_journal (an archived system stays readable). The answer is every element of package.elements with kind Check and enabled, in package order; its script is the element's text (technical decision: the body of a check element is the script the gate runs; guards are not gate steps). SystemChecksError (thiserror): History(JournalSystemsError) when the journal's systems cannot be trusted, Unknown(String) when the recorded system is not in the store. Tests on a real journal with create_system, switch_project_system, change_system_guard (switch off a quality check) and a recorded given_out_event: enabled checks only, guards left out; after a switch of the project the unit keeps the old system's checks and the next give-out gets the new ones; no record gives an empty list; an unknown recorded system is Unknown."""
+
+[[unit]]
+id = "U-1043"
+item = "P-034"
+title = "the gate runs the checks of the unit's system"
+deps = ["U-1042"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel"
+what = """R-135, R-084, R-053, R-058. Today only the project's [[gate]] steps and the unit's check run. Use kapel_wire::systemchecks::system_checks for both the unit gate and the merge gate. gatejob.rs: new `pub fn with_system_checks(steps: Vec<Step>, unit_check: &str, checks: Result<Vec<SystemCheck>, SystemChecksError>) -> Vec<Step>` (or an equivalent small shape that keeps gate_steps as it is): each system check becomes a step named "system check <id>", run = its script, heavy true, timeout = the longest timeout of the project's gate steps or CHECK_TIMEOUT_SECS; order: project steps, system checks, then the unit check last. An Err must never give a green gate: it becomes one step named "system checks" with timeout_secs 0 (kapel_runs does not run it, so there is no result), placed first, and the error is printed to stderr. feed.rs: the helper steps(parts, unit) also takes the journal events and the unit's checks for parts.project.name; the merge passes core.events_after(0). reviews.rs: the spawn callback of Reviews::advance gets the events too (FnMut(&[Recorded], &str, &str) or equivalent) because feed cannot borrow the core inside it; adjust its tests. Keep the edits in feed.rs and reviews.rs minimal (other work edits feed.rs too: rebase on conflict). Tests in gatejob.rs: order and mapping of the steps; no checks leaves the steps as before; an error gives the no-result step and the gate of such steps is not green (linux, with spawn_gate or run_gate)."""
