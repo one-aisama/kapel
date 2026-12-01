@@ -4,8 +4,8 @@ use crate::active::{ActiveKind, record_active_started};
 use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
 use crate::session::record_created;
 use crate::status::{MoveRecordError, record_move};
-use kapel_core::core::Core;
-use kapel_journal::Recorded;
+use kapel_core::core::{Core, CoreError};
+use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
@@ -31,14 +31,38 @@ pub enum LineStart {
     Failed(String),
 }
 
-/// Starts the line of a unit that is already running (R-091). A started line is recorded as active with its
+/// Why a line was not started or its start was not fully recorded.
+#[derive(Debug)]
+pub enum StartLineError {
+    /// The journal does not show the unit as running.
+    NotRunning(String),
+    /// A journal write or a status move failed.
+    Record(MoveRecordError),
+}
+
+impl From<MoveRecordError> for StartLineError {
+    fn from(e: MoveRecordError) -> Self {
+        Self::Record(e)
+    }
+}
+
+impl From<CoreError> for StartLineError {
+    fn from(e: CoreError) -> Self {
+        Self::Record(e.into())
+    }
+}
+
+/// Starts the line of a running unit and refuses any other one (R-091). A started line is recorded as active with its
 /// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck.
 pub fn start_line(
     core: &mut Core,
     project: &str,
     executor: &mut dyn Executor,
     unit: &str,
-) -> Result<LineStart, MoveRecordError> {
+) -> Result<LineStart, StartLineError> {
+    if State::from_events(core.events_after(0)).status(unit) != Some(UnitStatus::Running) {
+        return Err(StartLineError::NotRunning(unit.to_string()));
+    }
     let run = next_run_id(core.events_after(0));
     record_run_queued(core, project, run, unit)?;
     match executor.start(unit) {
@@ -154,6 +178,36 @@ mod tests {
             let line = active.first().ok_or("no active line")?;
             assert_eq!((line.kind, line.id.as_str()), (ActiveKind::Line, "1"));
             assert_eq!((line.unit.as_deref(), line.started_by.as_str()), (Some("U-1"), want));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_that_is_not_running_is_refused_before_anything_happens() -> R {
+        struct Counting(u32);
+        impl Executor for Counting {
+            fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+                self.0 += 1;
+                Err("called".into())
+            }
+        }
+        let listed: &[UnitStatus] = &[UnitStatus::InList];
+        let stuck: &[UnitStatus] = &[UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck];
+        for (name, moves) in [("listed", listed), ("stuck", stuck)] {
+            let dir = TestDir::new("linestart", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            for to in moves {
+                record_move(&mut core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            let before = core.events_after(0).len();
+            let mut executor = Counting(0);
+            let result = start_line(&mut core, "p", &mut executor, "U-1");
+            assert!(matches!(result, Err(StartLineError::NotRunning(u)) if u == "U-1"));
+            assert_eq!((executor.0, core.events_after(0).len()), (0, before));
         }
         Ok(())
     }

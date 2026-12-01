@@ -3,7 +3,7 @@
 use crate::active::{ActiveKind, record_active_ended};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
-use crate::linestart::{Executor, LineStart, open_run, start_line};
+use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready};
 use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
@@ -95,6 +95,15 @@ pub enum LoopError {
 impl From<MoveRecordError> for LoopError {
     fn from(e: MoveRecordError) -> Self {
         Self::Move(e)
+    }
+}
+
+impl From<StartLineError> for LoopError {
+    fn from(e: StartLineError) -> Self {
+        match e {
+            StartLineError::NotRunning(unit) => Self::NotRunning(unit),
+            StartLineError::Record(e) => Self::Move(e),
+        }
     }
 }
 
@@ -289,7 +298,7 @@ fn start(
     project: &str,
     executor: &mut dyn Executor,
     unit: String,
-) -> Result<StepOutcome, MoveRecordError> {
+) -> Result<StepOutcome, StartLineError> {
     Ok(match start_line(core, project, executor, &unit)? {
         LineStart::Started(run) => StepOutcome::Started { unit, run },
         LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
