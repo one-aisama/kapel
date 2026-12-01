@@ -7816,4 +7816,68 @@ deps = []
 files = ["crates/kapel-device/src/probe.rs"]
 size = 40
 check = "cargo test -p kapel-device"
-what = """R-057, R-062. The probe plan asks every program with `<name> --version` and keeps the first line. socat documents -V (print version and feature information), not --version, and its output carries a line starting 'socat version <number>' that is not necessarily the first. In probe.rs, for the program name socat on a POSIX plan (Linux), the command takes the first line of `socat -V` output that starts with 'socat version' (still guarded by command -v; same key program:socat). Other programs and the Windows plan are unchanged. Tests: the Linux step for socat uses -V and the version line filter and not --version; bwrap keeps --version; a parsed line 'socat version 1.8.0.0 on ...' confirms a card that says 1.8.0.0 (confirm.rs test or in probe.rs through confirm). Do not run socat in tests."""
+what = """R-057, R-062. The probe plan asks every program with `<name> --version` and keeps the first line. socat documents -V (print version and feature information), not --version, and its output carries a line starting 'socat version <number>' that is not necessarily the first. In probe.rs, for the program name socat on a POSIX plan (Linux), the command takes the first line of `socat -V` output that starts with 'socat version' (still guarded by command -v; same key program:socat). Other programs and the Windows plan are unchanged. Tests: the Linux step for socat uses -V and the version line filter and not --version; bwrap keeps --version; a parsed line 'socat version 1.8 on ...' confirms a card that says 1.8 (confirm.rs test or in probe.rs through confirm). Do not run socat in tests."""
+
+# ---------- units added by a sub-center for item P-026: SC-45: review notes of U-627 to U-629
+
+[[unit]]
+id = "U-639"
+item = "P-026"
+title = "A collected core is not killed because the pid file was briefly held"
+deps = []
+files = ["crates/kapel/src/detach.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Serves R-010. Review note of U-628, crates/kapel/src/detach.rs: the relay takes the removal of the pid answer file as the sign that kapel start collected the core, but start_core ignores a failed remove_file (U-627), so if the file is briefly held by another process (a virus scanner on Windows) the relay kills a healthy core after UNCOLLECTED. Fix: start_core retries the removal for a bounded time (about 5 s, short pauses; a file already gone counts as removed); a removal that still fails stays not an error. Make collection robust even then: before removing, start_core tells the relay by a second marker that cannot be blocked by a holder of the first one, e.g. it creates an empty new file next to the answer (a name derived from the answer name), and await_collection treats either the answer being gone or the marker existing as collected and then removes both as far as it can (ignoring failures). The relay never kills a core that was collected. Unit tests on all systems with the harmless child of the existing tests: marker present while the answer file stays -> returns at once, core left running (the test then stops it); the retry helper with a removal operation passed in as a closure: fails twice then succeeds, always fails -> gives up within its limit. No test child or temp file is left, also after a failed assert. No unsafe code, no new dependency. You may run wincheck.sh test -p kapel (the Windows check script next to kcargo.sh; exit 78 means busy). Do not change other crates."""
+
+[[unit]]
+id = "U-640"
+item = "P-026"
+title = "Tests of the relay environment, its missing-variable error and test cleanup"
+deps = ["U-639"]
+files = ["crates/kapel/src/detach.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """Serves R-010. Review notes of U-627 and U-628, tests in crates/kapel/src/detach.rs (a minimal refactor into pure functions is allowed where a test needs it; behaviour unchanged; never set process environment variables in tests): (1) the caller's PSModulePath is carried in KAPEL_RELAY_MODULES (removed when the caller has none), and the relay sets PSModulePath on the core from it or removes it, passing on none of the KAPEL_RELAY_ variables - test the pure list of environment changes for both cases; (2) a missing relay variable is written to the answer file with the variable's name; (3) the temp files of the relay tests are removed also after a failed assert (a drop guard). No unsafe code, no new dependency. Do not change other crates."""
+
+[[unit]]
+id = "U-641"
+item = "P-026"
+title = "kapel stop tests: read timeout, core gone after the reply, a stand-in that cannot hang"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Serves R-116. Review notes of U-629, tests in crates/kapel/src/stop.rs only (no behaviour change): (1) a stand-in that accepts, reads and never answers while the wait is short gives exit 1 with nothing on stdout (the read-timeout case the feature exists for); (2) a stand-in that removes its socket file and then closes without answering gives exit 0 and `kapel core stopped`; (3) the stand-in helper must not hang a test when stop_within connects fewer times than expected: bound its accept loop (non-blocking accept with a deadline of a few seconds) so such a test fails instead. Tests run on Linux and Windows; on Windows removing a bound socket file works through kapel_core::channel::remove. No long fixed sleeps. Do not change other crates."""
+
+# ---------- units added by a sub-center for item P-026: SC-42: review notes of U-612, U-579 and U-625 (R-051)
+
+[[unit]]
+id = "U-642"
+item = "P-026"
+title = "kapel-wire: a commit already handed in starts no second reviewer"
+deps = ["U-585"]
+files = ["crates/kapel-wire/src/handin.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Review note of U-612. In crates/kapel-wire/src/handin.rs: when the journal already holds result_handed_in of this session for the same unit and commit, a repeated hand-in is refused: record result_refused (same shape as the other refusals, reason: the commit is already handed in), answer StepOutcome::ResultRefused and start no reviewer. A new commit of the same session is still accepted. Test on a real journal (TestDir guard): same commit twice gives one reviewer call; another commit is accepted. Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""
+
+[[unit]]
+id = "U-643"
+item = "P-026"
+title = "kapel-wire: a failed or unnamed reviewer and sub-center start is refused in the journal"
+deps = ["U-642"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Review note of U-579. In crates/kapel-wire/src/sessionexec.rs: (1) a reviewer or sub-center request with a blank (empty or whitespace) session number is refused before the start checks, like the executor's; (2) when harness.launch of a reviewer or sub-center fails, the Rejected carries a session_start_rejected event (kapel_sessions::NewEvent built from the started record: project, reason, unit for the reviewer) so the loop journals it and the failure is not silent. Tests with the stand-in Harness (a launch that can fail). Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""
+
+[[unit]]
+id = "U-644"
+item = "P-026"
+title = "kapel-wire: the subcenter_scope event keeps the line cap and the worktree roots"
+deps = ["U-585"]
+files = ["crates/kapel-wire/src/subcenterstart.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """Review note of U-625. In crates/kapel-wire/src/subcenterstart.rs: the subcenter_scope event data also holds line_cap and worktree_roots (as strings) from the ask, so the journal keeps everything the start was made with; reading scopes ignores the extra fields. The test of the successful start asserts the whole event data (owner, items, areas, line_cap, worktree_roots). Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""

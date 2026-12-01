@@ -121,7 +121,8 @@ async fn with_the_sandbox_the_process_gets_the_settings_and_the_read_continues()
         "enabled": true,
         "failIfUnavailable": true,
         "allowUnsandboxedCommands": false,
-        "autoAllowBashIfSandboxed": true,
+        "autoAllowBashIfSandboxed": false,
+        "filesystem": {"denyWrite": [repo("wt")]},
     }});
     for os in [Os::Linux, Os::Macos] {
         let received = launched(os, &read_outside(), &outgoing::hook_continue("q2")).await?;

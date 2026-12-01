@@ -178,7 +178,7 @@ pub fn step(
     let mut outcomes = Vec::new();
     match signal {
         Signal::Next => {
-            let picked = give_out_ready(core, ctx, reading)?;
+            let picked = core.batch(|core| give_out_ready(core, ctx, reading))?;
             if picked.awaiting_skeleton {
                 let project = ctx.project.to_string();
                 outcomes.push(StepOutcome::AwaitingSkeleton { project });
@@ -194,25 +194,7 @@ pub fn step(
             mark,
             verdict,
             tip,
-        } => {
-            let events = core.events_after(0);
-            let Some((run, device)) = open_run(events, &unit).filter(|_| is_running(events, &unit)) else {
-                return Err(LoopError::NotRunning(unit));
-            };
-            record_run_finished(core, ctx.project, run, &unit, Some(&device), mark.outcome())?;
-            record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
-            let proof = MoveProof {
-                merged: false,
-                full_run_green: false,
-            };
-            record_move(core, &unit, UnitStatus::AtGate, Role::Program, &proof)?;
-            let settled = settle_at_gate(core, &unit, &mark, &verdict, &tip)?;
-            outcomes.push(if settled == UnitStatus::InMergeQueue {
-                StepOutcome::Queued { unit }
-            } else {
-                StepOutcome::NeedsCenter { unit }
-            });
-        }
+        } => outcomes.push(core.batch(|core| worked(core, ctx.project, unit, &mark, &verdict, &tip))?),
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
@@ -221,7 +203,7 @@ pub fn step(
             if !is_running(events, &unit) || open_run(events, &unit).is_some() {
                 return Err(LoopError::NotRunning(unit));
             }
-            let stop = check_usage(core, reading, ctx.settings, ctx.running_subcenters)?;
+            let stop = core.batch(|core| check_usage(core, reading, ctx.settings, ctx.running_subcenters))?;
             outcomes.push(if stop.refuse_give_out {
                 let refusal = Refusal {
                     kind: RefusalKind::UsageThreshold,
@@ -238,8 +220,8 @@ pub fn step(
         Signal::Merged {
             admitted,
             codemap_built,
-        } => outcomes.extend(merge(core, ctx.project, &admitted, codemap_built)?),
-        Signal::MergeFailed(failed) => outcomes.push(merge_failed(core, &failed)?),
+        } => outcomes.extend(core.batch(|core| merge(core, ctx.project, &admitted, codemap_built))?),
+        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, &failed))?),
         Signal::FullRun { unit, green } => {
             outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
         }
@@ -257,6 +239,34 @@ fn is_running(events: &[Recorded], unit: &str) -> bool {
 
 fn is_queued(events: &[Recorded], unit: &str) -> bool {
     State::from_events(events).status(unit) == Some(UnitStatus::InMergeQueue)
+}
+
+/// Ends the open run of a running unit and settles its gate result and review verdict.
+fn worked(
+    core: &mut Core,
+    project: &str,
+    unit: String,
+    mark: &GateMark,
+    verdict: &Verdict,
+    tip: &Fingerprint,
+) -> Result<StepOutcome, LoopError> {
+    let events = core.events_after(0);
+    let Some((run, device)) = open_run(events, &unit).filter(|_| is_running(events, &unit)) else {
+        return Err(LoopError::NotRunning(unit));
+    };
+    record_run_finished(core, project, run, &unit, Some(&device), mark.outcome())?;
+    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    record_move(core, &unit, UnitStatus::AtGate, Role::Program, &proof)?;
+    let settled = settle_at_gate(core, &unit, mark, verdict, tip)?;
+    Ok(if settled == UnitStatus::InMergeQueue {
+        StepOutcome::Queued { unit }
+    } else {
+        StepOutcome::NeedsCenter { unit }
+    })
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
@@ -299,9 +309,9 @@ fn merge(
     Ok(units.map(|unit| StepOutcome::Merged { unit }).collect())
 }
 
-/// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. An error of a
-/// give-out (other than a refusal) or of a line start does not stop the other starts; after all of them the first
-/// error in give-out order is returned.
+/// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. The Done move and
+/// the give-outs are one batch before the first line start (R-099). An error of a give-out (other than a refusal) or
+/// of a line start does not stop the other starts; after all of them the first error in give-out order is returned.
 fn full_run(
     core: &mut Core,
     ctx: &LoopContext,
@@ -310,23 +320,29 @@ fn full_run(
     unit: String,
     green: bool,
 ) -> Result<Vec<StepOutcome>, LoopError> {
-    if State::from_events(core.events_after(0)).status(&unit) != Some(UnitStatus::Merged) {
-        return Err(LoopError::NotMerged(unit));
-    }
-    if !green {
+    let results = core.batch(|core| {
+        if State::from_events(core.events_after(0)).status(&unit) != Some(UnitStatus::Merged) {
+            return Err(LoopError::NotMerged(unit.clone()));
+        }
+        if !green {
+            return Ok(None);
+        }
+        enlist(core, ctx.plan)?;
+        let results = finish_and_give_out(
+            core,
+            ctx.plan,
+            &unit,
+            green,
+            ctx.inputs,
+            reading,
+            ctx.settings,
+            ctx.running_subcenters,
+        )?;
+        Ok(Some(results))
+    })?;
+    let Some(results) = results else {
         return Ok(vec![StepOutcome::NeedsCenter { unit }]);
-    }
-    enlist(core, ctx.plan)?;
-    let results = finish_and_give_out(
-        core,
-        ctx.plan,
-        &unit,
-        green,
-        ctx.inputs,
-        reading,
-        ctx.settings,
-        ctx.running_subcenters,
-    )?;
+    };
     let mut outcomes = vec![StepOutcome::Done { unit }];
     let mut failure = None;
     for (unit, result) in results {
@@ -968,8 +984,8 @@ pub(crate) mod tests {
             Err(LoopError::Move(MoveRecordError::Core(CoreError::JournalFault(_))))
         ));
         assert_eq!(executor.launched, ["U-2", "U-3"]);
-        let u2 = ("run_started".to_string(), "U-2".to_string());
-        assert_eq!(started, [[u2].as_slice(), &u3].concat());
+        // The failed record after the launch of U-2 rolls its whole batch back, `run_started` too (R-099).
+        assert_eq!(started, u3);
         Ok(())
     }
 }
