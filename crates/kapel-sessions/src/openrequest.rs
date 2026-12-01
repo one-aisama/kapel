@@ -1,0 +1,165 @@
+//! Open requests of sessions, left unanswered by their rule, and the owner's answer to one (R-139, R-006).
+
+use std::collections::HashMap;
+
+use kapel_claude::Incoming;
+use kapel_claude::session::Answer;
+use thiserror::Error;
+
+/// The tool through which the model asks the user a question.
+const QUESTION_TOOL: &str = "AskUserQuestion";
+
+/// The requests a session's rule gave no answer to, kept in memory by session number.
+#[derive(Debug, Default)]
+pub struct OpenRequests {
+    by_session: HashMap<String, Vec<Incoming>>,
+}
+
+fn id_of(request: &Incoming) -> Option<&str> {
+    match request {
+        Incoming::CanUseTool { request_id, .. } => Some(request_id),
+        _ => None,
+    }
+}
+
+impl OpenRequests {
+    /// Keeps a `can_use_tool` request; false for anything else and for an id the session already holds.
+    pub fn hold(&mut self, number: &str, request: &Incoming) -> bool {
+        let Some(id) = id_of(request) else {
+            return false;
+        };
+        let held = self.by_session.entry(number.to_string()).or_default();
+        if held.iter().any(|r| id_of(r) == Some(id)) {
+            return false;
+        }
+        held.push(request.clone());
+        true
+    }
+
+    /// The request of the session that has waited longest.
+    pub fn oldest(&self, number: &str) -> Option<&Incoming> {
+        self.by_session.get(number)?.first()
+    }
+
+    /// Removes one request of the session.
+    pub fn close(&mut self, number: &str, request_id: &str) {
+        if let Some(held) = self.by_session.get_mut(number) {
+            held.retain(|r| id_of(r) != Some(request_id));
+        }
+    }
+
+    /// Removes all requests of a closed session.
+    pub fn forget(&mut self, number: &str) {
+        self.by_session.remove(number);
+    }
+}
+
+/// What the owner says to an open request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerReply {
+    Allow,
+    Deny(String),
+    Text(String),
+}
+
+/// Why a reply cannot answer a request.
+#[derive(Debug, Error, PartialEq)]
+pub enum ReplyError {
+    #[error("there is no open request")]
+    NoOpenRequest,
+    #[error("a text answers only a question")]
+    NotAQuestion,
+    #[error("a question needs a text answer")]
+    NeedsText,
+    #[error("the text answer is blank")]
+    EmptyText,
+}
+
+/// The answer to send to the session for the owner's reply to this request.
+///
+/// A question is answered by a deny message: it is the stream shape verified in
+/// `docs/claude-code-stream.md` that carries text back to the model; the native answer form of
+/// `AskUserQuestion` is listed there as not verified. An allow would run the question with
+/// nothing, so a question refuses it.
+pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, ReplyError> {
+    let Incoming::CanUseTool { tool_name, .. } = request else {
+        return Err(ReplyError::NoOpenRequest);
+    };
+    match (tool_name == QUESTION_TOOL, reply) {
+        (_, OwnerReply::Deny(why)) => Ok(Answer::Deny(why.clone())),
+        (false, OwnerReply::Allow) => Ok(Answer::Allow),
+        (false, OwnerReply::Text(_)) => Err(ReplyError::NotAQuestion),
+        (true, OwnerReply::Allow) => Err(ReplyError::NeedsText),
+        (true, OwnerReply::Text(text)) if text.trim().is_empty() => Err(ReplyError::EmptyText),
+        (true, OwnerReply::Text(text)) => Ok(Answer::Deny(format!("The owner's answer to your question: {text}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    fn ask(id: &str, tool: &str) -> Incoming {
+        Incoming::CanUseTool {
+            request_id: id.into(),
+            tool_name: tool.into(),
+            input: Value::Null,
+        }
+    }
+
+    #[test]
+    fn every_pair_of_the_table() {
+        let text = |t: &str| OwnerReply::Text(t.into());
+        let deny = OwnerReply::Deny("no".into());
+        let denied = |m: &str| Ok(Answer::Deny(m.into()));
+        let cases = [
+            ("Bash", OwnerReply::Allow, Ok(Answer::Allow)),
+            ("Bash", deny.clone(), denied("no")),
+            ("Bash", text("yes"), Err(ReplyError::NotAQuestion)),
+            (
+                QUESTION_TOOL,
+                text("blue"),
+                denied("The owner's answer to your question: blue"),
+            ),
+            (QUESTION_TOOL, text(" \n"), Err(ReplyError::EmptyText)),
+            (QUESTION_TOOL, deny.clone(), denied("no")),
+            (QUESTION_TOOL, OwnerReply::Allow, Err(ReplyError::NeedsText)),
+        ];
+        for (tool, reply, expected) in cases {
+            assert_eq!(answer_for(&ask("q", tool), &reply), expected, "{tool} {reply:?}");
+        }
+        for reply in [OwnerReply::Allow, deny, text("yes")] {
+            let got = answer_for(&Incoming::Other(Value::Null), &reply);
+            assert_eq!(got, Err(ReplyError::NoOpenRequest), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn hold_refuses_a_non_request_and_a_repeated_id() {
+        let mut open = OpenRequests::default();
+        assert!(!open.hold("S-1", &Incoming::Other(Value::Null)));
+        assert_eq!(open.oldest("S-1"), None);
+        assert!(open.hold("S-1", &ask("a", "Bash")));
+        assert!(!open.hold("S-1", &ask("a", "Write")));
+        assert!(open.hold("S-2", &ask("a", "Bash")));
+    }
+
+    #[test]
+    fn oldest_first_close_one_and_forget_one_session() {
+        let mut open = OpenRequests::default();
+        for id in ["a", "b", "c"] {
+            assert!(open.hold("S-1", &ask(id, "Bash")));
+        }
+        assert!(open.hold("S-2", &ask("z", "Bash")));
+        assert_eq!(open.oldest("S-1"), Some(&ask("a", "Bash")));
+        open.close("S-1", "b");
+        assert_eq!(open.oldest("S-1"), Some(&ask("a", "Bash")));
+        open.close("S-1", "a");
+        assert_eq!(open.oldest("S-1"), Some(&ask("c", "Bash")));
+        open.forget("S-1");
+        assert_eq!(open.oldest("S-1"), None);
+        assert_eq!(open.oldest("S-2"), Some(&ask("z", "Bash")));
+    }
+}
