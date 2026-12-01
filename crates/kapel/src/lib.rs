@@ -15,6 +15,7 @@ pub mod ownerstops;
 pub mod projectfiles;
 pub mod queued;
 pub mod recover;
+pub mod remoteclone;
 pub mod remotelaunch;
 pub mod remotesandbox;
 pub mod resume;
