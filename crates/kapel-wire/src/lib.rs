@@ -5,6 +5,7 @@ mod base;
 pub mod buildloop;
 #[cfg(test)]
 mod buildloop_faults;
+pub mod codegate;
 pub mod counter;
 pub mod device;
 pub mod diffcheck;
