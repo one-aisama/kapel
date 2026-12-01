@@ -8387,3 +8387,15 @@ files = ["crates/kapel-merge/src/version.rs"]
 size = 55
 check = "cargo test -p kapel-merge"
 what = """R-080. version.rs: implement std::fmt::Display and std::error::Error for VersionError, by hand (no new dependency). One short plain English sentence per variant, with no debug names: BadVersion (a version is three numbers separated by dots, without leading zeros), AlreadyPublished (this snapshot already has a version), NoWord (no word of the owner for this release), WordMismatch (the owner's word is about another version), UnknownVersion (the version is not in the fast channel), ReasonRequired (a refusal needs a reason), AlreadyStable (the version is already stable). Tests: each of the seven variants has a non-empty text, all texts differ, and a VersionError can be returned with `?` as Box<dyn std::error::Error>. Do not write dotted numbers of four parts in tests or texts. Do not touch other crates."""
+
+# ---------- units added by a sub-center for item P-006: SC-53: leftover from SC-33, Os has no list of its variants
+
+[[unit]]
+id = "U-690"
+item = "P-006"
+title = "kapel-device: Os::ALL lists every system"
+deps = []
+files = ["crates/kapel-device/src/card.rs"]
+size = 40
+check = "cargo test -p kapel-device"
+what = """R-061. card.rs: add `impl Os { pub const ALL: [Os; 3] = [..]; }` with Linux, Windows, Macos in declaration order, with a doc comment, so callers stop listing the variants by hand. Test: ALL has no repeats and, for every entry, parse_devices of a card with that system's word gives that Os back; the test maps each Os to its word with an exhaustive match without a wildcard arm, so a new variant does not compile until it is handled, and the match also gives the variant's index in ALL, which the test checks. Do not touch other crates (their hand-made lists are updated later)."""
