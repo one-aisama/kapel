@@ -55,9 +55,11 @@ pub fn check_folder_on(os: Os, folder: &Path, roots: &[PathBuf]) -> Result<(), R
         return Ok(());
     }
     // Windows drops trailing dots and spaces, which the write guard refuses to match.
+    // The usual macOS disks ignore letter case; only this refusing step may ignore it too.
     let seen = |path: &Path| match os {
         Os::Windows => trimmed(path),
-        Os::Linux | Os::Macos => path.to_path_buf(),
+        Os::Macos => path.as_os_str().to_ascii_lowercase().into(),
+        Os::Linux => path.to_path_buf(),
     };
     let own = [seen(folder)];
     match roots.iter().find(|root| check_write_on(os, &seen(root), &own).is_ok()) {
@@ -104,8 +106,8 @@ mod tests {
         for os in [Os::Linux, Os::Macos] {
             let got = check(os, "/p", &["/other", "/p/wt", "/p/wt-2"]);
             assert_eq!(got, refusal("/p", "/p/wt"));
-            assert_eq!(check(os, "/p", &["/P/wt"]), Ok(()));
         }
+        assert_eq!(check(Os::Linux, "/p", &["/P/wt"]), Ok(()));
         let got = check(Os::Windows, r"C:\p", &[r"C:\p\wt"]);
         assert_eq!(got, refusal(r"C:\p", r"C:\p\wt"));
         let got = check(Os::Windows, r"C:\p", &[r"c:\P\wt"]);
@@ -116,6 +118,20 @@ mod tests {
     fn dot_dot_root_that_lands_below_the_folder_is_refused() {
         let got = check(Os::Linux, "/p", &["/other/../p/wt"]);
         assert_eq!(got, refusal("/p", "/other/../p/wt"));
+    }
+
+    #[test]
+    fn root_in_another_letter_case_below_the_folder_is_refused_on_macos() {
+        for root in ["/P/wt", "/other/../P/wt"] {
+            assert_eq!(check(Os::Macos, "/p", &[root]), refusal("/p", root));
+            assert_eq!(check(Os::Linux, "/p", &[root]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn macos_folder_that_is_a_root_or_inside_one_as_written_passes() {
+        assert_eq!(check(Os::Macos, "/P/wt", &["/P/wt"]), Ok(()));
+        assert_eq!(check(Os::Macos, "/P/wt/src", &["/P/wt"]), Ok(()));
     }
 
     #[test]
