@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod action;
+pub mod newproject;
 pub mod other;
 pub mod page;
 pub mod projects;
@@ -10,6 +11,7 @@ pub mod query;
 pub mod work;
 
 pub use action::{Action, NewProject, Reply};
+pub use newproject::{Draft, STEPS, Step};
 pub use other::{
     Ask, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind, ProjectSettings,
     SettingRow, SystemRow,
