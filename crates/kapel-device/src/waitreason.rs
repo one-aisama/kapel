@@ -103,4 +103,19 @@ mod tests {
         assert_eq!(wait_reason(why), WaitReason::Busy);
         assert_eq!(wait_reason(why).label(), "busy");
     }
+
+    #[test]
+    fn device_without_free_cores_gives_busy() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, "dev-a", "p");
+        let no_cores = Load {
+            used_memory_mib: 0,
+            busy_cores: 2,
+            sessions: 1,
+        };
+        let loads = BTreeMap::from([("dev-a".to_string(), no_cores)]);
+        let why = fit(&pool, &loads, &need()).unwrap_err();
+        assert_eq!(why, NoFit::NotEnoughFreeCores);
+        assert_eq!(wait_reason(why), WaitReason::Busy);
+    }
 }
