@@ -119,8 +119,7 @@ mod tests {
         });
         let who = json!({"role": role, "session": number});
         let event = json!({"seq": 0, "kind": kind, "project": project, "who": who, "data": data});
-        core.record(serde_json::from_value(event)?)?;
-        Ok(())
+        Ok(core.record(serde_json::from_value(event)?).map(drop)?)
     }
 
     /// The numbers of a tree, each with its children in parentheses.
