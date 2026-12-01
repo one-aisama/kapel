@@ -2,10 +2,11 @@
 
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use kapel_env::coderules::CodeRules;
+use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
-use kapel_sessions::{RunCap, Started, WorkerRequest, start_executor};
+use kapel_sessions::{RunCap, SessionRecord, Started, WorkerRequest, start_executor, start_reviewer};
 use std::collections::HashMap;
 
 /// The only thing that touches a real session.
@@ -13,11 +14,14 @@ pub trait Harness {
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
 
+    /// The texts of the parent requirements of the unit's plan item, in the item's order.
+    fn parents(&mut self, unit: &str) -> Vec<ParentText>;
+
     /// Launches a start that passed every check; the error is the reason it did not start.
     fn launch(&mut self, started: &Started) -> Result<(), String>;
 }
 
-/// Starts executor sessions: `admit` runs the start checks, `start` launches what they passed.
+/// Starts executor and reviewer sessions. For an executor, `admit` runs the start checks, `start` launches what they passed.
 pub struct SessionExecutor<H: Harness> {
     harness: H,
     project: String,
@@ -37,6 +41,21 @@ impl<H: Harness> SessionExecutor<H> {
             line_cap,
             admitted: None,
         }
+    }
+
+    /// A reviewer start that passed its checks and was launched.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn start_review(&mut self, unit: &str) -> Result<SessionRecord, Rejected> {
+        let unrecorded = |reason| Rejected { reason, event: None };
+        let parents = self.harness.parents(unit);
+        let request = self.harness.request(Role::Reviewer, unit).map_err(unrecorded)?;
+        let started =
+            start_reviewer(request, &self.project, unit, &self.plan, &parents).map_err(|refused| Rejected {
+                reason: refused.error.to_string(),
+                event: refused.event,
+            })?;
+        self.harness.launch(&started).map_err(unrecorded)?;
+        Ok(started.record)
     }
 }
 
@@ -81,15 +100,25 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             session: started.record,
         })
     }
+
+    fn review(&mut self, unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        Some(self.start_review(unit))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buildloop::StepOutcome;
+    use crate::giveout::GiveOutInputs;
+    use crate::handin::accept_hand_in;
     use crate::linestart::{LineStart, start_line};
+    use crate::pick::LoopContext;
     use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_gate::reviewtask::build_review_task;
+    use kapel_metrics::settings::Settings;
     use kapel_model::UnitStatus;
     use kapel_plan::{MoveProof, parse_plan};
     use kapel_runs::run::RunId;
@@ -99,6 +128,7 @@ mod tests {
 
     const PLAN: &str = r#"
 wave = 1
+item = [{ id = "P-001", title = "Item", parent = ["R-1"], wave = 1 }]
 unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, what = "one" }]
 "#;
 
@@ -107,6 +137,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         folder: String,
         number: String,
         launched: Vec<String>,
+        write_roots: usize,
     }
 
     impl Harness for StandIn {
@@ -125,14 +156,25 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                     name: "sys".into(),
                     package_version: "1.2".into(),
                 },
-                number: self.number.clone(),
+                number: match role {
+                    Role::Reviewer => "S-2".into(),
+                    _ => self.number.clone(),
+                },
                 inputs: vec![WorkerInput::Task],
                 items: vec![StartItem::Rules],
             })
         }
 
+        fn parents(&mut self, _unit: &str) -> Vec<ParentText> {
+            vec![ParentText {
+                id: "R-1".into(),
+                text: "parent text".into(),
+            }]
+        }
+
         fn launch(&mut self, started: &Started) -> Result<(), String> {
             self.launched.push(started.prompt.clone());
+            self.write_roots = started.write_roots.len();
             Ok(())
         }
     }
@@ -155,6 +197,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             folder: dir.to_string_lossy().into_owned(),
             number: "S-1".into(),
             launched: Vec::new(),
+            write_roots: 0,
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
@@ -189,6 +232,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             folder: "wt".into(),
             number: "S-1".into(),
             launched: Vec::new(),
+            write_roots: 0,
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
@@ -213,6 +257,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                 folder: "/wt".into(),
                 number: number.into(),
                 launched: Vec::new(),
+                write_roots: 0,
             };
             let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
             let refused = executor.admit("U-001", &[]).err().ok_or("admitted")?;
@@ -221,6 +266,78 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             assert!(executor.start("U-001").is_err());
             assert!(executor.harness.launched.is_empty());
         }
+        Ok(())
+    }
+
+    type HandedIn = (Vec<StepOutcome>, Vec<String>, StandIn);
+
+    /// Starts the executor's line, then hands in its unit with the reviewer asked for in `folder`;
+    /// gives the outcomes, the kinds the hand-in recorded and the harness.
+    fn hand_in_reviewed(name: &str, folder: &str) -> Result<HandedIn, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("sessionexec", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan.clone(), rules, None);
+        start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        executor.harness.folder = folder.into();
+        let before = core.events_after(0).len();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: Vec::new(),
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "p",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let outcomes = accept_hand_in(&mut core, &ctx, &mut executor, "S-1", "U-001".into(), "c1".into())
+            .map_err(|e| format!("{e:?}"))?;
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds = recorded.map(|r| r.event().kind.clone()).collect();
+        Ok((outcomes, kinds, executor.harness))
+    }
+
+    #[test]
+    fn an_accepted_result_starts_a_reviewer_with_the_review_task_and_no_write_root() -> R {
+        let (outcomes, kinds, mut harness) = hand_in_reviewed("review", "/wt")?;
+        let started = StepOutcome::ReviewStarted {
+            unit: "U-001".into(),
+            session: "S-2".into(),
+        };
+        assert_eq!(outcomes.get(1), Some(&started));
+        assert_eq!(kinds, ["result_handed_in", "session_created"]);
+        let task = build_review_task("One", "Item", &harness.parents("U-001")).map_err(|e| format!("{e:?}"))?;
+        assert_eq!((harness.launched.get(1), harness.write_roots), (Some(&task), 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_reviewer_is_journalled_and_launches_nothing() -> R {
+        let (outcomes, kinds, harness) = hand_in_reviewed("review-refused", "wt")?;
+        let rejected = StepOutcome::ReviewRejected {
+            unit: "U-001".into(),
+            reason: "the folder of a session must be absolute".into(),
+        };
+        assert_eq!(outcomes.get(1), Some(&rejected));
+        assert_eq!(kinds, ["result_handed_in", "session_start_rejected"]);
+        assert_eq!(harness.launched.len(), 1);
         Ok(())
     }
 }

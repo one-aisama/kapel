@@ -84,6 +84,16 @@ pub enum StepOutcome {
         unit: String,
         reason: String,
     },
+    /// A reviewer started on an accepted result (R-057).
+    ReviewStarted {
+        unit: String,
+        session: String,
+    },
+    /// No reviewer started on an accepted result.
+    ReviewRejected {
+        unit: String,
+        reason: String,
+    },
     Queued {
         unit: String,
     },
@@ -183,7 +193,7 @@ pub fn step(
             });
         }
         Signal::HandedIn { session, unit, commit } => {
-            outcomes.push(accept_hand_in(core, ctx, &session, unit, commit)?);
+            outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
         Signal::Rework { unit } => {
             let events = core.events_after(0);
