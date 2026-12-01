@@ -489,6 +489,48 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn prepare_and_a_light_step_leave_no_limiter_trace() -> std::io::Result<()> {
+        let unit = Folder::new("untraced")?;
+        library(&unit.0, "sample", "")?;
+        let traces = Folder::new("untraced-trace")?;
+        let trace = traces.0.join("trace");
+        // An absolute path: a prepare does not run in the step folder.
+        let append = format!(r#"echo ran >>'{}'; exec "$@""#, trace.display());
+        let limiter = Limiter {
+            prefix: ["bash", "-c", &append, "limiter"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let cargo_home = Folder::new("cargo-home-untraced")?;
+        let sandbox = with_cargo_home(&cargo_home)?;
+        let gate = run_gate_in(&unit.0, &[step("true", false)], &limiter, &sandbox);
+        assert_eq!(gate.steps[0].exit, Some(0));
+        // Only the prepare can have written the lock file, so it did run.
+        assert!(unit.0.join("Cargo.lock").is_file());
+        assert!(!trace.exists());
+        // The same limiter does leave a trace when a step goes through it.
+        let gate = run_gate_in(&unit.0, &[step("true", true)], &limiter, &sandbox);
+        assert_eq!(gate.steps[0].exit, Some(0));
+        assert_eq!(std::fs::read_to_string(&trace)?, "ran\n");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_light_step_sees_no_variable_of_the_caller() -> std::io::Result<()> {
+        // Cargo sets it for the test process.
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let folder = Folder::new("caller-variable")?;
+        // The search for PATH shows that the environments in /proc are readable.
+        let script = r#"test -z "${CARGO_MANIFEST_DIR+set}" &&
+            cat /proc/[0-9]*/environ 2>/dev/null | grep -qa PATH= &&
+            ! cat /proc/[0-9]*/environ 2>/dev/null | grep -qa CARGO_MANIFEST_DIR"#;
+        let got = exits(&folder, &[step(script, false)], &Limiter::default());
+        assert_eq!(got, [Some(0)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_failing_prepare_starts_no_step() -> std::io::Result<()> {
         let folder = Folder::new("broken")?;
         std::fs::write(folder.0.join("Cargo.toml"), "[package")?;
