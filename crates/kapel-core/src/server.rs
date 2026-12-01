@@ -25,6 +25,12 @@ fn timed_out(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
+/// An accept error of one connection that closed too early, or of an interrupted call: the listener itself still works.
+fn transient_accept(e: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+    matches!(e.kind(), ConnectionAborted | ConnectionReset | Interrupted)
+}
+
 /// Serves one admitted client until it disconnects or `stop` is set: answers, then the events it subscribed to.
 fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop: &AtomicBool) -> io::Result<()> {
     channel::admit(&mut stream, socket)?;
@@ -98,7 +104,7 @@ pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>
                     let core = &core;
                     scope.spawn(move || drop(serve_client(core, stream, socket, stop)));
                 }
-                Err(e) if timed_out(&e) => std::thread::sleep(POLL),
+                Err(e) if timed_out(&e) || transient_accept(&e) => std::thread::sleep(POLL),
                 Err(e) => {
                     result = Err(e);
                     stop.store(true, Ordering::Relaxed);
@@ -166,6 +172,17 @@ mod tests {
         assert_eq!(left, Err(io::ErrorKind::NotFound));
         drop(live.0);
         Ok(())
+    }
+
+    #[test]
+    fn only_errors_of_one_connection_or_call_are_transient_for_accept() {
+        use io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted, Other, PermissionDenied};
+        for kind in [ConnectionAborted, ConnectionReset, Interrupted] {
+            assert!(transient_accept(&kind.into()), "{kind:?}");
+        }
+        for kind in [PermissionDenied, Other] {
+            assert!(!transient_accept(&kind.into()), "{kind:?}");
+        }
     }
 
     #[test]
