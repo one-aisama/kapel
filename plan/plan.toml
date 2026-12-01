@@ -10868,7 +10868,7 @@ what = """R-120, R-127, R-122: new module src/work.rs (re-exported at the root).
 id = "U-912"
 item = "P-037"
 title = "kapel-link: connect, systems, notification and settings types, and the Page enum"
-deps = ["U-910", "U-911"]
+deps = ["U-910", "U-1028"]
 files = ["crates/kapel-link/src/other.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs"]
 size = 95
 check = "cargo test -p kapel-link"
@@ -12064,3 +12064,25 @@ files = ["crates/kapel-wire/src/centerrotation_tests.rs", "crates/kapel-wire/src
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-141 check, tests only: new test module centerrotation_tests.rs (declared with #[cfg(test)] in lib.rs). With a real Core and two stand-in connections on a registered project (crate::connectionlife): the center turn says start on the primary; start it with crate::centerhandover::start_next_center; it reports its limit reached through session::record_incoming with a session_init item and a rate_limit_event item whose status is rejected with a future resetsAt (the record names its connection, so the event does too); center_turn now says start on the second after the first; start_next_center; the first session is finished (terminal state in the registry), the second is the only open central session, center_links links the two, handover_text names the first; then the second is limited too and center_turn says wait until the earliest reset; after that reset it says start on the first again. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- cut of U-911 by the center: over the size limit. U-911 dropped; its draft is on unit/U-911.
+
+[[unit]]
+id = "U-1027"
+item = "P-037"
+title = "kapel-link: types of the structure and jobs pages"
+deps = ["U-909"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-link/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-127, R-122: new module src/work.rs (re-exported at the root). Types: PartState{Idle, Waiting, InProgress}; Work{id, title, status: String}; Part{name: String, state: PartState, works: Vec<Work>, parts: Vec<Part>}; FinishedWork{name: String, at_ms: u64}; Structure{parts: Vec<Part>, finished: Vec<FinishedWork>}; JobKind{Run, Merge}; JobState{Running, Waiting}; JobOutcome{Done, Failed, NoResult}; Job{project: String, id: String, unit: Option<String>, kind: JobKind, state: JobState, device: Option<String>, since_ms: u64}; FinishedJob{project, id: String, unit: Option<String>, kind: JobKind, outcome: JobOutcome, at_ms: u64}; Jobs{active: Vec<Job>, journal: Vec<FinishedJob>}. All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. Test (short): a Structure with a nested part and a Jobs value round-trip through one JSON line."""
+
+[[unit]]
+id = "U-1028"
+item = "P-037"
+title = "kapel-link: types of the processes page"
+deps = ["U-1027"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-link/src/lib.rs"]
+size = 45
+check = "cargo test -p kapel-link"
+what = """R-120: crates/kapel-link/src/work.rs gains Machine{name: String, state: String, busy: Option<u32>, places: Option<u32>, memory_used_mb: Option<u64>, memory_total_mb: Option<u64>, cpu_percent: Option<u32>} and Processes{machines: Vec<Machine>, active: Vec<Job>, journal: Vec<FinishedJob>}, re-exported at the root. All structs and enums derive Debug, Clone, PartialEq, Eq, Serialize, Deserialize; enums use serde rename_all = "snake_case"; structs use deny_unknown_fields; all fields are pub. Test: a Processes value with a machine without figures round-trips through one JSON line."""
