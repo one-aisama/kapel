@@ -8117,3 +8117,25 @@ files = ["crates/kapel-wire/src/gated.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-050, R-099, R-058. Tests only, next to the Gated step in gated.rs, reusing its fixture: a red gate step gives NeedsCenter and the unit is running again, not in the merge queue; a green gate with a rejected verdict gives NeedsCenter; a gate whose step has no exit code gives NeedsCenter, the run is finished with no result and the unit stays at the gate; with required_systems unset the signal is an error and nothing is recorded (the run stays open, the unit stays running); the same Gated signal sent a second time after a success is NotRunning and records nothing."""
+
+# ---------- units added by a sub-center for item P-005: SC-51: end-to-end run, group D
+
+[[unit]]
+id = "U-666"
+item = "P-005"
+title = "Local runner: the run limiter of the local machine config"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """New module local.rs in kapel-runs (R-053): `Limiter { prefix: Vec<String>, env: BTreeMap<String,String>, busy_code: i32 }` and `parse_limiter(config_text: &str) -> Result<Limiter, ...>` reading the TEXT of the local machine config (~/.config/kapel/config.toml; no file reading here): optional keys `limiter` (array of strings, the command prefix; default empty = run directly), `limiter_env` (table of strings), `limiter_busy_code` (integer, default 78). Other keys of that file are ignored (no deny_unknown_fields); a wrong type of one of the three keys is an error. Add dependency toml = "0.8" to kapel-runs. Tests: empty text gives the defaults; all three keys with an extra unrelated key; wrong type is an error. Never write real machine values into tests; use invented ones."""
+
+[[unit]]
+id = "U-667"
+item = "P-005"
+title = "Local runner: gate steps run with bash under a timeout"
+deps = ["U-666"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """In local.rs (R-053, R-058): `Step { name: String, run: String, heavy: bool, timeout_secs: u64 }` and `run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> kapel_gate::steps::Gate`. Start from Gate::planned over the step names and fill exits in order; stop after the first step whose exit is not Some(0) (the later ones stay None). Command of a step, in `folder`: `timeout -k 5 <secs> bash -c <run>`; a heavy step is `<limiter.prefix...> timeout -k 5 <secs> bash -c <run>` with limiter.env added to its environment (a light step gets neither). stdin, stdout and stderr are Stdio::null (no pipe that a left-over child could hold open). exit None (no result, never red): the command cannot be started, it ends without a code (signal), code 124 or 137 (timeout), or - heavy step with a non-empty prefix only - limiter.busy_code. Any other code is Some(code). A timeout_secs of 0 gives None without running (for `timeout` 0 means no limit). On a non-unix system run_gate returns the planned gate with every exit None (it must not run Windows timeout.exe, whose failure would read as red); put the real-run tests under #[cfg(unix)] and keep the crate building and clippy-clean on Windows. Add dependency kapel-gate (path). Tests in a temp folder with a drop guard that removes it: green two steps in the given folder; red stops and leaves the rest None; a sleep over a 1 s timeout is None; a heavy step goes through a fake prefix (for example `env` with a variable from limiter.env that the step checks) and busy code from a fake limiter script gives None while the same code of a light step is red."""
