@@ -8375,3 +8375,15 @@ files = ["crates/kapel-reqs/src/ready.rs", "crates/kapel-reqs/src/releaselog.rs"
 size = 100
 check = "cargo test -p kapel-reqs"
 what = """R-042 (docs/requirements-decisions.md, bullet 'R-042'). Change crates/kapel-reqs/src/ready.rs: ready(version, project, events: &[kapel_journal::Recorded]) -> Result<Ready, NotReady>, using releaselog.rs. The caller no longer passes Channels or a word. Rules, by journal position only: no release record of this project and version -> NotStable. The latest version word BEFORE the release record must exist (else NoWord, also when the only yes comes after the release record) and say yes (No -> VerdictNo, no verdict -> NoVerdict). The latest version word in the WHOLE journal must also say yes, so a later no wins (VerdictNo, NoVerdict). Ready carries the version and the word that stood before the release. Remove the variants OtherKind, OtherProject and OtherVersion: such words are skipped (nothing outside this file uses them). Tests on a real journal in a temp folder with a drop guard (reuse the test helper of releaselog.rs): yes then release is ready; release only in another project or only declined -> NotStable; no word -> NoWord; yes written after the release -> NoWord; yes then no then release -> VerdictNo; yes, release, no -> VerdictNo; yes, release, no, yes is ready; a word without a verdict -> NoVerdict before and after the release; a yes of another kind, project or version before the release -> NoWord. Keep the existing test no_unit_status_is_ready unchanged. Do not remove the kapel-merge dependency. Replace the old Channels-based tests by the journal ones (the cases they cover stay covered)."""
+
+# ---------- units added by a sub-center for item P-022: SC-53: leftover from SC-42, VersionError has no Display
+
+[[unit]]
+id = "U-689"
+item = "P-022"
+title = "kapel-merge: VersionError implements Display and Error"
+deps = []
+files = ["crates/kapel-merge/src/version.rs"]
+size = 55
+check = "cargo test -p kapel-merge"
+what = """R-080. version.rs: implement std::fmt::Display and std::error::Error for VersionError, by hand (no new dependency). One short plain English sentence per variant, with no debug names: BadVersion (a version is three numbers separated by dots, without leading zeros), AlreadyPublished (this snapshot already has a version), NoWord (no word of the owner for this release), WordMismatch (the owner's word is about another version), UnknownVersion (the version is not in the fast channel), ReasonRequired (a refusal needs a reason), AlreadyStable (the version is already stable). Tests: each of the seven variants has a non-empty text, all texts differ, and a VersionError can be returned with `?` as Box<dyn std::error::Error>. Do not write dotted numbers of four parts in tests or texts. Do not touch other crates."""
