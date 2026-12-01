@@ -16,6 +16,8 @@ pub enum JournalError {
     Io(#[from] std::io::Error),
     #[error("cannot encode event: {0}")]
     Encode(#[from] serde_json::Error),
+    #[error("an earlier journal write failed; reopen the journal before writing again")]
+    Unusable,
 }
 
 /// Append-only journal file: one JSON line per event.
@@ -28,6 +30,8 @@ pub struct Journal {
     secrets: Secrets,
     /// Encoded events of the open batch, not yet written; `None` when no batch is open.
     staged: Option<Vec<serde_json::Value>>,
+    /// A write failed: the file may hold lines that `prev` does not cover; only `open` repairs it.
+    write_failed: bool,
 }
 
 fn now_ms() -> u64 {
@@ -107,12 +111,22 @@ impl Journal {
             prev,
             secrets,
             staged: None,
+            write_failed: false,
         })
+    }
+
+    /// Refuses writing once a write has failed.
+    fn check_usable(&self) -> Result<(), JournalError> {
+        if self.write_failed {
+            return Err(JournalError::Unusable);
+        }
+        Ok(())
     }
 
     /// Stamps the event (UTC ms, never decreasing), appends one line, flushes to disk.
     /// While a batch is open the event is only kept in memory until `commit_batch`.
     pub fn append(&mut self, event: Event) -> Result<Recorded, JournalError> {
+        self.check_usable()?;
         let at_ms = now_ms().max(self.last_ms);
         let event = if self.secrets.is_empty() {
             event
@@ -138,7 +152,9 @@ impl Journal {
 
     /// Writes the open batch all-or-nothing and closes it, whether the write succeeds or not.
     pub fn commit_batch(&mut self) -> Result<(), JournalError> {
-        match self.staged.take() {
+        let staged = self.staged.take();
+        self.check_usable()?;
+        match staged {
             Some(staged) => self.write_lines(staged),
             None => Ok(()),
         }
@@ -184,9 +200,12 @@ impl Journal {
             lines.push_str(&line);
             lines.push('\n');
         }
+        // Stays set if any of the three steps returns early.
+        self.write_failed = true;
         self.file.write_all(lines.as_bytes())?;
         self.file.flush()?;
         self.file.sync_data()?;
+        self.write_failed = false;
         self.prev = prev;
         Ok(())
     }
@@ -349,6 +368,60 @@ mod tests {
         std::fs::write(&path, kept).unwrap();
         let out = crate::read::read_all(&path).unwrap();
         assert!(out.events.is_empty() && out.torn_tail);
+    }
+
+    #[test]
+    fn failed_write_refuses_append_and_commit_until_reopen() {
+        for batch in [false, true] {
+            let dir = tmp(if batch { "failbatch" } else { "failone" });
+            let path = dir.join("j.jsonl");
+            let mut j = Journal::open(&path).unwrap();
+            j.append(ev(1)).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            // A read-only handle makes the real write fail.
+            j.file = File::open(&path).unwrap();
+            let failed = if batch {
+                j.append_batch(vec![ev(2), ev(3)]).map(drop)
+            } else {
+                j.append(ev(2)).map(drop)
+            };
+            assert!(matches!(failed, Err(JournalError::Io(_))));
+            // The handle works again: only the earlier failure makes the journal refuse.
+            j.file = OpenOptions::new().append(true).open(&path).unwrap();
+            assert!(matches!(j.append(ev(4)), Err(JournalError::Unusable)));
+            assert!(matches!(j.commit_batch(), Err(JournalError::Unusable)));
+            j.begin_batch();
+            assert!(matches!(j.append(ev(4)), Err(JournalError::Unusable)));
+            assert!(matches!(j.commit_batch(), Err(JournalError::Unusable)));
+            assert!(matches!(j.append_batch(Vec::new()), Err(JournalError::Unusable)));
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            drop(j);
+            Journal::open(&path).unwrap().append(ev(4)).unwrap();
+            assert_eq!(crate::read::read_all(&path).unwrap().events.len(), 2);
+        }
+    }
+
+    #[test]
+    fn empty_batch_commits_and_leaves_the_file_unchanged() {
+        let dir = tmp("empty");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(ev(1)).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        j.begin_batch();
+        j.commit_batch().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn batch_of_one_event_is_stored_without_the_more_field() {
+        let dir = tmp("single");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append_batch(vec![ev(1)]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let line: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert!(line.get("more").is_none());
     }
 
     #[test]
