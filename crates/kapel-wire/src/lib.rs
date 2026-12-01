@@ -35,6 +35,7 @@ pub mod systemgate;
 pub mod systemword;
 #[cfg(test)]
 mod testdir;
+pub mod unitdiff;
 pub mod usageguard;
 pub mod violation;
 pub mod waker;
