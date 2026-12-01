@@ -1,9 +1,11 @@
 //! The store rebuilt from its journal events, refusing any broken one (R-012, R-099).
 
 use kapel_env::change::Actor;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::copy::CopyError;
 use crate::hookrules::check_hooks;
 use crate::record::{Author, AuthorError};
 use crate::replayguard::{Breach, recheck};
@@ -36,6 +38,11 @@ pub enum Fault {
     Guard(Breach),
     /// A hook changed against the class rules.
     Hook(Breach),
+    /// The origin version is not the one the origin system has at this point.
+    OriginVersion,
+    /// The content differs from what copying the origin under this name gives.
+    CopyContent,
+    Copy(CopyError),
 }
 
 /// Builds the store from the system events, in the given order; other kinds are skipped.
@@ -45,6 +52,7 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>) ->
         let apply = match event.kind.as_str() {
             "system_created" => created,
             "system_changed" => changed,
+            "system_copied" => copied,
             _ => continue,
         };
         let broken = |fault| ReplayError { seq: event.seq, fault };
@@ -76,6 +84,33 @@ fn created(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(),
     }
     let actor = actor(data)?;
     store.create_with(content, &actor, author).map_err(Fault::Create)?;
+    Ok(())
+}
+
+/// The "origin" of a copy event.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopiedFrom {
+    system: String,
+    version: u32,
+}
+
+fn copied(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
+    let name: String = field(data, "system")?;
+    let origin: CopiedFrom = field(data, "origin")?;
+    let content: System = field(data, "content")?;
+    let actor = actor(data)?;
+    let source = store.get(&origin.system);
+    let source = source.ok_or_else(|| Fault::UnknownName(origin.system.clone()))?;
+    if source.system().version().0 != origin.version {
+        return Err(Fault::OriginVersion);
+    }
+    let copy = store.copy_system(&origin.system, &name, &actor, author);
+    copy.map_err(Fault::Copy)?;
+    // A refused replay drops the whole store, so the saved copy may be compared afterwards.
+    if store.get(&name).map(|saved| saved.system()) != Some(&content) {
+        return Err(Fault::CopyContent);
+    }
     Ok(())
 }
 
@@ -372,5 +407,77 @@ mod tests {
             error: CreateError::SecurityTopicNotQuality,
         });
         assert_eq!(forcing, Err(ReplayError { seq: 2, fault }));
+    }
+
+    /// "web" at version 2 with its security guard off, copied by the owner's word, then the copy changed.
+    fn copied_by_word() -> (SystemStore, Vec<Event>) {
+        let (mut store, mut events) = built();
+        let owner = Actor::owner_word("J-8").unwrap();
+        let copy = store.copy_system("web", "docs", &owner, &author("s10")).unwrap();
+        let edit = Edit::SetLogic("write first".into());
+        let change = store.change("docs", &edit, &Actor::Center, "why", &author("s11"));
+        for (seq, draft) in (4..).zip([copy, change.unwrap()]) {
+            events.push(draft.into_event(seq, "demo"));
+        }
+        (store, events)
+    }
+
+    #[test]
+    fn live_copies_replay_to_an_equal_store() {
+        let (store, events) = copied_by_word();
+        assert_eq!(replay(&events), Ok(store));
+        let mut plain = SystemStore::default();
+        let create = plain.create(system("web"), &author("s7")).unwrap();
+        let copy = plain.copy_system("web", "docs", &Actor::Center, &author("s9"));
+        let events = [create.into_event(1, "demo"), copy.unwrap().into_event(2, "demo")];
+        assert_eq!(replay(&events), Ok(plain));
+    }
+
+    /// The replay of the copy event after `alter` changed its data.
+    fn forged_copy(alter: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Result<SystemStore, ReplayError> {
+        let mut events = copied_by_word().1;
+        events.truncate(4);
+        alter(events[3].data.as_mut().unwrap().as_object_mut().unwrap());
+        replay(&events)
+    }
+
+    fn refused_copy(fault: Fault) -> Result<SystemStore, ReplayError> {
+        Err(ReplayError { seq: 4, fault })
+    }
+
+    #[test]
+    fn copy_events_with_missing_or_unreadable_data_are_refused() {
+        for name in ["system", "origin", "content"] {
+            let missing = forged_copy(|data| drop(data.remove(name)));
+            assert_eq!(missing, refused_copy(Fault::Data(name)));
+            let unreadable = forged_copy(|data| data[name] = json!(7));
+            assert_eq!(unreadable, refused_copy(Fault::Data(name)));
+        }
+        let word = forged_copy(|data| data["owner_word"] = json!(""));
+        assert_eq!(word, refused_copy(Fault::Data("owner_word")));
+    }
+
+    #[test]
+    fn forged_copy_origin_and_content_are_refused() {
+        let unknown = forged_copy(|data| data["origin"]["system"] = json!("none"));
+        assert_eq!(unknown, refused_copy(Fault::UnknownName("none".into())));
+        for version in [2, 4] {
+            let stale = forged_copy(|data| data["origin"]["version"] = json!(version));
+            assert_eq!(stale, refused_copy(Fault::OriginVersion));
+        }
+        for (key, value) in [("logic", "other"), ("name", "other")] {
+            let altered = forged_copy(|data| data["content"][key] = json!(value));
+            assert_eq!(altered, refused_copy(Fault::CopyContent));
+        }
+    }
+
+    #[test]
+    fn refused_copy_events_name_the_copy_refusal() {
+        let taken = forged_copy(|data| data["system"] = json!("web"));
+        let duplicate = CopyError::Refused(StoreError::Duplicate("web".into()));
+        assert_eq!(taken, refused_copy(Fault::Copy(duplicate)));
+        let no_word = forged_copy(|data| drop(data.remove("owner_word")));
+        let required = CopyError::Refused(StoreError::OwnerWordRequired("secrets".into()));
+        assert_eq!(no_word, refused_copy(Fault::Copy(required)));
     }
 }
