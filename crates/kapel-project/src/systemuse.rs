@@ -41,7 +41,7 @@ pub fn users_of(system: &str, events: &[Recorded]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive::archive_project;
+    use crate::archive::{ArchiveError as ReturnError, archive_project, return_project};
     use crate::card::{ProjectKind, register};
     use crate::projectsystem::switch_system;
     use crate::registry::registration_event;
@@ -161,6 +161,14 @@ mod tests {
         events = append(next)?;
         let users = users_of("web", &events);
         assert!(store.archive("web", &users, &author).is_ok());
+        // The archived project is still on "web": it returns only after a switch (R-136).
+        let back = |events: &[Recorded], store: &SystemStore| return_project("gone", events, who(Role::Owner), store);
+        assert_eq!(back(&events, &store), Err(ReturnError::SystemArchived("web".into())));
+        assert!(back(&events, &SystemStore::default()).is_ok());
+        let moved = switch_system("gone", &events, who(Role::Owner), "docs", &store).map_err(|e| format!("{e:?}"))?;
+        events = append(moved)?;
+        events = append(back(&events, &store).map_err(|e| format!("{e:?}"))?)?;
+        assert_eq!(users_of("docs", &events), ["p", "gone", "moved", "q"]);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
