@@ -17,4 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 kapel-core = { path = "../kapel-core" }
+kapel-metrics = { path = "../kapel-metrics" }
+kapel-plan = { path = "../kapel-plan" }
+kapel-wire = { path = "../kapel-wire" }
 serde_json = "1"
