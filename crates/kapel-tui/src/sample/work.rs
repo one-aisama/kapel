@@ -3,8 +3,12 @@
 use std::collections::BTreeMap;
 
 use super::{Sample, sessions};
+use crate::data::Refusal;
 use crate::data::sessions::Question;
 use crate::data::work::{Message, WorkSource};
+
+/// The agent's canned reply to every message of the owner.
+const REPLY: &str = "Accepted. The work is running; the result will be here when the job ends.";
 
 /// Sample state of the work area.
 pub struct State {
@@ -66,12 +70,43 @@ impl WorkSource for Sample {
         let found = self.work.conversations.get(id);
         found.cloned().unwrap_or_default()
     }
+
+    fn send(&mut self, id: &str, text: &str) -> Result<(), Refusal> {
+        let found = self.work.conversations.get_mut(id);
+        let messages = found.ok_or(Refusal::NotFound)?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(Refusal::Invalid);
+        }
+        let reply = Message::Agent(REPLY.to_owned());
+        messages.extend([Message::User(text.to_owned()), reply]);
+        Ok(())
+    }
+
+    fn answer(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
+        let found = self.work.conversations.get_mut(id);
+        let mut newest_first = found.ok_or(Refusal::NotFound)?.iter_mut().rev();
+        let last_question = newest_first.find_map(|m| match m {
+            Message::Question { options, answered, .. } => Some((options.len(), answered)),
+            _ => None,
+        });
+        let (count, answered) = last_question.ok_or(Refusal::NotFound)?;
+        if answered.is_some() {
+            return Err(Refusal::Already);
+        }
+        if option >= count {
+            return Err(Refusal::Invalid);
+        }
+        *answered = Some(option);
+        self.sessions.close_question(id);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::sessions::SessionsSource;
+    use crate::data::sessions::{SessionState, SessionsSource};
 
     #[test]
     fn the_conversation_of_shop_bot_ends_with_its_open_question() {
@@ -86,5 +121,33 @@ mod tests {
         assert_eq!(sample.conversation("shop-bot").pop(), open);
         assert!(sample.conversation("nobody").is_empty());
         assert_eq!(sample.peek("nobody").last_answer, None);
+    }
+
+    #[test]
+    fn send_adds_the_message_and_the_reply() {
+        let mut sample = Sample::default();
+        let before = sample.conversation("cart");
+        assert_eq!(sample.send("cart", "go on"), Ok(()));
+        let after = sample.conversation("cart");
+        assert_eq!(after.len(), before.len() + 2);
+        let added = [Message::User("go on".to_owned()), Message::Agent(REPLY.to_owned())];
+        assert_eq!(after[before.len()..], added);
+        assert_eq!(sample.send("cart", "  "), Err(Refusal::Invalid));
+        assert_eq!(sample.send("nobody", "go on"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn an_answer_closes_the_question_once() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.answer("shop-bot", 3), Err(Refusal::Invalid));
+        assert_eq!(sample.answer("shop-bot", 2), Ok(()));
+        let last = sample.conversation("shop-bot").pop();
+        assert!(matches!(last, Some(Message::Question { answered: Some(2), .. })));
+        assert_eq!(sample.peek("shop-bot").question, None);
+        let sessions = sample.sessions();
+        let asked = sessions.iter().find(|s| s.id == "shop-bot");
+        assert_eq!(asked.map(|s| s.state), Some(SessionState::Active));
+        assert_eq!(sample.answer("shop-bot", 0), Err(Refusal::Already));
+        assert_eq!(sample.answer("cart", 0), Err(Refusal::NotFound));
     }
 }
