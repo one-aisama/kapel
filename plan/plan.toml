@@ -13367,3 +13367,72 @@ files = ["crates/kapel/src/envcheck.rs", "crates/kapel/src/lib.rs", "docs/code-m
 size = 100
 check = "cargo test -p kapel"
 what = """R-083, R-037. Today serve.rs gives GiveOutInputs env_version_checked: true as a constant. New module crates/kapel/src/envcheck.rs, not yet hooked in. The environment package of a project on this device is a kapel_env::package::Package: version = the project's env_version read as a whole number (a value that is not one is an error that names the key), elements = one check element per rule of kapel_env::generalrules::general_code_rules() (kapel_env::class::create_element, Quality class, topic Other), no docs. The installed copy is the JSON file <units folder>/.environment.json (the units folder is outside the agents' write roots). Functions: installed(units) -> Result<Option<Package>, String> (a missing file is None, an unreadable or invalid one is an error); install(units, target) -> Result<InstallPlan, String> uses kapel_env::package::plan_install and writes the file only when the plan is not a no-op, refuses a downgrade and an element change that needs the owner's word; check(units, expected: Version) -> kapel_env::devicecheck::Gate built from kapel_env::devicecheck::check_device with the report of the installed version (device label local); a missing install is installed first by ensure(units, project) which returns the Gate. blocked_event(gate) -> Option<Event> uses devicecheck::gate_event: a program event unit_withheld with the reason package version, expected, and the found version. Tests: no file installs and passes; an older file is replaced and passes; a newer installed version blocks with the event data; a broken file blocks; the same version is a no-op that does not rewrite the file."""
+
+# Item added by a sub-center for the center: SC-85: journal health, metrics and settings in the real program (R-103, R-105, R-106)
+[[item]]
+id = "P-046"
+title = "Journal health, live metrics and settings changes wired into the real program"
+parent = ["R-103", "R-105", "R-106"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-046: SC-85: journal health, metrics and settings in the real program (R-103, R-105, R-106)
+
+[[unit]]
+id = "U-1147"
+item = "P-046"
+title = "kapel status shows the journal write failure"
+deps = []
+files = ["crates/kapel/src/wire_health.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/health_status.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/wire_health.rs (module added to lib.rs): `fault_line(fault: Option<&str>) -> Option<String>` returning the top-line text `journal write failure: <message>` (R-103). In main.rs the `status` function reads `journal_fault` from the State reply (today dropped by `..`) and prints that line first, then the unit lines as before; exit code stays 0 while the core answers. Tests: fault_line unit tests (none and some); an end-to-end test in crates/kapel/tests/ that serves a real core on a socket whose journal write fails (make the write fail for real: after the core is open, replace the journal file by an unwritable state or use a failing sink if kapel-core exposes one for tests; then trigger one append through a command) and runs the status function against it: the output starts with the failure line; a healthy core prints no such line. Serves R-103."""
+
+[[unit]]
+id = "U-1148"
+item = "P-046"
+title = "The serving loop retries a failed journal and records the failure signal"
+deps = ["U-1147"]
+files = ["crates/kapel/src/wire_health.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/health_retry.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/wire_health.rs add `struct HealthWatch { reported: Option<String> }` and `health_tick(core: &mut Core, watch: &mut HealthWatch)`: while `core.journal_fault()` is set, call `core.retry_journal()` each turn (a failed retry leaves the fault and is not an error); after the journal is writable again, record ONE event of kind `journal_write_failure` (role program, data from `kapel_metrics::threshold::journal_failure_signal(message)` with the message the fault had) so the failure stays visible in the journal after it healed (R-103); one fault gives one signal. In crates/kapel/src/drive.rs `serve_loop` the tick runs the health tick on every turn, also when no driver is built (today `serve` is used then, with no tick): use `serve_ticking` in both cases and make the hook-in edit small. Tests: health_tick unit tests with a core whose sink fails then works; an end-to-end test through the real serve loop (socket, stand-in claude like crates/kapel/tests/local_run.rs not needed when no driver): break the journal write, see the fault in the state reply, restore it, within a few turns the state reply has no fault and the journal holds `journal_recovered` and one `journal_write_failure` event. Serves R-103."""
+
+[[unit]]
+id = "U-1149"
+item = "P-046"
+title = "Metrics report from the journal: waiting, repeats, branch and plan metrics"
+deps = []
+files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New file crates/kapel-wire/src/metricsreport.rs (module added to lib.rs). `struct MetricRow { id: MetricId, values: BTreeMap<String, MetricValue> }` (key empty string for a single value, a unit, device, project, check or role name for a split metric) and `fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, window: Window) -> Vec<MetricRow>` computing, with the existing kapel-metrics functions only (no new math): unit waiting (waiting_per_unit), short-run waiting (run_times + short_run_waiting), repeats (attempts_per_unit), rework share, green share of the main branch (with NotChecked), failed release share, mean recovery, plan volatility, plan growth, items without a parent, appeals to the owner, guard triggers. Reads only the journal events; never a constant. Needs the EventView conversion the metrics functions take (see kapel-metrics waiting.rs and branch.rs). Serves R-105. Tests: a journal written through kapel_journal with known events for each of the 12 metrics gives the reference values; a journal with an unknown main state shows NotChecked; an empty journal gives NoData rows and no panic."""
+
+[[unit]]
+id = "U-1150"
+item = "P-046"
+title = "Metrics report: load, shares, freshness, rules, context and cost metrics"
+deps = ["U-1149"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/metricsreport.rs add `fn report_rest(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[String]) -> Vec<MetricRow>` for the remaining R-105 metrics, with the existing kapel-metrics functions only: device load (run_spans + device_load over the span of the journal), share of projects (finished_runs + project_share), code map freshness (codemap_times + code_map_staleness), did-not-help share of checks (check_counts + did_not_help_share + overall), rule violations (violated_rules + rule_violations), loaded rules (rules_loaded + loaded_rules), size of the agents' permanent context (context_sizes + context_size), cost of a merged unit in tokens by role and the share of runs without a merge (cost.rs unit_cost, unmerged_run_share; take merged and sub-center sets from the journal events as the cost module documents). Add `fn report(events, project, now_ms, short_limit_secs, window, all_rules) -> Vec<MetricRow>` joining both parts, one row per MetricId of MetricId::ALL in order. Serves R-105. Tests: a journal with known events for each metric gives the reference values; `report` has exactly one row per MetricId; an empty journal gives NoData rows without a panic."""
+
+[[unit]]
+id = "U-1151"
+item = "P-046"
+title = "The driver reads its settings from the journal on every turn"
+deps = ["U-1148"]
+files = ["crates/kapel/src/wire_settings.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/settings_live.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/drive.rs the Driver keeps `settings` from the start of `kapel serve` for ever, so a recorded setting change (kapel_wire::settingslog change_setting, R-106) does not reach the running build loop. Make `Driver::turn` rebuild its settings at the start of each turn with `kapel_wire::settingslog::settings_from_events(core.events_after(0), &self.project)`, keeping the old settings (and printing one line to stderr per distinct error) when the rebuild fails. New helper in a NEW file crates/kapel/src/wire_settings.rs: `fn refreshed(core: &Core, project: &str, current: &Settings) -> Result<Settings, String>`; the hook into drive.rs is the one line in `turn`. Tests: refreshed returns the changed value after a change_setting call and the old settings on a replay error; an end-to-end test with the stand-in claude of crates/kapel/tests/local_run.rs: the project starts with one unit given out, a change of `unit_size_limit`/a limit that makes the next give-out refuse is recorded in the journal while serve runs, and the next turn refuses by the new value without a restart. Serves R-106."""
+
+[[unit]]
+id = "U-1152"
+item = "P-046"
+title = "The gate check timeout is a setting"
+deps = ["U-1151"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-106: crates/kapel/src/gatejob.rs holds `const CHECK_TIMEOUT_SECS: u64 = 600`, the timeout of a gate step with no declared longest time. Add the default (`gate_check_timeout_secs`, 600, with the comment style of the others) to DEFAULTS in crates/kapel-metrics/src/settings.rs, give `gate_steps` and `with_system_checks` a `default_timeout_secs: u64` parameter instead of the constant, and make the caller in crates/kapel/src/feed.rs pass the value from the settings (`settings.get(...)` with the default as fallback); keep the feed hook-in small. Tests: the default exists; a unit test that gate_steps uses the passed value when no longest time is declared and the declared value otherwise; settings default table test still passes. Serves R-106."""
