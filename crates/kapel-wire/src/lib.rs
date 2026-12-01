@@ -8,6 +8,7 @@ mod buildloop_faults;
 pub mod codegate;
 pub mod counter;
 pub mod device;
+pub mod devicewithdraw;
 pub mod diffcheck;
 pub mod failure;
 pub mod freshtree;
