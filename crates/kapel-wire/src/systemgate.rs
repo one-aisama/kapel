@@ -185,8 +185,8 @@ mod tests {
         GateMark::from_gate(&Gate { steps }, fp())
     }
 
-    /// Records the runs through a real journal, reopens it and gives both gate marks: live, rebuilt.
-    fn replayed(name: &str, runs: &[(Os, i32)]) -> Result<(GateMark, GateMark), Box<dyn Error>> {
+    /// Records the runs through a real journal, reopens it and gives both stores: live, rebuilt.
+    fn replayed(name: &str, runs: &[(Os, i32)]) -> Result<(OsResultStore, OsResultStore), Box<dyn Error>> {
         let dir = TestDir::new("systemgate", name)?;
         let path = dir.join("journal.jsonl");
         let mut core = Core::open(&path)?;
@@ -196,13 +196,14 @@ mod tests {
         }
         drop(core);
         let rebuilt = system_store(Core::open(&path)?.events_after(0))?;
-        let required = RequiredSystems::new(vec![Linux, Windows])?;
-        Ok((live.gate_mark(&fp(), &required), rebuilt.gate_mark(&fp(), &required)))
+        Ok((live, rebuilt))
     }
 
     #[test]
     fn rebuilt_store_gives_the_same_gate_mark() -> Result<(), Box<dyn Error>> {
         let (live, rebuilt) = replayed("same", &[(Linux, 0), (Windows, 1)])?;
+        let required = RequiredSystems::new(vec![Linux, Windows])?;
+        let (live, rebuilt) = (live.gate_mark(&fp(), &required), rebuilt.gate_mark(&fp(), &required));
         assert_eq!(rebuilt.failed_steps(), ["windows: test"]);
         assert_eq!(rebuilt, live);
         Ok(())
@@ -210,8 +211,11 @@ mod tests {
 
     #[test]
     fn green_then_red_stays_red_after_replay() -> Result<(), Box<dyn Error>> {
-        let (_, rebuilt) = replayed("flaky", &[(Linux, 0), (Windows, 0), (Windows, 1)])?;
-        assert_eq!(rebuilt.outcome(), RunOutcome::Red);
+        let (live, rebuilt) = replayed("flaky", &[(Linux, 0), (Windows, 0), (Windows, 1)])?;
+        let required = RequiredSystems::new(vec![Linux, Windows])?;
+        assert_eq!(rebuilt.gate_mark(&fp(), &required).outcome(), RunOutcome::Red);
+        assert_eq!(rebuilt.flaky(Windows), [fp()]);
+        assert_eq!(rebuilt.flaky(Windows), live.flaky(Windows));
         Ok(())
     }
 
