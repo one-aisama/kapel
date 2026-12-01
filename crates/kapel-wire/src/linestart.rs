@@ -1,6 +1,7 @@
 //! Starting the line of a given-out unit: executor session and run events (R-091, R-016).
 
 use crate::active::{ActiveKind, record_active_started};
+use crate::buildloop::SubcenterAsk;
 use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
 use crate::session::record_created_for;
 use crate::status::{MoveRecordError, record_move};
@@ -10,7 +11,7 @@ use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_runs::run::RunId;
-use kapel_sessions::{NewEvent, SessionRecord};
+use kapel_sessions::{NewEvent, Scope, SessionRecord};
 
 /// The executor session that was launched and the device it runs on.
 #[derive(Debug, Clone)]
@@ -38,6 +39,16 @@ pub trait Executor {
 
     /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
     fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
+    /// Starts a sub-center next to the `existing` scopes; `None`: this executor starts no sub-centers.
+    fn subcenter(
+        &mut self,
+        _ask: &SubcenterAsk,
+        _existing: &[Scope],
+        _events: &[Recorded],
+    ) -> Option<Result<(SessionRecord, Scope), Rejected>> {
         None
     }
 }
