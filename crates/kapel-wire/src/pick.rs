@@ -1,6 +1,7 @@
 //! Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039).
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
+use crate::skeletongate::awaits_skeleton;
 use crate::status::{MoveRecordError, record_move};
 use kapel_core::core::Core;
 use kapel_metrics::settings::Settings;
@@ -42,17 +43,25 @@ pub struct LoopContext<'a> {
 pub struct Picked {
     pub unit: Option<String>,
     pub refused: Vec<(String, Vec<Refusal>)>,
+    /// A unit is ready, but the new project has no ready skeleton yet (R-110).
+    pub awaiting_skeleton: bool,
 }
 
 /// Gives out the first ready unit in plan order that is not refused, at most one per call;
-/// a usage threshold refusal ends the call (R-091, R-039).
+/// a usage threshold refusal ends the call, and a new project before a ready skeleton gets none (R-091, R-039, R-110).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.plan)?;
     let mut picked = Picked {
         unit: None,
         refused: Vec::new(),
+        awaiting_skeleton: false,
     };
-    for id in ready_units(ctx.plan, &statuses(core)) {
+    let ready = ready_units(ctx.plan, &statuses(core));
+    if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
+        picked.awaiting_skeleton = true;
+        return Ok(picked);
+    }
+    for id in ready {
         let result = give_out_next(
             core,
             ctx.plan,

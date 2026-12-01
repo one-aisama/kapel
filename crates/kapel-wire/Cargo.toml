@@ -13,6 +13,7 @@ kapel-core = { path = "../kapel-core" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-model = { path = "../kapel-model" }
 kapel-plan = { path = "../kapel-plan" }
+kapel-project = { path = "../kapel-project" }
 kapel-merge = { path = "../kapel-merge" }
 kapel-word = { path = "../kapel-word" }
 kapel-device = { path = "../kapel-device" }

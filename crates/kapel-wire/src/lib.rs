@@ -29,6 +29,7 @@ pub mod run;
 pub mod runevents;
 pub mod session;
 pub mod settingslog;
+pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
 pub mod systemgate;
