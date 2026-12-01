@@ -121,18 +121,6 @@ pub fn check_write_on(os: Os, path: &Path, worktree_roots: &[PathBuf]) -> Result
     }
 }
 
-/// `check_write_on` by the rules of the OS Kapel runs on.
-pub fn check_write(path: &Path, worktree_roots: &[PathBuf]) -> Result<(), WriteRefused> {
-    let os = if cfg!(windows) {
-        Os::Windows
-    } else if cfg!(target_os = "macos") {
-        Os::Macos
-    } else {
-        Os::Linux
-    };
-    check_write_on(os, path, worktree_roots)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +132,12 @@ mod tests {
 
     fn roots() -> Vec<PathBuf> {
         vec![repo("wt/U-1")]
+    }
+
+    /// `check_write_on` by the rules of the system the tests run on.
+    fn check_write(path: &Path, roots: &[PathBuf]) -> Result<(), WriteRefused> {
+        let os = if cfg!(windows) { Os::Windows } else { Os::Linux };
+        check_write_on(os, path, roots)
     }
 
     #[test]

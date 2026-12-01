@@ -93,18 +93,6 @@ pub fn check_command_on(os: Os, command: &str, roots: &[PathBuf]) -> Result<(), 
     Ok(())
 }
 
-/// `check_command_on` by the rules of the OS Kapel runs on.
-pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
-    let os = if cfg!(windows) {
-        Os::Windows
-    } else if cfg!(target_os = "macos") {
-        Os::Macos
-    } else {
-        Os::Linux
-    };
-    check_command_on(os, command, roots)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +104,12 @@ mod tests {
 
     fn roots() -> Vec<PathBuf> {
         vec![repo("wt/U-1")]
+    }
+
+    /// `check_command_on` by the rules of the system the tests run on.
+    fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
+        let os = if cfg!(windows) { Os::Windows } else { Os::Linux };
+        check_command_on(os, command, roots)
     }
 
     #[test]
