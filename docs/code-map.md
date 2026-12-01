@@ -233,6 +233,7 @@
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/devicewithdraw.rs` | The owner's withdrawal of a device is journaled and applied (R-137, R-099, R-124). |
 | `crates/kapel-wire/src/diffcheck.rs` | The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099). |
+| `crates/kapel-wire/src/envlife.rs` | Connect and disconnect of an environment, written to the journal (R-138, R-099). |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
 | `crates/kapel-wire/src/freshtree.rs` | The checked tree on disk, with its code map rebuilt by kapel-code (R-076). |
 | `crates/kapel-wire/src/gated.rs` | Build loop: how a run ends: a gate result with the review verdict, or no hand-in (R-050, R-133, R-058, R-015). |

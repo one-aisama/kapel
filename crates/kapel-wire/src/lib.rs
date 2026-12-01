@@ -10,6 +10,7 @@ pub mod counter;
 pub mod device;
 pub mod devicewithdraw;
 pub mod diffcheck;
+pub mod envlife;
 pub mod failure;
 pub mod freshtree;
 mod gated;
