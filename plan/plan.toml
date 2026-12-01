@@ -8297,3 +8297,15 @@ files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-wire/src/sess
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-057, R-058. start_reviewer (startreview.rs) takes the base and the handed-in commit (two parameters or one small struct) and its prompt is build_review_task(..) followed by kapel_gate::reviewtask::answer_section(base, commit). In sessionexec.rs, SessionExecutor::start_review uses the events it is given by `review`: the commit is `data.commit` of the LATEST result_handed_in event of this project and unit. The journal does not hold the base, so the Harness trait gets `fn base(&mut self, unit: &str) -> Option<String>` (the real harness later answers from the unit folder it made); the StandIn in the tests implements it. With no hand-in event or no (or a blank) base the reviewer is refused like a blank session number (a Rejected with a reason and no event) and nothing is launched. hardguard.rs and tests/sandbox_launch.rs change only their calls in tests. Tests: the launched reviewer prompt equals the task plus the answer section with the commit of the latest of two hand-ins (another unit's later hand-in is ignored) and the harness base; no hand-in and no base are each refused without launch. Keep every existing assertion as strong. Run `cargo test -p kapel-sessions` too."""
+
+# ---------- units added by a sub-center for item P-012: SC-50: end-to-end run, group S
+
+[[unit]]
+id = "U-682"
+item = "P-012"
+title = "A test pins the exact allow sets of the worker rules"
+deps = []
+files = ["crates/kapel-sessions/src/workrules.rs"]
+size = 30
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-659 (R-051, R-006, R-088): no test checks the exact allow set of each role, so an added allow rule would pass unnoticed. In the tests of workrules.rs compare, for executor_rules() and reviewer_rules(), the whole list of tools with effect Allow against the exact expected list (executor: Read, Glob, Grep, Write, Edit, MultiEdit, Bash; reviewer: Read, Glob, Grep, Bash) and assert that no rule has effect Ask. Tests only."""
