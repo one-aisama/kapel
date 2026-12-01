@@ -1,10 +1,90 @@
 //! Sample data of the work area.
 
-use super::Sample;
-use crate::data::work::WorkSource;
+use std::collections::BTreeMap;
+
+use super::{Sample, sessions};
+use crate::data::sessions::Question;
+use crate::data::work::{Message, WorkSource};
 
 /// Sample state of the work area.
-#[derive(Default)]
-pub struct State {}
+pub struct State {
+    /// The conversation of every session, by session id.
+    conversations: BTreeMap<String, Vec<Message>>,
+}
 
-impl WorkSource for Sample {}
+impl Default for State {
+    fn default() -> Self {
+        let known = sessions::State::default();
+        let conversations = known.sessions.iter().map(|s| {
+            let project = s.project.as_deref().unwrap_or("—");
+            let messages = conversation(project, known.questions.get(&s.id));
+            (s.id.clone(), messages)
+        });
+        Self {
+            conversations: conversations.collect(),
+        }
+    }
+}
+
+/// The conversation of the template, ending in the open question if the session has one.
+fn conversation(project: &str, question: Option<&Question>) -> Vec<Message> {
+    let file = "src/cart/session.rs";
+    let diff = [
+        "@@ restore_cart @@",
+        "-    let cart = Cart::empty();",
+        "+    let cart = store.load(user_id)",
+        "+        .unwrap_or_else(Cart::empty);",
+        "     cart.touch();",
+    ];
+    let request = format!("Continue with the plan. How is the build of {project}?");
+    let report = "The build is green. One item is left: the cart loses its goods after a new login. \
+                  The cause is found in the session handler, the fix is ready.";
+    let mut messages = vec![
+        Message::User(request),
+        Message::Agent(report.to_owned()),
+        Message::Tool {
+            name: "Edit".to_owned(),
+            arg: file.to_owned(),
+            result: "1 file changed, +3 −1".to_owned(),
+        },
+        Message::Diff {
+            file: file.to_owned(),
+            lines: diff.map(str::to_owned).to_vec(),
+        },
+        Message::Agent("The cart tests passed. Merging the branch needs a permission.".to_owned()),
+    ];
+    messages.extend(question.map(|q| Message::Question {
+        text: q.text.clone(),
+        options: q.options.clone(),
+        answered: None,
+    }));
+    messages
+}
+
+impl WorkSource for Sample {
+    fn conversation(&self, id: &str) -> Vec<Message> {
+        let found = self.work.conversations.get(id);
+        found.cloned().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::sessions::SessionsSource;
+
+    #[test]
+    fn the_conversation_of_shop_bot_ends_with_its_open_question() {
+        let sample = Sample::default();
+        let asked = sample.peek("shop-bot").question;
+        let open = asked.map(|q| Message::Question {
+            text: q.text,
+            options: q.options,
+            answered: None,
+        });
+        assert!(open.is_some());
+        assert_eq!(sample.conversation("shop-bot").pop(), open);
+        assert!(sample.conversation("nobody").is_empty());
+        assert_eq!(sample.peek("nobody").last_answer, None);
+    }
+}
