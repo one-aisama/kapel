@@ -1,7 +1,8 @@
 //! Stand-in for claude in tests: prints an init line (session_id is its own pid), then echoes each input line.
 
 // Modes (the first argument):
-// "ctl": after the first input line, ask can_use_tool (q1). "hook": like "ctl", then also hook_callback (q2).
+// "ctl": after the first input line, ask can_use_tool (q1). "hook": like "ctl", then also hook_callback (q2) of
+// PreToolUse. "hook-post": like "hook", but the callback is of PostToolUse.
 // "closed": read the first input line, close own input, ask can_use_tool (q1), stay alive.
 // "args": after init, print a line with the own arguments (checks --resume).
 // "wrap": echo each input line inside {"type":"echo","line":<line>} (parsed as Other, so the whole line is compared).
@@ -17,7 +18,7 @@ use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
 const CAN_USE_TOOL: &str = r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
-const HOOK_CALLBACK: &str = r#"{"type":"control_request","request_id":"q2","request":{"subtype":"hook_callback","callback_id":"hook_0","input":{}}}"#;
+const HOOK_CALLBACK: &str = r#"{"type":"control_request","request_id":"q2","request":{"subtype":"hook_callback","callback_id":"hook_0","input":{"hook_event_name":"PreToolUse","tool_name":"Bash"}}}"#;
 
 /// Write the bytes and a newline, then flush: the parent waits for every line.
 fn emit(mut to: impl Write, line: &[u8]) -> io::Result<()> {
@@ -97,11 +98,14 @@ fn main() -> io::Result<()> {
         } else {
             out(&line)?;
         }
-        if !sent && (mode == "ctl" || mode == "hook") {
+        if !sent && (mode == "ctl" || mode == "hook" || mode == "hook-post") {
             sent = true;
             out(CAN_USE_TOOL.as_bytes())?;
             if mode == "hook" {
                 out(HOOK_CALLBACK.as_bytes())?;
+            }
+            if mode == "hook-post" {
+                out(HOOK_CALLBACK.replace("PreToolUse", "PostToolUse").as_bytes())?;
             }
         }
         line.clear();

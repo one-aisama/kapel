@@ -66,12 +66,19 @@ pub fn hook_continue(request_id: &str) -> String {
     control_response(request_id, json!({"continue":true}))
 }
 
-// The only place holding the Claude Code field names of a hook decision.
+const PRE_TOOL_USE: &str = "PreToolUse";
+
+/// True when a `hook_callback` input is of the `PreToolUse` event, the only one a hook decision answers.
+pub fn is_pre_tool_use(input: &Value) -> bool {
+    input.get("hook_event_name").and_then(Value::as_str) == Some(PRE_TOOL_USE)
+}
+
+// With `is_pre_tool_use`, the only place holding the Claude Code names of a hook decision.
 fn hook_decision(request_id: &str, decision: &str, reason: &str) -> String {
     control_response(
         request_id,
         json!({"hookSpecificOutput":{
-            "hookEventName":"PreToolUse",
+            "hookEventName":PRE_TOOL_USE,
             "permissionDecision":decision,
             "permissionDecisionReason":reason}}),
     )
