@@ -212,9 +212,18 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
     if let Some(cargo_home) = &sandbox.cargo_home {
         host.cargo_home.clone_from(cargo_home);
     }
-    // Taken before any prepare: cargo can create the lock.
-    let fingerprint = failures::fingerprint(folder);
-    let counter = store.map(|store| store.root().join("prepare.failures"));
+    // Without a store nothing is counted, so nothing of the project is read.
+    let mut counter = None;
+    if let Some(store) = store {
+        // The fingerprint follows links, and one to an endless file or a pipe would take the
+        // whole process with it; like the fetch, only a regular file or none is taken.
+        let odd = |name| fs::symlink_metadata(folder.join(name)).is_ok_and(|found| !found.is_file());
+        if ["Cargo.toml", "Cargo.lock"].into_iter().any(odd) {
+            return Err(Unprepared::default());
+        }
+        // Taken before any prepare: cargo can create the lock.
+        counter = Some((store.root().join("prepare.failures"), failures::fingerprint(folder)));
+    }
     for prepare in &sandbox.prepare {
         let (code, output) = prepare_once(*prepare, folder, &host, store);
         match code {
@@ -223,14 +232,14 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
             Some(code) => {
                 let count = counter
                     .as_ref()
-                    .and_then(|file| failures::record_failure(file, &fingerprint).ok());
+                    .and_then(|(file, fingerprint)| failures::record_failure(file, fingerprint).ok());
                 let red = count.filter(|count| *count >= failures::RED_AFTER).map(|_| code);
                 return Err(Unprepared { red, output });
             }
         }
     }
     // A counter that cannot be removed does not take the result from a good prepare.
-    if let Some(file) = &counter {
+    if let Some((file, _)) = &counter {
         drop(failures::clear(file));
     }
     Ok(())
@@ -868,6 +877,26 @@ mod tests {
             assert!(!name.to_string_lossy().starts_with("prepare.log"), "{name:?}");
         }
         assert!(store.root().join("prepare.failures").is_file());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linked_lock_is_no_result_and_is_not_counted() -> std::io::Result<()> {
+        let unit = Folder::new("linked-lock")?;
+        let homes = Folder::new("homes-linked-lock")?;
+        let sandbox = with_homes(&homes)?;
+        library(&unit.0, "sample", "")?;
+        std::fs::write(unit.0.join("real.lock"), "")?;
+        std::os::unix::fs::symlink("real.lock", unit.0.join("Cargo.lock"))?;
+        let steps = [step("touch ran", false)];
+        let run = run_gate_report(&unit.0, &steps, &Limiter::default(), &sandbox);
+        assert_eq!(run.gate.steps[0].exit, None);
+        assert!(!unit.0.join("ran").exists());
+        let real = std::fs::canonicalize(&unit.0)?;
+        let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
+        let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
+        assert!(store.root().is_dir() && !store.root().join("prepare.failures").exists());
         Ok(())
     }
 
