@@ -67,10 +67,10 @@ mod tests {
         }
     }
 
-    fn store(home: &std::path::Path, key: &str) -> PathBuf {
-        let store = ProjectStore::new(home, OsStr::new(key)).unwrap();
-        store.create().unwrap();
-        store.root().to_path_buf()
+    fn store(home: &std::path::Path, key: &str) -> std::io::Result<PathBuf> {
+        let store = ProjectStore::new(home, OsStr::new(key)).ok_or(std::io::ErrorKind::InvalidInput)?;
+        store.create()?;
+        Ok(store.root().to_path_buf())
     }
 
     #[test]
@@ -83,12 +83,12 @@ mod tests {
             .unwrap();
         core.record(event).unwrap();
         let home = dir.join("data");
-        let (demo, other) = (store(&home, "demo"), store(&home, "other"));
+        let (demo, other) = (store(&home, "demo").unwrap(), store(&home, "other").unwrap());
         let (settings, now) = (Settings::default(), SystemTime::now());
         let mut cleaner = Cleaner::new(home.clone());
         cleaner.tick(core.events_after(0), "demo", &settings, now);
         assert!(demo.exists() && !other.exists());
-        let again = store(&home, "other");
+        let again = store(&home, "other").unwrap();
         cleaner.tick(core.events_after(0), "demo", &settings, now + Duration::from_secs(3599));
         assert!(again.exists());
         let event = archive_project("demo", core.events_after(0), who(Role::Owner)).unwrap();
