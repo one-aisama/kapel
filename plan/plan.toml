@@ -6098,7 +6098,7 @@ what = """Serves R-095, R-015, R-005, R-016. New module crates/kapel-sessions/sr
 id = "U-485"
 item = "P-026"
 title = "Reviewer start: the review task is the starting prompt"
-deps = ["U-484"]
+deps = ["U-519"]
 files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
 size = 90
 check = "cargo test -p kapel-sessions"
@@ -6441,3 +6441,35 @@ files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
 size = 30
 check = "cargo test -p kapel-system"
 what = """Review note of U-508: no test combines a per-hook breach with a reorder. Tests only, next to the replay reorder tests in replay.rs (reuse their fixtures): a forged system_changed event without the owner's word that both changes a security hook against the class rules and puts the hooks out of order is refused with the class rule (Fault::Hook, Rule::Refused(OwnerWordRequired)), not Rule::Reordered; the same event with the owner's word is refused with Rule::Reordered. Do not change product code and do not weaken existing tests."""
+
+# ---------- cut of U-484 by the center: over size: 209 lines. U-484 dropped; its draft is on unit/U-484.
+
+[[unit]]
+id = "U-517"
+item = "P-026"
+title = "Worker start request: record, role and input checks with a journalled refusal"
+deps = ["U-500"]
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-095, R-015, R-005, R-016. Module crates/kapel-sessions/src/start.rs, a library the build loop calls later; export its public items, rebuild the code map. Only: WorkerRequest; StartError with the variants Record, WrongRole, Input, Foreign; Refused; pub(crate) fn admit(req: WorkerRequest, role: Role, project: &str, unit_id: &str) -> Result<SessionRecord, Box<Refused>> (record valid, role equals the asked role, check_worker_input, check_start_set; the refusal event session_start_rejected with data reason and unit, no event only for an invalid record); and pub(crate) fn refused(record: &SessionRecord, project: &str, unit_id: Option<&str>, error: StartError) -> Box<Refused> (no unit key when None), used by admit and later by the other starts. Tests for these refusals only. The crate has no caller of admit yet: if the dead-code lint fires, allow it on that item with a reason naming the next unit. No Started, no prompt, no new dependency."""
+
+[[unit]]
+id = "U-518"
+item = "P-026"
+title = "Worker start refuses a relative folder and permissions that pass the write guard"
+deps = ["U-517"]
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 45
+check = "cargo test -p kapel-sessions"
+what = """Serves R-095, R-015, R-005, R-016. Module crates/kapel-sessions/src/start.rs, a library the build loop calls later; export its public items, rebuild the code map. Add to admit the two checks after check_start_set: the folder is absolute (variant RelativeFolder); permissions are Default or Plan (variant UnguardedPermissions: AcceptEdits and Bypass would write without a permission request, past the write guard). Tests for both."""
+
+[[unit]]
+id = "U-519"
+item = "P-026"
+title = "Executor start: the given-out unit as task and the code rules in the starting prompt"
+deps = ["U-518"]
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-095, R-015, R-005, R-016. Module crates/kapel-sessions/src/start.rs, a library the build loop calls later; export its public items, rebuild the code map. Add the kapel-env path dependency. Add Started, the StartError variants Task and Cap, start_executor and the prompt function on top of admit and refused (remove any dead-code allow). Order: admit, then given_out, then last line_cap.start_line() when Some, so that a refused start never counts. Tests: exact prompt without rules and with two rules, write_roots, unit not in the task list refused with the event, reached cap refused, a refused start leaves the cap uncounted."""
