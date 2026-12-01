@@ -187,6 +187,7 @@ pub(crate) mod tests {
             json!({"type": "system", "subtype": "init", "session_id": "", "model": "m"}),
             json!({"type": "system", "subtype": "init", "model": "m"}),
         ]);
+        assert_eq!(evs.len(), 3);
         assert_eq!(evs[0].data["harness_session"], "h-1");
         assert_eq!(evs[0].data["session"], "S-1");
         assert!(evs[1..].iter().all(|e| e.data.get("harness_session").is_none()));
