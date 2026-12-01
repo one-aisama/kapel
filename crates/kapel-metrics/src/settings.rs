@@ -494,4 +494,14 @@ mod tests {
         let unknown = SettingsError::UnknownName("nope".into());
         assert_eq!(replay_both(&s, &bad), Err(unknown));
     }
+
+    #[test]
+    fn replay_lists_refuses_unknown_name_before_comparing_was() {
+        let s = two_list_changes();
+        let mut bad = s.list_history().to_vec();
+        bad[0].name = "nope".into();
+        bad[0].was = list(&["windows"]);
+        let unknown = SettingsError::UnknownName("nope".into());
+        assert_eq!(replay_both(&s, &bad), Err(unknown));
+    }
 }
