@@ -1,5 +1,6 @@
 //! Starts a process that does not belong to its caller, so a client never owns the core (R-010).
 
+use std::env::VarError;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io;
@@ -90,13 +91,7 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
     let shell = PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut command = Command::new(shell);
     command.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT]);
-    // The module path of a newer PowerShell among the callers would break this one.
-    command.env_remove("PSModulePath").envs(VARS.into_iter().zip(values));
-    // The core still gets the caller's module path, through the relay.
-    match std::env::var_os("PSModulePath") {
-        Some(modules) => command.env(MODULES, modules),
-        None => command.env_remove(MODULES),
-    };
+    apply_env(&mut command, &shell_env(values, std::env::var_os("PSModulePath")));
     let run = command.output()?;
     if !run.status.success() {
         let message = String::from_utf8_lossy(&run.stderr);
@@ -125,6 +120,34 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
     Err(io::Error::other("the relay did not answer"))
 }
 
+/// Variables to set in a child's environment, or to leave out of it when they have no value.
+type EnvChanges = Vec<(&'static str, Option<OsString>)>;
+
+/// What changes for the shell that starts the relay; `modules` is the caller's `PSModulePath`.
+fn shell_env(values: [&str; 4], modules: Option<OsString>) -> EnvChanges {
+    let values = values.map(|value| Some(OsString::from(value)));
+    // The module path of a newer PowerShell among the callers would break this one.
+    // The core still gets the caller's module path, through the relay.
+    let paths = [("PSModulePath", None), (MODULES, modules)];
+    paths.into_iter().chain(VARS.into_iter().zip(values)).collect()
+}
+
+/// What changes from the relay to the core; `modules` is what the relay got in `MODULES`.
+fn core_env(modules: Option<OsString>) -> EnvChanges {
+    let hidden = VARS.into_iter().chain([MODULES]).map(|name| (name, None));
+    // PowerShell has put its own module path here; the core gets the caller's, or none.
+    hidden.chain([("PSModulePath", modules)]).collect()
+}
+
+fn apply_env(command: &mut Command, env: &[(&str, Option<OsString>)]) {
+    for (name, value) in env {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
 /// The empty file next to `answer` by which `start_core` says that it has the process id.
 fn marker_path(answer: &Path) -> PathBuf {
     answer.with_extension("collected")
@@ -149,10 +172,19 @@ fn unicode(path: &Path) -> io::Result<&str> {
 
 /// The relay: starts the core that the variables describe, answers with its process id and waits for that to be read.
 pub fn relay() -> io::Result<()> {
-    let var = |name| std::env::var(name).map_err(|e| io::Error::other(format!("{name}: {e}")));
+    relay_from(|name| std::env::var(name), std::env::var_os(MODULES), UNCOLLECTED)
+}
+
+/// `relay` with the variables read by `read`.
+fn relay_from(
+    read: impl Fn(&str) -> Result<String, VarError>,
+    modules: Option<OsString>,
+    limit: Duration,
+) -> io::Result<()> {
+    let var = |name| read(name).map_err(|e| io::Error::other(format!("{name}: {e}")));
     let [program, args, log, answer] = VARS.map(var);
     let answer = PathBuf::from(answer?);
-    answer_with([program, args, log], std::env::var_os(MODULES), &answer, UNCOLLECTED)
+    answer_with([program, args, log], modules, &answer, limit)
 }
 
 /// The relay once the answer path is known: whatever fails before there is a core is the answer.
@@ -184,10 +216,7 @@ fn answer_with(
 fn launch([program, args, log]: [io::Result<String>; 3], modules: Option<OsString>) -> io::Result<Child> {
     let args: Vec<String> = serde_json::from_str(&args?)?;
     let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
-    let hidden = VARS.into_iter().chain([MODULES]).map(|name| (name, None));
-    // PowerShell has put its own module path here; the core gets the caller's, or none.
-    let env: Vec<_> = hidden.chain([("PSModulePath", modules)]).collect();
-    spawn_with(Path::new(&program?), &args, Path::new(&log?), &env)
+    spawn_with(Path::new(&program?), &args, Path::new(&log?), &core_env(modules))
 }
 
 /// Returns once `answer` is collected: removed, or its marker made; then removes both as far as it can.
@@ -225,12 +254,7 @@ fn spawn_with(program: &Path, args: &[OsString], log: &Path, env: &[(&str, Optio
     let out = OpenOptions::new().create(true).append(true).open(log)?;
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
-    for (name, value) in env {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
+    apply_env(&mut command, env);
     command.stdout(out.try_clone()?).stderr(out);
     // A Ctrl-C or hangup aimed at the caller's group does not reach the child.
     #[cfg(unix)]
@@ -260,8 +284,24 @@ mod tests {
         );
     }
 
-    fn answer_path(test: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("kapel-relay-{}-{test}.pid", std::process::id()))
+    /// An answer path of one test; on drop, also after a failed assert, removes what may be there.
+    struct TempAnswer(PathBuf);
+
+    impl TempAnswer {
+        fn new(test: &str) -> Self {
+            let name = format!("kapel-relay-{}-{test}.pid", std::process::id());
+            Self(std::env::temp_dir().join(name))
+        }
+    }
+
+    impl Drop for TempAnswer {
+        fn drop(&mut self) {
+            for path in [&self.0, &marker_path(&self.0), &self.0.with_extension("part")] {
+                // A test may have made a directory in place of the answer.
+                drop(std::fs::remove_file(path));
+                drop(std::fs::remove_dir(path));
+            }
+        }
     }
 
     /// A system command that runs far longer than any test here; the test stops it.
@@ -278,10 +318,11 @@ mod tests {
 
     #[test]
     fn a_core_nobody_collected_is_stopped_and_its_answer_removed() {
-        let answer = answer_path("uncollected");
-        std::fs::write(&answer, "1").unwrap();
+        let temp = TempAnswer::new("uncollected");
+        let answer = &temp.0;
+        std::fs::write(answer, "1").unwrap();
         let mut child = idle_child();
-        await_collection(&mut child, &answer, Duration::from_millis(100));
+        await_collection(&mut child, answer, Duration::from_millis(100));
         let exited = matches!(child.try_wait(), Ok(Some(_)));
         stop(&mut child);
         assert!(exited);
@@ -290,17 +331,18 @@ mod tests {
 
     #[test]
     fn a_collected_answer_leaves_the_core_running_and_ends_the_wait() {
-        let answer = answer_path("collected");
-        std::fs::write(&answer, "1").unwrap();
+        let temp = TempAnswer::new("collected");
+        let answer = &temp.0;
+        std::fs::write(answer, "1").unwrap();
         let mut child = idle_child();
         let limit = Duration::from_secs(30);
         let since = Instant::now();
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(100));
-                std::fs::remove_file(&answer).unwrap();
+                std::fs::remove_file(answer).unwrap();
             });
-            await_collection(&mut child, &answer, limit);
+            await_collection(&mut child, answer, limit);
         });
         let waited = since.elapsed();
         let running = matches!(child.try_wait(), Ok(None));
@@ -311,20 +353,21 @@ mod tests {
 
     #[test]
     fn a_marker_ends_the_wait_and_keeps_the_core_though_the_answer_stays() {
-        let answer = answer_path("marked");
+        let temp = TempAnswer::new("marked");
+        let answer = &temp.0;
         // A directory stays through `remove_file` on every system, like a file that another process holds.
-        std::fs::create_dir_all(&answer).unwrap();
-        let marker = marker_path(&answer);
+        std::fs::create_dir_all(answer).unwrap();
+        let marker = marker_path(answer);
         std::fs::write(&marker, "").unwrap();
         let mut child = idle_child();
         let limit = Duration::from_secs(30);
         let since = Instant::now();
-        await_collection(&mut child, &answer, limit);
+        await_collection(&mut child, answer, limit);
         let waited = since.elapsed();
         let running = matches!(child.try_wait(), Ok(None));
         stop(&mut child);
-        let stayed = std::fs::remove_dir(&answer).is_ok();
-        let left = std::fs::remove_file(&marker).is_ok();
+        let stayed = answer.is_dir();
+        let left = marker.exists();
         assert!(running);
         assert!(waited < limit);
         assert!(stayed);
@@ -362,11 +405,59 @@ mod tests {
 
     #[test]
     fn an_error_before_there_is_a_core_is_the_answer() {
-        let answer = answer_path("error");
+        let temp = TempAnswer::new("error");
+        let answer = &temp.0;
         let values = ["program", "not JSON", "log"].map(|v| Ok(v.to_string()));
-        answer_with(values, None, &answer, Duration::ZERO).unwrap();
-        let text = std::fs::read_to_string(&answer).unwrap();
-        std::fs::remove_file(&answer).unwrap();
+        answer_with(values, None, answer, Duration::ZERO).unwrap();
+        let text = std::fs::read_to_string(answer).unwrap();
         assert!(text.contains("expected"), "{text}");
+    }
+
+    #[test]
+    fn a_missing_relay_variable_is_named_in_the_answer() {
+        let temp = TempAnswer::new("missing");
+        let answer = &temp.0;
+        let [program, args, log, pid] = VARS;
+        for missing in [program, args, log] {
+            let read = |name: &str| match name {
+                name if name == missing => Err(VarError::NotPresent),
+                name if name == pid => Ok(answer.to_string_lossy().into_owned()),
+                name if name == args => Ok("[]".to_string()),
+                _ => Ok("unused".to_string()),
+            };
+            relay_from(read, None, Duration::ZERO).unwrap();
+            let text = std::fs::read_to_string(answer).unwrap();
+            assert!(text.starts_with(&format!("{missing}: ")), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_shell_carries_the_module_path_of_the_caller_or_removes_the_carrier() {
+        for modules in [Some(OsString::from("caller modules")), None] {
+            let expected = [
+                ("PSModulePath", None),
+                ("KAPEL_RELAY_MODULES", modules.clone()),
+                ("KAPEL_RELAY_PROGRAM", Some("program".into())),
+                ("KAPEL_RELAY_ARGS", Some("args".into())),
+                ("KAPEL_RELAY_LOG", Some("log".into())),
+                ("KAPEL_RELAY_PID", Some("pid".into())),
+            ];
+            assert_eq!(shell_env(["program", "args", "log", "pid"], modules), expected);
+        }
+    }
+
+    #[test]
+    fn the_core_gets_the_module_path_of_the_caller_or_none_and_no_relay_variable() {
+        for modules in [Some(OsString::from("caller modules")), None] {
+            let expected = [
+                ("KAPEL_RELAY_PROGRAM", None),
+                ("KAPEL_RELAY_ARGS", None),
+                ("KAPEL_RELAY_LOG", None),
+                ("KAPEL_RELAY_PID", None),
+                ("KAPEL_RELAY_MODULES", None),
+                ("PSModulePath", modules.clone()),
+            ];
+            assert_eq!(core_env(modules), expected);
+        }
     }
 }
