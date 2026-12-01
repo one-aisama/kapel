@@ -33,6 +33,11 @@ impl ProjectStore {
         })
     }
 
+    /// The store whose root folder is already on disk.
+    pub(crate) fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
