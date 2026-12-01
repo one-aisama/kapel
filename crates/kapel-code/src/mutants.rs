@@ -93,4 +93,18 @@ mod tests {
         candidates.reverse();
         assert_eq!(select(&changed, &covered, &candidates), expected);
     }
+
+    #[test]
+    fn deleted_file_adds_no_changed_lines_next_to_a_changed_one() {
+        // The deleted file comes first: the file after it must still be read.
+        let diff = "diff --git a/dead b/dead\n--- a/dead\n+++ /dev/null\n\
+                    @@ -1,2 +0,0 @@\n-bye\n-now\n\
+                    diff --git a/x b/x\n--- a/x\n+++ b/x\n\
+                    @@ -3 +3,2 @@\n-old\n+new\n+more\n\
+                    @@ -9,0 +11 @@\n+last\n";
+        let changed = changed_lines(&parse_diff(diff).unwrap());
+        let expected = [(3, "new"), (4, "more"), (11, "last")];
+        let expected = expected.map(|(line, text)| (at(line), text.to_string()));
+        assert_eq!(changed, BTreeMap::from(expected));
+    }
 }
