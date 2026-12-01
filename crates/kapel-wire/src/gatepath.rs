@@ -195,6 +195,36 @@ mod tests {
     }
 
     #[test]
+    fn deleted_test_goes_to_rework_until_its_weakening_is_reviewed() -> Outcome {
+        let mut unit = Unit::new("deleted-test")?;
+        std::fs::write(unit.repo.join("lib.rs"), "//! A unit.\n#[test]\nfn kept() {}\n")?;
+        unit.base = commit(&unit.repo)?;
+        std::fs::write(unit.repo.join("lib.rs"), "//! A unit.\n")?;
+        unit.tip = commit(&unit.repo)?;
+        let (settled, status, failed) = unit.gate(0)?;
+        assert_eq!(settled, CommitSettled::Settled(UnitStatus::Running));
+        assert_eq!(status, Some(UnitStatus::Running));
+        assert_eq!(failed, json!(["weakened tests"]));
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move(&mut unit.core, "U-1", UnitStatus::AtGate, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        let tip = Fingerprint::of(&unit.tip, "1");
+        let verdict = accepted(tip.clone())?;
+        assert!(codegate::record_weakening_review(
+            &mut unit.core,
+            "U-1",
+            &verdict,
+            &tip
+        )?);
+        let (settled, status, _) = unit.gate(0)?;
+        assert_eq!(settled, CommitSettled::Settled(UnitStatus::InMergeQueue));
+        assert_eq!(status, Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
     fn unset_required_systems_records_nothing() -> Outcome {
         let (settled, added) = settle("unset", &Settings::default())?;
         assert!(matches!(settled, Err(GatePathError::Required(_))));
