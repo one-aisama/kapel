@@ -261,6 +261,7 @@
 | `crates/kapel-tui/src/draw/hit.rs` | What a click on a drawn place means (R-121). |
 | `crates/kapel-tui/src/draw/mod.rs` | Drawing of the interface: what the screens share (R-129). |
 | `crates/kapel-tui/src/draw/rows.rs` | The row model of the tables and lists of the windows, with the search over rows (R-122). |
+| `crates/kapel-tui/src/draw/table.rs` | Table rows of the windows, with the state column at the right edge (R-122). |
 | `crates/kapel-tui/src/draw/view.rs` | The view model of a window page and the fitting of its table columns (R-122, R-129). |
 | `crates/kapel-tui/src/draw/widgets.rs` | Small drawing helpers shared by the screens: text fitting, clipped writes and key hints (R-121). |
 | `crates/kapel-tui/src/draw/window.rs` | Window rectangle and frame (R-121, R-129). |
