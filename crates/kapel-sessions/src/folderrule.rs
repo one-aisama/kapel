@@ -14,14 +14,14 @@ pub struct RootInFolder {
 
 /// A copy of a Windows path as Windows reads it: `.` and `..` are applied first, then the trailing
 /// dots and spaces of the names left are dropped, so no name disappears before a `..` removes it.
-/// The drive or share and the leading separators stay, and so does a path that is not UTF-8.
+/// The drive or share and the leading separators stay. A verbatim path, which Windows neither trims
+/// nor splits at `/`, is returned unchanged, and so is a path that is not UTF-8.
 fn trimmed(path: &Path) -> PathBuf {
-    let Some(text) = path.to_str() else {
+    let Some(text) = path.to_str().filter(|text| !text.starts_with(r"\\?\")) else {
         return path.to_path_buf();
     };
     // The pieces `..` never removes: leading separators, then the drive, or the server and share.
     let head = match text.as_bytes() {
-        [b'\\', b'\\', b'?', b'\\', rest @ ..] if rest.to_ascii_uppercase().starts_with(br"UNC\") => 6,
         [b'/' | b'\\', b'/' | b'\\', ..] => 4,
         _ => 1,
     };
@@ -149,6 +149,18 @@ mod tests {
             let got = check(Os::Windows, folder, &[r"C:\p\q\r\wt"]);
             assert_eq!(got, refusal(folder, r"C:\p\q\r\wt"));
         }
+    }
+
+    #[test]
+    fn verbatim_folder_holding_a_verbatim_root_is_refused() {
+        let got = check(Os::Windows, r"\\?\C:\p", &[r"\\?\C:\p\wt"]);
+        assert_eq!(got, refusal(r"\\?\C:\p", r"\\?\C:\p\wt"));
+    }
+
+    #[test]
+    fn verbatim_folder_with_a_slash_inside_a_name_is_not_split() {
+        let got = check(Os::Windows, r"\\?\C:\q\x/..\..\p", &[r"\\?\C:\q\p\wt"]);
+        assert_eq!(got, refusal(r"\\?\C:\q\x/..\..\p", r"\\?\C:\q\p\wt"));
     }
 
     #[test]
