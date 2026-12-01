@@ -80,8 +80,9 @@ pub enum JournalSystemsError {
     Replay(ReplayError),
 }
 
-/// Replays the systems after checking every cited owner word against the events before it (R-021, R-099).
-pub fn systems_from_journal(events: &[Recorded], project: &str) -> Result<SystemStore, JournalSystemsError> {
+/// Replays the systems after checking every cited owner word against the events before it and
+/// the project of the citing event: systems are Kapel-wide, in one journal (R-021, R-099).
+pub fn systems_from_journal(events: &[Recorded]) -> Result<SystemStore, JournalSystemsError> {
     for (index, event) in events.iter().map(Recorded::event).enumerate() {
         if !matches!(event.kind.as_str(), "system_created" | "system_changed") {
             continue;
@@ -92,7 +93,7 @@ pub fn systems_from_journal(events: &[Recorded], project: &str) -> Result<System
         let system = data["system"].as_str().unwrap_or_default();
         let checked = cited.as_str().ok_or(CitedWordError::BadReference);
         checked
-            .and_then(|reference| check_owner_word(&events[..index], reference, project, system))
+            .and_then(|reference| check_owner_word(&events[..index], reference, &event.project, system))
             .map_err(|error| JournalSystemsError::Word { seq: event.seq, error })?;
     }
     replay(events.iter().map(Recorded::event)).map_err(JournalSystemsError::Replay)
@@ -110,8 +111,8 @@ pub struct Asked<'a> {
 #[derive(Debug)]
 pub enum LiveError {
     Word(CitedWordError),
-    /// The system events already in the journal do not replay.
-    Replay(ReplayError),
+    /// The system events already in the journal cannot be trusted.
+    History(JournalSystemsError),
     Create(StoreError),
     Change(ChangeError),
     Guard(GuardError),
@@ -162,8 +163,7 @@ fn record_checked(
         let events = core.events_after(0);
         check_owner_word(events, word.reference(), asked.project, system).map_err(LiveError::Word)?;
     }
-    let events = core.events_after(0).iter().map(Recorded::event);
-    let mut store = replay(events).map_err(LiveError::Replay)?;
+    let mut store = systems_from_journal(core.events_after(0)).map_err(LiveError::History)?;
     let draft = call(&mut store)?;
     let seq = core.next_seq().map_err(LiveError::Journal)?;
     let event = draft.into_event(seq, asked.project);
@@ -361,8 +361,8 @@ mod tests {
         Ok(core.record(event)?.event().seq)
     }
 
-    /// A journal with "web" created by the center.
-    fn journal(dir: &TestDir) -> Result<Core, Box<dyn std::error::Error>> {
+    /// A journal with "web" created by the center, and that center as an author.
+    fn journal(dir: &TestDir) -> Result<(Core, Author), Box<dyn std::error::Error>> {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = Who {
             session: Some("s7".into()),
@@ -376,19 +376,55 @@ mod tests {
             author: &author,
         };
         create_system(&mut core, asked, system()).map_err(|e| format!("{e:?}"))?;
-        Ok(core)
+        Ok((core, author))
+    }
+
+    #[test]
+    fn a_forged_history_stops_the_live_path() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemword", "forged-live")?;
+        let (mut core, author) = journal(&dir)?;
+        let seq = forge(&mut core, Change::SwitchOff, json!("J-999"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let before = std::fs::read(dir.join("j.jsonl"))?;
+        let mut other = system();
+        other.name = "cli".into();
+        let created = create_system(&mut core, asked, other);
+        let edit = Edit::SetLogic("test first".into());
+        let changed = change_system(&mut core, asked, "web", &edit, "why");
+        let refused = JournalSystemsError::Word {
+            seq,
+            error: CitedWordError::NoRecord,
+        };
+        for got in [created, changed] {
+            assert!(matches!(&got, Err(LiveError::History(e)) if *e == refused), "{got:?}");
+        }
+        assert_eq!(std::fs::read(dir.join("j.jsonl"))?, before);
+        Ok(())
     }
 
     #[test]
     fn a_correct_history_replays_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("systemword", "history")?;
-        let mut core = journal(&dir)?;
+        let (mut core, author) = journal(&dir)?;
         let proper = core.record(good())?.event().seq;
         forge(&mut core, Change::SwitchOff, json!(format!("J-{proper}")))?;
         forge(&mut core, Change::SwitchOn, json!(null))?;
+        let second = core.record(word(WordKind::SecurityBan, Some(Verdict::Yes), "other", "web"))?;
+        let second = Actor::owner_word(&format!("J-{}", second.event().seq)).ok_or("no word")?;
+        let asked = Asked {
+            project: "other",
+            actor: &second,
+            author: &author,
+        };
+        let off = change_system_guard(&mut core, asked, "web", "secrets", Change::SwitchOff, "noisy");
+        off.map_err(|e| format!("{e:?}"))?;
         let reopened = Core::open(&dir.join("j.jsonl"))?;
-        let store = systems_from_journal(reopened.events_after(0), "kapel").map_err(|e| format!("{e:?}"))?;
-        assert_eq!(store.get("web").ok_or("no system")?.history().len(), 3);
+        let store = systems_from_journal(reopened.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(store.get("web").ok_or("no system")?.history().len(), 4);
         Ok(())
     }
 
@@ -402,7 +438,7 @@ mod tests {
             ("number", BadReference),
         ] {
             let dir = TestDir::new("systemword", name)?;
-            let mut core = journal(&dir)?;
+            let (mut core, _) = journal(&dir)?;
             let proper = core.record(good())?.event().seq;
             let cited = match name {
                 "none" => json!("J-999"),
@@ -420,7 +456,7 @@ mod tests {
             if name == "later" {
                 assert_eq!(cited, json!(format!("J-{after}")));
             }
-            let got = systems_from_journal(core.events_after(0), "kapel");
+            let got = systems_from_journal(core.events_after(0));
             let refused = JournalSystemsError::Word { seq, error: expected };
             assert_eq!(got, Err(refused), "{name}");
         }
