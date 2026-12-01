@@ -1,6 +1,11 @@
-//! Tests: the life cycle of a system, end to end on a real journal (R-136).
+//! Tests: the system of a project and the life cycle of a system, end to end on a real journal (R-135, R-136).
 
+use crate::buildloop::tests::{PLAN, StandIn};
+use crate::buildloop::{Signal, StepOutcome, step};
+use crate::giveout::GiveOutInputs;
+use crate::pick::LoopContext;
 use crate::projectlife::switch_project_system;
+use crate::status::record_move;
 use crate::systemlife::{archive_system, system_history};
 use crate::systemword::{Asked, LiveError, change_system, copy_system, create_system, systems_from_journal};
 use crate::testdir::TestDir;
@@ -8,10 +13,14 @@ use kapel_core::core::Core;
 use kapel_env::change::Actor;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
-use kapel_journal::Who;
-use kapel_model::Role;
+use kapel_journal::{Recorded, State, Who};
+use kapel_metrics::settings::Settings;
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{MoveProof, UsageReading, parse_plan};
 use kapel_project::card::{ProjectKind, register};
+use kapel_project::projectsystem::SWITCHED;
 use kapel_project::registry::registration_event;
+use kapel_project::systemuse::system_of_unit;
 use kapel_system::archive::ArchiveError;
 use kapel_system::content::Part;
 use kapel_system::edit::Edit;
@@ -19,6 +28,7 @@ use kapel_system::lifehistory::LifeWhat;
 use kapel_system::record::Author;
 use kapel_system::store::Origin;
 use kapel_system::system::System;
+use serde_json::json;
 
 type Fallible<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -83,6 +93,72 @@ fn journal(dir: &TestDir) -> Fallible<Core> {
     core.record(registration_event(&card, who(Role::Owner))?)?;
     switch_project_system(&mut core, "shop", who(Role::Owner), "web")?;
     Ok(core)
+}
+
+#[test]
+fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
+    let dir = TestDir::new("lifecycle-system", "switch")?;
+    let mut core = journal(&dir)?;
+    let second = "[[unit]]\nid = \"U-2\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"b.rs\"]\nsize = 50\n\
+                  check = \"cargo test\"\nwhat = \"w\"\n";
+    let plan = parse_plan(&format!("{PLAN}\n{second}")).map_err(|e| format!("{e:?}"))?;
+    let inputs = GiveOutInputs {
+        base_tip: Some("abc".into()),
+        env_version_checked: true,
+        known_requirements: vec!["R-1".into()],
+    };
+    let ctx = LoopContext {
+        plan: &plan,
+        project: "shop",
+        inputs: &inputs,
+        settings: &Settings::default(),
+        running_subcenters: &[],
+    };
+    let send = |core: &mut Core, signal| -> Fallible<Vec<StepOutcome>> {
+        let reading = UsageReading { percent: 10 };
+        let done = step(core, &ctx, &mut StandIn(None), reading, signal);
+        Ok(done.map_err(|e| format!("{e:?}"))?)
+    };
+    let of = |core: &Core, unit| system_of_unit("shop", unit, core.events_after(0));
+    let first = send(&mut core, Signal::Next)?;
+    assert!(
+        matches!(first.as_slice(), [StepOutcome::Started { unit, .. }] if unit == "U-1"),
+        "{first:?}"
+    );
+
+    switch_project_system(&mut core, "shop", who(Role::Owner), "docs")?;
+    assert_eq!(of(&core, "U-1").as_deref(), Some("web"));
+    let next = send(&mut core, Signal::Next)?;
+    assert!(
+        matches!(next.as_slice(), [StepOutcome::Started { unit, .. }] if unit == "U-2"),
+        "{next:?}"
+    );
+    assert_eq!(of(&core, "U-2").as_deref(), Some("docs"));
+
+    let proof = MoveProof {
+        merged: true,
+        full_run_green: false,
+    };
+    for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
+        record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+    }
+    let full = Signal::FullRun {
+        unit: "U-1".into(),
+        green: true,
+    };
+    send(&mut core, full)?;
+    let reopened = Core::open(&dir.join("j.jsonl"))?;
+    let status = State::from_events(reopened.events_after(0)).status("U-1");
+    assert_eq!(status, Some(UnitStatus::Done));
+    assert_eq!(of(&reopened, "U-1").as_deref(), Some("web"));
+    let events = reopened.events_after(0).iter().map(Recorded::event);
+    let switches: Vec<_> = events
+        .filter(|e| e.kind == SWITCHED)
+        .map(|e| (e.project.as_str(), e.who.role, e.data.clone()))
+        .collect();
+    let row = |system, from| ("shop", Role::Owner, Some(json!({"system": system, "from": from})));
+    assert_eq!(switches, [row("web", None), row("docs", Some("web"))]);
+    Ok(())
 }
 
 #[test]
