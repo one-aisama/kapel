@@ -6939,3 +6939,15 @@ files = ["crates/kapel-reqs/src/redirect.rs"]
 size = 95
 check = "cargo test -p kapel-reqs"
 what = """R-046, R-026 (docs/requirements-decisions.md: a confirmation is judged from the latest word on the target in the journal, so a later no wins). In crates/kapel-reqs/src/redirect.rs, confirmed_impact takes the owner's words as a slice `words: &[OwnerWord]` in journal order instead of one `Option<&OwnerWord>`. The word that decides is the latest one (by slice position, not at_ms) with kind View, this project and subject target equal to record.target(); every other word is skipped, as in view::waiting (view.rs) and retelling::confirmed of kapel-project. Latest verdict Yes gives ConfirmedView with the text of that word; No gives VerdictNo; no verdict gives NoVerdict; no such word at all gives NoWord. The variants OtherKind, OtherProject and OtherRecord of Unconfirmed described one passed word and can no longer happen: remove them, and update the doc comments. Do not change ViewRecord or target(). There are no callers outside this file (check with grep and keep the workspace building). Tests: yes then later no is refused with VerdictNo; no then later yes is confirmed and carries the text of the later yes; yes then later word without verdict gives NoVerdict; a later no of another kind, project or target changes nothing; only unrelated words (other kind, project, bare id, other record id, older retelling) give NoWord; an empty list gives NoWord; a changed retelling needs a new yes. Keep the existing tests of ViewRecord::new and of the pinned target."""
+
+# ---------- units added by a sub-center for item P-019: SC-34: review note of U-552 (R-051)
+
+[[unit]]
+id = "U-558"
+item = "P-019"
+title = "a gated new project with nothing ready is Idle"
+deps = []
+files = ["crates/kapel-wire/src/skeletongate.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-110, R-091 (review note of U-552). Test only, in kapel-wire pick.rs or skeletongate.rs tests: for a new project before the Skeleton step whose plan has no ready unit (for example its only unit is already running or stuck in the journal), give_out_ready does not set awaiting_skeleton and the loop step for Signal::Next answers Idle. Real journal in a TestDir."""
