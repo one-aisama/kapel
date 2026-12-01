@@ -6,6 +6,7 @@ use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
+use crate::localconfig::local_pin;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
 use kapel_core::core::Core;
 use kapel_wire::envlife::record_first_connections;
@@ -33,18 +34,23 @@ pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String>
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
     let claude = "claude";
-    check_local_device(claude, &load_project(&project)?.file.name)?;
+    let version = check_local_device(claude, &load_project(&project)?.file.name)?;
     let options = ServeOptions {
         project,
         config_text: local_config_text(&|name| std::env::var(name).ok())?,
         claude: claude.to_string(),
     };
-    build_driver(core, options)
+    pinned_driver(core, options, Some(version))
 }
 
 /// Builds the driver of the project folder; journals the file's required systems when the journal's differ,
 /// and the first connected environments.
 pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, String> {
+    pinned_driver(core, options, None)
+}
+
+/// [`build_driver`] with the version the device check read; a `claude_version` of the local config wins over it.
+fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>) -> Result<Driver, String> {
     let ServeOptions {
         project,
         config_text,
@@ -59,6 +65,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
     } = load_project(&project)?;
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
+    let pin = local_pin(&config_text, probed)?;
     let name = file.name.clone();
     let mut settings = settings_from_events(core.events_after(0), &name).map_err(named("the journal's settings"))?;
     if settings.get_list(LIST) != Some(file.required_systems.as_slice()) {
@@ -82,7 +89,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
         requirements,
         claude,
         host: host.clone(),
-        pin: None,
+        pin,
     };
     let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
     let harness = LocalHarness::new(parts, next);

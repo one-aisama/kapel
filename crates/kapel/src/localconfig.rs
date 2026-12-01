@@ -1,5 +1,6 @@
-//! The text of the local machine config of `kapel serve` (R-053, R-106).
+//! The local machine config of `kapel serve`: its text and the Claude Code pin (R-008, R-053, R-106).
 
+use crate::sessiontask::Pin;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
@@ -14,6 +15,25 @@ pub fn local_config_text(env: &dyn Fn(&str) -> Option<String>) -> Result<String,
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
         text => text.map_err(|error| format!("{}: {error}", path.display())),
     }
+}
+
+/// The pin of this device: the `claude_version` key of the local config text, else the `probed` version, and its
+/// `required_capabilities`; None when there is neither. Other keys are ignored, a wrong type is an error.
+pub fn local_pin(config_text: &str, probed: Option<String>) -> Result<Option<Pin>, String> {
+    let table: toml::Table = toml::from_str(config_text).map_err(|e| format!("cannot read the local config: {e}"))?;
+    let text = |value: &toml::Value| value.as_str().map(str::to_string);
+    let version = match table.get("claude_version") {
+        None => probed,
+        Some(value) => Some(text(value).ok_or("claude_version must be a string")?),
+    };
+    let required = match table.get("required_capabilities") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .and_then(|list| list.iter().map(text).collect::<Option<Vec<_>>>())
+            .ok_or("required_capabilities must be a list of strings")?,
+    };
+    Ok((version.is_some() || !required.is_empty()).then_some(Pin { version, required }))
 }
 
 #[cfg(test)]
@@ -42,6 +62,46 @@ mod tests {
         std::fs::write(dir.0.join("kapel/config.toml"), "limiter = []")?;
         assert_eq!(local_config_text(&env)?, "limiter = []");
         assert_eq!(local_config_text(&|_| None)?, "");
+        Ok(())
+    }
+
+    /// The version and the required capabilities of the pin, if there is one.
+    fn pin_of(config_text: &str, probed: Option<&str>) -> Result<Option<(Option<String>, Vec<String>)>, String> {
+        let pin = local_pin(config_text, probed.map(str::to_string))?;
+        Ok(pin.map(|pin| (pin.version, pin.required)))
+    }
+
+    #[test]
+    fn the_pin_keys_are_parsed_and_a_wrong_type_is_an_error() -> Outcome {
+        let both = "limiter = []\nclaude_version = \"1.2.3\"\nrequired_capabilities = [\"a\", \"b\"]";
+        let expected = (Some("1.2.3".to_string()), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(pin_of(both, None)?, Some(expected));
+        let required_only = pin_of("required_capabilities = [\"a\"]", None)?;
+        assert_eq!(required_only, Some((None, vec!["a".to_string()])));
+        for bad in [
+            "claude_version = 2",
+            "required_capabilities = \"a\"",
+            "required_capabilities = [\"a\", 1]",
+            "not toml",
+        ] {
+            assert!(pin_of(bad, Some("1.0")).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_configured_version_wins_over_the_probed_one() -> Outcome {
+        let configured = pin_of("claude_version = \"1.2.3\"", Some("2.0.0"))?;
+        assert_eq!(configured, Some((Some("1.2.3".to_string()), Vec::new())));
+        let probed = pin_of("", Some("2.0.0"))?;
+        assert_eq!(probed, Some((Some("2.0.0".to_string()), Vec::new())));
+        Ok(())
+    }
+
+    #[test]
+    fn with_neither_there_is_no_pin() -> Outcome {
+        assert_eq!(pin_of("limiter = []", None)?, None);
+        assert_eq!(pin_of("required_capabilities = []", None)?, None);
         Ok(())
     }
 }
