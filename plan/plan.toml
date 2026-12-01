@@ -7241,3 +7241,15 @@ files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/buildloop_
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Serves R-091, R-099. Use Core::batch for every remaining build loop write of several events (buildloop.rs, handin.rs, subcenterstart.rs). Signal::Next: everything pick::give_out_ready writes (enlisting, usage events, the Running move) is one batch, then start_line makes its own batches. Rework: the usage check's two events are one batch. FullRun: the status check, enlist and finish_and_give_out (Done move and all give-outs) are one batch; if one give-out returns a Move or Core error in its per-unit result, the others and Done stay as now (behaviour unchanged); the line starts come after the batch. HandedIn with an accepted result writes one event before the reviewer launch; the sub-center success writes session_created and subcenter_scope as one batch. Do not change mergeapply.rs, gateresult.rs or merge.rs. Update buildloop_faults.rs expectations for next and fullrun and add a test that a write failing between session_created and subcenter_scope leaves neither."""
+
+# ---------- units added by a sub-center for item P-003: SC-41: review note of U-567 (R-051)
+
+[[unit]]
+id = "U-586"
+item = "P-003"
+title = "kapel-claude: test that a hook callback without an event name is not PreToolUse"
+deps = ["U-567"]
+files = ["crates/kapel-claude/src/outgoing.rs"]
+size = 20
+check = "cargo test -p kapel-claude"
+what = """Serves R-006, R-051 (review note of U-567: the missing-field case is shown only by the code). First read is_pre_tool_use in crates/kapel-claude/src/outgoing.rs. Add one unit test in its tests module: is_pre_tool_use is true for {"hook_event_name":"PreToolUse"} and false for an empty object, for null, for a non-string value of the field and for "PostToolUse". No product code changes."""
