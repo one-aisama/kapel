@@ -8331,3 +8331,25 @@ files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs",
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-050, R-133, R-058, R-099. Signal::Gated, the new module gated.rs called by step inside one core.batch (the helper and the error variants are already on main), and the draft's one small test in gated.rs: with required_systems unset, Gated is an error, records nothing, and the unit stays running with its run open."""
+
+# ---------- units added by a sub-center for item P-018: SC-53: leftover from SC-33, parse_diff drops and lossy text
+
+[[unit]]
+id = "U-685"
+item = "P-018"
+title = "kapel-code: parse_diff keeps mode-only changes and added empty files"
+deps = []
+files = ["crates/kapel-code/src/diff.rs"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """R-052, R-056. diff.rs: today parse_diff makes a FileDiff only at the `---`/`+++` headers, so a file that git shows with only the `diff --git` line and extended headers is dropped: a mode-only change (`old mode`/`new mode`), an added empty file (`new file mode`, `index`, no `---`) and a deleted empty file (`deleted file mode`). Keep each of them as a FileDiff with no added and no removed lines: mode-only has old_path and new_path set to the path; added has old_path None; deleted has new_path None. The path comes from the `diff --git` line; callers run git with --no-renames, so both sides name the same path: the rest of the line is `a/P b/P` (P may contain spaces: split at the middle) or two quoted paths (decode with the existing unquote). Such an entry is made when the next `diff --git` line or the end of the text arrives and no `---` header came, and only when a `new mode`, `new file mode` or `deleted file mode` line was seen; a `diff --git` line whose paths cannot be read in that case is a DiffError at that line. A section with `---`/`+++` still gives exactly one FileDiff. A binary file section (`Binary files ... differ`) with none of these mode lines stays as today. Update the doc comment of parse_diff. Tests: mode-only change kept; added empty .rs file kept (also as the last section of the diff); deleted empty file kept; a path with a space; a mode change with content gives one entry; order of files kept."""
+
+[[unit]]
+id = "U-686"
+item = "P-018"
+title = "kapel-code: a diff that is not valid UTF-8 is reported, not read lossily"
+deps = ["U-685"]
+files = ["crates/kapel-code/src/diff.rs"]
+size = 60
+check = "cargo test -p kapel-code"
+what = """R-052, R-056. diff.rs: (1) unquote decodes git's escaped bytes with from_utf8_lossy, so a path that is not valid UTF-8 is silently changed; make parse_diff return a DiffError with the diff line number and reason `path is not valid UTF-8` instead (every place that reads a path, the `---`/`+++` headers and the `diff --git` header-only entries). A header that is not quoted stays as written. (2) Add `pub fn parse_diff_bytes(diff: &[u8]) -> Result<Vec<FileDiff>, DiffError>` for the raw output of git: bytes that are not valid UTF-8 give a DiffError whose line is the 1-based line of the first bad byte and whose reason is `diff is not valid UTF-8`; valid bytes go to parse_diff. Do not touch other crates (the caller that reads git is switched later). Tests: an escaped invalid byte in a quoted path is an error at its line; bad bytes on line 5 of a diff are reported at line 5; valid bytes parse the same as the text."""
