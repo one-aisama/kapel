@@ -9324,3 +9324,15 @@ files = ["crates/kapel-project/src/archiveeffects.rs", "crates/kapel-project/src
 size = 100
 check = "cargo test -p kapel-project"
 what = """R-134. New module archiveeffects.rs, pure functions the build loop calls (do not touch other crates; kapel-runs becomes a dependency of kapel-project). `gives_out(project, events) -> bool`: false while the project is archived. `closing_events(project, events) -> Vec<NewEvent>` (NewEvent of kapel-sessions): empty unless the project is archived; otherwise one event per session of that project in Registry::from_events whose state is not terminal, in list order, with who.session set to the session number and role Program, so that after appending them the registry shows each of them in a terminal state: kind session_dropped for a started session, kind session_start_rejected for one with no state yet; data says the cause is the archive of the project (look at kapel-sessions record and capcheck for the shape of these events). `runs_to_leave(project, events, queued: &[kapel_runs::list::Run]) -> Vec<RunId>`: empty unless archived; otherwise the ids of the waiting runs whose ProjectId is the project, in queue order (the caller passes RunList::runs() and cancels each id; runs already started are not in that list). Tests with two projects, each with sessions (working, not started, finished) and queued runs: only the archived project's are returned; the appended closing events leave no open session and no registry anomaly; after the return gives_out is true and the lists are empty."""
+
+# ---------- units added by a sub-center for item P-027: SC-63 reset time in the stream event
+
+[[unit]]
+id = "U-771"
+item = "P-027"
+title = "kapel-claude: the rate limit event carries its reset time"
+deps = []
+files = ["crates/kapel-claude/src/turn.rs", "crates/kapel-claude/tests/samples.rs", "crates/kapel-claude/tests/samples.jsonl", "crates/kapel-sessions/src/stream.rs"]
+size = 30
+check = "cargo test -p kapel-claude -p kapel-sessions"
+what = """R-039. Turn::RateLimit in crates/kapel-claude/src/turn.rs gets a third field resets_at: Option<u64> (doc comment: seconds since the Unix epoch, None when unknown), filled in parse_turn with crate::limit::reset_time(info). The one other match of the variant, in crates/kapel-sessions/src/stream.rs (pattern Turn::RateLimit { kind, status }), gets only ", .." added to the pattern: nothing else in that crate changes (approved by the center; the journal event data stays as it is). Tests in crates/kapel-claude/tests/samples.rs: the existing sample without resetsAt expects resets_at None (update the expected value and the fallback value of fn turn). Append one new line at the END of tests/samples.jsonl (line indexes of the others must not move), a recorded line of Claude Code: {"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1796158800,"rateLimitType":"seven_day","utilization":0.98,"overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false}} - it parses to kind seven_day, status allowed_warning, resets_at Some(1796158800). The unit check also must keep kapel-sessions building."""
