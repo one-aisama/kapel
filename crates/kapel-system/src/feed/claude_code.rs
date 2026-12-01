@@ -98,6 +98,7 @@ mod tests {
             "name": name, "logic": format!("logic of {name}"), "plan_template": "template",
             "steps": [], "rules": [], "utilities": [], "watchers": [], "counters": [],
             "hooks": [{"moment": "before_action", "action": "run_command", "enabled": true,
+                "class": "quality", "topic": "other",
                 "part": {"id": format!("{name}-hook"), "description": "d", "location": "l", "body": "b"}}],
             "package": {"version": 1, "docs": [], "elements": [{"id": "secrets", "kind": "guard",
                 "class": "security", "topic": "secrets", "enabled": true, "text": "no secrets"}]},
