@@ -10402,7 +10402,7 @@ what = """New pure module centercase.rs (R-014, R-091, R-119). `pub enum CaseKin
 id = "U-868"
 item = "P-035"
 title = "kapel-wire: the task of a center session"
-deps = ["U-886", "U-867"]
+deps = ["U-886", "U-888"]
 files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -10412,7 +10412,7 @@ what = """New pure module centerfacts.rs (R-091: the center is called in a fresh
 id = "U-869"
 item = "P-035"
 title = "kapel-wire: the center's rework is carried out and journaled"
-deps = ["U-867"]
+deps = ["U-888"]
 files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -10593,3 +10593,25 @@ files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/lib.rs"
 size = 90
 check = "cargo test -p kapel-wire"
 what = """In centeranswer.rs add `pub struct Part { pub title: String, pub what: String, pub files: Vec<String>, pub size: u32, pub check: String }` (Debug, Clone, PartialEq, Eq, serde Serialize and Deserialize, deny_unknown_fields) and the variant `Cut { reason: String, parts: Vec<Part> }`, first line `DECISION: cut` (R-035). Refused: a blank reason, fewer than 2 parts, a part with a blank title, what or check, no files, a blank file, or size 0. Add `pub fn check_cut(parts: &[Part], target: u32) -> Result<(), String>` (refuses a part whose size is above the cut target) and `pub const ANSWER_FORMAT: &str`: the text that tells the center the answer format (first line, then one JSON object), with one example JSON line for each of rework, cut, withdraw and ask (a test parses each example). Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- cut of U-867 by the center: over the size limit. U-867 dropped; its draft is on unit/U-867.
+
+[[unit]]
+id = "U-887"
+item = "P-035"
+title = "kapel-wire: center cases: stuck, rolled back and failed run"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New pure module centercase.rs (R-014, R-091, R-119). `pub enum CaseKind { Stuck, RunFailed, RolledBack }` (later units add variants) with `pub fn name(self) -> &'static str` (stuck, run_failed, rolled_back) and `pub struct Case { pub unit: String, pub kind: CaseKind, pub seq: u64 }` where seq is the journal seq of the event that made the case. `pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case>`: at most one per plan unit, in plan order. A case is handled, and not returned again, when the journal has an event of this project with kind `center_decision` or `center_gave_up`, the same unit and `cause == Some(case.seq)`. Rules: status Stuck: Stuck, seq of the latest status event of the unit. Status RolledBack: RolledBack, same seq. Status Running or AtGate with no open run (crate::linestart::open_run) and at least one run_finished event (kapel_metrics::kind::RUN_FINISHED) of the unit: RunFailed, seq the larger of the latest status event and the latest run_finished of the unit. Status events have kind kapel_journal::state::STATUS_KIND; read statuses with kapel_journal::State; do not filter status events by project. Tests on a real journal (crate::testdir::TestDir): each kind, a handled case, a unit with an open run gives none. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-888"
+item = "P-035"
+title = "kapel-wire: center cases: blocked merge and answered question"
+deps = ["U-887"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In centercase.rs add CaseKind::MergeBlocked (merge_blocked) and CaseKind::Answered (answered) (R-019). MergeBlocked: status InMergeQueue with a `merge_blocked` event of this project and unit later than the latest status event; seq of that event. Answered and waiting, checked before every other rule: if the latest center_decision of this project and unit with data.outcome `ask` exists and no later `inbox_item_answered` event has data.unit_to_release equal to the unit, the unit has no case at all; if such an answer exists, the unit is not Done, Merged or Dropped and has no center_decision after that answer, the case is Answered with the seq of the answer (none if handled by center_gave_up). Once a later center_decision of the unit exists, the other rules apply again. Tests: a blocked merge; an open ask gives no case; an answered ask gives Answered; after a later decision the other rules apply. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
