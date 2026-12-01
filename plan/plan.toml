@@ -6221,3 +6221,15 @@ files = ["crates/kapel-reqs/src/view.rs"]
 size = 35
 check = "cargo test -p kapel-reqs"
 what = """R-026, review note of U-391. The tests of view.rs compute expected targets with the function under test, so nothing checks that the fingerprint stays the same across builds, or that only the title, What and Check count. Add tests only: one literal expected target for a fixed small record (take the digest from an independent tool such as sha256sum over title, What and Check joined by line feeds), and one showing that a changed Origin or Source or another position of the record in the document gives the same target."""
+
+# ---------- cut of U-470 by the center: validation change turns kapel-system red; its two places join the unit. U-470 dropped; its draft is on unit/U-470.
+
+[[unit]]
+id = "U-497"
+item = "P-009"
+title = "Package validation refuses blank element text (kapel-env and kapel-system)"
+deps = ["U-469"]
+files = ["crates/kapel-env/src/package.rs", "crates/kapel-system/src/system.rs", "crates/kapel-system/src/replayguard.rs"]
+size = 55
+check = "cargo test -p kapel-env -p kapel-system"
+what = """Center decision (docs/requirements-decisions.md, 'Element text'). In crates/kapel-env/src/package.rs add the variant PackageError::EmptyText(String) carrying the element id, and make Package::validate return it for an element whose text is blank by crate::class::is_blank_text (the same function that create_element and apply_change use). Order of the per-element checks: duplicate id, class rule, then blank text. Nothing is renamed or removed; change in kapel-env only this. Tests: an empty and a whitespace-only element text fail validate with the element id, also when the blank element is not the first one; plan_install of such a package returns InstallError::Invalid(PackageError::EmptyText(..)); one test shows that a text refused by create_element is refused by validate too and an accepted one (with surrounding whitespace) passes both. Two places of kapel-system must follow in the same unit: (1) crates/kapel-system/src/system.rs, System::validate validates a copy with a stand-in element whose text is empty: give the stand-in a non-blank text; (2) crates/kapel-system/src/replayguard.rs, the test added_element_must_be_switched_on_and_have_text expects Rule::Create(CreateError::EmptyText) for a blank added element but now gets Fault::Invalid(SystemError::Package(PackageError::EmptyText(..))): update the expectation and keep the order (validate before recheck). Do not weaken any other check of that test."""
