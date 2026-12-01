@@ -19,18 +19,25 @@ pub fn restrict_to_user(path: &std::path::Path) -> std::io::Result<()> {
 
 /// Runs a tool of `%SystemRoot%\System32` by its absolute path and returns its output; any failure is an error.
 #[cfg(windows)]
-fn system_tool(tool: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> std::io::Result<String> {
-    let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
-    let root = root
-        .filter(|r| r.is_absolute())
-        .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
-    let out = std::process::Command::new(root.join("System32").join(tool))
-        .args(args)
-        .output()?;
+pub(crate) fn system_tool(
+    tool: &str,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> std::io::Result<String> {
+    let out = system_command(tool)?.args(args).output()?;
     if !out.status.success() {
         return Err(std::io::Error::other(format!("{tool} failed: {}", out.status)));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The command of a tool of `%SystemRoot%\System32`, so that no file of the same name elsewhere can run instead.
+#[cfg(windows)]
+fn system_command(tool: &str) -> std::io::Result<std::process::Command> {
+    let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
+    let root = root
+        .filter(|r| r.is_absolute())
+        .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
+    Ok(std::process::Command::new(root.join("System32").join(tool)))
 }
 
 /// The SID in the row of `whoami.exe /user /fo csv /nh`: the last quoted field.
@@ -115,6 +122,29 @@ mod tests {
             let builtin = sid.starts_with("S-1-5-21-") && sid.ends_with("-500");
             let account = if builtin { "LA" } else { &sid };
             Ok(format!("A;;FA;;;{account}"))
+        }
+
+        #[test]
+        fn a_system_tool_is_addressed_by_its_absolute_path_under_system32() -> R {
+            let root = std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("no SystemRoot"))?;
+            let system32 = Path::new(&root).join("System32");
+            for tool in ["fsutil.exe", "icacls.exe", "whoami.exe"] {
+                let command = system_command(tool)?;
+                let program = Path::new(command.get_program());
+                assert!(program.is_absolute(), "{tool}");
+                assert_eq!(program, system32.join(tool));
+                assert!(program.is_file(), "{tool}");
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn a_failing_system_tool_is_an_error() -> R {
+            let (_dir, path) = file("failing")?;
+            // An ordinary file has no reparse point to query.
+            let args = ["reparsepoint".as_ref(), "query".as_ref(), path.as_os_str()];
+            assert!(system_tool("fsutil.exe", args).is_err());
+            Ok(())
         }
 
         #[test]
