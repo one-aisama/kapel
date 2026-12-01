@@ -24,3 +24,4 @@ pub mod stop;
 pub mod turns;
 pub mod unitdirs;
 pub mod usage;
+pub mod wire_register;

@@ -7,7 +7,11 @@ use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::wire_register::register_event;
 use kapel_core::core::Core;
+use kapel_journal::Who;
+use kapel_model::Role;
+use kapel_project::card::ProjectKind;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::sessionexec::SessionExecutor;
@@ -42,8 +46,8 @@ pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String>
     build_driver(core, options)
 }
 
-/// Builds the driver of the project folder; journals the file's required systems when the journal's differ,
-/// and the first connected environments.
+/// Builds the driver of the project folder; journals the registration of an unregistered project (R-108),
+/// the file's required systems when the journal's differ, and the first connected environments.
 pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, String> {
     let ServeOptions {
         project,
@@ -60,6 +64,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let name = file.name.clone();
+    register_existing(core, &name)?;
     let mut settings = settings_from_events(core.events_after(0), &name).map_err(named("the journal's settings"))?;
     if settings.get_list(LIST) != Some(file.required_systems.as_slice()) {
         let since = SystemTime::now()
@@ -107,6 +112,20 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
     Ok(Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed))
 }
 
+/// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
+fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
+    let who = Who {
+        role: Role::Program,
+        session: None,
+        env: None,
+        model: None,
+    };
+    if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who)? {
+        core.record(event).map_err(named("the record of the registration"))?;
+    }
+    Ok(())
+}
+
 /// Puts the file or step in front of an error.
 fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
     move |error| format!("{what}: {error}")
@@ -139,9 +158,9 @@ roles.reviewer = { model = "model-b", effort = "high" }
         }
     }
 
-    #[test]
-    fn the_required_systems_are_journaled_once() -> Outcome {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{}", std::process::id())));
+    /// A sample project folder with a repository, in a temp folder of this case.
+    fn sample(case: &str) -> Result<(Dir, PathBuf), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
         let repo = dir.0.join("repo");
         std::fs::create_dir_all(repo.join(".kapel"))?;
         for (file, text) in [
@@ -156,24 +175,50 @@ roles.reviewer = { model = "model-b", effort = "high" }
             .arg(&repo)
             .status()?;
         assert!(git.success());
-        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        for _ in 0..2 {
-            let options = ServeOptions {
-                project: repo.clone(),
-                config_text: String::new(),
-                claude: "claude".into(),
-            };
-            build_driver(&mut core, options)?;
-            let events = core.events_after(0).iter();
-            let changes = events.filter(|r| r.event().kind == "list_setting_changed");
-            assert_eq!(changes.count(), 1);
-            let events = core.events_after(0).iter();
-            let connects = events.filter(|r| r.event().kind == "environment_connected");
-            let names = connects.filter_map(|r| r.event().data.as_ref()?["environment"].as_str());
-            // One per connectable harness.
-            assert_eq!(names.collect::<Vec<_>>(), ["claude_code"]);
+        Ok((dir, repo))
+    }
+
+    #[test]
+    fn the_start_records_are_journaled_once() -> Outcome {
+        // The kind registered before the first start, and the kind of the one registration afterwards.
+        for (case, before, kind) in [
+            ("unregistered", None, "existing"),
+            ("registered", Some(ProjectKind::New), "new"),
+        ] {
+            let (dir, repo) = sample(case)?;
+            let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+            if let Some(before) = before {
+                let who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+                let made = register_event(core.events_after(0), "demo", before, who)?;
+                core.record(made.ok_or("already registered")?.1)?;
+            }
+            for _ in 0..2 {
+                let options = ServeOptions {
+                    project: repo.clone(),
+                    config_text: String::new(),
+                    claude: "claude".into(),
+                };
+                build_driver(&mut core, options)?;
+                let events = core.events_after(0).iter();
+                let changes = events.filter(|r| r.event().kind == "list_setting_changed");
+                assert_eq!(changes.count(), 1);
+                let events = core.events_after(0).iter();
+                let connects = events.filter(|r| r.event().kind == "environment_connected");
+                let names = connects.filter_map(|r| r.event().data.as_ref()?["environment"].as_str());
+                // One per connectable harness.
+                assert_eq!(names.collect::<Vec<_>>(), ["claude_code"]);
+                let events = core.events_after(0).iter();
+                let registered: Vec<_> = events.filter(|r| r.event().kind == "project_registered").collect();
+                let [one] = registered.as_slice() else {
+                    return Err(format!("{case}: {registered:?}").into());
+                };
+                assert_eq!(one.event().package_version.as_deref(), Some("1"));
+                let card = &one.event().data.as_ref().ok_or("no data")?["card"];
+                let expected = serde_json::json!({"number": 1, "name": "demo", "kind": kind, "package": 1});
+                assert_eq!(card, &expected, "{case}");
+            }
+            assert!(repo.join("units").is_dir());
         }
-        assert!(repo.join("units").is_dir());
         Ok(())
     }
 }
