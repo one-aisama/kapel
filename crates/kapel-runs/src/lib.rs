@@ -2,6 +2,7 @@
 
 pub mod device;
 pub mod flaky;
+pub mod host;
 pub mod list;
 pub mod local;
 pub mod order;
