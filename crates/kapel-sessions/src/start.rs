@@ -242,7 +242,7 @@ unit = [
         start_executor(req, "p", unit, &plan, &statuses, rules, cap)
     }
 
-    fn assert_event(got: Box<Refused>, unit: &str, error: StartError) {
+    fn assert_refused(got: Box<Refused>, unit: &str, error: StartError) {
         let event = got.event.expect("event");
         assert_eq!(
             (event.kind.as_str(), event.project.as_str()),
@@ -272,7 +272,19 @@ unit = [
     fn unit_not_in_the_task_list_is_refused_with_the_event() {
         let got = start(request(), "U-009", &rules(&[]), None).expect_err("refused");
         let refusal = TaskRefusal::NotInPlan { unit: "U-009".into() };
-        assert_event(got, "U-009", StartError::Task(refusal));
+        assert_refused(got, "U-009", StartError::Task(refusal));
+    }
+
+    #[test]
+    fn unit_not_running_is_refused_with_the_event() {
+        let plan = parse_plan(PLAN).expect("plan");
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::AtGate)]);
+        let got = start_executor(request(), "p", "U-001", &plan, &statuses, &rules(&[]), None).expect_err("refused");
+        let refusal = TaskRefusal::NotGivenOut {
+            unit: "U-001".into(),
+            status: UnitStatus::AtGate,
+        };
+        assert_refused(got, "U-001", StartError::Task(refusal));
     }
 
     #[test]
@@ -280,7 +292,7 @@ unit = [
         let mut cap = RunCap::new(1).expect("cap");
         assert!(start(request(), "U-001", &rules(&[]), Some(&mut cap)).is_ok());
         let got = start(request(), "U-001", &rules(&[]), Some(&mut cap)).expect_err("refused");
-        assert_event(got, "U-001", StartError::Cap(CapReached { cap: 1 }));
+        assert_refused(got, "U-001", StartError::Cap(CapReached { cap: 1 }));
     }
 
     #[test]
@@ -314,30 +326,30 @@ unit = [
         }
     }
 
-    fn assert_refused(req: WorkerRequest, error: StartError) {
-        let got = admit(req, Role::Executor, "p", "U-001").expect_err("refused");
-        let event = got.event.expect("event");
-        assert_eq!(
-            (event.kind.as_str(), event.project.as_str()),
-            ("session_start_rejected", "p")
-        );
-        assert_eq!(event.data["unit"], "U-001");
-        assert_eq!(event.data["reason"], error.to_string());
-        assert_eq!(got.error, error);
-    }
-
     #[test]
     fn wrong_role_input_and_foreign_item_are_refused_with_the_event() {
         let mut req = request();
         req.session.role = Role::Reviewer;
-        assert_refused(req, StartError::WrongRole(Role::Reviewer));
+        assert_refused(
+            admit(req, Role::Executor, "p", "U-001").expect_err("refused"),
+            "U-001",
+            StartError::WrongRole(Role::Reviewer),
+        );
         let mut req = request();
         req.inputs.push(WorkerInput::OwnerConversation);
         let input = InputError::Foreign(vec![WorkerInput::OwnerConversation]);
-        assert_refused(req, StartError::Input(input));
+        assert_refused(
+            admit(req, Role::Executor, "p", "U-001").expect_err("refused"),
+            "U-001",
+            StartError::Input(input),
+        );
         let mut req = request();
         req.items.push(StartItem::HarnessMemory);
-        assert_refused(req, StartError::Foreign(vec![StartItem::HarnessMemory]));
+        assert_refused(
+            admit(req, Role::Executor, "p", "U-001").expect_err("refused"),
+            "U-001",
+            StartError::Foreign(vec![StartItem::HarnessMemory]),
+        );
     }
 
     #[test]
@@ -369,7 +381,11 @@ unit = [
     fn relative_folder_is_refused_with_the_event() {
         let mut req = request();
         req.session.folder = "wt".into();
-        assert_refused(req, StartError::RelativeFolder);
+        assert_refused(
+            admit(req, Role::Executor, "p", "U-001").expect_err("refused"),
+            "U-001",
+            StartError::RelativeFolder,
+        );
     }
 
     #[test]
@@ -377,7 +393,11 @@ unit = [
         for permissions in [Permissions::AcceptEdits, Permissions::Bypass] {
             let mut req = request();
             req.session.permissions = permissions;
-            assert_refused(req, StartError::UnguardedPermissions(permissions));
+            assert_refused(
+                admit(req, Role::Executor, "p", "U-001").expect_err("refused"),
+                "U-001",
+                StartError::UnguardedPermissions(permissions),
+            );
         }
         for permissions in [Permissions::Default, Permissions::Plan] {
             let mut req = request();
