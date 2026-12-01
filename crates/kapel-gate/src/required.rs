@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn system_name_matches_what_deserializes() {
-        for os in [Os::Linux, Os::Windows, Os::Macos] {
+        for os in Os::ALL {
             let json = format!("[\"{}\"]", system_name(os));
             assert_eq!(parse(&json).unwrap().systems(), [os]);
         }
