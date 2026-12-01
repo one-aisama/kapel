@@ -1,6 +1,6 @@
 //! Fit of a run to the devices of the pool: admission, OS, programs, free memory and cores (R-060, R-061, R-067).
 
-use crate::card::{DeviceCard, DeviceId, Os};
+use crate::card::{DeviceCard, DeviceId, Os, session_programs};
 use crate::pool::Pool;
 use std::collections::BTreeMap;
 
@@ -53,6 +53,21 @@ pub fn admits(card: &DeviceCard, project: &str) -> bool {
 
 /// Returns the in-pool devices that fit the run, most free memory first, then by id.
 pub fn fit(pool: &Pool, loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
+    fit_requiring(pool, loads, need, |_| &[])
+}
+
+/// Like `fit` for a run that starts a session: the card must also list the `session_programs` of its OS (R-057).
+pub fn fit_session(pool: &Pool, loads: &BTreeMap<String, Load>, need: &Need) -> Result<Vec<DeviceId>, NoFit> {
+    fit_requiring(pool, loads, need, session_programs)
+}
+
+/// `fit` with the programs that the kind of run requires on each OS, besides those of the need.
+fn fit_requiring(
+    pool: &Pool,
+    loads: &BTreeMap<String, Load>,
+    need: &Need,
+    required: fn(Os) -> &'static [&'static str],
+) -> Result<Vec<DeviceId>, NoFit> {
     let mut cards: Vec<&DeviceCard> = pool
         .in_pool_ids()
         .into_iter()
@@ -70,7 +85,10 @@ pub fn fit(pool: &Pool, loads: &BTreeMap<String, Load>, need: &Need) -> Result<V
     if cards.is_empty() {
         return Err(NoFit::NoDeviceWithOs);
     }
-    cards.retain(|c| need.programs.iter().all(|p| c.programs.contains_key(p)));
+    cards.retain(|c| {
+        need.programs.iter().all(|p| c.programs.contains_key(p))
+            && required(c.os).iter().all(|p| c.programs.contains_key(*p))
+    });
     if cards.is_empty() {
         return Err(NoFit::NoDeviceWithProgram);
     }
@@ -243,6 +261,46 @@ mod tests {
         let gone = crate::vanish::sweep(&mut pool, 100, 50);
         assert_eq!(gone.len(), 1);
         let result = fit(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
+        assert_eq!(result, Ok(vec![DeviceId::new("dev-b").unwrap()]));
+    }
+
+    #[test]
+    fn linux_device_without_a_session_program_is_refused_for_a_session_only() {
+        for only in ["bwrap = \"0.9.0\"\n", "socat = \"1.8.0\"\n"] {
+            let mut pool = Pool::new();
+            pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", only));
+            let n = need("proj-a", None, &[]);
+            let session = fit_session(&pool, &BTreeMap::new(), &n);
+            assert_eq!(session, Err(NoFit::NoDeviceWithProgram), "{only}");
+            let plain = fit(&pool, &BTreeMap::new(), &n);
+            assert_eq!(plain, Ok(vec![DeviceId::new("dev-a").unwrap()]), "{only}");
+        }
+    }
+
+    const SANDBOX: &str = "bwrap = \"0.9.0\"\nsocat = \"1.8.0\"\n";
+
+    #[test]
+    fn linux_device_with_both_session_programs_is_returned() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", SANDBOX));
+        let result = fit_session(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
+        assert_eq!(result, Ok(vec![DeviceId::new("dev-a").unwrap()]));
+    }
+
+    #[test]
+    fn windows_device_needs_no_session_program() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-w", "windows", "\"proj-a\"", ""));
+        let result = fit_session(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
+        assert_eq!(result, Ok(vec![DeviceId::new("dev-w").unwrap()]));
+    }
+
+    #[test]
+    fn of_two_linux_devices_only_the_complete_one_gets_a_session() {
+        let mut pool = Pool::new();
+        pooled(&mut pool, card("dev-a", "linux", "\"proj-a\"", "bwrap = \"0.9.0\"\n"));
+        pooled(&mut pool, card("dev-b", "linux", "\"proj-a\"", SANDBOX));
+        let result = fit_session(&pool, &BTreeMap::new(), &need("proj-a", None, &[]));
         assert_eq!(result, Ok(vec![DeviceId::new("dev-b").unwrap()]));
     }
 }
