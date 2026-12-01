@@ -65,8 +65,10 @@ mod tests {
         Ok(())
     }
 
-    /// The version and the required capabilities of the pin, if there is one.
-    fn pin_of(config_text: &str, probed: Option<&str>) -> Result<Option<(Option<String>, Vec<String>)>, String> {
+    /// The version and the required capabilities of a pin.
+    type Parts = (Option<String>, Vec<String>);
+
+    fn pin_of(config_text: &str, probed: Option<&str>) -> Result<Option<Parts>, String> {
         let pin = local_pin(config_text, probed.map(str::to_string))?;
         Ok(pin.map(|pin| (pin.version, pin.required)))
     }
