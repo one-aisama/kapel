@@ -63,6 +63,10 @@ pub enum StepOutcome {
         unit: String,
         refusals: Vec<Refusal>,
     },
+    /// A unit is ready, but this new project gets none before a ready skeleton (R-110).
+    AwaitingSkeleton {
+        project: String,
+    },
     Queued {
         unit: String,
     },
@@ -125,6 +129,10 @@ pub fn step(
     match signal {
         Signal::Next => {
             let picked = give_out_ready(core, ctx, reading)?;
+            if picked.awaiting_skeleton {
+                let project = ctx.project.to_string();
+                outcomes.push(StepOutcome::AwaitingSkeleton { project });
+            }
             let refused = picked.refused.into_iter();
             outcomes.extend(refused.map(|(unit, refusals)| StepOutcome::Refused { unit, refusals }));
             if let Some(unit) = picked.unit {
