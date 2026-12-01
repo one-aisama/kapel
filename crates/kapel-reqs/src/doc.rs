@@ -3,7 +3,7 @@
 /// The heading of a block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heading {
-    /// `### R-NNN <name>`: exactly three digits and a non-empty name.
+    /// `### R-NNN <name>`: exactly three digits, one space and a non-empty name.
     Requirement { number: u16, name: String },
     /// Any other `### ` heading, with its text.
     Malformed(String),
@@ -45,7 +45,7 @@ fn block(text: String) -> Block {
         Some(rest.trim().to_owned()).filter(|value| !value.is_empty())
     };
     Block {
-        heading: heading(title.trim_start_matches("### ").trim()),
+        heading: heading(title.strip_prefix("### ").unwrap_or(title).trim()),
         what: field("- What:"),
         check: field("- Check:"),
         source: field("- Source:"),
@@ -57,8 +57,10 @@ fn block(text: String) -> Block {
 fn heading(title: &str) -> Heading {
     let requirement = || {
         let (digits, name) = title.strip_prefix("R-")?.split_once(' ')?;
-        let name = name.trim();
-        if digits.len() != 3 || !digits.bytes().all(|b| b.is_ascii_digit()) || name.is_empty() {
+        if digits.len() != 3
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || name.chars().next().is_none_or(char::is_whitespace)
+        {
             return None;
         }
         Some(Heading::Requirement {
@@ -124,6 +126,17 @@ mod tests {
             named(1, "First name"),
             named(2, "Second name"),
             Heading::Malformed("R-03 Short number".to_owned()),
+        ];
+        assert_eq!(headings, expected);
+    }
+
+    #[test]
+    fn a_repeated_prefix_or_a_second_space_is_malformed() {
+        let blocks = parse("### ### R-001 x\n### R-002  y\n");
+        let headings: Vec<Heading> = blocks.into_iter().map(|b| b.heading).collect();
+        let expected = [
+            Heading::Malformed("### R-001 x".to_owned()),
+            Heading::Malformed("R-002  y".to_owned()),
         ];
         assert_eq!(headings, expected);
     }
