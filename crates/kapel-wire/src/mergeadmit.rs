@@ -2,10 +2,11 @@
 
 use crate::base::draft;
 use kapel_core::core::{Core, CoreError};
+use kapel_journal::{Recorded, state::STATUS_KIND};
 use kapel_merge::mapcheck::MapVerdict;
 use kapel_merge::mapqueue::{FreshTree, MapAdmitError, admit_fresh_map};
 use kapel_merge::queue::{Admitted, Check, Queue};
-use kapel_model::Role;
+use kapel_model::{Role, UnitStatus};
 use serde_json::json;
 
 #[derive(Debug)]
@@ -14,9 +15,25 @@ pub enum MergeAdmitError {
     Refused(MapAdmitError),
     /// The map refusal could not be recorded.
     Core(CoreError),
+    /// This unit of the checked stack left the merge queue and has not entered it again (R-134).
+    LeftQueue(String),
+}
+
+/// Whether the journal's latest word on the unit and the merge queue is that it left (R-041).
+fn left_queue(events: &[Recorded], unit: &str) -> bool {
+    let entered = json!(UnitStatus::InMergeQueue);
+    let of_unit = events.iter().rev().map(Recorded::event);
+    let mut of_unit = of_unit.filter(|e| e.unit.as_deref() == Some(unit));
+    let latest = of_unit.find_map(|e| {
+        let status = e.data.as_ref().and_then(|data| data.get("status"));
+        let enters = e.kind == STATUS_KIND && status == Some(&entered);
+        (enters || e.kind == "queue_left").then_some(!enters)
+    });
+    latest.unwrap_or(false)
 }
 
 /// Admits a checked stack; a map refusal records `map_refused`. The caller applies the result.
+/// A stack with a unit that left the queue is refused first, with nothing recorded.
 pub fn admit_checked(
     core: &mut Core,
     queue: &mut Queue,
@@ -24,6 +41,10 @@ pub fn admit_checked(
     green: bool,
     tree: &impl FreshTree,
 ) -> Result<Admitted, MergeAdmitError> {
+    let mut stacked = queue.entries.iter().filter(|e| check.stack.contains(&e.change));
+    if let Some(gone) = stacked.find(|e| left_queue(core.events_after(0), &e.unit)) {
+        return Err(MergeAdmitError::LeftQueue(gone.unit.clone()));
+    }
     let refused = match admit_fresh_map(queue, check, green, tree) {
         Ok(admitted) => return Ok(admitted),
         Err(refused) => refused,

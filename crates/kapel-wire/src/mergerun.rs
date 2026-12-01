@@ -312,10 +312,15 @@ fn git<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, MergeRunError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projectlife::leave_merge_queue;
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_gate::steps::StepResult;
     use kapel_merge::queue::Entry;
+    use kapel_model::Role;
+    use kapel_model::UnitStatus::{self, AtGate, InList, InMergeQueue, Running};
+    use kapel_plan::MoveProof;
     use std::fs;
 
     type Outcome = Result<(), Box<dyn Error>>;
@@ -543,6 +548,37 @@ mod tests {
         ));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, check.base);
         assert_eq!(queue, before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_that_left_the_queue_moves_nothing_until_it_enters_again() -> Outcome {
+        let (repo, holder, mut core, mut queue, check, new) = merged("admit-left")?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let enter = |core: &mut Core, path: &[UnitStatus]| {
+            let mut moves = path.iter();
+            moves.try_for_each(|&to| record_move(core, "U-1", to, Role::Program, &proof).map(drop))
+        };
+        enter(&mut core, &[InList, Running, AtGate, InMergeQueue]).map_err(|e| format!("{e:?}"))?;
+        leave_merge_queue(&mut core, "demo", "U-1")?;
+        let (before, recorded) = (queue.clone(), core.events_after(0).len());
+        let tree = MapTree::read(&holder.join("tree"), None)?;
+        let refused = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new);
+        assert!(matches!(
+            refused,
+            Err(MergeRunError::Admit(MergeAdmitError::LeftQueue(unit))) if unit == "U-1"
+        ));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, check.base);
+        assert_eq!(queue, before);
+        assert_eq!(core.events_after(0).len(), recorded);
+
+        enter(&mut core, &[AtGate, InMergeQueue]).map_err(|e| format!("{e:?}"))?;
+        let admitted = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new)?;
+        assert_eq!(admitted.merged.len(), 1);
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
         Ok(())
     }
 
