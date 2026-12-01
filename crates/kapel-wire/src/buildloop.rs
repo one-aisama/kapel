@@ -3,17 +3,20 @@
 use crate::active::{ActiveKind, record_active_ended};
 use crate::gateresult::settle_at_gate;
 use crate::linestart::{Executor, LineStart, open_run, start_line};
+use crate::mergeapply::apply_merge;
 use crate::pick::{LoopContext, give_out_ready};
-use crate::runevents::record_run_finished;
+use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
 use crate::status::{MoveRecordError, record_move};
 use crate::usageguard::check_usage;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_journal::{Recorded, State};
+use kapel_merge::queue::Admitted;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_runs::run::RunId;
+use std::collections::HashMap;
 
 /// What the loop is told; each signal is answered by one step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,11 @@ pub enum Signal {
     /// The center decided that a running unit with no open run gets another run.
     Rework {
         unit: String,
+    },
+    /// The admitted units were merged; `codemap_built`: the caller's program rebuilt the code map for this merge.
+    Merged {
+        admitted: Admitted,
+        codemap_built: bool,
     },
 }
 
@@ -50,6 +58,9 @@ pub enum StepOutcome {
     Queued {
         unit: String,
     },
+    Merged {
+        unit: String,
+    },
     /// A failed gate or review: a decision event for the center.
     NeedsCenter {
         unit: String,
@@ -64,6 +75,8 @@ pub enum LoopError {
     Core(CoreError),
     /// The unit is not running, or its open run does not fit the signal: `Worked` needs one, `Rework` none.
     NotRunning(String),
+    /// An admitted unit is not in the merge queue.
+    NotQueued(String),
 }
 
 impl From<MoveRecordError> for LoopError {
@@ -139,6 +152,10 @@ pub fn step(
                 start(core, ctx.project, executor, unit)?
             });
         }
+        Signal::Merged {
+            admitted,
+            codemap_built,
+        } => outcomes.extend(merge(core, ctx.project, &admitted, codemap_built)?),
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);
@@ -148,6 +165,41 @@ pub fn step(
 
 fn is_running(events: &[Recorded], unit: &str) -> bool {
     State::from_events(events).status(unit) == Some(UnitStatus::Running)
+}
+
+/// Applies a green merge of queued units and records what the metrics read.
+fn merge(
+    core: &mut Core,
+    project: &str,
+    admitted: &Admitted,
+    codemap_built: bool,
+) -> Result<Vec<StepOutcome>, LoopError> {
+    let state = State::from_events(core.events_after(0));
+    let mut entries = admitted.merged.iter();
+    if let Some(entry) = entries.find(|e| state.status(&e.unit) != Some(UnitStatus::InMergeQueue)) {
+        return Err(LoopError::NotQueued(entry.unit.clone()));
+    }
+    apply_merge(core, admitted, &starters(core.events_after(0)))?;
+    for entry in &admitted.merged {
+        record_merge_finished(core, project, &entry.unit)?;
+    }
+    if codemap_built && !admitted.merged.is_empty() {
+        record_codemap_built(core, project)?;
+    }
+    let units = admitted.merged.iter().map(|e| e.unit.clone());
+    Ok(units.map(|unit| StepOutcome::Merged { unit }).collect())
+}
+
+/// The session that started each unit, from `active_started`; the latest wins.
+fn starters(events: &[Recorded]) -> HashMap<String, String> {
+    let started = events.iter().map(Recorded::event);
+    started
+        .filter(|e| e.kind == "active_started")
+        .filter_map(|e| {
+            let by = e.data.as_ref()?.get("started_by")?.as_str()?;
+            Some((e.unit.clone()?, by.to_string()))
+        })
+        .collect()
 }
 
 /// Starts the line of a running unit and tells how it went.
@@ -172,6 +224,7 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
+    use kapel_merge::queue::Entry;
     use kapel_metrics::settings::Settings;
     use kapel_plan::{RefusalKind, parse_plan};
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
@@ -411,6 +464,81 @@ mod tests {
             let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
             let unit = "U-1".to_string();
             assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn merged_applies_a_queued_unit_once_and_refuses_an_unqueued_one() -> Result<(), Box<dyn std::error::Error>> {
+        for (name, built) in [("built", true), ("unbuilt", false)] {
+            let dir = TestDir::new("buildloop", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &Settings::default(),
+                running_subcenters: &[],
+            };
+            let send = |core: &mut Core, signal| {
+                let reading = UsageReading { percent: 10 };
+                step(core, &ctx, &mut StandIn(None), reading, signal)
+            };
+            send(&mut core, Signal::Next).map_err(|e| format!("{e:?}"))?;
+            let tip = Fingerprint::of("abc", "1");
+            let green = StepResult {
+                name: "test".into(),
+                exit: Some(0),
+            };
+            let facts = ReviewerFacts {
+                reviewer_session: "r".into(),
+                executor_session: "e".into(),
+                reviewer_started_at: 2,
+                commit_at: 1,
+                history_items: 0,
+            };
+            let verdict = Verdict::record(&facts, tip.clone(), true, "text");
+            let worked = Signal::Worked {
+                unit: "U-1".into(),
+                mark: GateMark::from_gate(&Gate { steps: vec![green] }, tip.clone()),
+                verdict: verdict.map_err(|e| format!("{e:?}"))?,
+                tip,
+            };
+            send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+            let merged = |units: &[&str]| {
+                let entry = |unit: &&str| Entry {
+                    unit: unit.to_string(),
+                    change: "c1".into(),
+                };
+                Signal::Merged {
+                    admitted: Admitted {
+                        merged: units.iter().map(entry).collect(),
+                    },
+                    codemap_built: built,
+                }
+            };
+            let recorded = core.events_after(0).len();
+            let unqueued = send(&mut core, merged(&["U-1", "U-2"]));
+            assert!(matches!(unqueued, Err(LoopError::NotQueued(u)) if u == "U-2"));
+            assert_eq!(core.events_after(0).len(), recorded);
+            let done = send(&mut core, merged(&["U-1"])).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(done, [StepOutcome::Merged { unit: "U-1".into() }]);
+            let events = core.events_after(0);
+            assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Merged));
+            let by: Vec<_> = events
+                .iter()
+                .map(Recorded::event)
+                .filter(|e| e.kind == "merged")
+                .collect();
+            assert!(matches!(by.as_slice(), [e] if e.data.as_ref().is_some_and(|d| d["started_by"] == "S-0")));
+            let times = kapel_metrics::codemap_times(events, "demo");
+            assert_eq!((times.merged_ms.len(), times.built_ms.len()), (1, usize::from(built)));
         }
         Ok(())
     }
