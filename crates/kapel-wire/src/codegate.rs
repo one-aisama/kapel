@@ -261,7 +261,7 @@ mod tests {
         let verdict = |fp: &Fingerprint, accepted| {
             Verdict::record(&facts, fp.clone(), accepted, "text").map_err(|e| format!("{e:?}"))
         };
-        crate::gateresult::record_review(&mut core, "U-1", &verdict(&tip, true)?, &tip)?;
+        crate::gateresult::record_review(&mut core, "demo", "U-1", &verdict(&tip, true)?, &tip)?;
         assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
         let forged = json!({"fingerprint": tip.as_str(), "accepted": true});
         core.record(draft(REVIEW_KIND, Role::Program, Some("U-1"), forged))?;

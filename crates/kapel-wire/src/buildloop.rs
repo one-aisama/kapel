@@ -254,6 +254,7 @@ pub fn step(
             verdict,
         } => {
             let input = GateInput {
+                project: ctx.project,
                 unit: &unit,
                 repo: &repo,
                 base: &base,
@@ -335,7 +336,7 @@ fn worked(
     tip: &Fingerprint,
 ) -> Result<StepOutcome, LoopError> {
     end_run(core, project, &unit, mark.outcome(), UnitStatus::AtGate)?;
-    let settled = settle_at_gate(core, &unit, mark, verdict, tip)?;
+    let settled = settle_at_gate(core, project, &unit, mark, verdict, tip)?;
     Ok(if settled == UnitStatus::InMergeQueue {
         StepOutcome::Queued { unit }
     } else {
@@ -724,6 +725,10 @@ pub(crate) mod tests {
             };
             assert_eq!(done, [want]);
             assert_eq!(State::from_events(core.events_after(0)).status("U-1"), Some(status));
+            let settled = core.events_after(0).iter().rev().map(Recorded::event);
+            let settled = settled.skip_while(|e| e.kind != "status").take(3);
+            let projects: Vec<&str> = settled.map(|e| e.project.as_str()).collect();
+            assert_eq!(projects, ["demo"; 3]);
             let times = kapel_metrics::run_times(core.events_after(0));
             assert!(matches!(times.as_slice(), [t] if t.run == "1" && t.finished_ms.is_some()));
             assert!(active_now(core.events_after(0)).is_empty());
