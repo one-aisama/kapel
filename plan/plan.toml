@@ -12196,3 +12196,15 @@ files = ["crates/kapel-project/src/projectfolders.rs"]
 size = 90
 check = "cargo test -p kapel-project"
 what = """R-142, R-099. In projectfolders.rs: `pub fn project_folders(project: &str, events: &[Recorded]) -> Option<ProjectFolders>`: the last event of kind FOLDERS_SET of this project, after its counted registration (as projectsystem::current_system does), by the owner, whose data parses and passes the checks of folders_event. Test with a real journal: read back, a later one wins; another project, a non-owner, an event before the registration and broken data are ignored. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-037: SC-74: hook asked for by SC-77
+
+[[unit]]
+id = "U-1039"
+item = "P-037"
+title = "Archive tells Live which units left the merge queue"
+deps = ["U-987"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lifecycle.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-134: crates/kapel-pages/src/live.rs: Live gains `fn left_queue(&mut self, units: &[String])` (default does nothing; doc: units the archive took out of the merge queue unmerged, the driver must drop them from its queue). lifecycle.rs: archive calls live.left_queue(&archived.left_queue) after live.close_sessions. Test: archiving a project with a unit in the merge queue tells a stand-in Live that unit."""
