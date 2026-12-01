@@ -45,6 +45,9 @@ impl OpenRequests {
     pub fn close(&mut self, number: &str, request_id: &str) {
         if let Some(held) = self.by_session.get_mut(number) {
             held.retain(|r| id_of(r) != Some(request_id));
+            if held.is_empty() {
+                self.by_session.remove(number);
+            }
         }
     }
 
@@ -189,5 +192,15 @@ mod tests {
         open.forget("S-1");
         assert_eq!(open.oldest("S-1"), None);
         assert_eq!(open.oldest("S-2"), Some(&ask("z", "Bash")));
+    }
+
+    #[test]
+    fn closing_the_last_request_leaves_nothing_behind() {
+        let mut open = OpenRequests::default();
+        assert!(open.hold("S-1", &ask("a", "Bash")));
+        open.close("S-1", "a");
+        assert_eq!(open.oldest("S-1"), None);
+        assert!(!open.by_session.contains_key("S-1"));
+        assert!(open.hold("S-1", &ask("a", "Bash")));
     }
 }
