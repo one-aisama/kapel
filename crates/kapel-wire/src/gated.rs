@@ -29,7 +29,7 @@ pub(crate) fn end_run(
         return Err(LoopError::NotRunning(unit.to_string()));
     };
     record_run_finished(core, project, run, unit, Some(&device), outcome)?;
-    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
+    record_active_ended(core, project, ActiveKind::Line, &run.0.to_string())?;
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
