@@ -8810,3 +8810,45 @@ files = ["crates/kapel-wire/src/mergerun.rs"]
 size = 35
 check = "cargo test -p kapel-wire"
 what = """R-133, R-077. Decision 'Byte-exact folders' in docs/requirements-decisions.md. Only crates/kapel-wire/src/mergerun.rs changes. prepare_merge makes the merge folder with the main repository's git config, so a user with core.autocrlf=true gets CRLF files there. Pass -c core.autocrlf=false and -c core.eol=lf, as unitclone.rs does with its BYTE_EXACT constant, to the git runs of prepare_merge that write files into the merge folder: both 'worktree add' and 'merge'. Do not write any config into the main repository or the user's config, and do not change how move_main updates the user's own checkout. Committed .gitattributes stay in force. Test, run on every OS: in the forked repository set core.autocrlf=true in the main repository config after the fixture commits (the fixture's files are committed with LF), run prepare_merge, and assert that the files in the merge folder hold exactly LF bytes, both a file written by the checkout (lib.rs or shared) and the file written by the merge (unit.rs); also assert that the main repository config still has core.autocrlf=true. The test must fail without the fix for each of the two git runs."""
+
+# ---------- units added by a sub-center for item P-005: SC-59 gate sandbox without network, secrets or the core socket (R-077)
+
+[[unit]]
+id = "U-727"
+item = "P-005"
+title = "gate sandbox host: the caller's toolchain locations"
+deps = []
+files = ["crates/kapel-runs/src/host.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-077, docs/requirements-decisions.md 'Gate sandbox'. New module kapel-runs/src/host.rs: the only things taken from the caller for a gate. pub struct Host { path: OsString, lang: Option<OsString>, home: PathBuf, cargo_home: PathBuf, rustup_home: PathBuf } (all pub; derive Debug, Clone, PartialEq, Eq). Host::from_vars(lookup: impl Fn(&str) -> Option<OsString>) reads PATH, LANG, HOME, CARGO_HOME, RUSTUP_HOME; CARGO_HOME and RUSTUP_HOME default to .cargo and .rustup in HOME; an empty value counts as unset; a missing HOME gives empty paths. Host::from_env() uses std::env::var_os. pub fn toolchains(&self) -> Vec<PathBuf>: the folders a sandbox may show read-only: rustup_home, and only the subfolders bin, registry and git of cargo_home (never the cargo home itself: it holds credentials). Return only entries that are absolute, exist as directories, and whose canonical path is not '/', not equal to and not a parent of the canonical home. Tests use from_vars with a temp folder (never change process variables)."""
+
+[[unit]]
+id = "U-728"
+item = "P-005"
+title = "gate sandbox: no network, clean environment, only system and toolchain folders visible"
+deps = ["U-727"]
+files = ["crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/local.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, docs/requirements-decisions.md 'Gate sandbox'. In sandbox.rs: Sandbox gets pub host: crate::host::Host (Default: Host::from_env()) and pub vars: BTreeMap<String,String> (the variables a step declares; default empty). command_line must now give: first 'env -i PATH=<host.path>' and then the bwrap program (so that bwrap's own process, whose environment a step can read in /proc, never holds the caller's variables); --die-with-parent --new-session --unshare-all (no --share-net) --clearenv; no '--ro-bind / /' and nothing of /run (remove the resolv.conf code). Visible: /usr and /etc read-only; /bin /sbin /lib /lib64 each: if a symlink on this system, the same --symlink, else --ro-bind-try; --dev /dev --proc /proc --tmpfs /tmp --dir for the folder home inside /tmp; each of host.toolchains() with --ro-bind; the step folder with --bind; the build folder rules as now (drop the --unsetenv). Then --setenv for PATH, HOME= that home folder inside /tmp, TMPDIR=/tmp, LANG (only if the host has one), CARGO_HOME=<host.cargo_home>, RUSTUP_HOME=<host.rustup_home>, CARGO_NET_OFFLINE=true, then vars, then the build variable; finally --remount-ro / so that only the folder, the build folder and the private temp are writable, --chdir folder, --. Also refuse (None) a folder or build folder whose canonical path equals or is a parent of the canonical host.home (when home exists). Binds come after --tmpfs /tmp because the folder may lie under /tmp. In local.rs: update tests and doc comments that relied on the old behaviour (a step no longer sees limiter_env or variables set by the limiter prefix: they reach only the limiter; test it with a prefix that checks them itself, or that leaves a trace in the folder). A step reads nothing of the caller's environment. Tests (real bwrap, Linux): a step that reads a file created under a temp folder used as host.home (outside the step folder, not under a bound system folder; make it next to the test executable) fails; a step connecting to a TCP listener opened by the test on the loopback address (bash /dev/tcp) fails; a variable set on the limiter_env is absent inside a heavy step and also absent from every readable /proc/*/environ; a declared var is present; a step writing to / or to HOME's parent fails while HOME and TMPDIR are writable. Verify by hand once (not as a committed test) that run_gate on a clone of this repository can run 'cargo metadata --offline' and a small cargo build inside the sandbox, and fix what that shows."""
+
+[[unit]]
+id = "U-729"
+item = "P-005"
+title = "gate prepare step: download dependencies outside the sandbox without project code"
+deps = ["U-727"]
+files = ["crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, docs/requirements-decisions.md 'Gate sandbox'. New module kapel-runs/src/prepare.rs. The prepare step is a closed list, never project text: pub enum Prepare { CargoFetch } (derive Debug, Clone, Copy, PartialEq, Eq). pub fn run(self, folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32>: runs outside the sandbox with network. CargoFetch: if folder/Cargo.toml does not exist at all, Some(0) without starting anything. Otherwise 'timeout -k 5 <secs> cargo fetch --manifest-path <folder>/Cargo.toml' with: current dir '/' (cargo and rustup read .cargo/config.toml and rust-toolchain.toml from the current dir, and those can name programs to run: they must never come from the project); env_clear then only PATH, HOME=host.home, CARGO_HOME=host.cargo_home, RUSTUP_HOME=host.rustup_home, LANG if present; stdin, stdout, stderr null. None (nothing started) if: the folder is not absolute, timeout is 0, not Linux, or Cargo.toml or Cargo.lock in the folder is a symlink (cargo writes the lock file through it). A timeout (124) or a signal (129..=192) or a failed start is None; other codes are returned. Tests (no network): with a temp Host (temp cargo_home; the real RUSTUP_HOME; PATH starting with the bin folder of 'rustc --print sysroot', then the caller's PATH): no manifest gives Some(0); a package without dependencies gives Some(0); a project .cargo/config.toml with build.rustc pointing to a script that leaves a marker file, and a build.rs that leaves a marker, leave no marker; symlinked Cargo.toml or Cargo.lock gives None."""
+
+[[unit]]
+id = "U-730"
+item = "P-005"
+title = "gate runs the prepare step before the sandboxed steps"
+deps = ["U-728", "U-729"]
+files = ["crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/local.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, docs/requirements-decisions.md 'Gate sandbox'. Sandbox gets pub prepare: Vec<crate::prepare::Prepare>, by default vec![Prepare::CargoFetch] (it does nothing in a folder without Cargo.toml), so run_gate and run_gate_in callers need no change. run_gate_in: when there are steps, first checks (as before each step) that the sandbox can be used for this folder, and only then runs every prepare of the sandbox in order with sandbox.host and a fixed limit of 600 seconds; if one does not return Some(0), no step is started and every step has no result. With an unusable sandbox nothing is downloaded. Prepare runs once per gate, not through the limiter. Update the doc comments. Tests (real bwrap, Linux, no network): a temp git repository (made with the git program, with explicit user name and email on the command line) holds a library crate; the project in the step folder depends on it by a file:// git URL; with a temp cargo_home in sandbox.host (real RUSTUP_HOME; PATH starting with the bin folder of 'rustc --print sysroot') a gate with the step 'cargo build' is green: the dependency repository itself is not visible in the sandbox (also assert that with a step), and the same gate with prepare empty on a second fresh cargo_home is red. A failing prepare (a broken Cargo.toml) gives no result for every step and starts none."""
