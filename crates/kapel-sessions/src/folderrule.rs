@@ -12,14 +12,55 @@ pub struct RootInFolder {
     pub root: PathBuf,
 }
 
+/// A copy of a Windows path as Windows reads it: `.` and `..` are applied first, then the trailing
+/// dots and spaces of the names left are dropped, so no name disappears before a `..` removes it.
+/// The drive or share and the leading separators stay, and so does a path that is not UTF-8.
+fn trimmed(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    // The pieces `..` never removes: leading separators, then the drive, or the server and share.
+    let head = match text.as_bytes() {
+        [b'\\', b'\\', b'?', b'\\', rest @ ..] if rest.to_ascii_uppercase().starts_with(br"UNC\") => 6,
+        [b'/' | b'\\', b'/' | b'\\', ..] => 4,
+        _ => 1,
+    };
+    let mut left: Vec<&str> = Vec::new();
+    for piece in text.split_inclusive(['/', '\\']) {
+        match piece.trim_end_matches(['/', '\\']) {
+            _ if left.len() < head => left.push(piece),
+            "" | "." => {}
+            ".." if left.len() > head => {
+                left.pop();
+            }
+            ".." => {}
+            _ => left.push(piece),
+        }
+    }
+    let pieces = left.into_iter().map(|piece| {
+        let name = piece.trim_end_matches(['/', '\\']);
+        let kept = match name {
+            "." | ".." => name,
+            other => other.trim_end_matches(['.', ' ']),
+        };
+        format!("{kept}{}", &piece[name.len()..])
+    });
+    pieces.collect::<String>().into()
+}
+
 /// Passes a folder that is a write root or inside one, or that contains no write root,
 /// read by the rules of the OS of the session's device.
 pub fn check_folder_on(os: Os, folder: &Path, roots: &[PathBuf]) -> Result<(), RootInFolder> {
     if check_write_on(os, folder, roots).is_ok() {
         return Ok(());
     }
-    let own = [folder.to_path_buf()];
-    match roots.iter().find(|root| check_write_on(os, root, &own).is_ok()) {
+    // Windows drops trailing dots and spaces, which the write guard refuses to match.
+    let seen = |path: &Path| match os {
+        Os::Windows => trimmed(path),
+        Os::Linux | Os::Macos => path.to_path_buf(),
+    };
+    let own = [seen(folder)];
+    match roots.iter().find(|root| check_write_on(os, &seen(root), &own).is_ok()) {
         Some(root) => Err(RootInFolder {
             folder: folder.to_path_buf(),
             root: root.clone(),
@@ -75,6 +116,46 @@ mod tests {
     fn dot_dot_root_that_lands_below_the_folder_is_refused() {
         let got = check(Os::Linux, "/p", &["/other/../p/wt"]);
         assert_eq!(got, refusal("/p", "/other/../p/wt"));
+    }
+
+    #[test]
+    fn folder_with_a_trailing_dot_or_space_is_refused_only_on_windows() {
+        for folder in [r"C:\p.", r"C:\p "] {
+            let got = check(Os::Windows, folder, &[r"C:\p\wt"]);
+            assert_eq!(got, refusal(folder, r"C:\p\wt"));
+        }
+        for folder in ["/p.", "/p "] {
+            assert_eq!(check(Os::Linux, folder, &["/p/wt"]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn root_with_a_trailing_dot_in_a_middle_name_is_refused_on_windows() {
+        let got = check(Os::Windows, r"C:\p", &[r"C:\p\sub.\wt"]);
+        assert_eq!(got, refusal(r"C:\p", r"C:\p\sub.\wt"));
+        let got = check(Os::Windows, "C:/p/sub", &["C:/p/sub./wt"]);
+        assert_eq!(got, refusal("C:/p/sub", "C:/p/sub./wt"));
+        assert_eq!(check(Os::Linux, "/p/sub", &["/p/sub./wt"]), Ok(()));
+    }
+
+    #[test]
+    fn dot_dot_cancels_a_name_of_dots_or_spaces_before_the_trim() {
+        for folder in [
+            r"C:\p\q\...\..\r",
+            r"C:\p\q\  \..\r",
+            r"C:\p\q\r\...",
+            r"C:\p\q\r\...\x\..",
+        ] {
+            let got = check(Os::Windows, folder, &[r"C:\p\q\r\wt"]);
+            assert_eq!(got, refusal(folder, r"C:\p\q\r\wt"));
+        }
+    }
+
+    #[test]
+    fn separate_windows_folder_passes() {
+        for folder in [r"C:\own", r"C:\own.", r"C:\p-2 "] {
+            assert_eq!(check(Os::Windows, folder, &[r"C:\p\wt"]), Ok(()), "{folder}");
+        }
     }
 
     #[test]
