@@ -7162,7 +7162,7 @@ what = """Serves R-005, R-015, R-095. New module crates/kapel-wire/src/sessionex
 id = "U-578"
 item = "P-026"
 title = "kapel-wire: the build loop accepts a handed-in result through hand_in"
-deps = ["U-577"]
+deps = ["U-603"]
 files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/session.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -7413,3 +7413,25 @@ files = ["crates/kapel-project/src/rulessource.rs"]
 size = 35
 check = "cargo test -p kapel-project"
 what = """A non-blocking review note of U-587 (R-051, R-095). RulesSource::read ignores extra keys, so a damaged value such as {"set":"built_in","name":"x"} is taken as the built-in set, while an unreadable value must never be taken as it. In crates/kapel-project/src/rulessource.rs read() returns None for an object that holds any key other than the ones of its variant: only set for built_in, only set and name for own. An absent value is still the built-in set. Tests: built_in with a name, built_in with an unknown key and own with an unknown key give None; the two exact written forms still read. Only this file."""
+
+# ---------- cut of U-577 by the center: over size: 161 added lines. U-577 dropped; its draft is on unit/U-577.
+
+[[unit]]
+id = "U-602"
+item = "P-026"
+title = "kapel-wire: SessionExecutor starts executor sessions through start_executor"
+deps = ["U-576"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-005, R-015, R-095. New module crates/kapel-wire/src/sessionexec.rs (add to lib.rs) with the product code of the draft: pub trait Harness { request(role, unit) -> Result<WorkerRequest, String>; launch(&Started) -> Result<(), String> } and pub struct SessionExecutor implementing linestart::Executor (admit runs kapel_sessions::start_executor and keeps the Started; start launches it). The draft's product code is complete (about 68 lines): keep it as it is. Tests in this part only: the stand-in Harness and ONE short test that calls admit directly with a relative folder and checks the refusal reason, the session_start_rejected event and that start(unit) afterwards is an Err and launches nothing (no journal needed: events = empty slice). No start_line tests here (next unit)."""
+
+[[unit]]
+id = "U-603"
+item = "P-026"
+title = "kapel-wire: tests of SessionExecutor through start_line on a real journal"
+deps = ["U-602"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 65
+check = "cargo test -p kapel-wire"
+what = """Serves R-015. Add to the tests of crates/kapel-wire/src/sessionexec.rs, reusing its stand-in Harness, the two start_line tests of the draft on a real journal (TestDir guard): a good start records session_created and launches with the prompt that holds the unit; a refused one (relative folder) records session_start_rejected and the Stuck move and never launches. Drop the direct admit test only if the start_line test fully covers it, otherwise keep it."""
