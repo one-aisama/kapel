@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::sessions::Place::{self, Central, Line, Outside, Review, Sub, System};
 use crate::data::sessions::{Peek, Question, SessionInfo, SessionState, SessionsSource};
+use crate::data::work::{Message, WorkSource};
 
 /// Id, parent id (empty at the top), place, name, age, thousands of context tokens used (0: finished).
 type Row = (&'static str, &'static str, Place, &'static str, &'static str, u32);
@@ -108,11 +109,13 @@ impl SessionsSource for Sample {
     }
 
     fn peek(&self, id: &str) -> Peek {
-        let known = self.sessions.sessions.iter().any(|s| s.id == id);
-        // The template gives every session the same last answer.
-        let answer = "The cart tests passed. Merging the branch needs a permission.";
+        let newest_first = self.conversation(id).into_iter().rev();
+        let mut answers = newest_first.filter_map(|m| match m {
+            Message::Agent(text) => Some(text),
+            _ => None,
+        });
         Peek {
-            last_answer: known.then(|| answer.to_owned()),
+            last_answer: answers.next(),
             question: self.sessions.questions.get(id).cloned(),
         }
     }
