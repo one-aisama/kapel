@@ -192,10 +192,10 @@ mod tests {
 
     #[test]
     fn socat_version_line_confirms_the_card() {
-        let card = "[[device]]\nid = \"dev-a\"\nos = \"linux\"\nos_version = \"6.1\"\nmemory_mib = 16384\nenv_version = \"0.1\"\nprojects = []\nkind = \"own\"\n[device.processor]\ncores = 8\nmodel = \"cpu-x\"\n[device.programs]\nsocat = \"1.8\"\n";
+        let card = "[[device]]\nid = \"dev-a\"\nos = \"linux\"\nos_version = \"6.1\"\nmemory_mib = 16384\nenv_version = \"0.1\"\nprojects = []\nkind = \"own\"\n[device.processor]\ncores = 8\nmodel = \"cpu-x\"\n[device.programs]\nsocat = \"1.8.0\"\n";
         let probe = LINUX.replace(
             "program:git=git version 2.50",
-            "program:socat=socat version 1.8 on 01 Jan 2000 00:00:00",
+            "program:socat=socat version 1.8.0 on 01 Jan 2000 00:00:00",
         );
         let cards = parse_devices(card).unwrap();
         let pin = ClaudePin("2.1".into());
