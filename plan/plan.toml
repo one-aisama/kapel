@@ -8421,3 +8421,25 @@ files = ["crates/kapel-wire/src/unitclone.rs"]
 size = 85
 check = "cargo test -p kapel-wire"
 what = """Second half (R-058, R-077): `pub fn read_hand_in(repo, folder, unit, base) -> Result<HandInRead, CloneError>`: fetch_unit_tip (make it private now), and for Commit(tip) check the tree: git dir = `git -C repo rev-parse --absolute-git-dir`; run `git --git-dir <git dir> --work-tree <folder>` with current dir = folder, GIT_INDEX_FILE = a fresh index file inside the git dir (name with process id and a counter; removed by a drop guard, also on error) and GIT_NO_LAZY_FETCH=1: `read-tree <tip>`, `update-index -q --refresh`, `diff-files --quiet --ignore-submodules=all` (exit 1 = Dirty), `ls-files --others --exclude-standard` (any output = Dirty). No git runs with the folder as its repository. Tests: a modified and an untracked file give Dirty; clean commit gives Commit and neither repo's index nor the folder's index changes and no temp index is left; (cfg(unix)) a core.fsmonitor command in the clone's config that would create a marker file is not executed."""
+
+# ---------- cut of U-676 by the center: SC-51: the draft was 193 lines, over the limit. U-676 dropped; its draft is on unit/U-676.
+
+[[unit]]
+id = "U-693"
+item = "P-015"
+title = "Merge run: a green merge is admitted with the map check and then moves main"
+deps = ["U-675"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """First half (R-041, R-049, R-076, R-077), in mergerun.rs: `pub struct MapTree(Option<CheckedTree>)` with `pub fn read(root: &Path, code_map: Option<&Path>) -> Result<MapTree, MergeRunError>` implementing FreshTree (no code_map: committed and rebuilt texts both empty), and `pub fn admit_and_move(core: &mut Core, queue: &mut Queue, check: &Check, tree: &MapTree, repo: &Path, main_branch: &str, new: &str) -> Result<Admitted, MergeRunError>`: mergeadmit::admit_checked(green = true) on a CLONE of the queue, then move_main(repo, main_branch, &check.base, new); only after that succeeds set the clone's head = new and assign it to *queue. New error variants for the queue/admit refusal. Tests with real git: green moves main to the merge commit and drains the queue; a stale committed code map is refused with main and queue unchanged; main moved meanwhile gives MainMoved with the queue unchanged."""
+
+[[unit]]
+id = "U-694"
+item = "P-015"
+title = "Merge run: run_merge runs the gate on the merged tree"
+deps = ["U-693"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Second half (R-041, R-077): `run_merge(core, queue, job: &MergeJob, gate: impl FnOnce(&Path) -> Gate) -> Result<MergeOutcome, MergeRunError>` with `MergeJob { repo, merge_folder: PathBuf, main_branch, unit, change: String, code_map: Option<PathBuf> }` and `enum MergeOutcome { Admitted { admitted: Admitted, merge_commit: String }, Failed(Failed), NoResult }`. prepare_merge (BadName / FolderExists returned without removing anything); refs/heads/unit/<unit>, and after a clean merge also <new>^2, must equal job.change, else error ChangeMoved; Check { base: old, stack: [change] }; Conflict -> queue.fail -> Failed; read MapTree BEFORE the gate (nothing the gate writes can freshen a stale map); gate Red -> queue.fail -> Failed; NoResult -> queue unchanged; Green -> admit_and_move. The merge folder is removed on every path after prepare_merge ran, and a failed removal does not hide the outcome. merged / merge_failed events are the caller's. Tests with a closure gate: green sees the merged files, moves main and removes the folder; red gives Failed with main unchanged; no result keeps the queue; a conflict gives Failed; a branch that is not at change gives ChangeMoved."""
