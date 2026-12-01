@@ -3,6 +3,7 @@
 use crate::active::{ActiveKind, record_active_ended};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
+use crate::handin::accept_hand_in;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready};
@@ -29,6 +30,12 @@ pub enum Signal {
         mark: GateMark,
         verdict: Verdict,
         tip: Fingerprint,
+    },
+    /// The executor's session hands in `commit` as the result of `unit` (R-015).
+    HandedIn {
+        session: String,
+        unit: String,
+        commit: String,
     },
     /// The center decided that a running unit with no open run gets another run.
     Rework {
@@ -67,6 +74,16 @@ pub enum StepOutcome {
     AwaitingSkeleton {
         project: String,
     },
+    /// A handed-in result is accepted.
+    HandedIn {
+        unit: String,
+        commit: String,
+    },
+    /// A handed-in result is not accepted; the journal has the refusal (R-015).
+    ResultRefused {
+        unit: String,
+        reason: String,
+    },
     Queued {
         unit: String,
     },
@@ -94,6 +111,8 @@ pub enum LoopError {
     NotQueued(String),
     /// The unit of a full run is not merged.
     NotMerged(String),
+    /// A hand-in from a session that this project did not give a unit.
+    UnknownSession(String),
 }
 
 impl From<MoveRecordError> for LoopError {
@@ -162,6 +181,9 @@ pub fn step(
             } else {
                 StepOutcome::NeedsCenter { unit }
             });
+        }
+        Signal::HandedIn { session, unit, commit } => {
+            outcomes.push(accept_hand_in(core, ctx, &session, unit, commit)?);
         }
         Signal::Rework { unit } => {
             let events = core.events_after(0);

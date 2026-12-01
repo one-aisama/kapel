@@ -14,6 +14,7 @@ pub mod freshtree;
 pub mod gatepath;
 pub mod gateresult;
 pub mod giveout;
+mod handin;
 pub mod inbox;
 pub mod linecount;
 pub mod linestart;

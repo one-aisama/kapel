@@ -1,0 +1,113 @@
+//! An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015).
+
+use crate::buildloop::{LoopError, StepOutcome};
+use crate::pick::LoopContext;
+use kapel_core::core::Core;
+use kapel_journal::{Recorded, State};
+use kapel_sessions::{Registry, hand_in};
+use std::collections::HashMap;
+
+/// Records the answer to a hand-in. A session that is unknown, of another project or given no unit records nothing.
+pub(crate) fn accept_hand_in(
+    core: &mut Core,
+    ctx: &LoopContext,
+    session: &str,
+    unit: String,
+    commit: String,
+) -> Result<StepOutcome, LoopError> {
+    let events = core.events_after(0);
+    let unknown = || LoopError::UnknownSession(session.to_string());
+    let registry = Registry::from_events(events);
+    let entry = registry.get(session).filter(|e| e.project == ctx.project);
+    let entry = entry.ok_or_else(unknown)?;
+    let created = events.iter().map(Recorded::event).find(|e| {
+        let number = e.data.as_ref().and_then(|d| d.get("number"));
+        e.kind == "session_created" && number.and_then(|n| n.as_str()) == Some(session)
+    });
+    let assigned = created.and_then(|e| e.unit.as_deref()).ok_or_else(unknown)?;
+    let status = State::from_events(events).status(&unit);
+    let statuses: HashMap<_, _> = status.map(|s| (unit.clone(), s)).into_iter().collect();
+    let answer = hand_in(
+        &entry.record,
+        ctx.project,
+        assigned,
+        &unit,
+        &commit,
+        ctx.plan,
+        &statuses,
+    );
+    let mut event = answer.event.into_event(core.next_seq()?);
+    event.unit = Some(unit.clone());
+    core.append(event)?;
+    Ok(match answer.accepted {
+        Ok(()) => StepOutcome::HandedIn { unit, commit },
+        Err(refusal) => StepOutcome::ResultRefused {
+            unit,
+            reason: refusal.to_string(),
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buildloop::tests::StandIn;
+    use crate::buildloop::{Signal, step};
+    use crate::giveout::GiveOutInputs;
+    use crate::testdir::TestDir;
+    use kapel_metrics::settings::Settings;
+    use kapel_plan::{UsageReading, parse_plan};
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    const PLAN: &str = r#"
+        wave = 1
+        item = [{ id = "P-1", title = "t", parent = ["R-1"], wave = 1 }]
+        unit = [{ id = "U-1", item = "P-1", title = "t", files = ["a.rs"], size = 50, check = "c", what = "w" }]
+    "#;
+
+    /// One step of project "demo"; a started line gets session "S-1".
+    fn send(core: &mut Core, signal: Signal) -> Result<Vec<StepOutcome>, String> {
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let reading = UsageReading { percent: 10 };
+        step(core, &ctx, &mut StandIn(None), reading, signal).map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn the_given_unit_handed_in_by_its_session_is_accepted_and_recorded() -> R {
+        let dir = TestDir::new("handin", "accepted")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let started = send(&mut core, Signal::Next)?;
+        assert!(
+            matches!(started.as_slice(), [StepOutcome::Started { .. }]),
+            "{started:?}"
+        );
+        let before = core.events_after(0).len();
+        let signal = Signal::HandedIn {
+            session: "S-1".into(),
+            unit: "U-1".into(),
+            commit: "c1".into(),
+        };
+        let accepted = StepOutcome::HandedIn {
+            unit: "U-1".into(),
+            commit: "c1".into(),
+        };
+        assert_eq!(send(&mut core, signal)?, [accepted]);
+        let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
+        let recorded: Vec<_> = recorded.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
+        assert_eq!(recorded, [("result_handed_in", Some("U-1"))]);
+        Ok(())
+    }
+}
