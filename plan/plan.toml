@@ -10196,3 +10196,35 @@ files = ["crates/kapel-wire/src/lifecycle_system_tests.rs", "crates/kapel-wire/s
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-135, R-136, test only. New cfg(test) module lifecycle_system_tests.rs on a real journal through the live functions (systemword::create_system, change_system, copy_system, systemlife::archive_system and system_history, projectlife::switch_project_system, buildloop step). R-135: one unit at work, switch the project's system: system_of_unit keeps the old one for it, the next give-out has the new one, the journal has the switch. R-136: archive a system used by one project is refused and the answer names the project; after the switch it is done; a copy has the same parts and names its origin; the history lists the change, the copy and the archive. If a check cannot pass, report the product defect; do not weaken it."""
+
+# ---------- units added by a sub-center for item P-031: SC-65: wiring of R-138 in kapel-wire, center's order
+
+[[unit]]
+id = "U-850"
+item = "P-031"
+title = "only a connectable environment connects, and the first connection is recorded"
+deps = []
+files = ["crates/kapel-wire/src/envlife.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-138, R-130, R-099. In envlife.rs: connect_environment refuses a name that is not the name() of one of kapel_system::feed::Harness::CONNECTABLE with a new variant EnvLifeError::NotConnectable(String) (message names it), before anything else, nothing written; disconnect_environment is unchanged. Add `record_first_connections(core: &mut Core) -> Result<Vec<&'static str>, CoreError>`: for each connectable harness whose Environments history_of(name) is empty, record link_event(Connected, name) with who.role = Role::Program (the program records the start state, not the owner); returns the names recorded. It never reconnects an environment the owner disconnected, and a second call writes nothing. Adapt the existing test to claude_code (the role may still move to another name "y", uses are plain data). Tests: another name is refused and writes nothing; first call records claude_code by the program, second nothing; after a disconnect, record_first_connections writes nothing. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+[[unit]]
+id = "U-851"
+item = "P-031"
+title = "open sessions of the journal, as holders of an environment"
+deps = ["U-850"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/envsessions.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-138, R-130. New module envsessions.rs in kapel-wire: `open_sessions(events: &[kapel_journal::Recorded]) -> Vec<kapel_system::envuse::OpenSession>`: from kapel_sessions registry Registry::from_events(events).list(), every session whose state is None (created, not started) or not is_terminal(), as {number: record.number, project: entry.project, environment: Harness::ClaudeCode.name()} (R-130: every session Kapel creates in this version is a Claude Code session; the session record holds no environment, say so in the doc comment), in list order. Tests through a journal (registry::created_event gives a NewEvent; see how other kapel-wire code turns it into an event): a created and a working session are listed, a finished or dropped one is not. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+[[unit]]
+id = "U-852"
+item = "P-031"
+title = "disconnect with the holders read from the journal"
+deps = ["U-851"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/envjournal.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-138, R-134, R-130, R-099. New module envjournal.rs in kapel-wire: `role_uses(events: &[kapel_journal::Recorded]) -> Vec<kapel_system::envuse::RoleUse>`: for each project of kapel_project::registry::registry(events) in order, three entries with roles "center", "executor", "reviewer" on Harness::ClaudeCode.name() with project_archived = kapel_project::archive::archived(name, events) (this version has no per-role environment setting, so every project role uses Claude Code; say so in the doc comment). `disconnect_from_journal(core: &mut Core, name: &str) -> Result<(), EnvLifeError>`: calls envlife::disconnect_environment with envsessions::open_sessions and role_uses of core.events_after(0). Tests: after envlife::record_first_connections, a registered project p (kapel_project registry::register_next and registration_event; copy a minimal package from kapel-project's tests) refuses the disconnect of claude_code and the error text names p and executor, journal unchanged; after the owner's archive (archive::archive_project) it succeeds. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
