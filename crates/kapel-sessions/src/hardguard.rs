@@ -284,17 +284,23 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         req.session.role = Role::Center;
         req.session.started_by = Some("S-0".into());
         let temp = std::env::temp_dir();
+        let session_folder = PathBuf::from(&req.session.folder);
+        let root = temp.join("sub-root");
+        assert_ne!(root, session_folder);
         let scope = Scope {
             owner: "S-1".into(),
             items: vec!["P-001".into()],
             areas: Vec::new(),
         };
-        let roots = vec![temp.join("wt")];
+        let roots = vec![root.clone()];
         let got = start_subcenter(req.session, req.system, "S-1".into(), "p", roots, &[], scope, 2).expect("started");
         assert_eq!(got.hooks(), guard_hooks());
         let mut rule = got.rule(allow_all());
-        let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
+        let [(tool, inside), ..] = uses(&root.join("a.rs"));
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
+        let [(tool, in_folder), ..] = uses(&session_folder.join("a.rs"));
+        let answer = rule(&callback(hook(tool, &in_folder)));
+        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
         let [(tool, outside), ..] = uses(&temp.join("a.rs"));
         let answer = rule(&callback(hook(tool, &outside)));
         assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
