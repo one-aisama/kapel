@@ -9212,3 +9212,42 @@ files = ["crates/kapel-system/src/lifehistory.rs", "crates/kapel-system/src/lib.
 size = 100
 check = "cargo test -p kapel-system"
 what = """R-136, R-084. New module lifehistory.rs: `pub fn life_history<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>, name: &str) -> Vec<LifeRow>`, where LifeRow {seq, session, what: LifeWhat} and LifeWhat is Created, CopiedFrom{system, version}, Changed{version, why}, CopiedTo{system}, Archived. Rows come in journal order and only from the system events: system_created, system_changed, system_copied (one row CopiedFrom in the history of the copy, one row CopiedTo in the history of the origin) and system_archived. Events of other kinds or other systems and events with unreadable data give no row. The session is who.session of the event. Test with events produced by a live store: create, change, copy, archive; the history of the source lists the change, the copy and the archive."""
+
+# Item added by a sub-center for the center: SC-65: R-138 an environment is disconnected
+[[item]]
+id = "P-031"
+title = "An environment is disconnected and can be connected again"
+parent = ["R-138"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-031: SC-65: R-138 an environment is disconnected
+
+[[unit]]
+id = "U-762"
+item = "P-031"
+title = "what refuses the disconnect of an environment"
+deps = []
+files = ["crates/kapel-system/src/lib.rs", "crates/kapel-system/src/envuse.rs"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-138. kapel-system holds the list of environments (feed::Harness). New module envuse.rs, pure, no journal. Plain data given by the caller, environments named by a string (the wrapper name, as in EnvValue::NoData): `OpenSession { number: String, project: String, environment: String }` (the caller passes only open sessions) and `RoleUse { project: String, role: String, environment: String, project_archived: bool }`. `check_disconnect(environment: &str, open: &[OpenSession], uses: &[RoleUse]) -> Result<(), InUse>`: InUse { environment, sessions: Vec<OpenSession>, roles: Vec<RoleUse> } holds exactly the open sessions of this environment and the roles on it of projects that are not archived, in input order; Ok only when both are empty. InUse implements Display and Error: one text that names the environment, every session (number and project) and every role (project and role). Tests: a role of project p on environment x refuses and the text names p and the role; after that role moves to environment y it is Ok; a role of an archived project does not refuse; an open session refuses and is named; sessions and roles of other environments do not count; several holders are all named. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow."""
+
+[[unit]]
+id = "U-763"
+item = "P-031"
+title = "connected environments with history, folded from the journal"
+deps = ["U-762"]
+files = ["crates/kapel-system/src/lib.rs", "crates/kapel-system/src/envlink.rs"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-138. New module envlink.rs in kapel-system. Journal event kinds as constants `environment_connected` and `environment_disconnected`; `link_event(kind: LinkKind, environment: &str) -> kapel_journal::Event` builds the event with seq 0 (the writer sets it), project "kapel", who = owner (Role::Owner, other Who fields None), data {"environment": name}, all other optional fields None; LinkKind { Connected, Disconnected }. `Environments` is folded by `Environments::from_events(&[kapel_journal::Recorded])`: for each environment whether it is connected, plus a history of (environment, LinkKind, at_ms) in journal order; an event without a non-blank environment name, a connect of a connected one and a disconnect of a not connected one are skipped. Methods: is_connected(name), connected() (sorted names), history_of(name). `can_connect(name) -> Result<(), LinkError>` refuses a blank name and an already connected one; `can_disconnect(name, open: &[OpenSession], uses: &[RoleUse]) -> Result<(), LinkError>` refuses a not connected one, then uses envuse::check_disconnect (LinkError::InUse carries InUse). A disconnected environment keeps its history and can be connected again. Tests: use kapel_journal's Journal in a temporary folder the way other tests of the workspace do (or a small helper in this module) to get Recorded events: connect, disconnect, connect again gives connected with 3 history entries; disconnect of an environment in use gives InUse; blank and double connect, and disconnect of an unknown one, are errors. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow."""
+
+[[unit]]
+id = "U-764"
+item = "P-031"
+title = "connect and disconnect of an environment written to the journal"
+deps = ["U-763"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/envlife.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-138, R-099. New module envlife.rs in kapel-wire: `connect_environment(core: &mut Core, name: &str) -> Result<(), EnvLifeError>` and `disconnect_environment(core: &mut Core, name: &str, open: &[OpenSession], uses: &[RoleUse]) -> Result<(), EnvLifeError>` (thiserror: the kapel_system envlink LinkError, or CoreError). Each folds Environments::from_events(core.events_after(0)), calls can_connect / can_disconnect, and on Ok records link_event through core.record; a refusal writes nothing. Tests with testdir::TestDir and Core: disconnect an environment used by a project role: refused, the error text names the project and role, the journal is unchanged; after the role moves to another environment: done; the history of the environment keeps the disconnect; it can be connected again. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow."""
