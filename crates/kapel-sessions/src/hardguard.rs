@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::decision::{Asker, PermRequest, PermRule, to_answer};
 use crate::guarded::{decide_guarded, objection};
-use crate::launchargs::{BashBoundary, launch_args};
+use crate::launchargs::launch_args;
 use crate::start::Started;
 use crate::startsub::SubcenterStart;
 
@@ -25,22 +25,8 @@ pub fn guard_hooks() -> Vec<HookSpec> {
 
 /// The answer to the input of a hook callback: a hook deny for a guard objection or a missing
 /// tool name, otherwise continue. Never a hook allow, so the permission rules still apply.
-pub fn answer_hook(input: &Value, roots: &[PathBuf], boundary: BashBoundary) -> Answer {
-    let tool = input.get("tool_name").and_then(Value::as_str);
-    answer_hook_on(path_os(boundary, tool), input, roots)
-}
-
-/// The path OS for a caller that names only a boundary; a launch passes the device OS instead.
-/// The lexical Bash check exists only for Windows; file paths keep the OS Kapel runs on.
-fn path_os(boundary: BashBoundary, tool: Option<&str>) -> Os {
-    match boundary {
-        BashBoundary::Lexical if cfg!(windows) || tool == Some("Bash") => Os::Windows,
-        BashBoundary::Sandbox | BashBoundary::Lexical => Os::Linux,
-    }
-}
-
-/// [`answer_hook`] by the rules of the OS of the session's device.
-fn answer_hook_on(os: Os, input: &Value, roots: &[PathBuf]) -> Answer {
+/// Paths are read by the rules of `os`, the OS of the session's device.
+pub fn answer_hook(input: &Value, roots: &[PathBuf], os: Os) -> Answer {
     if !is_pre_tool_use(input) {
         return Answer::Continue;
     }
@@ -56,22 +42,7 @@ fn answer_hook_on(os: Os, input: &Value, roots: &[PathBuf]) -> Answer {
 
 /// The rule of a session: permission requests go through the guarded decision, hook callbacks
 /// through the guard. `write_roots` is `None` for an unrestricted session.
-pub fn session_rule(
-    rules: Vec<PermRule>,
-    asker: Asker,
-    write_roots: Option<Vec<PathBuf>>,
-    boundary: BashBoundary,
-) -> Rule {
-    rule_on(move |tool| path_os(boundary, tool), rules, asker, write_roots)
-}
-
-/// [`session_rule`] with the path OS of each tool use given by `os_of`.
-fn rule_on(
-    os_of: impl Fn(Option<&str>) -> Os + Send + 'static,
-    rules: Vec<PermRule>,
-    asker: Asker,
-    write_roots: Option<Vec<PathBuf>>,
-) -> Rule {
+pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<PathBuf>>, os: Os) -> Rule {
     Box::new(move |incoming| match incoming {
         Incoming::CanUseTool { tool_name, input, .. } => {
             let req = PermRequest {
@@ -80,10 +51,10 @@ fn rule_on(
                 asker,
             };
             let roots = write_roots.as_deref();
-            to_answer(&decide_guarded(&rules, &req, roots, os_of(Some(tool_name))))
+            to_answer(&decide_guarded(&rules, &req, roots, os))
         }
         Incoming::HookCallback { input, .. } => Some(match &write_roots {
-            Some(roots) => answer_hook_on(os_of(input.get("tool_name").and_then(Value::as_str)), input, roots),
+            Some(roots) => answer_hook(input, roots, os),
             None => Answer::Continue,
         }),
         _ => None,
@@ -105,7 +76,7 @@ fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, folder: &str, w
     Launch {
         args: launch_args(os, Path::new(folder), Some(write_roots)),
         hooks: guard_hooks(),
-        rule: rule_on(move |_| os, rules, asker, Some(write_roots.to_vec())),
+        rule: session_rule(rules, asker, Some(write_roots.to_vec()), os),
     }
 }
 
@@ -172,9 +143,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     /// The OS of the tests that use real host paths.
     const HOST: Os = if cfg!(windows) { Os::Windows } else { Os::Linux };
 
-    /// A path under the repository root of the tests, absolute on the current system.
+    /// A path text under the repository root of the tests, absolute on a Windows device.
     fn repo(rest: &str) -> PathBuf {
-        Path::new(if cfg!(windows) { r"C:\repo" } else { "/repo" }).join(rest)
+        PathBuf::from(format!(r"C:\repo\{rest}"))
     }
 
     fn roots() -> Vec<PathBuf> {
@@ -197,7 +168,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     }
 
     fn assert_denied(input: &Value, why: &str) {
-        let got = answer_hook(input, &roots(), BashBoundary::Lexical);
+        let got = answer_hook(input, &roots(), Os::Windows);
         assert!(
             matches!(&got, Answer::HookDeny(m) if m.starts_with("write guard: ") && m.contains(why)),
             "{input}: {got:?}"
@@ -217,7 +188,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     #[test]
     fn outside_is_denied_and_inside_continues() {
         let roots = [PathBuf::from(r"C:\repo\wt")];
-        let answer = |tool, input| answer_hook_on(Os::Windows, &hook(tool, &input), &roots);
+        let answer = |tool, input| answer_hook(&hook(tool, &input), &roots, Os::Windows);
         for (tool, input) in uses(Path::new(r"C:\repo\a.rs")) {
             let got = answer(tool, input);
             assert!(
@@ -233,7 +204,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     #[test]
     fn a_read_and_another_event_continue() {
         let outside = json!({ "file_path": repo("a.rs") });
-        let answer = |input: &Value| answer_hook(input, &roots(), BashBoundary::Lexical);
+        let answer = |input: &Value| answer_hook(input, &roots(), Os::Windows);
         assert_eq!(answer(&hook("Read", &outside)), Answer::Continue);
         let mut other = hook("Write", &outside);
         other["hook_event_name"] = json!("PostToolUse");
@@ -257,7 +228,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
                 effect,
                 class,
             };
-            session_rule(vec![all], Asker::Executor, write_roots, BashBoundary::Lexical)
+            session_rule(vec![all], Asker::Executor, write_roots, Os::Windows)
         };
         let ask = |tool: &str, input: &Value| Incoming::CanUseTool {
             request_id: "q".into(),

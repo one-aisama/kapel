@@ -12,8 +12,7 @@ use kapel_plan::parse_plan;
 use kapel_sessions::start::WorkerRequest;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{
-    BashBoundary, Effect, Effort, Launch, NewSession, PermRule, Permissions, Started, SystemRef, answer_hook,
-    start_reviewer,
+    Effect, Effort, Launch, NewSession, PermRule, Permissions, Started, SystemRef, answer_hook, start_reviewer,
 };
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -109,9 +108,9 @@ async fn launched(os: Os, hook_input: &Value, want: &str) -> R<Vec<String>> {
     Ok(received)
 }
 
-/// The hook input of a Bash command that reads an absolute path outside the reviewer's folder.
+/// The hook input of a Bash command that reads a path outside the reviewer's folder, absolute on a Windows device.
 fn read_outside() -> Value {
-    let command = format!("cat {}", repo("a.rs").display());
+    let command = r"cat C:\repo\a.rs";
     json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":command}})
 }
 
@@ -138,7 +137,7 @@ async fn with_the_sandbox_the_process_gets_the_settings_and_the_read_continues()
 #[tokio::test]
 async fn on_windows_the_process_gets_no_sandbox_and_the_read_is_denied() -> R {
     let hook_input = read_outside();
-    let Answer::HookDeny(reason) = answer_hook(&hook_input, &[], BashBoundary::Lexical) else {
+    let Answer::HookDeny(reason) = answer_hook(&hook_input, &[], Os::Windows) else {
         return Err("the read is not denied".into());
     };
     let received = launched(Os::Windows, &hook_input, &outgoing::hook_deny("q2", &reason)).await?;
