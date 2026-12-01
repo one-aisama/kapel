@@ -146,6 +146,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-core",
  "kapel-gate",
+ "kapel-journal",
  "kapel-metrics",
  "kapel-model",
  "kapel-plan",
