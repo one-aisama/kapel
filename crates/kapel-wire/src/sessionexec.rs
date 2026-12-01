@@ -82,12 +82,26 @@ impl<H: Harness> Executor for SessionExecutor<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_plan::parse_plan;
+    use crate::linestart::{LineStart, start_line};
+    use crate::status::record_move;
+    use crate::testdir::TestDir;
+    use kapel_core::core::Core;
+    use kapel_model::UnitStatus;
+    use kapel_plan::{MoveProof, parse_plan};
+    use kapel_runs::run::RunId;
     use kapel_sessions::{Effort, NewSession, Permissions, StartItem, SystemRef, WorkerInput};
 
-    /// Asks for a session in a relative folder and counts the launches.
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    const PLAN: &str = r#"
+wave = 1
+unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, what = "one" }]
+"#;
+
+    /// Asks for a session in `folder` and keeps the prompts it launched.
     struct StandIn {
-        launched: u32,
+        folder: String,
+        launched: Vec<String>,
     }
 
     impl Harness for StandIn {
@@ -95,7 +109,7 @@ mod tests {
             Ok(WorkerRequest {
                 session: NewSession {
                     device: "dev-a".into(),
-                    folder: "wt".into(),
+                    folder: self.folder.clone(),
                     role,
                     model: "m1".into(),
                     effort: Effort::Low,
@@ -112,23 +126,74 @@ mod tests {
             })
         }
 
-        fn launch(&mut self, _started: &Started) -> Result<(), String> {
-            self.launched += 1;
+        fn launch(&mut self, started: &Started) -> Result<(), String> {
+            self.launched.push(started.prompt.clone());
             Ok(())
         }
     }
 
     #[test]
-    fn a_refused_admission_carries_its_event_and_nothing_can_be_launched() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_good_start_records_the_session_and_launches_the_prompt_of_the_unit() -> R {
+        let dir = TestDir::new("sessionexec", "good")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
-        let plan = parse_plan("wave = 1\nunit = []").map_err(|e| format!("{e:?}"))?;
-        let mut executor = SessionExecutor::new(StandIn { launched: 0 }, "p".into(), plan, rules, None);
-        let refused = executor.admit("U-001", &[]).err().ok_or("admitted")?;
-        assert_eq!(refused.reason, "the folder of a session must be absolute");
-        let kind = refused.event.map(|event| event.kind);
-        assert_eq!(kind.as_deref(), Some("session_start_rejected"));
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            launched: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(result, LineStart::Started(RunId(1)));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            ["run_queued", "session_created", "run_started", "active_started"]
+        );
+        let prompts = &executor.harness.launched;
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts.iter().all(|p| p.starts_with("Unit U-001: One\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_start_records_the_refusal_and_the_stuck_move_and_never_launches() -> R {
+        let dir = TestDir::new("sessionexec", "refused")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: "wt".into(),
+            launched: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        let reason = "the folder of a session must be absolute";
+        assert_eq!(result, LineStart::Failed(reason.into()));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["session_start_rejected", kapel_journal::state::STATUS_KIND]);
+        let status = State::from_events(core.events_after(0)).status("U-001");
+        assert_eq!(status, Some(UnitStatus::Stuck));
         assert!(executor.start("U-001").is_err());
-        assert_eq!(executor.harness.launched, 0);
+        assert!(executor.harness.launched.is_empty());
         Ok(())
     }
 }
