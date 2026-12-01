@@ -7849,3 +7849,35 @@ files = ["crates/kapel/src/stop.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """Serves R-116. Review notes of U-629, tests in crates/kapel/src/stop.rs only (no behaviour change): (1) a stand-in that accepts, reads and never answers while the wait is short gives exit 1 with nothing on stdout (the read-timeout case the feature exists for); (2) a stand-in that removes its socket file and then closes without answering gives exit 0 and `kapel core stopped`; (3) the stand-in helper must not hang a test when stop_within connects fewer times than expected: bound its accept loop (non-blocking accept with a deadline of a few seconds) so such a test fails instead. Tests run on Linux and Windows; on Windows removing a bound socket file works through kapel_core::channel::remove. No long fixed sleeps. Do not change other crates."""
+
+# ---------- units added by a sub-center for item P-026: SC-42: review notes of U-612, U-579 and U-625 (R-051)
+
+[[unit]]
+id = "U-642"
+item = "P-026"
+title = "kapel-wire: a commit already handed in starts no second reviewer"
+deps = ["U-585"]
+files = ["crates/kapel-wire/src/handin.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Review note of U-612. In crates/kapel-wire/src/handin.rs: when the journal already holds result_handed_in of this session for the same unit and commit, a repeated hand-in is refused: record result_refused (same shape as the other refusals, reason: the commit is already handed in), answer StepOutcome::ResultRefused and start no reviewer. A new commit of the same session is still accepted. Test on a real journal (TestDir guard): same commit twice gives one reviewer call; another commit is accepted. Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""
+
+[[unit]]
+id = "U-643"
+item = "P-026"
+title = "kapel-wire: a failed or unnamed reviewer and sub-center start is refused in the journal"
+deps = ["U-642"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Review note of U-579. In crates/kapel-wire/src/sessionexec.rs: (1) a reviewer or sub-center request with a blank (empty or whitespace) session number is refused before the start checks, like the executor's; (2) when harness.launch of a reviewer or sub-center fails, the Rejected carries a session_start_rejected event (kapel_sessions::NewEvent built from the started record: project, reason, unit for the reviewer) so the loop journals it and the failure is not silent. Tests with the stand-in Harness (a launch that can fail). Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""
+
+[[unit]]
+id = "U-644"
+item = "P-026"
+title = "kapel-wire: the subcenter_scope event keeps the line cap and the worktree roots"
+deps = ["U-585"]
+files = ["crates/kapel-wire/src/subcenterstart.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """Review note of U-625. In crates/kapel-wire/src/subcenterstart.rs: the subcenter_scope event data also holds line_cap and worktree_roots (as strings) from the ask, so the journal keeps everything the start was made with; reading scopes ignores the extra fields. The test of the successful start asserts the whole event data (owner, items, areas, line_cap, worktree_roots). Every session folder and write root in tests must be absolute on Windows too (std::env::temp_dir() or the TestDir path)."""
