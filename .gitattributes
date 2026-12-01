@@ -1,0 +1,3 @@
+# Module lists of the crates: two units adding modules at once both keep their lines (union merge);
+# a wrong result is caught by the full check after the merge.
+crates/*/src/lib.rs merge=union
