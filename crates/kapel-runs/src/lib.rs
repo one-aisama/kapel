@@ -8,6 +8,7 @@ pub mod local;
 pub mod order;
 pub mod outcome;
 pub mod parts;
+pub mod prepare;
 pub mod run;
 pub mod sandbox;
 pub mod slotwait;
