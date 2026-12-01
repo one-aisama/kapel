@@ -71,8 +71,11 @@ mod tests {
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+    /// The result, the new event kinds and the status after.
+    type Ran = (Result<(), ApplyError>, Vec<String>, Option<UnitStatus>);
+
     /// Withdraws the stuck U-1; gives the result, the new event kinds and the status after.
-    fn run(name: &str, view: bool) -> R<(Result<(), ApplyError>, Vec<String>, Option<UnitStatus>)> {
+    fn run(name: &str, view: bool) -> R<Ran> {
         let dir = TestDir::new("centerwithdraw", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let proof = MoveProof {
