@@ -9387,3 +9387,15 @@ files = ["crates/kapel-project/src/archive.rs", "crates/kapel-project/src/projec
 size = 70
 check = "cargo test -p kapel-project"
 what = """R-134, R-136: a system is archived only when no project outside the archive is built by it, so a return must not break that. Give return_project (added earlier in this item set; no other crate calls it yet) a `store: &SystemStore` argument and a new ArchiveError::SystemArchived(name) refusal when the project's current_system is archived in the store (an archived project first switches to another system). A project without a system, or with one the store does not know, returns as before. Update the callers in this crate. Tests: refused with the system's name, then switch and return works."""
+
+# ---------- units added by a sub-center for item P-005: SC-59 non-blocking review note on U-738 (R-051)
+
+[[unit]]
+id = "U-776"
+item = "P-005"
+title = "gate prepare step writes no rustc info cache through a link"
+deps = []
+files = ["crates/kapel-runs/src/prepare.rs"]
+size = 30
+check = "cargo test -p kapel-runs"
+what = """R-077, review note on U-738: a committed real target folder holding a symlink target/.rustc_info.json would make cargo fetch, which runs outside the sandbox, write its rustc info cache through that link. Turn the cache off for the prepare (cargo reads the variable CARGO_CACHE_RUSTC_INFO=0; check that it really works) so that nothing is written there. Test: with such a link to a file outside the project, which holds a known text, a prepare of a package without dependencies gives Some(0) and the linked file is unchanged; check that the test fails without the fix."""
