@@ -11,6 +11,7 @@ pub mod device;
 pub mod diffcheck;
 pub mod failure;
 pub mod freshtree;
+pub mod gatepath;
 pub mod gateresult;
 pub mod giveout;
 pub mod inbox;
