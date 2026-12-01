@@ -14,6 +14,7 @@ pub mod mergejob;
 pub mod projectfiles;
 pub mod queued;
 pub mod recover;
+pub mod remotelaunch;
 mod reviewjournal;
 pub mod reviews;
 pub mod serve;
