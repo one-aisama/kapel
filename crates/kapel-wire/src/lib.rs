@@ -23,6 +23,7 @@ pub mod runevents;
 pub mod session;
 pub mod status;
 pub mod subcenter;
+pub mod systemgate;
 #[cfg(test)]
 mod testdir;
 pub mod usageguard;
