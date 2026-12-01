@@ -22,6 +22,7 @@ use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
+use kapel_project::archiveeffects::gives_out;
 use kapel_runs::run::RunId;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -355,6 +356,7 @@ fn merge(
 /// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. The Done move and
 /// the give-outs are one batch before the first line start (R-099). An error of a give-out (other than a refusal) or
 /// of a line start does not stop the other starts; after all of them the first error in give-out order is returned.
+/// In an archived project the unit is only finished and nothing is given out (R-134).
 fn full_run(
     core: &mut Core,
     ctx: &LoopContext,
@@ -371,6 +373,14 @@ fn full_run(
             return Ok(None);
         }
         enlist(core, ctx.plan)?;
+        if !gives_out(ctx.project, core.events_after(0)) {
+            let proof = MoveProof {
+                merged: true,
+                full_run_green: green,
+            };
+            record_move(core, &unit, UnitStatus::Done, Role::Program, &proof)?;
+            return Ok(Some(Vec::new()));
+        }
         let results = finish_and_give_out(
             core,
             ctx.plan,
@@ -447,7 +457,8 @@ pub(crate) mod tests {
     use kapel_journal::Who;
     use kapel_merge::queue::Entry;
     use kapel_metrics::settings::Settings;
-    use kapel_plan::{RefusalKind, parse_plan};
+    use kapel_plan::{PlanFile, RefusalKind, parse_plan};
+    use kapel_project::archive::{archive_project, return_project};
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::projectsystem::switch_system;
     use kapel_project::registry::registration_event;
@@ -1138,6 +1149,115 @@ pub(crate) mod tests {
         assert_eq!(State::from_events(events).status("U-3"), Some(UnitStatus::Running));
         let systems = ["U-1", "U-2", "U-3"].map(|unit| system_of_unit("demo", unit, events));
         assert_eq!(systems, ["web", "docs", "docs"].map(|s| Some(s.to_string())));
+        Ok(())
+    }
+
+    type Fallible<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// `PLAN` with a second unit that depends on U-1.
+    fn dependent_plan() -> Fallible<PlanFile> {
+        let second = "[[unit]]\nid = \"U-2\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"b.rs\"]\nsize = 50\n\
+             check = \"cargo test\"\nwhat = \"w\"\ndeps = [\"U-1\"]\n";
+        Ok(parse_plan(&format!("{PLAN}\n{second}")).map_err(|e| format!("{e:?}"))?)
+    }
+
+    fn owner() -> Who {
+        Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    fn register_demo(core: &mut Core) -> Fallible {
+        let element = Element {
+            id: "a".into(),
+            kind: ElementKind::Guard,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "x".into(),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![element],
+            docs: vec![],
+        };
+        let card = register(1, "demo", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, owner())?)?;
+        Ok(())
+    }
+
+    /// The owner archives the project "demo" or brings it back.
+    fn set_archived(core: &mut Core, archived: bool) -> Fallible {
+        let events = core.events_after(0);
+        let event = if archived {
+            archive_project("demo", events, owner())
+        } else {
+            return_project("demo", events, owner(), &SystemStore::default())
+        };
+        core.record(event.map_err(|e| format!("{e:?}"))?)?;
+        Ok(())
+    }
+
+    fn send(core: &mut Core, ctx: &LoopContext, signal: Signal) -> Fallible<Vec<StepOutcome>> {
+        let reading = UsageReading { percent: 10 };
+        let done = step(core, ctx, &mut StandIn(None), reading, signal);
+        Ok(done.map_err(|e| format!("{e:?}"))?)
+    }
+
+    /// Gives out the next unit, which must be U-1, and moves it to Merged.
+    fn merge_first(core: &mut Core, ctx: &LoopContext) -> Fallible {
+        send(core, ctx, Signal::Next)?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
+            record_move(core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_archived_project_gets_no_give_out_until_it_returns() -> Fallible {
+        let dir = TestDir::new("buildloop", "archived")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = dependent_plan()?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        register_demo(&mut core)?;
+        merge_first(&mut core, &ctx)?;
+        set_archived(&mut core, true)?;
+        let full = Signal::FullRun {
+            unit: "U-1".into(),
+            green: true,
+        };
+        let done = send(&mut core, &ctx, full)?;
+        assert_eq!(done, [StepOutcome::Done { unit: "U-1".into() }]);
+        let recorded = core.events_after(0).len();
+        assert_eq!(send(&mut core, &ctx, Signal::Next)?, [StepOutcome::Idle]);
+        assert_eq!(core.events_after(0).len(), recorded);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status("U-1"), Some(UnitStatus::Done));
+        assert_eq!(state.status("U-2"), Some(UnitStatus::InList));
+        set_archived(&mut core, false)?;
+        let started = StepOutcome::Started {
+            unit: "U-2".into(),
+            run: RunId(2),
+        };
+        assert_eq!(send(&mut core, &ctx, Signal::Next)?, [started]);
         Ok(())
     }
 }
