@@ -130,8 +130,9 @@ def modules_check():
 
 
 def covered_by_workspace_tests(check):
-    """True for `cargo test -p <crate>...` with at most one plain test-name filter and no other options."""
-    return re.fullmatch(r"cargo test(?: -p [A-Za-z0-9_-]+)+(?: [A-Za-z0-9_:]+)?", check.strip()) is not None
+    """True for `cargo test -p <crate>...` (at most one plain test-name filter, no other options), or several joined by &&."""
+    one = r"cargo test(?: -p [A-Za-z0-9_-]+)+(?: [A-Za-z0-9_:]+)?"
+    return re.fullmatch(rf"{one}(?: && {one})*", check.strip()) is not None
 
 
 def steps(unit_check):
