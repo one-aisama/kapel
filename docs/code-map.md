@@ -274,5 +274,6 @@
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
+| `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, one nudge, or give up (R-015, R-058). |
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: a rejected rate limit, else the percent assumed by the local config (R-039). |
