@@ -6593,3 +6593,15 @@ files = ["crates/kapel-wire/src/systemgate.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-133, R-050, R-058. In crates/kapel-wire/src/systemgate.rs: `CommitSettled { Waiting, Settled(UnitStatus) }` and `settle_commit(core, unit: &str, mark: &GateMark, verdict: &kapel_gate::review::Verdict, tip: &Fingerprint) -> Result<CommitSettled, MoveRecordError>`: when the mark's outcome is NoResult (a required system has no result yet: no result is not red) it records only the gate result with crate::gateresult::record_gate_result and returns Waiting, the unit stays at the gate; otherwise it is crate::gateresult::settle_at_gate. The mark passed in is OsResultStore::gate_mark(tip, required), so also add `settle_on_systems(core, unit, store: &OsResultStore, settings: &Settings, verdict, tip) -> Result<CommitSettled, SystemSettleError>` with `SystemSettleError { Required(RequiredSettingError), Move(MoveRecordError) }`, which takes required_systems from the settings and calls settle_commit with the store's gate_mark; an unset list changes nothing. Tests on a real journal, unit moved to AtGate with status::record_move: linux green + windows red with an accepted verdict gives Running and the journaled gate_result has failed_steps ["windows: test"]; both green gives InMergeQueue; windows missing gives Waiting, the unit stays AtGate and the gate_result outcome is no result; no required_systems setting is an error and nothing is recorded. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+# ---------- units added by a sub-center for item P-015: SC-34: setting changes journaled and replayed (R-106)
+
+[[unit]]
+id = "U-531"
+item = "P-015"
+title = "setting changes, lists included, are journaled and replayed"
+deps = []
+files = ["crates/kapel-wire/src/settingslog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-106. New module settingslog.rs in kapel-wire. change_setting(core, &mut Settings, project, name, new, who, why, at_ms) and change_list_setting(...) for list values: apply the change to a clone, append one event (kind setting_changed with the whole kapel_metrics::settings::Change as data, or list_setting_changed with the ListChange), and only after the write succeeded replace the caller's settings; a refused change or a failed write leaves the caller's settings and (for a refusal) the journal unchanged. settings_from_events(events, project) rebuilds with Settings::replay(DEFAULTS, ..) and then replay_lists(..); an event whose data does not parse is an error, not skipped. Tests on a real journal in a TestDir: value and list changes replay after reopening to the same Settings; a failed write (note with seq u64::MAX trick as in run.rs tests) leaves the settings as before; a broken record refuses the replay."""
