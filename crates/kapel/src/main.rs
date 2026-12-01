@@ -110,7 +110,10 @@ fn serve_core(
     if UnixStream::connect(socket).is_ok() {
         return Err(format!("a core is already running on {}", socket.display()));
     }
-    let mut core = Core::open(journal).map_err(|e| e.to_string())?;
+    let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
+    let config = kapel::localconfig::local_config_text(&|name| std::env::var(name).ok())?;
+    let pairs = kapel::wire_secrets::secrets(env, &config)?;
+    let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
     let driver = build.map(|build| build(&mut core)).transpose()?;
     serve_loop(core, socket, stop, TURN, driver).map_err(|e| e.to_string())
 }
