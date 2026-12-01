@@ -8,6 +8,7 @@ use crate::handin::accept_hand_in;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
+use crate::projectlife::{ProjectLifeError, leave_merge_queue};
 use crate::runevents::{record_codemap_built, record_merge_finished};
 use crate::status::{MoveRecordError, record_move};
 use crate::subcenterstart::start_subcenter_step;
@@ -168,6 +169,14 @@ pub enum LoopError {
     ProjectArchived(String),
     SystemLog(SystemLogError),
     GatePath(GatePathError),
+    /// A unit of an archived project did not leave the merge queue (R-134).
+    ProjectLife(ProjectLifeError),
+}
+
+impl From<ProjectLifeError> for LoopError {
+    fn from(e: ProjectLifeError) -> Self {
+        Self::ProjectLife(e)
+    }
 }
 
 impl From<SystemLogError> for LoopError {
@@ -230,7 +239,10 @@ pub fn step(
             mark,
             verdict,
             tip,
-        } => outcomes.push(core.batch(|core| worked(core, ctx.project, unit, &mark, &verdict, &tip))?),
+        } => outcomes.push(core.batch(|core| {
+            let settled = worked(core, ctx.project, unit, &mark, &verdict, &tip)?;
+            keep_out_of_queue(core, ctx.project, settled)
+        })?),
         Signal::Gated {
             unit,
             repo,
@@ -248,7 +260,10 @@ pub fn step(
                 commit: &commit,
                 env_version: &env_version,
             };
-            outcomes.push(core.batch(|core| gated(core, ctx, &input, system, &gate, &verdict))?);
+            outcomes.push(core.batch(|core| {
+                let settled = gated(core, ctx, &input, system, &gate, &verdict)?;
+                keep_out_of_queue(core, ctx.project, settled)
+            })?);
         }
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
@@ -326,6 +341,18 @@ fn worked(
     } else {
         StepOutcome::NeedsCenter { unit }
     })
+}
+
+/// A going run may finish while its project is archived: a unit it queued leaves the merge queue at once and goes
+/// to the center (R-134). The caller batches this with the settling (R-099).
+fn keep_out_of_queue(core: &mut Core, project: &str, settled: StepOutcome) -> Result<StepOutcome, LoopError> {
+    match settled {
+        StepOutcome::Queued { unit } if !gives_out(project, core.events_after(0)) => {
+            leave_merge_queue(core, project, &unit)?;
+            Ok(StepOutcome::NeedsCenter { unit })
+        }
+        other => Ok(other),
+    }
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
@@ -465,6 +492,7 @@ pub(crate) mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
     use crate::testdir::TestDir;
+    use crate::unitdiff::tests::{commit, repository};
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_gate::review::ReviewerFacts;
@@ -1349,6 +1377,89 @@ pub(crate) mod tests {
             run: RunId(2),
         };
         assert_eq!(send(&mut core, &ctx, rework)?, [started]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_settled_in_an_archived_project_does_not_stay_in_the_merge_queue() -> Fallible {
+        let repo = repository("loop-archived-queue")?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+        let base = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+        let head = commit(&repo)?;
+        let mut settings = Settings::default();
+        settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+        for (by_system, archived) in [(false, true), (false, false), (true, true), (true, false)] {
+            let case = format!("queue-{by_system}-{archived}");
+            let dir = TestDir::new("buildloop", &case)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &settings,
+                running_subcenters: &[],
+            };
+            register_demo(&mut core)?;
+            send(&mut core, &ctx, Signal::Next)?;
+            if archived {
+                set_archived(&mut core, true)?;
+            }
+            let tip = Fingerprint::of(&head, "1");
+            let gate = Gate {
+                steps: vec![StepResult {
+                    name: "test".into(),
+                    exit: Some(0),
+                }],
+            };
+            let facts = ReviewerFacts {
+                reviewer_session: "r".into(),
+                executor_session: "e".into(),
+                reviewer_started_at: 2,
+                commit_at: 1,
+                history_items: 0,
+            };
+            let verdict = Verdict::record(&facts, tip.clone(), true, "text").map_err(|e| format!("{e:?}"))?;
+            let signal = if by_system {
+                Signal::Gated {
+                    unit: "U-1".into(),
+                    repo: repo.to_path_buf(),
+                    base: base.clone(),
+                    commit: head.clone(),
+                    env_version: "1".into(),
+                    system: Os::Linux,
+                    gate,
+                    verdict,
+                }
+            } else {
+                Signal::Worked {
+                    unit: "U-1".into(),
+                    mark: GateMark::from_gate(&gate, tip.clone()),
+                    verdict,
+                    tip,
+                }
+            };
+            let done = send(&mut core, &ctx, signal)?;
+            let unit = "U-1".to_string();
+            let (want, status) = if archived {
+                (StepOutcome::NeedsCenter { unit }, UnitStatus::Running)
+            } else {
+                (StepOutcome::Queued { unit }, UnitStatus::InMergeQueue)
+            };
+            assert_eq!(done, [want], "{case}");
+            let events = core.events_after(0);
+            assert_eq!(State::from_events(events).status("U-1"), Some(status), "{case}");
+            let left = events.iter().map(Recorded::event).filter(|e| e.kind == "queue_left");
+            let left: Vec<_> = left.map(|e| (e.project.as_str(), e.unit.as_deref())).collect();
+            let want_left = if archived { vec![("demo", Some("U-1"))] } else { vec![] };
+            assert_eq!(left, want_left, "{case}");
+        }
         Ok(())
     }
 }
