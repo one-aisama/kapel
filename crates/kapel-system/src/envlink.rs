@@ -210,4 +210,40 @@ mod tests {
         assert_eq!(folded.can_disconnect("x", &[], &uses), held);
         assert_eq!(folded.can_disconnect("x", &[], &[]), Ok(()));
     }
+
+    #[test]
+    fn refusal_texts_name_what_they_carry() {
+        let events = recorded("texts", vec![link_event(Connected, "x")]);
+        let folded = Environments::from_events(&events);
+        let uses = [RoleUse {
+            project: "p".into(),
+            role: "executor".into(),
+            environment: "x".into(),
+            project_archived: false,
+        }];
+        let in_use = folded.can_disconnect("x", &[], &uses).unwrap_err();
+        assert_eq!(
+            in_use.to_string(),
+            "environment x is in use; role executor of project p"
+        );
+        let blank = folded.can_connect(" ").unwrap_err();
+        assert_eq!(blank.to_string(), "the environment name is blank");
+        let already = folded.can_connect("x").unwrap_err();
+        assert_eq!(already.to_string(), "environment x is already connected");
+        let not_connected = folded.can_disconnect("y", &[], &[]).unwrap_err();
+        assert_eq!(not_connected.to_string(), "environment y is not connected");
+    }
+
+    #[test]
+    fn not_connected_is_refused_before_in_use() {
+        let uses = [RoleUse {
+            project: "p".into(),
+            role: "executor".into(),
+            environment: "y".into(),
+            project_archived: false,
+        }];
+        assert!(check_disconnect("y", &[], &uses).is_err());
+        let refused = Environments::default().can_disconnect("y", &[], &uses);
+        assert_eq!(refused, Err(LinkError::NotConnected("y".into())));
+    }
 }
