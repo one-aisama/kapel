@@ -5988,3 +5988,15 @@ files = ["crates/kapel-system/src/replay.rs", "crates/kapel-system/src/hookrules
 size = 85
 check = "cargo test -p kapel-system"
 what = """R-088, replay protection. In replay.rs, `changed` also calls hookrules::check_hooks(stored system hooks, became hooks, the actor read from the data) next to the guard recheck; a breach is a new `Fault::Hook(Breach)`. Tests (like the forged-event tests in replayguard.rs; put them where the files stay small): events recorded live replay to an equal store, both an owner-word switch-off of a security hook and a free center change of a quality hook; forged system_changed events without owner_word that switch off, rewrite, move to quality or remove a security hook are refused with Fault::Hook and the right seq; the removal replays with the word; a forged topic change is refused even with the word; a forged added disabled hook is refused; a forged hook with a forcing topic and class quality is refused (by validation)."""
+
+# ---------- units added by a sub-center for item P-019: review note of U-439
+
+[[unit]]
+id = "U-476"
+item = "P-019"
+title = "kapel-project: correct the last two stale doc comments"
+deps = []
+files = ["crates/kapel-project/src/registry.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 4
+check = "cargo test -p kapel-project"
+what = """Two comments in crates/kapel-project are stale. In src/registry.rs the doc comment of registration_event says the journal writer sets seq: Journal::append keeps seq as given; word it like the step_event comment in src/steplog.rs. The crate doc in src/lib.rs names only card, registration and description: describe the crate as it is now (registration, new-project template, description, stack, structure, skeleton). Update docs/code-map.md if the gate asks for it. No code change."""
