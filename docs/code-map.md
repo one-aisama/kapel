@@ -215,6 +215,7 @@
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-wire/src/usageguard.rs` | Wiring of the usage threshold decision to give-out and the journal (R-039). |
+| `crates/kapel-wire/src/violation.rs` | Violations of text rules recorded in the journal (R-087). |
 | `crates/kapel-wire/src/waker.rs` | Wiring of the wake decision for a waiting session to the journal (R-091). |
 | `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
 | `crates/kapel-wire/src/withdraw.rs` | Withdraws a unit: cancels its runs, leaves the merge queue, records the branch close and the move to Dropped (R-047, R-044, R-099). |

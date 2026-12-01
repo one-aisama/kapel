@@ -326,6 +326,7 @@ dependencies = [
  "kapel-claude",
  "kapel-core",
  "kapel-device",
+ "kapel-env",
  "kapel-gate",
  "kapel-journal",
  "kapel-merge",

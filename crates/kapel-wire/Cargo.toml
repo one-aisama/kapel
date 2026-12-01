@@ -16,6 +16,7 @@ kapel-plan = { path = "../kapel-plan" }
 kapel-merge = { path = "../kapel-merge" }
 kapel-word = { path = "../kapel-word" }
 kapel-device = { path = "../kapel-device" }
+kapel-env = { path = "../kapel-env" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-gate = { path = "../kapel-gate" }
