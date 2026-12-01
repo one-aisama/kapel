@@ -42,6 +42,9 @@ pub struct GateStep {
 pub struct Roles {
     pub executor: RoleSetting,
     pub reviewer: RoleSetting,
+    /// Without it the program starts no center session.
+    #[serde(default)]
+    pub center: Option<RoleSetting>,
 }
 
 /// The model and the effort of one role.
@@ -127,6 +130,8 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         ("roles.reviewer.model", &project.roles.reviewer.model),
     ];
     texts.extend(code_map.map(|path| ("code_map", path)));
+    let center = project.roles.center.as_ref();
+    texts.extend(center.map(|role| ("roles.center.model", role.model.as_str())));
     if let Some((field, _)) = texts.iter().find(|(_, value)| value.trim().is_empty()) {
         return refuse(field, "is blank");
     }
@@ -245,6 +250,7 @@ effort = "high"
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),
+                center: None,
             },
         };
         assert_eq!(parse_project(FULL)?, expected);
@@ -260,6 +266,27 @@ effort = "high"
         assert_eq!(project.gate, Vec::new());
         assert_eq!(project.code_map, None);
         Ok(())
+    }
+
+    #[test]
+    fn center_role_is_read_when_present() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.roles.center, None);
+        let text = format!("{FULL}\n[roles.center]\nmodel = \"model-c\"\neffort = \"low\"\n");
+        let expected = RoleSetting {
+            model: "model-c".into(),
+            effort: Effort::Low,
+        };
+        assert_eq!(parse_project(&text)?.roles.center, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn blank_center_model_is_refused() {
+        refused(
+            "[roles.executor]",
+            "[roles.center]\nmodel = \"  \"\neffort = \"low\"\n[roles.executor]",
+            ": roles.center.model: is blank",
+        );
     }
 
     fn refused(from: &str, to: &str, message: &str) {
