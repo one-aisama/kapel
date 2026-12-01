@@ -51,6 +51,8 @@ mod tests {
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
+    /// The time of a call and the connections expected to be limited then, with their resets.
+    type Row<'a> = (u64, &'a [(&'a str, Option<u64>)]);
 
     fn added(name: &str, harness: &str, login: &str, device: &str) -> Event {
         added_event(&Connection {
@@ -67,7 +69,7 @@ mod tests {
     }
 
     /// Journals connections `a` and `b` (one login, two devices), `other` (its own) and then `events`.
-    fn check(name: &str, events: Vec<Event>, table: &[(u64, &[(&str, Option<u64>)])]) -> R {
+    fn check(name: &str, events: Vec<Event>, table: &[Row]) -> R {
         let dir = TestDir::new("connlimit", name)?;
         let path = dir.join("journal.jsonl");
         let mut journal = Journal::open(&path)?;
