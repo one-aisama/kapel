@@ -2,10 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod other;
+pub mod page;
 pub mod projects;
 pub mod query;
 pub mod work;
 
+pub use other::{
+    Ask, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind, ProjectSettings,
+    SettingRow, SystemRow,
+};
+pub use page::Page;
 pub use projects::{
     ContextUse, DeviceFolder, FinishedSession, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
     ProjectState, SessionNode, SessionState, StatusCount,
