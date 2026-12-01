@@ -24,7 +24,12 @@ pub(crate) fn start_subcenter_step(
     };
     match started {
         Ok((record, scope)) => {
-            let data = json!({"owner": scope.owner, "items": scope.items, "areas": scope.areas});
+            let roots = ask.worktree_roots.iter().map(|root| root.to_string_lossy());
+            let roots: Vec<_> = roots.collect();
+            let data = json!({
+                "owner": scope.owner, "items": scope.items, "areas": scope.areas,
+                "line_cap": ask.line_cap, "worktree_roots": roots,
+            });
             let mut event = crate::base::draft(SCOPE_KIND, Role::Program, None, data);
             event.project = project.into();
             core.batch(|core| {
@@ -144,6 +149,12 @@ mod tests {
         let started = StepOutcome::SubcenterStarted { session: "S-1".into() };
         assert_eq!(outcomes, [started]);
         assert_eq!(kinds, ["session_created", "subcenter_scope"]);
+        let data = core.events_after(0).last().and_then(|r| r.event().data.clone());
+        let expected = json!({
+            "owner": "S-1", "items": ["P-001"], "areas": [],
+            "line_cap": 2, "worktree_roots": [dir.to_string_lossy()],
+        });
+        assert_eq!(data, Some(expected));
 
         let (outcomes, kinds) = start(&mut core, "S-2")?;
         let reason = "item P-001 already belongs to S-1".into();
