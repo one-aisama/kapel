@@ -2,6 +2,7 @@
 
 use crate::card::ProjectKind;
 use crate::registry::registry;
+use crate::rulescore::RulesCore;
 use crate::stepcheck::{Evidence, StepError, advance};
 use crate::template::{Progress, Step};
 use kapel_journal::{Event, Recorded, Who};
@@ -30,18 +31,30 @@ pub fn step_event(project: &str, step: Step, who: Who) -> Event {
 
 /// The project's template progress: its step events after its registration, in order.
 pub fn progress(project: &str, events: &[Recorded]) -> Progress {
-    replay(project, events).0
+    replay(project, events).progress
 }
 
 /// The number kept by the base version step event that `progress` counts.
 pub fn baseline(project: &str, events: &[Recorded]) -> Option<u32> {
-    replay(project, events).1
+    replay(project, events).baseline
 }
 
-/// Folds the step events into the progress and the number of the counted base version.
-fn replay(project: &str, events: &[Recorded]) -> (Progress, Option<u32>) {
-    let mut baseline = None;
-    let mut progress = Progress::default();
+/// The rules core kept by the Principles step event that `progress` counts.
+pub fn rules_core(project: &str, events: &[Recorded]) -> Option<String> {
+    replay(project, events).rules_core
+}
+
+/// What the step events give: the progress and what its counted events keep.
+#[derive(Default)]
+struct Replay {
+    progress: Progress,
+    baseline: Option<u32>,
+    rules_core: Option<String>,
+}
+
+/// Folds the step events of the project.
+fn replay(project: &str, events: &[Recorded]) -> Replay {
+    let mut replayed = Replay::default();
     let after_registration = events
         .iter()
         .skip_while(|event| {
@@ -52,18 +65,24 @@ fn replay(project: &str, events: &[Recorded]) -> (Progress, Option<u32>) {
         .map(Recorded::event)
         .filter(|event| event.kind == STEP_DONE && event.project == project);
     for event in after_registration {
-        let step = event.data.as_ref().and_then(|data| data.get("step"));
-        if let Some(Ok(step)) = step.map(Step::deserialize) {
+        let kept = |key| event.data.as_ref().and_then(|data| data.get(key));
+        if let Some(Ok(step)) = kept("step").map(Step::deserialize) {
             // A step out of order or repeated is refused and changes nothing.
-            if progress.complete(step).is_ok() && step == Step::BaseVersion {
-                let number = event.data.as_ref().and_then(|data| data.get("baseline"));
-                baseline = number
+            if replayed.progress.complete(step).is_err() {
+                continue;
+            }
+            if step == Step::BaseVersion {
+                replayed.baseline = kept("baseline")
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|number| u32::try_from(number).ok());
             }
+            if step == Step::Principles {
+                let core = kept("core").and_then(serde_json::Value::as_str);
+                replayed.rules_core = core.map(str::to_string);
+            }
         }
     }
-    (progress, baseline)
+    replayed
 }
 
 /// Why a step is not recorded.
@@ -93,6 +112,13 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
             let mut event = step_event(project, step, who);
             if let Evidence::BaseVersion { number, .. } = *evidence {
                 event.data = Some(serde_json::json!({ "step": step, "baseline": number }));
+            }
+            if let Evidence::Principles {
+                principles, code_rules, ..
+            } = *evidence
+            {
+                let core = RulesCore::build(principles, code_rules);
+                event.data = Some(serde_json::json!({ "step": step, "core": core.text() }));
             }
             Ok(event)
         }
@@ -264,6 +290,45 @@ mod tests {
             .unwrap();
         let [_, raised, ..] = sample.evidence();
         assert!(record("p", &events, who(), &raised).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn the_journal_keeps_the_rules_core_without_project_only_rules() -> Outcome {
+        let mut sample = Sample::sound();
+        let mut rules = sample.code_rules.rules().to_vec();
+        for rule in &mut rules {
+            rule.text = format!("text of {}", rule.id);
+        }
+        sample.code_rules = CodeRules::new(rules).map_err(|e| format!("{e:?}"))?;
+        let mut written = vec![registered(1, "p", ProjectKind::New)?];
+        for evidence in sample.evidence().iter().take(2) {
+            let events = journaled("core-kept", written.clone())?;
+            assert_eq!(rules_core("p", &events), None);
+            written.push(record("p", &events, who(), evidence).map_err(|e| format!("{e:?}"))?);
+        }
+        let events = journaled("core-kept", written.clone())?;
+        let core = rules_core("p", &events).ok_or("no rules core")?;
+        for held in ["tests first", "general-rule", "text of general-rule"] {
+            assert!(core.contains(held), "{held}");
+        }
+        for absent in ["own-rule", "text of own-rule"] {
+            assert!(!core.contains(absent), "{absent}");
+        }
+        assert_eq!(rules_core("q", &events), None);
+
+        let data = serde_json::json!({ "step": Step::Principles, "core": "other" });
+        let repeated = Event {
+            data: Some(data),
+            ..step_event("p", Step::Principles, who())
+        };
+        written.push(repeated.clone());
+        let events = journaled("core-repeated", written.clone())?;
+        assert_eq!(rules_core("p", &events), Some(core));
+        // The counted event is now one without a core.
+        written.splice(2..3, [step_event("p", Step::Principles, who())]);
+        let events = journaled("core-missing", written)?;
+        assert_eq!(rules_core("p", &events), None);
         Ok(())
     }
 
