@@ -89,9 +89,11 @@ mod tests {
     fn a_folder_outside_the_roots_is_denied_and_the_roots_are_still_added() {
         let roots = [PathBuf::from("/work/a"), PathBuf::from("/work/b")];
         let folder = r#"/work/"quoted"\folder"#;
-        let args = launch_args(Os::Linux, Path::new(folder), Some(&roots));
-        assert_settings(&args, Some(folder));
-        assert_eq!(args[2..], ["--add-dir=/work/a", "--add-dir=/work/b"]);
+        for os in [Os::Linux, Os::Macos] {
+            let args = launch_args(os, Path::new(folder), Some(&roots));
+            assert_settings(&args, Some(folder));
+            assert_eq!(args[2..], ["--add-dir=/work/a", "--add-dir=/work/b"]);
+        }
     }
 
     #[test]
