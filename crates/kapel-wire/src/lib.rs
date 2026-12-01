@@ -21,6 +21,7 @@ pub mod rolemodel;
 pub mod run;
 pub mod runevents;
 pub mod session;
+pub mod settingslog;
 pub mod status;
 pub mod subcenter;
 #[cfg(test)]
