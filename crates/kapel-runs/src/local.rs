@@ -1,8 +1,9 @@
 //! Local runner: the run limiter of the local machine config and gate steps run under it (R-053).
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use kapel_gate::steps::Gate;
@@ -10,6 +11,7 @@ use serde::Deserialize;
 
 use crate::prepare::Prepare;
 use crate::sandbox::Sandbox;
+use crate::store::ProjectStore;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
@@ -73,9 +75,18 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// Before the first step, and only if the sandbox can be used, every prepare of the sandbox
 /// runs once, outside the sandbox and not through the limiter. If one does not succeed, no
 /// step is started and there is no result.
+///
+/// With a prepare, a cargo project gets the cargo home of its project for the prepares and
+/// the steps, unless the sandbox names one; if it cannot be had, there is no result.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     let mut gate = Gate::planned(steps.iter().map(|step| step.name.as_str()));
-    if steps.is_empty() || !prepared(folder, sandbox) {
+    if steps.is_empty() {
+        return gate;
+    }
+    let Some(sandbox) = &of_project(folder, sandbox) else {
+        return gate;
+    };
+    if !prepared(folder, sandbox) {
         return gate;
     }
     for (step, result) in steps.iter().zip(&mut gate.steps) {
@@ -85,6 +96,34 @@ pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &S
         }
     }
     gate
+}
+
+/// The sandbox of this gate; `None` means that the project's cargo home cannot be had.
+fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<Sandbox> {
+    let mut own = sandbox.clone();
+    if own.cargo_home.is_none() && !own.prepare.is_empty() && folder.join("Cargo.toml").exists() {
+        own.cargo_home = Some(stored_cargo_home(folder, sandbox)?);
+    }
+    Some(own)
+}
+
+/// Makes the store of the project of `folder` and gives its cargo home.
+fn stored_cargo_home(folder: &Path, sandbox: &Sandbox) -> Option<PathBuf> {
+    let real = fs::canonicalize(folder).ok()?;
+    // Without a name: the gate and unit folders of one project lie in one folder.
+    let key = match &sandbox.project {
+        Some(name) => OsStr::new(name),
+        None => real.parent()?.as_os_str(),
+    };
+    let store = ProjectStore::new(&sandbox.host.data_home, key)?;
+    // Before anything is made: the nearest folder that exists tells where the store would lie.
+    let mut ancestors = store.root().ancestors();
+    let nearest = ancestors.find_map(|path| fs::canonicalize(path).ok())?;
+    if nearest.starts_with(&real) {
+        return None;
+    }
+    store.create().ok()?;
+    Some(store.cargo_home())
 }
 
 /// Exit code of one step; `None` is no result.
@@ -117,7 +156,12 @@ fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> 
 
 /// Runs the prepares of the sandbox, but nothing if the sandbox cannot be used for `folder`.
 fn prepared(folder: &Path, sandbox: &Sandbox) -> bool {
-    let succeeds = |prepare: &Prepare| prepare.run(folder, &sandbox.host, PREPARE_TIMEOUT_SECS) == Some(0);
+    // A prepare fills the cargo home that the steps see.
+    let mut host = sandbox.host.clone();
+    if let Some(cargo_home) = &sandbox.cargo_home {
+        host.cargo_home.clone_from(cargo_home);
+    }
+    let succeeds = |prepare: &Prepare| prepare.run(folder, &host, PREPARE_TIMEOUT_SECS) == Some(0);
     usable_wrap(folder, sandbox).is_some() && sandbox.prepare.iter().all(succeeds)
 }
 
@@ -425,9 +469,9 @@ mod tests {
         Ok(())
     }
 
-    /// The default sandbox with `cargo_home` as its cargo home and the real toolchain first.
+    /// The default sandbox with its cargo and data homes in `temp` and the real toolchain first.
     #[cfg(target_os = "linux")]
-    fn with_cargo_home(cargo_home: &Folder) -> std::io::Result<Sandbox> {
+    fn with_homes(temp: &Folder) -> std::io::Result<Sandbox> {
         let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output()?;
         let sysroot = String::from_utf8_lossy(&sysroot.stdout);
         let mut path = Path::new(sysroot.trim()).join("bin").into_os_string();
@@ -435,7 +479,8 @@ mod tests {
         path.push(":");
         path.push(&sandbox.host.path);
         sandbox.host.path = path;
-        sandbox.host.cargo_home = cargo_home.0.clone();
+        sandbox.host.cargo_home = temp.0.join("cargo");
+        sandbox.host.data_home = temp.0.join("data");
         Ok(sandbox)
     }
 
@@ -473,10 +518,10 @@ mod tests {
         let unit = Folder::new("refused-dependent")?;
         with_local_git_dependency(&unit.0, &dependency.0)?;
         let cargo_home = Folder::new("cargo-home-refused")?;
-        let host = with_cargo_home(&cargo_home)?.host;
+        let host = with_homes(&cargo_home)?.host;
         let code = Prepare::CargoFetch.run(&unit.0, &host, 60);
         assert!(code.is_some_and(|code| code != 0), "{code:?}");
-        let checkouts = cargo_home.0.join("git/checkouts");
+        let checkouts = host.cargo_home.join("git/checkouts");
         assert!(!checkouts.exists() || std::fs::read_dir(&checkouts)?.next().is_none());
         Ok(())
     }
@@ -490,8 +535,8 @@ mod tests {
         let hidden = format!("test ! -e '{}'", dependency.0.display());
         let steps = [step("cargo build", false), step(&hidden, false)];
         // TEST ONLY: the dependency of this test is a local repository.
-        let with_local_git = |cargo_home: &Folder| {
-            let mut sandbox = with_cargo_home(cargo_home)?;
+        let with_local_git = |homes: &Folder| {
+            let mut sandbox = with_homes(homes)?;
             sandbox.host.file_git = true;
             Ok::<_, std::io::Error>(sandbox)
         };
@@ -503,14 +548,64 @@ mod tests {
         let mut sandbox = with_local_git(&first)?;
         sandbox.program = "/nonexistent/bwrap".into();
         assert_eq!(run(&sandbox), [None, None]);
-        // Nothing was downloaded for an unusable sandbox.
-        assert_eq!(std::fs::read_dir(&first.0)?.count(), 0);
+        // Nothing was downloaded for an unusable sandbox: a fetch writes the lock file.
         assert!(!unit.0.join("Cargo.lock").exists());
         assert_eq!(run(&with_local_git(&first)?), [Some(0), Some(0)]);
         let second = Folder::new("cargo-home-second")?;
         let mut sandbox = with_local_git(&second)?;
         sandbox.prepare = Vec::new();
         assert_eq!(run(&sandbox), [Some(101), None]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_project_does_not_see_the_cache_of_another() -> std::io::Result<()> {
+        let dependency = Folder::new("shared-dependency")?;
+        let first = Folder::new("project-first")?;
+        let second = Folder::new("project-second")?;
+        with_local_git_dependency(&first.0, &dependency.0)?;
+        std::fs::create_dir(second.0.join("src"))?;
+        for file in ["Cargo.toml", "src/lib.rs"] {
+            std::fs::copy(first.0.join(file), second.0.join(file))?;
+        }
+        let homes = Folder::new("homes-two-projects")?;
+        let mut sandbox = with_homes(&homes)?;
+        sandbox.host.file_git = true;
+        let key = OsStr::new("first");
+        let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let run = |unit: &Folder, project: &str, script: &str| {
+            let mut sandbox = sandbox.clone();
+            sandbox.project = Some(project.to_owned());
+            run_gate_in(&unit.0, &[step(script, false)], &Limiter::default(), &sandbox).steps[0].exit
+        };
+        assert_eq!(run(&first, "first", "cargo build"), Some(0));
+        std::fs::write(store.cargo_home().join("git/checkouts/mark"), "")?;
+        let marked = r#"test -e "$CARGO_HOME/git/checkouts/mark""#;
+        assert_eq!(run(&first, "first", marked), Some(0));
+        let unseen = format!("cargo build && ! {marked} && test ! -e '{}'", store.root().display());
+        assert_eq!(run(&second, "second", &unseen), Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_parent_or_the_name_picks_the_store() -> std::io::Result<()> {
+        let parent = Folder::new("one-parent")?;
+        let homes = Folder::new("homes-one-parent")?;
+        let mut sandbox = with_homes(&homes)?;
+        let real = std::fs::canonicalize(&parent.0)?;
+        for (unit, name) in [("gate", None), ("unit", None), ("named", Some("sample-name"))] {
+            let folder = parent.0.join(unit);
+            std::fs::create_dir(&folder)?;
+            library(&folder, "sample", "")?;
+            sandbox.project = name.map(str::to_owned);
+            let key = name.map_or(real.as_os_str(), OsStr::new);
+            let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
+            let same = format!(r#"test "$CARGO_HOME" = '{}'"#, store.cargo_home().display());
+            let gate = run_gate_in(&folder, &[step(&same, false)], &Limiter::default(), &sandbox);
+            assert_eq!(gate.steps[0].exit, Some(0), "{unit}");
+        }
         Ok(())
     }
 
@@ -528,7 +623,7 @@ mod tests {
             ..Limiter::default()
         };
         let cargo_home = Folder::new("cargo-home-untraced")?;
-        let sandbox = with_cargo_home(&cargo_home)?;
+        let sandbox = with_homes(&cargo_home)?;
         let gate = run_gate_in(&unit.0, &[step("true", false)], &limiter, &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         // Only the prepare can have written the lock file, so it did run.
@@ -562,7 +657,7 @@ mod tests {
         let folder = Folder::new("broken")?;
         std::fs::write(folder.0.join("Cargo.toml"), "[package")?;
         let cargo_home = Folder::new("cargo-home-broken")?;
-        let sandbox = with_cargo_home(&cargo_home)?;
+        let sandbox = with_homes(&cargo_home)?;
         let steps = [step("touch ran", false), step("true", false)];
         let gate = run_gate_in(&folder.0, &steps, &Limiter::default(), &sandbox);
         let got: Vec<_> = gate.steps.iter().map(|s| s.exit).collect();

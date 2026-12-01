@@ -31,9 +31,11 @@ pub struct Sandbox {
     /// What the program runs once per gate, in order, before the steps: outside the sandbox,
     /// with `host`.
     pub prepare: Vec<Prepare>,
-    /// The project's own cargo home: its `registry` and `git` are shown instead of the
-    /// caller's, and a step's `CARGO_HOME` is this folder.
+    /// The project's own cargo home: its `registry` and `git` are shown (the caller's never
+    /// are), and a step's `CARGO_HOME` is this folder.
     pub cargo_home: Option<PathBuf>,
+    /// The caller's name for the project; it picks the project store of a gate.
+    pub project: Option<String>,
 }
 
 impl Default for Sandbox {
@@ -45,6 +47,7 @@ impl Default for Sandbox {
             vars: BTreeMap::new(),
             prepare: vec![Prepare::CargoFetch],
             cargo_home: None,
+            project: None,
         }
     }
 }
