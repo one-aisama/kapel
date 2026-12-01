@@ -8537,3 +8537,15 @@ files = ["crates/kapel-wire/src/mergerun.rs"]
 size = 65
 check = "cargo test -p kapel-wire"
 what = """Second half (R-041, R-077): `pub fn run_merge(core, queue, job, gate)` as in the draft: prepare_merge (BadName / FolderExists returned without removing anything), check_merge (make it private now), then remove_merge_folder on every path, a failed removal not hiding the outcome; doc comment: merged / merge_failed events are the caller's. Tests: green sees the merged files, moves main and removes the folder; a conflict gives Failed with main unchanged and no folder; a branch not at the change gives ChangeMoved with queue and main unchanged and no folder; an existing merge folder is refused and kept."""
+
+# ---------- units added by a sub-center for item P-022: SC-51: notes of the reviews, end-to-end run group D
+
+[[unit]]
+id = "U-703"
+item = "P-022"
+title = "Unit folder: tests that a folder that existed before is kept"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """Review note on U-699, tests of unitclone.rs only: after a FolderExists refusal the existing folder and a file in it are still there; a failing clone step (repo path that is no repository, not a failing checkout) also leaves no folder."""
