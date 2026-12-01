@@ -44,6 +44,7 @@ pub mod status;
 pub mod subcenter;
 mod subcenterstart;
 pub mod systemgate;
+pub mod systemlife;
 pub mod systemword;
 #[cfg(test)]
 mod testdir;
