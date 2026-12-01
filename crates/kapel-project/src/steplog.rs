@@ -102,7 +102,8 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{register_next, registration_event};
+    use crate::card::register;
+    use crate::registry::registration_event;
     use crate::sample::Sample;
     use crate::template::OrderError;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -110,8 +111,19 @@ mod tests {
     use kapel_journal::{Journal, read_all};
     use kapel_model::Role;
 
-    #[test]
-    fn a_new_project_journals_nine_steps_in_order_and_refuses_a_skip() -> Result<(), Box<dyn std::error::Error>> {
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    fn who() -> Who {
+        Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    /// The registration event of a project, under the given number.
+    fn registered(number: u32, name: &str, kind: ProjectKind) -> Result<Event, Box<dyn std::error::Error>> {
         let default = Package {
             version: Version(1),
             elements: vec![Element {
@@ -124,19 +136,90 @@ mod tests {
             }],
             docs: vec![],
         };
-        let reg = register_next(&[], "p", ProjectKind::New, &default).map_err(|e| format!("{e:?}"))?;
-        let who = Who {
-            role: Role::Program,
-            session: None,
-            env: None,
-            model: None,
+        let reg = register(number, name, kind, &default).map_err(|e| format!("{e:?}"))?;
+        Ok(registration_event(&reg, who())?)
+    }
+
+    /// Writes the events through a journal in a temp folder and reads them back.
+    fn journaled(name: &str, events: Vec<Event>) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-project-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("journal.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut journal = Journal::open(&path)?;
+        for event in events {
+            journal.append(event)?;
+        }
+        let read = read_all(&path)?.events;
+        std::fs::remove_dir_all(&dir)?;
+        Ok(read)
+    }
+
+    #[test]
+    fn record_refuses_an_unknown_and_an_existing_project() -> Outcome {
+        let events = journaled("refusals", vec![registered(1, "old", ProjectKind::Existing)?])?;
+        let sample = Sample::sound();
+        let [first, ..] = sample.evidence();
+        let unknown = record("p", &events, who(), &first);
+        assert_eq!(unknown, Err(RecordStepError::NotRegistered));
+        let existing = record("old", &events, who(), &first);
+        assert_eq!(existing, Err(RecordStepError::ExistingProject));
+        Ok(())
+    }
+
+    #[test]
+    fn progress_ignores_foreign_early_broken_and_disordered_step_events() -> Outcome {
+        let done = |step| step_event("p", step, who());
+        let with_data = |step, data| Event { data, ..done(step) };
+        let based = |number: u32| {
+            let data = serde_json::json!({ "step": Step::BaseVersion, "baseline": number });
+            with_data(Step::BaseVersion, Some(data))
         };
+        let mut written = vec![
+            registered(1, "q", ProjectKind::New)?,
+            done(Step::Description),
+            registered(2, "p", ProjectKind::New)?,
+            step_event("q", Step::Description, who()),
+            with_data(Step::Description, None),
+            with_data(Step::Description, Some(serde_json::json!({ "other": 1 }))),
+            with_data(Step::Description, Some(serde_json::json!({ "step": "unknown" }))),
+            done(Step::Principles),
+            based(7),
+        ];
+        let events = journaled("ignored", written.clone())?;
+        assert_eq!(progress("p", &events), Progress::default());
+        assert_eq!(baseline("p", &events), None);
+
+        written.extend([
+            done(Step::Description),
+            done(Step::Description),
+            done(Step::Requirements),
+            done(Step::Principles),
+        ]);
+        let events = journaled("disordered", written.clone())?;
+        assert_eq!(progress("p", &events).next(), Some(Step::Requirements));
+
+        written.extend([
+            done(Step::Requirements),
+            done(Step::ViewConfirmation),
+            based(1),
+            based(2),
+        ]);
+        let events = journaled("repeated", written)?;
+        assert_eq!(progress("p", &events).next(), Some(Step::Stack));
+        assert_eq!(baseline("p", &events), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_project_journals_nine_steps_in_order_and_refuses_a_skip() -> Result<(), Box<dyn std::error::Error>> {
+        let who = who();
         let dir = std::env::temp_dir().join(format!("kapel-project-steplog-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
-        journal.append(registration_event(&reg, who.clone())?)?;
+        journal.append(registered(1, "p", ProjectKind::New)?)?;
 
         let sample = Sample::sound();
         for (index, evidence) in sample.evidence().iter().enumerate() {
