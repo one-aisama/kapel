@@ -58,14 +58,75 @@ impl Side {
     }
 }
 
-/// The files of a `git diff` output that have `---` and `+++` headers.
+/// A `diff --git` section that has no `---` header so far.
+struct Section<'a> {
+    at: usize,
+    paths: &'a str,
+    mode: Option<Mode>,
+}
+
+/// What the mode lines of a section say happened to its file.
+enum Mode {
+    Changed,
+    Added,
+    Deleted,
+}
+
+impl Section<'_> {
+    /// The entry of a section that ended without `---`; nothing if it had no mode line.
+    fn entry(self) -> Result<Option<FileDiff>, DiffError> {
+        let Some(mode) = self.mode else {
+            return Ok(None);
+        };
+        let path = header_path(self.paths).ok_or(DiffError {
+            line: self.at,
+            reason: "unreadable paths in `diff --git` line",
+        })?;
+        let (old_path, new_path) = match mode {
+            Mode::Changed => (Some(path.clone()), Some(path)),
+            Mode::Added => (None, Some(path)),
+            Mode::Deleted => (Some(path), None),
+        };
+        Ok(Some(FileDiff {
+            old_path,
+            new_path,
+            ..FileDiff::default()
+        }))
+    }
+}
+
+/// The path of `a/P b/P`, either side possibly quoted. Both sides name the same path
+/// (no renames), so they are equally long and the line splits at its middle.
+fn header_path(paths: &str) -> Option<String> {
+    let middle = paths.len() / 2;
+    if paths.as_bytes().get(middle) != Some(&b' ') {
+        return None;
+    }
+    let side = |text: &str, prefix: &str| {
+        let text = unquote(text).unwrap_or_else(|| text.to_string());
+        text.strip_prefix(prefix).map(str::to_string)
+    };
+    let old = side(paths.get(..middle)?, "a/")?;
+    (side(paths.get(middle + 1..)?, "b/")? == old).then_some(old)
+}
+
+/// The files of a `git diff --no-renames` output, in its order: those with `---` and `+++`
+/// headers, and those that git shows only by `diff --git` and a mode line (a mode-only
+/// change, an added or deleted empty file), kept with no added and no removed lines.
+/// A binary section without a mode line is left out.
 pub fn parse_diff(diff: &str) -> Result<Vec<FileDiff>, DiffError> {
     let mut files: Vec<FileDiff> = Vec::new();
     let mut lines = diff.lines().enumerate();
+    let mut section: Option<Section> = None;
     while let Some((index, line)) = lines.next() {
         let at = index + 1;
         let error = |reason| DiffError { line: at, reason };
-        if let Some(old) = line.strip_prefix("--- ") {
+        if let Some(paths) = line.strip_prefix("diff --git ") {
+            if let Some(ended) = section.replace(Section { at, paths, mode: None }) {
+                files.extend(ended.entry()?);
+            }
+        } else if let Some(old) = line.strip_prefix("--- ") {
+            section = None;
             let new = lines.next().and_then(|(_, next)| next.strip_prefix("+++ "));
             let new = new.ok_or_else(|| error("no `+++` header after `---`"))?;
             files.push(FileDiff {
@@ -80,7 +141,18 @@ pub fn parse_diff(diff: &str) -> Result<Vec<FileDiff>, DiffError> {
             read_hunk(&mut lines, old, new, file).ok_or_else(|| error("truncated hunk"))?;
         } else if line.starts_with(['+', '-', ' ']) {
             return Err(error("content line outside a hunk"));
+        } else if let Some(open) = &mut section {
+            if line.starts_with("new mode ") {
+                open.mode = Some(Mode::Changed);
+            } else if line.starts_with("new file mode ") {
+                open.mode = Some(Mode::Added);
+            } else if line.starts_with("deleted file mode ") {
+                open.mode = Some(Mode::Deleted);
+            }
         }
+    }
+    if let Some(ended) = section {
+        files.extend(ended.entry()?);
     }
     Ok(files)
 }
@@ -228,6 +300,52 @@ mod tests {
         let files = parse_diff(diff).unwrap();
         assert_eq!(files[0].removed, [line(3, "old")]);
         assert_eq!(files[0].added, [line(3, "new"), line(4, "more")]);
+    }
+
+    fn sides(files: &[FileDiff]) -> Vec<(Option<&str>, Option<&str>)> {
+        let sides = files.iter().map(|f| (f.old_path.as_deref(), f.new_path.as_deref()));
+        sides.collect()
+    }
+
+    #[test]
+    fn sections_without_content_are_kept_in_order() {
+        let diff = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n\
+                    diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n\
+                    diff --git a/gone b/gone\ndeleted file mode 100644\nindex e69de29..0000000\n\
+                    diff --git a/img b/img\nindex 1111111..2222222 100644\n\
+                    Binary files a/img and b/img differ\n\
+                    diff --git a/my dir/a b.sh b/my dir/a b.sh\nold mode 100644\nnew mode 100755\n\
+                    diff --git \"a/caf\\303\\251\" \"b/caf\\303\\251\"\nnew file mode 100644\n\
+                    diff --git a/empty.rs b/empty.rs\nnew file mode 100644\nindex 0000000..e69de29\n";
+        let files = parse_diff(diff).unwrap();
+        let (run, spaced) = (Some("run.sh"), Some("my dir/a b.sh"));
+        let expected = [
+            (run, run),
+            (Some("x"), Some("x")),
+            (Some("gone"), None),
+            (spaced, spaced),
+            (None, Some("caf\u{e9}")),
+            (None, Some("empty.rs")),
+        ];
+        assert_eq!(sides(&files), expected);
+        let changed = files.iter().map(|f| f.added.len() + f.removed.len());
+        assert_eq!(changed.collect::<Vec<_>>(), [0, 2, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn mode_change_with_content_gives_one_entry() {
+        let diff = "diff --git a/x b/x\nold mode 100644\nnew mode 100755\n\
+                    --- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(sides(&files), [(Some("x"), Some("x"))]);
+        assert_eq!(files[0].added, [line(1, "b")]);
+    }
+
+    #[test]
+    fn unreadable_paths_of_a_kept_section_are_an_error_at_its_line() {
+        let diff = "diff --git a/x b/x\nnew mode 100755\ndiff --git a/x b/y\nnew mode 100755\n";
+        let bad = parse_diff(diff).unwrap_err();
+        assert_eq!((bad.line, bad.reason), (3, "unreadable paths in `diff --git` line"));
     }
 
     #[test]
