@@ -850,7 +850,7 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 ### R-136 Life cycle of a system
 - What: a system is created and changed through a session (R-011); it can be copied into a new system for other work, and the copy names its origin; it is archived only when no project outside the archive is built by it, otherwise the archive is refused and the answer names those projects; an archived system stays readable; the system's history lists every change, copy and archive from the journal; elements of class "security" change only by the owner's word (R-088).
 - Check: test: archive a system used by one project: refused, the answer names the project; switch the project to another system and archive again: done; copy a system: the copy has the same parts and names its origin; the history lists the change, the copy and the archive.
-- Source: as R-134, proposals "Parts", "History", "Copy", "To archive" of a system; the owner's word 2026-12-01 (translation): "a system is an entity that can be created, changed, deleted and so on"
+- Source: as R-134, proposals "Parts", "History", "Copy", "To archive" of a system; the owner's word 2026-12-01 (translation): "a system is an entity that can be created, changed, deleted …"
 - Origin: owner's decision
 
 ### R-137 A device is withdrawn
