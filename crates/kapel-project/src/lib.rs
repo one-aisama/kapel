@@ -6,6 +6,7 @@ pub mod card;
 pub mod corecheck;
 pub mod description;
 pub mod localproject;
+pub mod newproject;
 pub mod projectsystem;
 pub mod registry;
 pub mod retelling;
