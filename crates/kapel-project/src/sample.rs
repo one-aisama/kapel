@@ -118,11 +118,11 @@ impl Sample {
         }
     }
 
-    /// The Principles evidence of the given principles with the sample's code rules and settings.
+    /// The Principles evidence of the given principles with the sample's own code rules and settings.
     pub(crate) fn principles_evidence<'a>(&'a self, principles: &'a [String]) -> Evidence<'a> {
         Evidence::Principles {
             principles,
-            code_rules: &self.code_rules,
+            code_rules: Some(&self.code_rules),
             settings: &self.settings,
         }
     }

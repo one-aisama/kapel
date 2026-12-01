@@ -20,7 +20,8 @@ pub enum Evidence<'a> {
     /// The principles and what builds the rules core from them, with the setting of its limit.
     Principles {
         principles: &'a [String],
-        code_rules: &'a CodeRules,
+        /// The caller's own set of code rules; without one the built-in general set (R-095).
+        code_rules: Option<&'a CodeRules>,
         settings: &'a Settings,
     },
     /// The outcome of the requirements form check (R-025).
@@ -72,7 +73,7 @@ impl Evidence<'_> {
     pub fn passes(&self) -> bool {
         match *self {
             Self::Description(description) => description.problems().is_empty(),
-            Self::Principles { principles, .. } => has_principle(principles) && self.core_over_limit().is_none(),
+            Self::Principles { principles, .. } => has_principle(principles) && self.core_refusal().is_none(),
             Self::Requirements { form_check } => form_check == RunOutcome::Green,
             Self::ViewConfirmation {
                 project,
@@ -89,17 +90,21 @@ impl Evidence<'_> {
         }
     }
 
-    /// The red check of the rules core that Principles evidence with a principle would build (R-085).
-    fn core_over_limit(&self) -> Option<CoreCheck> {
+    /// Why the rules core of Principles evidence with a principle is refused: over its limit (R-085)
+    /// or not built, because the built-in rules cannot be loaded.
+    fn core_refusal(&self) -> Option<StepError> {
         match *self {
             Self::Principles {
                 principles,
                 code_rules,
                 settings,
-            } if has_principle(principles) => {
-                let check = RulesCore::build(principles, code_rules).check(settings);
-                check.is_red().then_some(check)
-            }
+            } if has_principle(principles) => match RulesCore::for_template(principles, code_rules) {
+                Ok(core) => {
+                    let check = core.check(settings);
+                    check.is_red().then_some(StepError::CoreOverLimit(check))
+                }
+                Err(_) => Some(StepError::BuiltInRulesBroken),
+            },
             _ => None,
         }
     }
@@ -116,6 +121,8 @@ pub enum StepError {
     CheckFailed(Step),
     /// The rules core is longer than its limit; the check holds both numbers.
     CoreOverLimit(CoreCheck),
+    /// The built-in general code rules cannot be loaded, so there is no rules core.
+    BuiltInRulesBroken,
 }
 
 /// Completes the step of the evidence: first the order, then the check; on failure nothing changes.
@@ -123,8 +130,8 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
     let step = evidence.step();
     let mut advanced = progress.clone();
     advanced.complete(step).map_err(StepError::Order)?;
-    if let Some(check) = evidence.core_over_limit() {
-        return Err(StepError::CoreOverLimit(check));
+    if let Some(refusal) = evidence.core_refusal() {
+        return Err(refusal);
     }
     let passed = match *evidence {
         // The core was checked just above; `passes` would build it again.
