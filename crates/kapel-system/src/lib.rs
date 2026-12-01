@@ -6,6 +6,7 @@ pub mod edit;
 pub mod feed;
 pub mod guard;
 pub mod history;
+mod hookrules;
 pub mod record;
 pub mod replay;
 pub mod replayguard;
