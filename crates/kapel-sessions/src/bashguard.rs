@@ -1,8 +1,9 @@
 //! Bash guard: a command may not name a path outside the write roots (R-057, R-016).
 
+use kapel_device::card::Os;
 use std::path::{Path, PathBuf};
 
-use crate::writeguard::check_write;
+use crate::writeguard::check_write_on;
 
 /// Why a command was refused; holds the offending word.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -32,9 +33,9 @@ fn unglued(word: &str) -> &str {
 }
 
 /// Whether the parts of a relative path ever climb above the place where it starts.
-fn climbs_above_start(word: &str) -> bool {
+fn climbs_above_start(os: Os, word: &str) -> bool {
     let mut depth = 0_usize;
-    for part in word.split(|c: char| c == '/' || (cfg!(windows) && c == '\\')) {
+    for part in word.split(|c: char| c == '/' || (os == Os::Windows && c == '\\')) {
         match part {
             "" | "." => {}
             ".." => match depth.checked_sub(1) {
@@ -59,30 +60,49 @@ fn climbs_above_start(word: &str) -> bool {
 /// other than `HOME`, paths computed by programs, links on disk, a path after `:` inside a
 /// word (`PATH=a:/b`), escape sequences inside dollar quotes, or Windows drive-relative
 /// words such as `C:x`.
-pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
+///
+/// The text and its paths are read by the rules of the OS of the session's device (R-057).
+pub fn check_command_on(os: Os, command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
     // On Windows the backslash separates paths, so it stays.
     let text: String = command
         .replace("$'", "'")
         .replace("$\"", "\"")
         .chars()
-        .filter(|&c| !matches!(c, '\'' | '"') && (cfg!(windows) || c != '\\'))
+        .filter(|&c| !matches!(c, '\'' | '"') && (os == Os::Windows || c != '\\'))
         .collect();
     for word in text.split(|c: char| c.is_whitespace() || SEPARATORS.contains(c)) {
         let word = unglued(word.trim_start_matches(['{', '@']));
         if ["~", "$HOME", "${HOME}"].iter().any(|home| word.starts_with(home)) {
             return Err(BashRefused::Home(word.to_string()));
         }
-        let path = Path::new(word);
-        let rooted = word.starts_with('/') || (cfg!(windows) && word.starts_with('\\')) || path.is_absolute();
+        let rooted = match os {
+            Os::Windows => {
+                let drive = matches!(word.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+                drive || word.starts_with(['/', '\\'])
+            }
+            Os::Linux | Os::Macos => word.starts_with('/'),
+        };
         if rooted {
-            if word != "/dev/null" && check_write(path, roots).is_err() {
+            if word != "/dev/null" && check_write_on(os, Path::new(word), roots).is_err() {
                 return Err(BashRefused::Outside(word.to_string()));
             }
-        } else if climbs_above_start(word) {
+        } else if climbs_above_start(os, word) {
             return Err(BashRefused::Escape(word.to_string()));
         }
     }
     Ok(())
+}
+
+/// `check_command_on` by the rules of the OS Kapel runs on.
+pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
+    let os = if cfg!(windows) {
+        Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::Macos
+    } else {
+        Os::Linux
+    };
+    check_command_on(os, command, roots)
 }
 
 #[cfg(test)]
@@ -118,7 +138,6 @@ mod tests {
         assert_eq!(got, Err(BashRefused::Outside(word)));
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn hidden_outside_paths_are_refused() {
         for command in [
@@ -136,8 +155,10 @@ mod tests {
             "true&&/etc/a",
             "cat </etc/a",
         ] {
-            let got = check_command(command, &roots());
-            assert_eq!(got, Err(BashRefused::Outside("/etc/a".into())), "{command}");
+            for os in [Os::Linux, Os::Macos] {
+                let got = check_command_on(os, command, &[PathBuf::from("/repo/wt/U-1")]);
+                assert_eq!(got, Err(BashRefused::Outside("/etc/a".into())), "{command}");
+            }
         }
     }
 
@@ -171,11 +192,37 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    fn windows(command: &str) -> Result<(), BashRefused> {
+        check_command_on(Os::Windows, command, &[PathBuf::from(r"C:\repo")])
+    }
+
     #[test]
-    fn climbing_through_backslashes_is_refused() {
-        let got = check_command(r"type a\..\..\x", &roots());
+    fn climbing_through_backslashes_is_refused_only_on_windows() {
+        let got = windows(r"type a\..\..\x");
         assert_eq!(got, Err(BashRefused::Escape(r"a\..\..\x".into())));
+        for os in [Os::Linux, Os::Macos] {
+            assert_eq!(check_command_on(os, r"type a\..\..\x", &[]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn windows_rooted_paths_are_checked_against_the_roots() {
+        for command in [r"type C:\repo\a", "type c:/REPO/a"] {
+            assert_eq!(windows(command), Ok(()), "{command}");
+        }
+        for word in [r"C:\other\a", "C:/other/a", r"\repo\a", "/repo/a", r"\\host\share\a"] {
+            let got = windows(&format!("type {word}"));
+            assert_eq!(got, Err(BashRefused::Outside(word.into())), "{word}");
+        }
+    }
+
+    #[test]
+    fn drive_and_backslash_words_are_not_rooted_outside_windows() {
+        for os in [Os::Linux, Os::Macos] {
+            for command in ["type C:/other/a", r"type C:\other\a", r"type \other"] {
+                assert_eq!(check_command_on(os, command, &[]), Ok(()), "{command}");
+            }
+        }
     }
 
     #[test]
