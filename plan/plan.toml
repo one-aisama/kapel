@@ -11492,3 +11492,155 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
 size = 50
 check = "cargo test -p kapel-tui"
 what = """One small edit in crates/kapel: `kapel tui [...]` passes the remaining arguments to kapel_tui::cli::main and maps its error to the program's error exit; the usage text names it; dependency kapel-tui in crates/kapel/Cargo.toml. Keep the edit in main.rs minimal (other work edits that file). Check also with cargo test -p kapel. Test: parse of 'tui' with arguments. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/main.rs). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- units added by a sub-center for item P-037: SC-74: client link for the TUI, page queries and owner actions
+
+[[unit]]
+id = "U-974"
+item = "P-037"
+title = "kapel-link: session details from the session record"
+deps = ["U-913"]
+files = ["crates/kapel-link/src/projects.rs"]
+size = 40
+check = "cargo test -p kapel-link"
+what = """R-126, R-139: crates/kapel-link/src/projects.rs: add `pub struct SessionDetails { device: String, folder: String, model: String, effort: String, parent: Option<String> }` (same derives as the others); SessionNode gains `details: SessionDetails`; FinishedSession gains `details: SessionDetails` and `ended: String` (finished, error or dropped). Update the tests and any use in the crate."""
+
+[[unit]]
+id = "U-975"
+item = "P-037"
+title = "kapel-pages crate: the projects page from the journal"
+deps = ["U-974", "U-914"]
+files = ["crates/kapel-pages/Cargo.toml", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/projects.rs", "Cargo.lock"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-127, R-134, R-135: new crate crates/kapel-pages, the core's answers to the TUI's pages and actions, above kapel-wire (kapel-core cannot depend on it). Dependencies (path): kapel-link, kapel-core, kapel-journal, kapel-model, kapel-wire, kapel-project, kapel-sessions; serde_json; [lints] workspace = true. src/lib.rs only declares modules (projects). src/projects.rs: `pub fn project_rows(events: &[Recorded], now_ms: u64) -> Vec<kapel_link::ProjectRow>`: one row per kapel_project::registry::registry entry, in that order: system = projectsystem::current_system, archived = archive::archived; active_sessions = the project's rows of kapel_sessions overview::sessions_by_state (registry kapel_sessions::Registry::from_events, no outside sessions) in a group other than Finished; needs_owner = those in NeedsOwner; running_units = distinct units named by the project's run_queued events whose status is Running or AtGate. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: two projects, one archived, with sessions in two states and one running unit give the two rows with those counts."""
+
+[[unit]]
+id = "U-976"
+item = "P-037"
+title = "TUI sessions page data: the session tree of each project"
+deps = ["U-975"]
+files = ["crates/kapel-pages/src/tree.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-126, R-139: new module crates/kapel-pages/src/tree.rs. `pub fn project_sessions(events: &[Recorded], project: &str, now_ms: u64) -> kapel_link::ProjectSessions` and `pub fn all_sessions(events, now_ms) -> Vec<kapel_link::ProjectSessions>` (one per project that has any session, ordered by project name). Source: kapel_sessions Registry::from_events and overview::sessions_by_state (seen = empty; outside stays empty here). active: sessions whose group is not Finished, as a tree by the record's started_by: a session whose parent is absent, of another project or finished is a root; roots with role Center come first, then list order; children in list order. SessionNode: state mapped from the group, context None (no source yet, R-131), age_ms and name from the row, notification Some("session/<number>") only for NeedsOwner, details from the record (effort as its serde name, parent = started_by). finished: the Finished ones with at_ms of the last journal event whose who.session is that number, newest first, ended = "error", "dropped" or "finished" by the row's state. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: stand-in sessions of two projects are grouped under their center sessions in hierarchy and a finished one is only in finished."""
+
+[[unit]]
+id = "U-977"
+item = "P-037"
+title = "TUI project card data: the state and information tabs"
+deps = ["U-976"]
+files = ["crates/kapel-pages/src/card.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-127: new module crates/kapel-pages/src/card.rs. `pub fn project_state(events, project, now_ms) -> kapel_link::ProjectState`: sessions = tree::project_sessions(..).active; tokens = sums of data.tokens of the project's tokens_used events (kapel_metrics::kind::TOKENS_USED; add kapel-metrics as dependency) grouped by who.model's value, sorted by model; a model of the project's sessions without any report is listed with tokens None; events without a model value go under "unknown". units = counts per unit status (serde name) of the distinct units named by the project's run_queued events, statuses sorted by name, units without status left out. `pub fn project_info(events, project, now_ms) -> kapel_link::ProjectInfo`: folders = distinct (device, folder) of the project's session records in list order; repository None; center_models = distinct models of its Center sessions; tokens as above; limit = the last rate_limit event with who.session among the project's sessions or event.project == project: status = data.status, resets_at = data.resets_at as u64. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: a project with two sessions, token events and a rate limit gives each part; another project's events do not show."""
+
+[[unit]]
+id = "U-978"
+item = "P-037"
+title = "TUI structure tab data: parts, works and the finished journal"
+deps = ["U-975"]
+files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-127: new module crates/kapel-pages/src/structure.rs (kapel-plan as dependency). `pub fn structure(plan: &kapel_plan::PlanFile, events: &[Recorded]) -> kapel_link::Structure`. The parts of a project are its plan items in plan order (name = item title, no sub-parts: the plan is flat); works of a part = its plan units whose status is not Merged, Done or Dropped (id, title, status = the status serde name, or "in_list" without a status); part state: InProgress if a work is running, at_gate, in_merge_queue, waits_answer, waits_slot, stuck or rolled_back, else Waiting if it has works, else Idle. finished = for each plan unit whose current status is Merged or Done: name = unit title, at_ms = time of the status event that first made it merged or done since it last was something else; newest first. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: a finished work leaves the structure tree and appears in the journal below it; part states follow the works."""
+
+[[unit]]
+id = "U-979"
+item = "P-037"
+title = "TUI jobs and processes data: runs and merges with their journal"
+deps = ["U-975"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-120, R-127: new module crates/kapel-pages/src/jobs.rs. `pub fn jobs(events: &[Recorded], project: Option<&str>) -> kapel_link::Jobs` (None = all projects). Runs from the journal by (event.project, run id): run_queued makes a Waiting job (id = the envelope run text, unit, since_ms = event time); run_started makes it Running with the device; run_returned (data.run number) makes it Waiting again without device; run_cancelled (data.run) removes it; run_finished moves it to the journal with outcome Done for green, Failed for red, NoResult otherwise. Merges: a status event making a unit in_merge_queue opens a Merge job (id = "merge/<unit>", Waiting); a merged event of the unit closes it Done, a merge_failed event Failed; queue_left or another later status removes it. The project of status and merge events is that of the latest run_queued naming the unit. active in start order, journal newest first. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: a queued, a running and a finished run plus a failed merge give the active list and the journal; the project filter works."""
+
+[[unit]]
+id = "U-980"
+item = "P-037"
+title = "TUI devices, connections and systems data"
+deps = ["U-975"]
+files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-120, R-137, R-138, R-136: new module crates/kapel-pages/src/connect.rs (kapel-system as dependency). `pub fn devices(events) -> Vec<kapel_link::DeviceRow>`: folded from events with a device field: device_added -> "checking", device_confirmed -> "in_pool", device_vanished -> "vanished", device_retired -> "retired", device_reconnected -> "checking"; sorted by id; other event kinds ignored. `pub fn connections(events) -> Vec<kapel_link::ConnectionRow>`: one per kapel_system::feed::Harness::CONNECTABLE name: connected from kapel_system::envlink::Environments::from_events; projects = the distinct unarchived projects of kapel_wire::envjournal::role_uses with that environment; open_sessions = count of kapel_wire::envsessions::open_sessions with it. `pub fn systems(events) -> Result<Vec<kapel_link::SystemRow>, String>`: kapel_wire::systemword::systems_from_journal (the error as its Debug text), one row per name: archived, projects = kapel_project::systemuse::users_of, copied_from = origin's system. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. If one of the named functions is not public, make no change outside this crate: fold the same events here. Test: a retired device shows retired; a disconnected environment shows not connected; a used system names its project."""
+
+[[unit]]
+id = "U-981"
+item = "P-037"
+title = "TUI notifications data from the journal"
+deps = ["U-976"]
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-pages"
+what = """R-124, R-139: new module crates/kapel-pages/src/notices.rs. `pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<kapel_link::Notification>`: first the open inbox items (kapel_wire::inbox::waiting_from_events), id "inbox/<item id>", project, title, options and recommended from the data of the item's inbox_item_added event, session None, questions empty; kind by the machine name: view_question, center_question, stack_choice -> Question; version_release -> VersionRelease; security_loosening, security_permission -> Security; others -> Other. Then one per session in group NeedsOwner of overview::sessions_by_state: id "session/<number>", project and session from the row; the tool is data.tool of the session's latest permission_request: AskUserQuestion -> Question, else Permission; title = "<session name>: <tool>"; options, questions empty (the live session fills questions). Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: an inbox version release, a session question and a session permission request give three items of those kinds; an answered inbox item is gone."""
+
+[[unit]]
+id = "U-982"
+item = "P-037"
+title = "Pages backend: every page query answered, with a Live hook for what the journal does not hold"
+deps = ["U-977", "U-978", "U-979", "U-980", "U-981"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-120, R-125, R-127: new modules crates/kapel-pages/src/live.rs and backend.rs (kapel-device, kapel-runs as dependencies). live.rs: `pub trait Live: Send` with default methods: plan(&mut self, project:&str) -> Option<kapel_plan::PlanFile> (None); asks(&mut self, session:&str) -> Vec<kapel_link::Ask> (empty); machines(&mut self) -> Vec<kapel_link::Machine> (empty); folders(&mut self, device:&str, path:&str) -> Result<kapel_link::Folders, Refusal> (Unavailable with a short reason); outside(&mut self, project:&str) -> Vec<String> (empty). `pub struct NoLive;` implements it. Refusal is kapel_core::pages::Refusal. backend.rs: `pub struct Backend<L: Live> { pub live: L, pub list: kapel_runs::list::RunList }` with new(live), `pub fn page_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Result<Page, Refusal>` dispatching to projects, tree (outside filled from live per project), card, structure (no plan: Unavailable "no plan for this project"), jobs, connect (a systems error is Refused), notices (questions of session items from live.asks when the kind is Question). Processes = live.machines() plus jobs::jobs(events, None); a machine list that is empty is filled from connect::devices (name, state, other fields None). ProjectSettings = archive::archived, current_system, system names that are not archived, connect::connections. A query for an unregistered project is Refused. Settings, NewProjectChoices answer Unavailable (later units). Folders = live.folders. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: with a registered project, Projects, ProjectSettings and Processes answer; an unknown project is refused; ProjectStructure without a plan is unavailable."""
+
+[[unit]]
+id = "U-983"
+item = "P-037"
+title = "Owner action: answer a notification"
+deps = ["U-982"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-124, R-139: new module crates/kapel-pages/src/answer.rs (kapel-word, kapel-claude as dependencies). live.rs: Live gains `fn answer(&mut self, session: &str, reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal>` (default Unavailable "no live session host"). answer.rs: `pub fn answer(core: &mut Core, live: &mut dyn Live, notification: &str, reply: &kapel_link::Reply, now_ms: u64) -> Result<kapel_link::Done, Refusal>`. "session/<n>": the session must be in group NeedsOwner (else Refused); reply Allow, Deny, Text, Answers map to OwnerReply (Yes, No, Choice are Refused); call live.answer first, then kapel_wire::session::record_permission_answered; Done.seq = that event's seq. "inbox/<id>": rebuild the kapel_word InboxItem from the item's inbox_item_added data (it must be open per waiting_from_events, else Refused), add it to a fresh Inbox and answer it as the owner through Inbox::answer with a WordRecorder (read kapel-word/src/authority.rs): Yes{text} -> verdict Yes; No{reason} -> verdict No with that reason as text and reason; Text{text} -> no verdict, no choice; Choice{index,text} -> that choice; other replies Refused; any AnswerError is Refused with its Debug text (a plan item change cannot be rebuilt and is Refused with that reason). Record in one core.batch: kapel_wire::word::record_word of the word and kapel_wire::inbox::record_answer. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: a version release answered Yes gives an owner_word and inbox_item_answered and leaves the list; a second answer is refused; a session permission reaches a stand-in Live and is journaled; a failing live answer journals nothing."""
+
+[[unit]]
+id = "U-984"
+item = "P-037"
+title = "Owner actions: archive, return and switch the system of a project"
+deps = ["U-983"]
+files = ["crates/kapel-pages/src/lifecycle.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-134, R-135: new module crates/kapel-pages/src/lifecycle.rs. live.rs: Live gains `fn close_sessions(&mut self, numbers: &[String])` (default does nothing). `pub fn archive(core, list: &mut RunList, live: &mut dyn Live, project: &str) -> Result<Done, Refusal>` with kapel_wire::projectlife::archive_project as the owner (kapel_journal::Who with role Owner), then live.close_sessions(&closed_sessions); `pub fn return_back(core, project)` with return_project; `pub fn switch(core, project, system)` with switch_project_system. Every ProjectLifeError becomes Refused with its Display text, except Core errors which are Unavailable. Done.seq = the seq of the journal event of the action itself (project_archived, project_returned, project_system_switched). Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: archive closes the open session and tells Live, a second archive is refused, return works, a switch to an unknown system is refused and journals nothing."""
+
+[[unit]]
+id = "U-985"
+item = "P-037"
+title = "Owner actions: withdraw and reconnect a device, connect and disconnect an environment"
+deps = ["U-984"]
+files = ["crates/kapel-pages/src/deviceactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-137, R-138: new module crates/kapel-pages/src/deviceactions.rs. live.rs: Live gains `fn device_cards(&mut self) -> Vec<kapel_device::DeviceCard>` (default empty). `pub fn withdraw(core, list, live, device)`: pool = kapel_wire::device::rebuild_pool(&live.device_cards(), events); kapel_wire::devicewithdraw::withdraw_device; a device the journal knows but without a card is Unavailable "no card of this device". `pub fn reconnect(core, live, device, now_ms)`: the card from live (else Unavailable), rebuild_pool, kapel_wire::device::reconnect_device with now in seconds. `pub fn connect_env(core, name)` and `disconnect_env(core, name)` with kapel_wire::envlife::connect_environment and kapel_wire::envjournal::disconnect_from_journal. Journal errors are Unavailable, every other error Refused with its Display text (the disconnect refusal names the project and role). Done.seq = the seq of the device_retired, device_reconnected, environment_connected or environment_disconnected event. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: withdraw then reconnect a confirmed device; an unknown device is refused; disconnecting an environment used by a project role is refused and the reason names the project."""
+
+[[unit]]
+id = "U-986"
+item = "P-037"
+title = "TUI settings: page and change, journaled"
+deps = ["U-985"]
+files = ["crates/kapel-pages/src/tuisettings.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-pages"
+what = """R-120, R-106: new module crates/kapel-pages/src/tuisettings.rs. `pub const KNOWN: [(&str, &str, &[&str]); 2]` = key, default, choices: ("language","ru",["ru","en"]), ("notifications","on",["on","off"]). `pub fn rows(events) -> Vec<kapel_link::SettingRow>`: each known key with the value of its last tui_setting_changed event by the owner whose value is a known choice, else the default. `pub fn set(core, key, value) -> Result<Done, Refusal>`: unknown key or value is Refused and nothing is written; an unchanged value writes nothing and gives Done{seq: None}; else records an event kind tui_setting_changed, project "kapel", who owner, data {key, value}. backend.rs answers Query::Settings with rows. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: default, change, refused value, unchanged value, and the value survives reopening the journal."""
+
+[[unit]]
+id = "U-987"
+item = "P-037"
+title = "Owner actions: create a project step by step and browse folders"
+deps = ["U-986"]
+files = ["crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/card.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-142, R-120: new module crates/kapel-pages/src/create.rs. live.rs: Live gains `fn create_folder(&mut self, device:&str, path:&str) -> Result<(), Refusal>` and `fn start_creation_session(&mut self, project:&str, new: &kapel_link::NewProject) -> Result<(), Refusal>` (defaults Unavailable). `pub fn choices(events) -> NewProjectChoices` from connect::connections (only connected), connect::devices (not retired) and the systems that are not archived. `pub fn create(core, live, new: &NewProject) -> Result<Done, Refusal>`: Refused unless name, connection, device, folder, system are not blank, the connection is connected, every extra connection too, and the system exists and is not archived, and the name is not registered. In one core.batch: kapel_project::registry::register_next (ProjectKind::New, the package of the chosen system) and registration_event by the owner, kapel_wire::projectlife::switch_project_system, and an event project_created (project = name, owner) whose data is the whole NewProject. After the batch call live.start_creation_session; its refusal does not undo the project: return Done with the registration seq. backend.rs answers Query::NewProjectChoices. card.rs: project_info also lists the folders of the project's project_created event first, without repeats. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop) filled through the existing record functions or events. Test: a created project is on the projects page with its system and folders and Live got the creation session; a blank folder, a disconnected connection and a repeated name are refused and journal nothing."""
+
+[[unit]]
+id = "U-988"
+item = "P-037"
+title = "Pages backend takes every owner action, tested over a real socket"
+deps = ["U-987", "U-916"]
+files = ["crates/kapel-pages/src/backend.rs", "crates/kapel-pages/tests/link_socket.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-125, R-124, R-134..R-139, R-142: crates/kapel-pages/src/backend.rs: `impl<L: Live> kapel_core::pages::Pages for Backend<L>`: page = page_at with the system clock; act dispatches Action to answer::answer, lifecycle (archive, return_back, switch), deviceactions (withdraw, reconnect, connect_env, disconnect_env), create::create, live.create_folder (Done{seq: None}) and tuisettings::set. New test file crates/kapel-pages/tests/link_socket.rs: kapel_core::server::serve_pages with Backend<NoLive> on a temp journal that holds a registered project and an open inbox item, in a thread; a kapel_core::client::CoreLink reads Projects and Notifications, answers the item, archives the project, sees both changes in the pages, gets Refused for a second archive, and the server is stopped; the journal then holds the events."""
