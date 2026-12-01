@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
+use kapel_code::codemap::SourceFile;
 use kapel_code::diff::{DiffError, FileDiff, parse_diff};
 
 /// Why the diff could not be read; a failing git is never an empty diff.
@@ -59,6 +60,36 @@ pub fn read_unit_diff(repo: &Path, base: &str, tip: &str) -> Result<(String, Vec
     )?;
     let diff = parse_diff(&text).map_err(UnitDiffError::Diff)?;
     Ok((fork.to_string(), diff))
+}
+
+/// The diff of a unit and its touched Rust files, before (at the fork) and after (at the tip).
+pub struct UnitChange {
+    pub diff: Vec<FileDiff>,
+    pub old: Vec<SourceFile>,
+    pub new: Vec<SourceFile>,
+}
+
+/// [`read_unit_diff`] with the full texts of the touched `.rs` files; a missing side is absent.
+pub fn read_unit_change(repo: &Path, base: &str, tip: &str) -> Result<UnitChange, UnitDiffError> {
+    let (fork, diff) = read_unit_diff(repo, base, tip)?;
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    for file in &diff {
+        old.extend(rust_source(repo, &fork, file.old_path.as_deref())?);
+        new.extend(rust_source(repo, tip, file.new_path.as_deref())?);
+    }
+    Ok(UnitChange { diff, old, new })
+}
+
+/// The `.rs` file at `path` as committed in `revision`; nothing for no path or another kind.
+fn rust_source(repo: &Path, revision: &str, path: Option<&str>) -> Result<Option<SourceFile>, UnitDiffError> {
+    let Some(path) = path.filter(|path| path.ends_with(".rs")) else {
+        return Ok(None);
+    };
+    let text = git(repo, &["show", &format!("{revision}:{path}")])?;
+    Ok(Some(SourceFile {
+        path: path.to_string(),
+        text,
+    }))
 }
 
 /// The output of one git run in `repo`, without a shell.
@@ -126,6 +157,49 @@ mod tests {
             let refused = read_unit_diff(&repo, from, to);
             assert!(matches!(refused, Err(UnitDiffError::BadRevision(_))));
         }
+        Ok(())
+    }
+
+    fn texts(files: &[SourceFile]) -> Vec<(&str, &str)> {
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.text.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn changed_added_and_deleted_rust_files_are_read_on_their_sides() -> Outcome {
+        let repo = repository("sides")?;
+        fs::write(repo.join("changed.rs"), "before\n")?;
+        fs::write(repo.join("deleted.rs"), "gone\n")?;
+        fs::write(repo.join("notes.txt"), "before\n")?;
+        let base = commit(&repo)?;
+        fs::write(repo.join("changed.rs"), "after\n")?;
+        fs::write(repo.join("added.rs"), "fresh\n")?;
+        fs::remove_file(repo.join("deleted.rs"))?;
+        fs::write(repo.join("notes.txt"), "after\n")?;
+        let tip = commit(&repo)?;
+        // The texts come from the commits, not from the working tree.
+        fs::write(repo.join("changed.rs"), "uncommitted\n")?;
+        let change = read_unit_change(&repo, &base, &tip)?;
+        assert_eq!(change.diff.len(), 4);
+        assert_eq!(
+            texts(&change.old),
+            [("changed.rs", "before\n"), ("deleted.rs", "gone\n")]
+        );
+        assert_eq!(texts(&change.new), [("added.rs", "fresh\n"), ("changed.rs", "after\n")]);
+        Ok(())
+    }
+
+    #[test]
+    fn renamed_rust_file_is_old_under_the_old_name_and_new_under_the_new_one() -> Outcome {
+        let repo = repository("rename")?;
+        fs::write(repo.join("before.rs"), "same\n")?;
+        let base = commit(&repo)?;
+        fs::rename(repo.join("before.rs"), repo.join("after.rs"))?;
+        let change = read_unit_change(&repo, &base, &commit(&repo)?)?;
+        assert_eq!(texts(&change.old), [("before.rs", "same\n")]);
+        assert_eq!(texts(&change.new), [("after.rs", "same\n")]);
         Ok(())
     }
 }
