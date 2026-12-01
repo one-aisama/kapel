@@ -2,6 +2,7 @@
 
 mod claudeargs;
 pub mod detach;
+pub mod devcheck;
 pub mod drive;
 pub mod host;
 pub mod sessiontask;
