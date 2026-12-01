@@ -23,4 +23,5 @@ kapel-wire = { path = "../kapel-wire" }
 serde_json = "1"
 
 [dev-dependencies]
+kapel-gate = { path = "../kapel-gate" }
 kapel-model = { path = "../kapel-model" }
