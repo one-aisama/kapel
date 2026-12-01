@@ -1,6 +1,6 @@
 //! The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use crate::unitdiff::UnitChange;
 use kapel_code::types::{TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
@@ -45,6 +45,7 @@ pub fn code_steps(findings: &CodeFindings, tests_review_marked: bool) -> Vec<Ste
 /// Appends one code_check event per step, with what its check found in the commit.
 pub fn record_code_checks(
     core: &mut Core,
+    project: &str,
     unit: &str,
     commit: &str,
     findings: &CodeFindings,
@@ -61,7 +62,7 @@ pub fn record_code_checks(
             _ => Vec::new(),
         };
         let data = json!({"step": step.name, "exit": step.exit, "findings": found});
-        let mut event = draft("code_check", Role::Program, Some(unit), data);
+        let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
         event.commit = Some(commit.to_string());
         core.record(event)?;
     }
@@ -72,6 +73,7 @@ pub fn record_code_checks(
 /// True only for an accepted verdict made for the tip.
 pub fn record_weakening_review(
     core: &mut Core,
+    project: &str,
     unit: &str,
     verdict: &Verdict,
     tip: &Fingerprint,
@@ -80,7 +82,7 @@ pub fn record_weakening_review(
         return Ok(false);
     }
     let data = json!({"fingerprint": tip.as_str(), "accepted": verdict.accepted(), "text": verdict.text()});
-    core.record(draft(REVIEW_KIND, Role::Reviewer, Some(unit), data))?;
+    core.record(draft_in(project, REVIEW_KIND, Role::Reviewer, Some(unit), data))?;
     Ok(verdict.accepted())
 }
 
@@ -150,13 +152,13 @@ mod tests {
         let path = dir.join("j.jsonl");
         let findings = find_weakenings(change);
         let steps = code_steps(&findings, false);
-        record_code_checks(&mut Core::open(&path)?, "U-1", "abc", &findings, &steps)?;
+        record_code_checks(&mut Core::open(&path)?, "demo", "U-1", "abc", &findings, &steps)?;
         let core = Core::open(&path)?;
         let events = core.events_after(0);
         let checks = events.iter().map(|r| r.event()).filter(|e| e.kind == "code_check");
         let mut data = Vec::new();
         for event in checks {
-            assert_eq!(event.who.role, Role::Program);
+            assert_eq!((event.project.as_str(), event.who.role), ("demo", Role::Program));
             assert_eq!(
                 (event.unit.as_deref(), event.commit.as_deref()),
                 (Some("U-1"), Some("abc"))
@@ -264,18 +266,37 @@ mod tests {
         crate::gateresult::record_review(&mut core, "demo", "U-1", &verdict(&tip, true)?, &tip)?;
         assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
         let forged = json!({"fingerprint": tip.as_str(), "accepted": true});
-        core.record(draft(REVIEW_KIND, Role::Program, Some("U-1"), forged))?;
+        core.record(draft_in("demo", REVIEW_KIND, Role::Program, Some("U-1"), forged))?;
         assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
         let before = core.events_after(0).len();
-        assert!(!record_weakening_review(&mut core, "U-1", &verdict(&old, true)?, &tip)?);
+        assert!(!record_weakening_review(
+            &mut core,
+            "demo",
+            "U-1",
+            &verdict(&old, true)?,
+            &tip
+        )?);
         assert_eq!(core.events_after(0).len(), before);
-        assert!(record_weakening_review(&mut core, "U-1", &verdict(&old, true)?, &old)?);
+        assert!(record_weakening_review(
+            &mut core,
+            "demo",
+            "U-1",
+            &verdict(&old, true)?,
+            &old
+        )?);
         assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
-        assert!(record_weakening_review(&mut core, "U-1", &verdict(&tip, true)?, &tip)?);
+        assert!(record_weakening_review(
+            &mut core,
+            "demo",
+            "U-1",
+            &verdict(&tip, true)?,
+            &tip
+        )?);
         assert!(weakening_reviewed(core.events_after(0), "U-1", &tip));
         assert!(!weakening_reviewed(core.events_after(0), "U-2", &tip));
         assert!(!record_weakening_review(
             &mut core,
+            "demo",
             "U-1",
             &verdict(&tip, false)?,
             &tip
@@ -284,7 +305,9 @@ mod tests {
         drop(core);
         let core = Core::open(&path)?;
         let events = core.events_after(0).iter().rev().map(|r| r.event());
-        let last = events.filter(|e| e.kind == REVIEW_KIND).find_map(|e| e.data.as_ref());
+        let reviews: Vec<_> = events.filter(|e| e.kind == REVIEW_KIND).collect();
+        assert!(reviews.iter().all(|e| e.project == "demo"));
+        let last = reviews.iter().find_map(|e| e.data.as_ref());
         assert_eq!(last.map(|data| &data["text"]), Some(&json!("text")));
         Ok(())
     }

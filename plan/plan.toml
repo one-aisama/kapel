@@ -10719,7 +10719,7 @@ what = """R-015, R-077, R-005. New module kapel remoteclone.rs. RemoteRepo { dev
 id = "U-898"
 item = "P-036"
 title = "the hand-in commit of a remote unit folder reaches the core repository"
-deps = ["U-897"]
+deps = ["U-1142"]
 files = ["crates/kapel/src/remotehandin.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -10809,7 +10809,7 @@ what = """R-077, R-053. New module kapel remotesandbox.rs (pure text, nothing ru
 id = "U-907"
 item = "P-036"
 title = "a run step on a remote Linux device under its limiter"
-deps = ["U-906", "U-897"]
+deps = ["U-906", "U-1142"]
 files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -11579,7 +11579,7 @@ what = """R-124, R-139: new module crates/kapel-pages/src/notices.rs. `pub fn no
 id = "U-982"
 item = "P-037"
 title = "Pages backend: every page query answered, with a Live hook for what the journal does not hold"
-deps = ["U-977", "U-978", "U-979", "U-980", "U-981"]
+deps = ["U-977", "U-978", "U-1145", "U-980", "U-981"]
 files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -12039,7 +12039,7 @@ what = """R-141. New pure module centerturn.rs. `pub struct CenterRef { pub numb
 id = "U-1024"
 item = "P-042"
 title = "kapel-wire: the next central session replaces the previous one"
-deps = ["U-1023"]
+deps = ["U-1154"]
 files = ["crates/kapel-wire/src/centerhandover.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -13118,7 +13118,7 @@ what = """R-109, R-023, R-025. New module crates/kapel/src/wire_steps.rs (add ka
 id = "U-1123"
 item = "P-045"
 title = "Template step evidence: view confirmation, stack, structure"
-deps = ["U-1122"]
+deps = ["U-1157"]
 files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel"
@@ -13183,3 +13183,312 @@ files = ["crates/kapel/tests/project_steps.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-108, R-109, R-110. New test crates/kapel/tests/project_steps.rs (Linux only), in the manner of crates/kapel/tests/local_run.rs with a stand-in claude that also answers the requirements review with VERDICT: pass. Make a temp project repository with .kapel/project.toml, a plan with one unit, a requirements document that passes the form check, and the files of .kapel/template/. register new with crate wire_projectcli (library functions, or the built kapel binary where the step needs no stand-in claude); build_driver and one turn gives no unit and reports AwaitingSkeleton; then record the steps in template order up to skeleton, checking that skipping one is refused; the owner words for view confirmation and stack are put in the journal with kapel_wire::word::record_word (the program has no command that records the owner's word; the test says so in a comment); after the skeleton step a new driver gives the unit out. The journal holds the project_step_done events in template order and one project_registered. No production code change; a defect found is reported, not hidden. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-002: SC-80: safety wiring: the binary opens the journal with secret scrubbing
+
+[[unit]]
+id = "U-1130"
+item = "P-002"
+title = "kapel serve opens the journal with secret scrubbing"
+deps = []
+files = ["crates/kapel/src/wire_secrets.rs", "crates/kapel/src/main.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/secrets.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-102. The binary opens the journal with Core::open (crates/kapel/src/main.rs serve_core), so no secret is ever scrubbed although Core::open_with_secrets exists. New module crates/kapel/src/wire_secrets.rs: fn secrets(env: iterator of (name, value) pairs, config_text) -> Result<Vec<(String, String)>, String>. A variable is a secret when its upper-cased name contains one of TOKEN, SECRET, PASSWORD, PASSWD, API_KEY, APIKEY, ACCESS_KEY, PRIVATE_KEY, CREDENTIAL, COOKIE and its value has at least 8 characters (shorter values would blank ordinary text) and is not the path of an existing file or folder (such variables name a file; the path is not the secret); the local machine config may list more names in secret_env = ["NAME"] (a wrong type is an error, other keys are ignored), whose non-empty values are secrets whatever their length. serve_core uses Core::open_with_secrets with the pairs of the process environment (std::env::vars_os, skipping non-UTF-8) and of localconfig::local_config_text. Values are never printed, errors name only the config key. Tests: the unit rules; and an end-to-end test crates/kapel/tests/secrets.rs that runs the real kapel binary (env!("CARGO_BIN_EXE_kapel")) serve with its own --journal and --socket, HOME and XDG_CONFIG_HOME in a temp folder, and one auto-named and one listed secret variable; sends over the socket a command request whose arguments contain both values (see kapel-core protocol/server tests for the line format), then stops the core with kapel stop and checks that the journal contains neither value and does contain the secret:<name> references. Every wait has a deadline and the child is killed on drop. Linux only is fine for the end-to-end test."""
+
+# ---------- units added by a sub-center for item P-043: SC-82: device events of the local device (R-098)
+
+[[unit]]
+id = "U-1131"
+item = "P-043"
+title = "kapel: the local device joins the journal"
+deps = ["U-1104", "U-1100"]
+files = ["crates/kapel/src/wire_devices.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/local_run.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-098: new module wire_devices.rs: pub fn local_device_added(core) -> Result<bool, CoreError> records kapel_wire::device::device_event("device_added", the id local used by devcheck, data {os: the local system name from localos}) only when the journal has no device_added of that id after its last device_retired; returns whether it recorded. serve::build_driver calls it (its failure is an error of build_driver through the existing named helper). No device_confirmed is recorded here: a confirmation is the owner's (R-062) and is not invented by the program. Events of ssh devices belong to other units. Keep the edit of serve.rs to a few lines. Test in the module on a real journal: two calls record one event; extend tests/local_run.rs with one assertion that the journal has one device_added of the device local."""
+
+# ---------- units added by a sub-center for item P-018: SC-80: safety wiring: the separate review of weakened tests gets its caller
+
+[[unit]]
+id = "U-1132"
+item = "P-018"
+title = "kapel-wire: the loop starts a separate review of weakened tests"
+deps = []
+files = ["crates/kapel-wire/src/weakreview.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-054, R-057. codegate::record_weakening_review has no caller, so a change flagged as weakening tests can never pass. This unit starts the separate reviewer. Add to the Executor trait (kapel-wire/src/linestart.rs) fn weakening_review(&mut self, unit, findings: &[String], events) -> Option<Result<SessionRecord, Rejected>> with default None, and implement it in SessionExecutor (sessionexec.rs) like start_review (fresh reviewer, same checks, same journaled rejection), with this section appended to the reviewer prompt after the ordinary task: a heading saying this is the separate review of weakened tests, one line per finding, the question whether each weakening is justified by the unit and its parent requirements, and that the first line of the answer is exactly VERDICT: pass or VERDICT: fail. Add Signal::WeakeningReview { unit, commit, findings: Vec<String> } to buildloop.rs; keep the step's code in a new module kapel-wire/src/weakreview.rs: it refuses an archived project, calls the executor, on success records the session as created (as handin.rs does) and then a program event weakening_review_started with unit, commit and data {"session": number, "commit": commit}, outcome ReviewStarted; on a rejection (or None) records the rejection event if any and gives ReviewRejected. Tests: the prompt carries the findings; a started review records both events; a rejected one records session_start_rejected."""
+
+[[unit]]
+id = "U-1133"
+item = "P-018"
+title = "kapel: a commit that weakens tests waits for its separate review"
+deps = ["U-1132"]
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-054. Wire the separate review into the local run. In the pending review flow (crates/kapel/src/reviews.rs; put the new logic in a new module crates/kapel/src/wire_weakening.rs and keep the edit of reviews.rs small): when the gate result and the ordinary verdict of a commit are both there and the ordinary verdict accepted it, read the unit's change (kapel_wire::unitdiff::read_unit_change(repo, base, commit)) and codegate::find_weakenings; when tests are weakened and the journal has no weakening_review for this unit and tip (Fingerprint::of(commit, env_version)), do not give Gated yet: give Signal::WeakeningReview once with one text line per weakening. The session number of that second reviewer is read from the weakening_review_started event; its answer (and only its answer: reviews.rs answer() must tell the two reviewers apart by number) is turned into a gate Verdict with kapel_wire::reviewfacts::unit_verdict and recorded with kapel_wire::codegate::record_weakening_review; then Gated is given with the ordinary verdict, and the gate path opens the weakened tests step only for an accepted review. An unreadable answer, a dropped second reviewer or a rejected start ends the review like the ordinary ones do (never a pass). A diff that cannot be read keeps today's behavior (Gated; the gate path refuses it). Unit tests on a real journal with a small repository for: waits and asks once; accepted answer records the review and gives Gated; the ordinary reviewer's number cannot answer for the second one."""
+
+[[unit]]
+id = "U-1134"
+item = "P-018"
+title = "kapel: end-to-end test of the weakening review"
+deps = ["U-1133"]
+files = ["crates/kapel/tests/weakening.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-054. New end-to-end test crates/kapel/tests/weakening.rs (Linux, same shape and stand-in claude as tests/local_run.rs, short helpers, every wait has a deadline). The repository starts with a Rust file holding two tests; the stand-in executor deletes one of them in its commit. The stand-in reviewer answers pass to the ordinary task; for the task that contains the separate-review heading it answers pass in the first test case and fail in the second. Case 1: the unit reaches Done, the journal has weakening_review_started, a weakening_review accepted=true by a reviewer, three distinct session numbers. Case 2: the unit does not reach Done, main does not move, the journal has weakening_review accepted=false and the code_check of the weakened tests step is red. If the product cannot pass a case, fix the wiring in the smallest way and say what was broken."""
+
+# ---------- units added by a sub-center for item P-008: SC-80: safety wiring: the full run after a merge is a real run with snapshots, red path and rollback
+
+[[unit]]
+id = "U-1135"
+item = "P-008"
+title = "kapel-wire: snapshots and results of full runs in the journal"
+deps = ["U-1093"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-078, R-049, R-079, R-099. New module kapel-wire/src/fullrun.rs, journal only, no processes. Program events: snapshot_taken {number, head, units}, snapshot_green {number, head, units, reused}, snapshot_red {number, head, units}, full_run_no_result {number, head, units}; commit = head. Writers for each (numbers continue from the journal), and a fold over the events giving: merged, the effective merges in order as (unit, merge commit, old commit), taken from the main_move_started events (data units/old/new, written by admit_and_move) that are not followed by a main_move_failed of the same new commit; awaiting, those whose unit's status is Merged now and that no snapshot_red names as unresolved; last_green_head (head of the latest snapshot_green); since_green, the merges after the one that ends at last_green_head (all merges when none); open_red, the latest snapshot_red that has no later unit_rolled_back event with the same data.snapshot number. Use kapel_merge::snapshot::Tracker (its pub fields) for the one-run-at-a-time rule: a function that, from the fold, takes ONE snapshot holding all awaiting units with head = the newest awaiting merge, or nothing when there is none or a red is open. Tests on a real journal: three merges make one snapshot with all three; a failed move is no merge; green updates last_green_head and since_green; a red is open until unit_rolled_back of its number."""
+
+[[unit]]
+id = "U-1136"
+item = "P-008"
+title = "kapel: the full run of a snapshot as a real run with reuse of the same input"
+deps = ["U-1135"]
+files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-078, R-055. New module crates/kapel/src/fullrunjob.rs, not yet hooked in. (1) full_steps(project, plan, units merged into the tree, events): the project's gate steps (gatejob::gate_steps(project, "")), then the system checks of the merged units (kapel_wire::systemchecks::system_checks, one step per check id, same shape as gatejob::with_system_checks; unknown checks stay the never-run step, so the run is not green) and then the plan check of EVERY unit merged into the tree (one step 'unit check <id>' per distinct non-blank command, heavy, the longest timeout or 600): a later merge that breaks an earlier unit's check is what this run finds. (2) Reuse (R-055: the same input is not run twice): the merge gate records (next unit) a program event merge_checked with commit = the merge commit and data {env_version, steps: [command strings that ran green]}; reused(events, head, env_version, steps) is true only when such an event for exactly this commit and env version holds every command of steps, none of them blank. Provide the writer of merge_checked too. (3) spawn_full_run(repo, folder, head, steps, limiter, project) -> JoinHandle<GateRun>: a fresh clone of exactly head (kapel_wire::unitclone::create_unit_folder with a name its check_names accepts), run with run_gate_report in the same sandbox as the merge gate (make mergejob::merge_sandbox pub(crate); no sandbox means Gate::planned, never green), clone removed afterwards. Tests: the steps of two merged units; reuse true only for superset and same commit and env version; a thread run on a small repository is green, red, and no result for an unknown head."""
+
+[[unit]]
+id = "U-1137"
+item = "P-008"
+title = "kapel: the local run does the real full run in place of the constant green"
+deps = ["U-1136"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/local_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-041, R-078. Remove the constant Signal::FullRun {green: true} from mergejob.rs settle; when the merge gate was green and admit_and_move succeeded, record merge_checked (fullrunjob writer) with the green step commands first or right after (a failed write only means no reuse). New module crates/kapel/src/fullrunner.rs: struct FullRunner with advance(core, parts...) -> Vec<Signal>, called by LocalFeed::signals (small edit of feed.rs): when no full run is going and the fold of kapel_wire::fullrun gives a snapshot (units in status Merged only, so it starts the turn after the loop recorded Merged; after a restart the same fold finds them again) it records snapshot_taken, then either reuses (snapshot_green reused=true) or starts spawn_full_run; when the thread ends: green -> snapshot_green (reused=false) and one Signal::FullRun {unit, green: true} per unit of the snapshot; red -> snapshot_red and no FullRun signal (the red path is a later unit); no result -> full_run_no_result and that snapshot is tried again only after a further merge or a restart. A signal is given only after its event is written. While a run is going merges accumulate and the next snapshot takes them all. If crates/kapel/src/resume.rs exists on main and gives Signal::FullRun for merged units after a restart, remove that part and its tests there (the runner covers it). Update the mergejob tests (settle gives only Merged). tests/local_run.rs must stay green and additionally assert snapshot_taken and snapshot_green before the unit is Done."""
+
+[[unit]]
+id = "U-1138"
+item = "P-008"
+title = "kapel: the guilty merge of a red snapshot is found by bisection"
+deps = ["U-1137"]
+files = ["crates/kapel/src/redbisect.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079. New module crates/kapel/src/redbisect.rs, not yet hooked in: spawn_bisect(inputs) -> JoinHandle<result> that calls kapel_merge::bisect::find_guilty over the merges since the last green snapshot up to the red head (unit + merge commit, from kapel_wire::fullrun's since_green). The probe of a prefix runs the real full run (fullrunjob::spawn_full_run joined) on the merge commit of the LAST merge of the prefix, with full_steps for the units merged into that tree only (units merged after it must not add their checks). Probe verdict: Green, Red, NoResult from the gate outcome. All step lists are computed before the thread starts (it gets no core). Tests on a real small repository with three merge commits where the second removes a file that the first unit's check needs: the second is found; a repeat that is green gives NotReproducible; a step that gives no result gives Inconclusive."""
+
+[[unit]]
+id = "U-1139"
+item = "P-008"
+title = "kapel: the guilty merge is reverted through the merge gate and the unit loses Done"
+deps = ["U-1138"]
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079, R-041. New module crates/kapel/src/rollbackjob.rs, not yet hooked in. (1) In a thread: from a fresh clone of the main tip make branch unit/<unit>-rollback with git revert --no-edit -m 1 <guilty merge commit> (Kapel identity, hooks off, no signing), fetch the branch into the repository, then merge it with mergejob::spawn_merge's own steps (MergeAsk unit '<unit>-rollback'), with full_steps for the merged units WITHOUT the guilty one. (2) settle_rollback on the core's thread: only a green gate moves main, through kapel_wire::mergerun::admit_and_move (so the journal gate applies) with a queue holding kapel_merge::bisect::rollback_entry-style entry whose change is the revert commit; main_move_started for the rollback names no plan unit that would count as a merged unit (check the fold of kapel_wire::fullrun ignores '<unit>-rollback' ids because they never have status Merged). After the move: record_move(unit, RolledBack, Role::Program) from Merged or Done (this removes Done), then program events unit_rolled_back {unit, snapshot: number, revert: commit} and fix_unit_needed {unit, fix: the fix_unit_id of kapel_merge::bisect::plan_rollback with '<unit>-fix', was_done}. A conflict, a red or missing result records rollback_failed {unit, snapshot, reason} and moves nothing. MainMoved is a retry. Tests on a real repository: the green revert moves main, the file is back and the unit is rolled_back (from merged and from done); a red revert leaves main and the status; a closed journal gate leaves main."""
+
+[[unit]]
+id = "U-1140"
+item = "P-008"
+title = "kapel: a red full run stops the merge queue and rolls the guilty unit back"
+deps = ["U-1139"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/red_full_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079, R-041, R-078. Hook the red path into fullrunner.rs: while kapel_wire::fullrun's fold has an open red, LocalFeed starts no new unit merge (small check in feed.rs merges(); a merge already running is settled as before) and no new snapshot; the runner runs redbisect for it, records snapshot_bisected {snapshot, unit, commit, probes}, then rollbackjob, then the queue goes on. A restart finds the open red in the journal and does the same again. NotReproducible, Inconclusive or rollback_failed record their event, print one line to stderr for the center and leave the queue stopped (not retried in a loop; after a restart tried once). End-to-end test crates/kapel/tests/red_full_run.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): U-1 adds b.txt (check test -f b.txt); U-2 depends on U-1, its executor removes b.txt and adds c.txt (check test -f c.txt), so its own merge gate is green and the full run is red. Expect: U-1 done; snapshot_red; snapshot_bisected naming U-2; main has b.txt again and no c.txt; U-2 ends rolled_back and was never done; unit_rolled_back and fix_unit_needed are journaled."""
+
+# ---------- cut of U-897 by the center: over size: 184 lines. U-897 dropped; its draft is on unit/U-897.
+
+[[unit]]
+id = "U-1141"
+item = "P-036"
+title = "a remote repository handle that runs git on the device"
+deps = ["U-1080"]
+files = ["crates/kapel/src/remoteclone.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-015. New module kapel remoteclone.rs, from the draft: pub RemoteRepo { device, os, project } with folder(unit), judge(unit) (a bare repository outside the agent's write root), git(args, env, input) -> Result<SshOutput, String> (kapel_device command_line + sshrun run, limit 600 s) and the private checked(args, input), failure(args, code, stderr) and plain_name(name). Tests (unix) with the stand-in ssh of the draft (Fixture with a stand-in script, remote() helper): folder and judge strings; git runs through the stand-in and gives its output; a non-zero exit is an output, and checked turns it into an error naming the git words and stderr; plain_name. #[allow(dead_code, reason = ...)] only where the gate needs it until the next unit."""
+
+[[unit]]
+id = "U-1142"
+item = "P-036"
+title = "make the judge repository and the unit folder on a device"
+deps = ["U-1141"]
+files = ["crates/kapel/src/remoteclone.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077. In remoteclone.rs add, from the draft, core_git and pub create(remote, repo, unit, base) as the draft has it: names and base checked, base ref and bundle on the core, init --bare, bundle unbundle from stdin, update-ref, clone with core.autocrlf=false and core.eol=lf, then the identity Kapel executor / kapel@localhost in the new folder. Tests (unix) with the Fixture of part one: the clone is on branch unit/U-1 at base with byte-exact config and the identity; a file with CRLF stays byte-exact; bad names and a bad base are refused; an unreachable device (stand-in exits 255) is an error. Remove dead_code allows that are no longer needed."""
+
+# ---------- cut of U-979 by the center: over the size limit (166 lines, limit 150). U-979 dropped; its draft is on unit/U-979.
+
+[[unit]]
+id = "U-1143"
+item = "P-037"
+title = "TUI jobs data: active runs"
+deps = ["U-975"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-120, R-127: new module crates/kapel-pages/src/jobs.rs. `pub fn jobs(events: &[Recorded], project: Option<&str>) -> kapel_link::Jobs` (None = all projects), in this part only the active runs. Runs from the journal by (event.project, run id): run_queued makes a Waiting job (id = the envelope run text, unit, since_ms = event time); run_started makes it Running with the device; run_returned (data.run number; a Kapel-wide event is matched by the run number alone) makes it Waiting again without device; run_cancelled (data.run) removes it. active in start order; journal stays empty here. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: queued, running, returned and cancelled runs, and the project filter."""
+
+[[unit]]
+id = "U-1144"
+item = "P-037"
+title = "TUI jobs data: finished runs in the journal"
+deps = ["U-1143"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 40
+check = "cargo test -p kapel-pages"
+what = """R-127: crates/kapel-pages/src/jobs.rs: run_finished moves the run to the journal list as a FinishedJob of kind Run with outcome Done for green, Failed for red, NoResult otherwise, at_ms = event time; the journal is newest first and honours the project filter. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: a green, a red and a no-result run give the journal in that order newest first."""
+
+[[unit]]
+id = "U-1145"
+item = "P-037"
+title = "TUI jobs data: merges"
+deps = ["U-1144"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-pages"
+what = """R-127: crates/kapel-pages/src/jobs.rs: merges. A status event making a unit in_merge_queue opens a Merge job (id "merge/<unit>", Waiting); a merged event of the unit closes it into the journal as Done, a merge_failed event as Failed; queue_left or another later status removes it. The project of status and merge events is that of the latest run_queued naming the unit; a unit with no run_queued keeps the project on its own envelope. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: a failed merge and a left queue."""
+
+# ---------- units added by a sub-center for item P-009: SC-80: safety wiring: the environment package version of the device is really checked
+
+[[unit]]
+id = "U-1146"
+item = "P-009"
+title = "kapel: the local device holds the environment package and its version is checked"
+deps = []
+files = ["crates/kapel/src/envcheck.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-083, R-037. Today serve.rs gives GiveOutInputs env_version_checked: true as a constant. New module crates/kapel/src/envcheck.rs, not yet hooked in. The environment package of a project on this device is a kapel_env::package::Package: version = the project's env_version read as a whole number (a value that is not one is an error that names the key), elements = one check element per rule of kapel_env::generalrules::general_code_rules() (kapel_env::class::create_element, Quality class, topic Other), no docs. The installed copy is the JSON file <units folder>/.environment.json (the units folder is outside the agents' write roots). Functions: installed(units) -> Result<Option<Package>, String> (a missing file is None, an unreadable or invalid one is an error); install(units, target) -> Result<InstallPlan, String> uses kapel_env::package::plan_install and writes the file only when the plan is not a no-op, refuses a downgrade and an element change that needs the owner's word; check(units, expected: Version) -> kapel_env::devicecheck::Gate built from kapel_env::devicecheck::check_device with the report of the installed version (device label local); a missing install is installed first by ensure(units, project) which returns the Gate. blocked_event(gate) -> Option<Event> uses devicecheck::gate_event: a program event unit_withheld with the reason package version, expected, and the found version. Tests: no file installs and passes; an older file is replaced and passes; a newer installed version blocks with the event data; a broken file blocks; the same version is a no-op that does not rewrite the file."""
+
+# Item added by a sub-center for the center: SC-85: journal health, metrics and settings in the real program (R-103, R-105, R-106)
+[[item]]
+id = "P-046"
+title = "Journal health, live metrics and settings changes wired into the real program"
+parent = ["R-103", "R-105", "R-106"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-046: SC-85: journal health, metrics and settings in the real program (R-103, R-105, R-106)
+
+[[unit]]
+id = "U-1147"
+item = "P-046"
+title = "kapel status shows the journal write failure"
+deps = []
+files = ["crates/kapel/src/wire_health.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/health_status.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/wire_health.rs (module added to lib.rs): `fault_line(fault: Option<&str>) -> Option<String>` returning the top-line text `journal write failure: <message>` (R-103). In main.rs the `status` function reads `journal_fault` from the State reply (today dropped by `..`) and prints that line first, then the unit lines as before; exit code stays 0 while the core answers. Tests: fault_line unit tests (none and some); an end-to-end test in crates/kapel/tests/ that serves a real core on a socket whose journal write fails (make the write fail for real: after the core is open, replace the journal file by an unwritable state or use a failing sink if kapel-core exposes one for tests; then trigger one append through a command) and runs the status function against it: the output starts with the failure line; a healthy core prints no such line. Serves R-103."""
+
+[[unit]]
+id = "U-1148"
+item = "P-046"
+title = "The serving loop retries a failed journal and records the failure signal"
+deps = ["U-1147"]
+files = ["crates/kapel/src/wire_health.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/health_retry.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/wire_health.rs add `struct HealthWatch { reported: Option<String> }` and `health_tick(core: &mut Core, watch: &mut HealthWatch)`: while `core.journal_fault()` is set, call `core.retry_journal()` each turn (a failed retry leaves the fault and is not an error); after the journal is writable again, record ONE event of kind `journal_write_failure` (role program, data from `kapel_metrics::threshold::journal_failure_signal(message)` with the message the fault had) so the failure stays visible in the journal after it healed (R-103); one fault gives one signal. In crates/kapel/src/drive.rs `serve_loop` the tick runs the health tick on every turn, also when no driver is built (today `serve` is used then, with no tick): use `serve_ticking` in both cases and make the hook-in edit small. Tests: health_tick unit tests with a core whose sink fails then works; an end-to-end test through the real serve loop (socket, stand-in claude like crates/kapel/tests/local_run.rs not needed when no driver): break the journal write, see the fault in the state reply, restore it, within a few turns the state reply has no fault and the journal holds `journal_recovered` and one `journal_write_failure` event. Serves R-103."""
+
+[[unit]]
+id = "U-1149"
+item = "P-046"
+title = "Metrics report from the journal: waiting, repeats, branch and plan metrics"
+deps = []
+files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New file crates/kapel-wire/src/metricsreport.rs (module added to lib.rs). `struct MetricRow { id: MetricId, values: BTreeMap<String, MetricValue> }` (key empty string for a single value, a unit, device, project, check or role name for a split metric) and `fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, window: Window) -> Vec<MetricRow>` computing, with the existing kapel-metrics functions only (no new math): unit waiting (waiting_per_unit), short-run waiting (run_times + short_run_waiting), repeats (attempts_per_unit), rework share, green share of the main branch (with NotChecked), failed release share, mean recovery, plan volatility, plan growth, items without a parent, appeals to the owner, guard triggers. Reads only the journal events; never a constant. Needs the EventView conversion the metrics functions take (see kapel-metrics waiting.rs and branch.rs). Serves R-105. Tests: a journal written through kapel_journal with known events for each of the 12 metrics gives the reference values; a journal with an unknown main state shows NotChecked; an empty journal gives NoData rows and no panic."""
+
+[[unit]]
+id = "U-1150"
+item = "P-046"
+title = "Metrics report: load, shares, freshness, rules, context and cost metrics"
+deps = ["U-1149"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/metricsreport.rs add `fn report_rest(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[String]) -> Vec<MetricRow>` for the remaining R-105 metrics, with the existing kapel-metrics functions only: device load (run_spans + device_load over the span of the journal), share of projects (finished_runs + project_share), code map freshness (codemap_times + code_map_staleness), did-not-help share of checks (check_counts + did_not_help_share + overall), rule violations (violated_rules + rule_violations), loaded rules (rules_loaded + loaded_rules), size of the agents' permanent context (context_sizes + context_size), cost of a merged unit in tokens by role and the share of runs without a merge (cost.rs unit_cost, unmerged_run_share; take merged and sub-center sets from the journal events as the cost module documents). Add `fn report(events, project, now_ms, short_limit_secs, window, all_rules) -> Vec<MetricRow>` joining both parts, one row per MetricId of MetricId::ALL in order. Serves R-105. Tests: a journal with known events for each metric gives the reference values; `report` has exactly one row per MetricId; an empty journal gives NoData rows without a panic."""
+
+[[unit]]
+id = "U-1151"
+item = "P-046"
+title = "The driver reads its settings from the journal on every turn"
+deps = ["U-1148"]
+files = ["crates/kapel/src/wire_settings.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/settings_live.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/drive.rs the Driver keeps `settings` from the start of `kapel serve` for ever, so a recorded setting change (kapel_wire::settingslog change_setting, R-106) does not reach the running build loop. Make `Driver::turn` rebuild its settings at the start of each turn with `kapel_wire::settingslog::settings_from_events(core.events_after(0), &self.project)`, keeping the old settings (and printing one line to stderr per distinct error) when the rebuild fails. New helper in a NEW file crates/kapel/src/wire_settings.rs: `fn refreshed(core: &Core, project: &str, current: &Settings) -> Result<Settings, String>`; the hook into drive.rs is the one line in `turn`. Tests: refreshed returns the changed value after a change_setting call and the old settings on a replay error; an end-to-end test with the stand-in claude of crates/kapel/tests/local_run.rs: the project starts with one unit given out, a change of `unit_size_limit`/a limit that makes the next give-out refuse is recorded in the journal while serve runs, and the next turn refuses by the new value without a restart. Serves R-106."""
+
+[[unit]]
+id = "U-1152"
+item = "P-046"
+title = "The gate check timeout is a setting"
+deps = ["U-1151"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-106: crates/kapel/src/gatejob.rs holds `const CHECK_TIMEOUT_SECS: u64 = 600`, the timeout of a gate step with no declared longest time. Add the default (`gate_check_timeout_secs`, 600, with the comment style of the others) to DEFAULTS in crates/kapel-metrics/src/settings.rs, give `gate_steps` and `with_system_checks` a `default_timeout_secs: u64` parameter instead of the constant, and make the caller in crates/kapel/src/feed.rs pass the value from the settings (`settings.get(...)` with the default as fallback); keep the feed hook-in small. Tests: the default exists; a unit test that gate_steps uses the passed value when no longest time is declared and the declared value otherwise; settings default table test still passes. Serves R-106."""
+
+# ---------- cut of U-1023 by the center: over the size limit (219 added lines). U-1023 dropped; its draft is on unit/U-1023.
+
+[[unit]]
+id = "U-1153"
+item = "P-042"
+title = "kapel-wire: whose turn the central session is: keep or no connection"
+deps = ["U-1022", "U-1054"]
+files = ["crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141. New pure module centerturn.rs. `pub struct CenterRef { pub number: String, pub connection: Option<String> }`. `pub enum CenterTurn { Keep(String), Start { connection: String, after: Option<CenterRef> }, Wait { until: Option<u64> }, NoConnection }`. `pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterTurn`. Central sessions of a project are those of kapel_sessions::Registry with role Center and started_by None; the latest is the last in list order; it is open when its state is None or not terminal. In this part: no project_connections -> NoConnection; an open latest whose connection is not limited (crate::connlimit::limited_connections), or that names no connection -> Keep(number); every other case returns Wait { until: None } for now (the next part replaces it). Tests: a table of these cases. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers (reuse the test helpers of connlimit.rs and connectionlife.rs where they are visible); the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1154"
+item = "P-042"
+title = "kapel-wire: whose turn the central session is: the next connection"
+deps = ["U-1153"]
+files = ["crates/kapel-wire/src/centerturn.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141. In centerturn.rs, for the cases that are not NoConnection or Keep: Start { connection, after: the latest if any } on: if there is no latest (or its connection is not listed) the primary if free, else the first free after the primary in listed order, wrapping; if the latest's connection is listed and free (it ended without a limit) that one again; if it is limited, the first free one after it in listed order, wrapping. No free connection -> Wait with the earliest known reset among the project's connections, None if none is known. Tests: one table over journals with two or three stand-in connections, including the wrap and the all-limited case. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers (reuse the test helpers of connlimit.rs and connectionlife.rs where they are visible); the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-005: SC-80: safety wiring: a changed system check changes the gate fingerprint
+
+[[unit]]
+id = "U-1155"
+item = "P-005"
+title = "a changed check of the unit's system changes the gate fingerprint"
+deps = ["U-1133"]
+files = ["crates/kapel-wire/src/gatefp.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/reviews.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-055, R-135, R-053. The gate applies the enabled Check elements of the unit's system (kapel_wire::systemchecks::system_checks) but the fingerprint of the result is Fingerprint::of(commit, env_version) only, so a green result of the old check content could be reused. New module kapel-wire/src/gatefp.rs: fn gate_env_key(env_version: &str, checks: &[SystemCheck]) -> String that is env_version itself when there are no checks, otherwise env_version + "+checks:" + 16 hex digits of a stable hash (same length-prefixed FNV style as Fingerprint::of) over every check's id and script in order. In crates/kapel/src/reviews.rs the pending review takes this key (from kapel_wire::systemchecks::system_checks on the journal; when the checks cannot be told, the unit's review ends like a failed review does, never a pass) in place of ctx.env_version for unit_verdict and for the env_version of Signal::Gated, so the gate path, the weakening review mark (Fingerprint::of(commit, key)) and the stored result all use the same fingerprint. Keep the edit of reviews.rs small. Tests: the key is the env version without checks; a changed script, a changed id or a reordered list gives another key; an end-to-end style unit test in reviews.rs on a real journal with a system whose check text changes between two reviews: the two Gated signals carry different env_version values and a stored green mark of the first does not decide the second (kapel_gate::systemstore::OsResultStore::decide gives Start)."""
+
+# ---------- cut of U-1122 by the center: over the size limit: 213 added lines against 150. U-1122 dropped; its draft is on unit/U-1122.
+
+[[unit]]
+id = "U-1156"
+item = "P-045"
+title = "Template step evidence read from the project folder: description and principles"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-023. New module crates/kapel/src/wire_steps.rs. The evidence files of the new-project template are in .kapel/template/ of the project folder. `pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step) -> Result<Event, String>`: loads the project with crate::projectfiles::load_project, builds the Evidence for the step and returns kapel_project::steplog::record(file.name, ...) with its refusal formatted into the error. Steps here: Description: description.toml parsed into kapel_project::description::Description; Principles: principles.toml with key principles (list of strings), code_rules None, settings from kapel_wire::settingslog::settings_from_events. Every other step returns an error that says it is not supported yet (later units add them). A missing file names its path. Tests on a temp folder and events with a new project registration: Description then Principles are recorded in order; a skipped step, an incomplete description and a missing file are refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers (150 added lines at most counting tests)."""
+
+[[unit]]
+id = "U-1157"
+item = "P-045"
+title = "Template step evidence: requirements form check and plan"
+deps = ["U-1156"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-109, R-025. In crates/kapel/src/wire_steps.rs add the steps Requirements (form_check is the real kapel_reqs::form::check of the requirements text: exit 0 green, else red, the findings go in the error) and Plan (items = number of plan items of the loaded plan). Tests: both pass on a sample project walked through the earlier steps (the steps between them are journaled by the test with step_event); a requirements document with a finding is refused with the finding in the error; an empty plan is refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers (150 added lines at most counting tests)."""

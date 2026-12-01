@@ -110,7 +110,10 @@ fn serve_core(
     if UnixStream::connect(socket).is_ok() {
         return Err(format!("a core is already running on {}", socket.display()));
     }
-    let mut core = Core::open(journal).map_err(|e| e.to_string())?;
+    let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
+    let config = kapel::localconfig::local_config_text(&|name| std::env::var(name).ok())?;
+    let pairs = kapel::wire_secrets::secrets(env, &config)?;
+    let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
     let driver = build.map(|build| build(&mut core)).transpose()?;
     serve_loop(core, socket, stop, TURN, driver).map_err(|e| e.to_string())
 }
@@ -169,14 +172,17 @@ fn status(socket: &Path, out: &mut impl Write) -> i32 {
         .ok()
         .and_then(|lines| {
             lines.iter().find_map(|l| match serde_json::from_str(l) {
-                Ok(Response::State { units, .. }) => Some(units),
+                Ok(Response::State { units, journal_fault }) => Some((units, journal_fault)),
                 _ => None,
             })
         });
-    let Some(units) = state else {
+    let Some((units, fault)) = state else {
         drop(writeln!(out, "kapel core is not running"));
         return 3;
     };
+    if let Some(line) = kapel::wire_health::fault_line(fault.as_deref()) {
+        let _ = writeln!(out, "{line}");
+    }
     for unit in units {
         let status = serde_json::to_value(unit.status).ok();
         let _ = writeln!(

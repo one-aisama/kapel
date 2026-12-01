@@ -3,7 +3,9 @@
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Rule, Session, SessionError};
-use kapel_sessions::{DeviceCaps, OpenRequests, RejectReason, SessionRecord, StartCheck, check_start};
+use kapel_sessions::{
+    DeviceCaps, OpenRequests, OwnerReply, RejectReason, SessionRecord, StartCheck, answer_open, check_start,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -58,7 +60,8 @@ pub struct Launching {
 /// What a session showed: a stream line, or its end with the error text, if any.
 pub enum Seen {
     Line(Incoming),
-    /// The session's rule answered the permission request just shown.
+    /// A permission request was answered: by the session's rule the one just shown, or by the
+    /// owner the oldest open one.
     Answered,
     /// The init line just shown fails the pin; the session ends.
     Rejected(RejectReason),
@@ -77,6 +80,8 @@ pub type Reply = mpsc::Sender<Result<(), String>>;
 /// A command to one session task.
 pub enum Command {
     Send(String),
+    /// The owner's reply to the oldest open request; the `Reply` gets the outcome.
+    Answer(OwnerReply, Reply),
     Close,
 }
 
@@ -118,14 +123,25 @@ pub(crate) async fn run(
         drop(seen.send(HostEvent { tag, seen: what }));
     };
     let error = loop {
-        // A command cancels `next()`, so it is only sent between turns (after a result line),
-        // when `next()` is not in the middle of answering a request.
+        // A command cancels `next()`. `Send` is only sent between turns (after a result line),
+        // when `next()` is not in the middle of answering a request. `Answer` comes within a turn,
+        // while the session waits for it: `next()` then waits for the next line in a channel
+        // receive, and cancelling that loses no line. `next()` also suspends while it writes a
+        // rule's answer to another request; that is one short line into a pipe the harness reads.
         tokio::select! {
             command = commands.recv() => match command {
                 Some(Command::Send(text)) => {
                     if let Err(e) = session.send_user_message(&text).await {
                         break Some(e.to_string());
                     }
+                }
+                Some(Command::Answer(owner, reply)) => {
+                    let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
+                    if outcome.is_ok() {
+                        // Before the reply: the event is there when the caller goes on.
+                        emit(Seen::Answered);
+                    }
+                    drop(reply.send(outcome.map_err(|e| e.to_string())));
                 }
                 Some(Command::Close) | None => break None,
             },
