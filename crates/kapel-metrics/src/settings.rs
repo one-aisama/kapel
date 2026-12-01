@@ -23,6 +23,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("usage_stop_percent", 99),
     // Seconds added after the usage window resets before agents wake (placeholder, refinable by metrics).
     ("wake_margin_secs", 300),
+    // Longest rules core in lines (R-085).
+    ("rules_core_limit", 200),
 ];
 
 /// List settings: known names with no built-in default; the project's system sets the value (R-106).
@@ -278,6 +280,16 @@ mod tests {
         assert_eq!(s.history()[0].name, "usage_stop_percent");
         assert_eq!(s.history()[0].was, 99);
         assert_eq!(s.history()[0].became, 95);
+    }
+
+    #[test]
+    fn rules_core_limit_default_and_recorded_change() {
+        assert_eq!(Settings::default_of("rules_core_limit"), Some(200));
+        let mut s = Settings::default();
+        assert_eq!(s.get("rules_core_limit"), Some(200));
+        assert_eq!(s.change("rules_core_limit", 150, "center", "shorter", 5), Ok(()));
+        let changes: Vec<(u64, u64)> = s.history_of("rules_core_limit").map(|c| (c.was, c.became)).collect();
+        assert_eq!(changes, vec![(200, 150)]);
     }
 
     #[test]
