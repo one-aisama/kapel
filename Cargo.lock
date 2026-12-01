@@ -301,6 +301,7 @@ dependencies = [
  "kapel-claude",
  "kapel-journal",
  "kapel-model",
+ "kapel-plan",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
