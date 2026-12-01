@@ -21,6 +21,8 @@ pub mod gateresult;
 pub mod giveout;
 mod handin;
 pub mod inbox;
+#[cfg(test)]
+mod lifecycle_tests;
 pub mod linecount;
 pub mod linestart;
 pub mod merge;
