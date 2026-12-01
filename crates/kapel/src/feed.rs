@@ -144,6 +144,7 @@ impl LocalFeed {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let ask = MergeAsk {
+            project: parts.project.name.clone(),
             repo: parts.repo.clone(),
             folder: parts
                 .units
