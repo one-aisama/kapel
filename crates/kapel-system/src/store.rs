@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use kapel_env::change::Actor;
+use kapel_env::class::Class;
+
+use crate::change::record_owner_word;
 use crate::record::{self, Author, SystemEvent};
 use crate::system::{System, SystemError};
 
@@ -38,6 +42,8 @@ pub enum StoreError {
     Duplicate(String),
     /// The journal record could not be built.
     Record(String),
+    /// The element with this id is a security one that starts switched off (R-088).
+    OwnerWordRequired(String),
 }
 
 /// All saved systems, each set up separately.
@@ -47,8 +53,14 @@ pub struct SystemStore {
 }
 
 impl SystemStore {
-    /// Saves a new system and returns its journal record; on error the store is unchanged.
+    /// The center's `create_with`.
     pub fn create(&mut self, system: System, author: &Author) -> Result<SystemEvent, StoreError> {
+        self.create_with(system, &Actor::Center, author)
+    }
+
+    /// Saves a new system and returns its journal record; on error the store is unchanged.
+    /// A security guard, check or hook may start switched off only by the owner's word (R-088).
+    pub fn create_with(&mut self, system: System, actor: &Actor, author: &Author) -> Result<SystemEvent, StoreError> {
         system.validate().map_err(StoreError::Invalid)?;
         if system.name.trim() != system.name {
             return Err(StoreError::InvalidName(system.name));
@@ -56,7 +68,13 @@ impl SystemStore {
         if self.entries.contains_key(&system.name) {
             return Err(StoreError::Duplicate(system.name));
         }
-        let event = record::created(&system, author).map_err(|e| StoreError::Record(e.to_string()))?;
+        if *actor == Actor::Center
+            && let Some(id) = disabled_security(&system)
+        {
+            return Err(StoreError::OwnerWordRequired(id.into()));
+        }
+        let mut event = record::created(&system, author).map_err(|e| StoreError::Record(e.to_string()))?;
+        record_owner_word(&mut event, actor);
         let revision = Revision {
             system: system.clone(),
             // `Author::new` guarantees a session.
@@ -75,6 +93,15 @@ impl SystemStore {
     pub fn names(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
     }
+}
+
+/// The id of the first switched off security element or hook.
+fn disabled_security(system: &System) -> Option<&str> {
+    let elements = system.package.elements.iter().map(|e| (&e.id, e.class, e.enabled));
+    let hooks = system.hooks.iter().map(|h| (&h.part.id, h.class, h.enabled));
+    let mut all = elements.chain(hooks);
+    let found = all.find(|(_, class, enabled)| *class == Class::Security && !enabled);
+    found.map(|(id, _, _)| id.as_str())
 }
 
 #[cfg(test)]

@@ -74,7 +74,8 @@ fn created(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(),
     if field::<String>(data, "system")? != content.name {
         return Err(Fault::Data("system"));
     }
-    store.create(content, author).map_err(Fault::Create)?;
+    let actor = actor(data)?;
+    store.create_with(content, &actor, author).map_err(Fault::Create)?;
     Ok(())
 }
 
@@ -238,6 +239,56 @@ mod tests {
             assert_eq!(result, broken_hook("scan", no_word.clone()), "row {row}");
         }
         assert!(forged(true, |all| drop(all.remove(0))).is_ok());
+    }
+
+    /// "web" with a security guard and a hook of the class, one of them or both switched off.
+    fn starting_off(class: Class, guard_off: bool, hook_off: bool) -> System {
+        let mut web = system("web");
+        web.package.elements[0].class = class;
+        web.package.elements[0].topic = Topic::Other;
+        web.package.elements[0].enabled = !guard_off;
+        let mut scan = hook("scan", class);
+        scan.enabled = !hook_off;
+        web.hooks = vec![scan];
+        web
+    }
+
+    #[test]
+    fn center_cannot_start_security_switched_off_but_quality_it_can() {
+        for (guard_off, hook_off, id) in [(true, false, "secrets"), (false, true, "scan")] {
+            let mut store = SystemStore::default();
+            let web = starting_off(Class::Security, guard_off, hook_off);
+            let refused = store.create(web, &author("s7"));
+            assert_eq!(refused, Err(StoreError::OwnerWordRequired(id.into())));
+            assert_eq!(store, SystemStore::default());
+        }
+        let quality = starting_off(Class::Quality, true, true);
+        assert!(SystemStore::default().create(quality, &author("s7")).is_ok());
+    }
+
+    #[test]
+    fn the_word_starts_security_switched_off_and_replay_needs_it() {
+        let mut store = SystemStore::default();
+        let web = starting_off(Class::Security, true, true);
+        let owner = Actor::owner_word("J-7").unwrap();
+        let draft = store.create_with(web, &owner, &author("s7")).unwrap();
+        assert_eq!(draft.data["owner_word"], "J-7");
+        let mut event = draft.into_event(1, "demo");
+        assert_eq!(replay([&event]), Ok(store));
+        let refused = |event: &Event, fault| {
+            assert_eq!(replay([event]), Err(ReplayError { seq: 1, fault }));
+        };
+        event.data.as_mut().unwrap()["owner_word"] = json!("");
+        refused(&event, Fault::Data("owner_word"));
+        event
+            .data
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("owner_word");
+        let fault = Fault::Create(StoreError::OwnerWordRequired("secrets".into()));
+        refused(&event, fault);
     }
 
     #[test]
