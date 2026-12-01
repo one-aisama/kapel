@@ -3,6 +3,7 @@
 use kapel_merge::version::{Channels, Version};
 use kapel_model::{ItemStatus, Role};
 use kapel_plan::Item;
+use kapel_word::{OwnerWord, PlanChange, Verdict, WordKind};
 
 const REMARK: &str = "remark:";
 const VERSION: &str = "version:";
@@ -96,9 +97,28 @@ pub fn is_remark_item(item: &Item) -> bool {
     })
 }
 
-/// Check of a requested status: a remark item is not dropped (R-033).
-pub fn check_status(item: &Item, status: ItemStatus) -> Result<(), Refusal> {
-    if status == ItemStatus::Dropped && is_remark_item(item) {
+/// A plan item word with this change on this item of this project, and not a no.
+fn allows(word: &OwnerWord, change: PlanChange, project: &str, target: &str) -> bool {
+    word.kind == WordKind::PlanItem
+        && word.plan_change == Some(change)
+        && word.subject.project == project
+        && word.subject.target == target
+        && word.verdict != Some(Verdict::No)
+}
+
+/// Check of a requested status: only the owner's word withdraws or defers a remark item (R-033, R-045).
+pub fn check_status(
+    item: &Item,
+    status: ItemStatus,
+    project: &str,
+    kapel_word: Option<&OwnerWord>,
+) -> Result<(), Refusal> {
+    let change = match status {
+        ItemStatus::Dropped => PlanChange::Withdraw,
+        ItemStatus::Postponed => PlanChange::Defer,
+        _ => return Ok(()),
+    };
+    if is_remark_item(item) && !kapel_word.is_some_and(|word| allows(word, change, project, &item.id)) {
         return Err(Refusal::RemarkItem);
     }
     Ok(())
@@ -115,6 +135,7 @@ pub fn check_reject_without_parent(item: &Item) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use kapel_merge::version::VersionError;
+    use kapel_word::Subject;
 
     use super::*;
 
@@ -238,21 +259,89 @@ mod tests {
         assert!(!is_remark_item(&item(&[])));
     }
 
+    const GUARDED: [(ItemStatus, PlanChange); 2] = [
+        (ItemStatus::Dropped, PlanChange::Withdraw),
+        (ItemStatus::Postponed, PlanChange::Defer),
+    ];
+
+    fn owner_word(change: PlanChange) -> OwnerWord {
+        OwnerWord {
+            kind: WordKind::PlanItem,
+            text: "yes".into(),
+            subject: Subject {
+                project: "kapel".into(),
+                target: "P-1".into(),
+            },
+            at_ms: 1,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: Some(change),
+        }
+    }
+
     #[test]
-    fn a_remark_item_is_not_dropped() {
-        for parent in ["remark:7", "version:0.1.0"] {
-            let refused = check_status(&item(&[parent]), ItemStatus::Dropped);
-            assert_eq!(refused, Err(Refusal::RemarkItem), "{parent}");
+    fn the_owners_word_withdraws_or_defers_a_remark_item() {
+        for (status, change) in GUARDED {
+            for verdict in [Some(Verdict::Yes), None] {
+                let mut word = owner_word(change);
+                word.verdict = verdict;
+                let passed = check_status(&item(&["remark:7"]), status, "kapel", Some(&word));
+                assert_eq!(passed, Ok(()), "{status:?} {verdict:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_the_owners_word_a_remark_item_is_not_withdrawn_or_deferred() {
+        for ((status, _), parent) in GUARDED.into_iter().zip(["remark:7", "version:0.1.0"]) {
+            for view in [false, true] {
+                let mut asked = item(&[parent]);
+                asked.view = view;
+                let refused = check_status(&asked, status, "kapel", None);
+                assert_eq!(refused, Err(Refusal::RemarkItem), "{status:?} {view}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_that_does_not_fit_is_refused() {
+        let spoiled: [fn(&mut OwnerWord); 6] = [
+            |w| w.kind = WordKind::View,
+            |w| w.plan_change = Some(PlanChange::Override),
+            |w| w.plan_change = None,
+            |w| w.subject.project = "other".into(),
+            |w| w.subject.target = "P-2".into(),
+            |w| w.verdict = Some(Verdict::No),
+        ];
+        for (status, change) in GUARDED {
+            for (case, spoil) in spoiled.iter().enumerate() {
+                let mut word = owner_word(change);
+                spoil(&mut word);
+                let refused = check_status(&item(&["remark:7"]), status, "kapel", Some(&word));
+                assert_eq!(refused, Err(Refusal::RemarkItem), "{status:?} {case}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_word_for_the_other_change_is_refused() {
+        for ((status, _), (_, wrong)) in GUARDED.into_iter().zip(GUARDED.into_iter().rev()) {
+            let word = owner_word(wrong);
+            let refused = check_status(&item(&["remark:7"]), status, "kapel", Some(&word));
+            assert_eq!(refused, Err(Refusal::RemarkItem), "{status:?}");
         }
     }
 
     #[test]
     fn other_statuses_and_other_items_pass_the_status_check() {
-        use ItemStatus::{Coarse, Detailed, Done, Dropped, InProgress, Postponed};
-        for status in [Coarse, Detailed, InProgress, Done, Postponed] {
-            assert_eq!(check_status(&item(&["remark:7"]), status), Ok(()), "{status:?}");
+        use ItemStatus::{Coarse, Detailed, Done, InProgress};
+        for status in [Coarse, Detailed, InProgress, Done] {
+            let passed = check_status(&item(&["remark:7"]), status, "kapel", None);
+            assert_eq!(passed, Ok(()), "{status:?}");
         }
-        assert_eq!(check_status(&item(&["R-033"]), Dropped), Ok(()));
+        for (status, _) in GUARDED {
+            assert_eq!(check_status(&item(&["R-033"]), status, "kapel", None), Ok(()));
+        }
     }
 
     #[test]
