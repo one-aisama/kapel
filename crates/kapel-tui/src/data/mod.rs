@@ -1,0 +1,23 @@
+//! What the pages read and send, one trait per area (R-125).
+
+pub mod card;
+pub mod devices;
+pub mod harness;
+pub mod newproject;
+pub mod notices;
+pub mod processes;
+pub mod projects;
+pub mod sessions;
+pub mod systems;
+pub mod work;
+
+/// Why an action was not done.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    NotFound,
+    Already,
+    /// The names of what still uses the item.
+    UsedBy(Vec<String>),
+    Invalid,
+    Unavailable,
+}
