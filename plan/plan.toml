@@ -6167,3 +6167,25 @@ files = ["crates/kapel-wire/tests/loop.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """R-091: extend the end-to-end test in crates/kapel-wire/tests/loop.rs after both units are done: kapel_metrics::run_times gives two runs, each started and finished; run_spans gives two closed spans on the stand-in device; codemap_times for the project gives two builds and two merges and code_map_staleness is 0; finished_runs names the project twice; the journal reopens (Core::open on the same file, after dropping the first core) with the same statuses. If product code must change for this to pass, make the smallest fix and name it in the summary. No real agent session."""
+
+# ---------- units added by a sub-center for item P-026: SC-28: closing the interface does not stop the core (R-010)
+
+[[unit]]
+id = "U-492"
+item = "P-026"
+title = "Closing a client of the core stops nothing: the core keeps serving"
+deps = ["U-489"]
+files = ["crates/kapel-core/tests/interface_closed.rs", "crates/kapel-core/src/server.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """Serves R-010 (closing the Kapel interface does not stop running sessions, runs and the merge queue); the interface is a client of the core. New integration test file crates/kapel-core/tests/interface_closed.rs using only the public API (kapel_core::core::Core, server::{serve, request}, channel; add dev-dependencies only if needed). No product code change unless a test shows a defect; then fix it in server.rs and say so. Setup: a journal with running work (a few status events, unit running, appended through Core::append before serve; build events from serde_json as the server tests do; serde_json is a dependency already). Cases, each followed by checks that the server thread is still running, the stop flag is false, a new client gets answers, the unit statuses are unchanged: (1) an interface client says hello, subscribes and is dropped without any goodbye; (2) a client dropped in the middle of a line; (3) a client dropped before hello; (4) a subscriber dropped with many events still unread, after which another client sends commands that create more events (the core must not block or fail on the dead subscriber); (5) all clients gone, then later a new client subscribes from the seq seen before it closed and receives, in order and without gaps, every event recorded meanwhile (record them by command requests from short-lived clients). At the end stop the server and read the journal: exactly one core_stopped record and it is last. Every wait has a timeout; the temp folder is removed on drop (a small guard in the test file; unique name per test and process, prefix kapel-core-). The tests must pass on Windows too: use kapel_core::channel for sockets."""
+
+[[unit]]
+id = "U-493"
+item = "P-026"
+title = "A client that gives up before it is accepted does not stop the core"
+deps = ["U-492"]
+files = ["crates/kapel-core/src/server.rs"]
+size = 35
+check = "cargo test -p kapel-core"
+what = """Serves R-010. In serve() of crates/kapel-core/src/server.rs any accept error other than would-block stops the whole core (stop flag set, serve returns the error), so one interface that closes at the wrong moment can end the core where the system reports that as an accept error (connection aborted or reset; interrupted calls too). Add fn transient_accept(e: &io::Error) -> bool: true for the kinds ConnectionAborted, ConnectionReset and Interrupted; such an error sleeps POLL and goes on accepting; would-block and timed-out keep today's behaviour; every other error still stops the server as today. Tests in server.rs: the classification of each of these kinds and of two fatal ones (for example PermissionDenied and Other). Change nothing else."""
