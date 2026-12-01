@@ -47,10 +47,12 @@ fn report(results: &[Result<Vec<StepOutcome>, LoopError>]) {
 
 /// What a turn reads from outside.
 pub trait Feed: Send {
-    /// The usage meter now; `None` when it cannot be read.
-    fn reading(&mut self) -> Option<UsageReading>;
-    /// What happened since the last turn, e.g. a finished worker.
-    fn signals(&mut self, core: &Core) -> Vec<Signal>;
+    /// The usage meter now; `None` when it cannot be read. Reading may record a journal event.
+    fn reading(&mut self, core: &mut Core) -> Option<UsageReading>;
+    /// What happened since the last turn, e.g. a finished worker; the feed records what it saw in a session stream.
+    fn signals(&mut self, core: &mut Core) -> Vec<Signal>;
+    /// The commit the main branch is at now.
+    fn base_tip(&mut self) -> Option<String>;
 }
 
 /// Drives the build loop of one project, one scheduled turn at a time.
@@ -62,8 +64,8 @@ pub struct Driver {
     running_subcenters: Vec<String>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
-    /// Last journal seq and reading after a `Next` that started nothing; while both hold, `Next` is skipped.
-    unchanged: Option<(u64, UsageReading)>,
+    /// Last journal seq, reading and base tip after a `Next` that started nothing; while all hold, `Next` is skipped.
+    unchanged: Option<(u64, UsageReading, Option<String>)>,
 }
 
 impl Driver {
@@ -89,12 +91,15 @@ impl Driver {
     }
 
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
-    /// A `Next` that started nothing is not repeated while the journal and the reading stay the same, so that a
-    /// usage stop is recorded once (R-039).
+    /// The base tip is taken after the signals, so that a merge they report is already in it (R-037).
+    /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
+    /// so that a usage stop is recorded once (R-039).
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
-        let Some(reading) = self.feed.reading() else {
+        let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
+        let signals = self.feed.signals(core);
+        self.inputs.base_tip = self.feed.base_tip();
         let ctx = LoopContext {
             plan: &self.plan,
             project: &self.project,
@@ -103,12 +108,13 @@ impl Driver {
             running_subcenters: &self.running_subcenters,
         };
         let executor = self.executor.as_mut();
-        let signals = self.feed.signals(core).into_iter();
-        let mut results: Vec<_> = signals.map(|s| step(core, &ctx, executor, reading, s)).collect();
-        if self.unchanged != Some((last_seq(core), reading)) {
+        let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
+        let mut results: Vec<_> = steps.collect();
+        let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        if self.unchanged != seen(core) {
             let next = step(core, &ctx, executor, reading, Signal::Next);
             let started_nothing = next.as_ref().is_ok_and(|outcomes| !outcomes.iter().any(is_start));
-            self.unchanged = started_nothing.then(|| (last_seq(core), reading));
+            self.unchanged = seen(core).filter(|_| started_nothing);
             results.push(next);
         }
         results
@@ -164,13 +170,64 @@ mod tests {
     struct Script(VecDeque<Option<u32>>, Vec<Signal>);
 
     impl Feed for Script {
-        fn reading(&mut self) -> Option<UsageReading> {
+        fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
             self.0.pop_front().flatten().map(|percent| UsageReading { percent })
         }
 
-        fn signals(&mut self, _core: &Core) -> Vec<Signal> {
+        fn signals(&mut self, _core: &mut Core) -> Vec<Signal> {
             std::mem::take(&mut self.1)
         }
+
+        fn base_tip(&mut self) -> Option<String> {
+            Some("abc".into())
+        }
+    }
+
+    /// A steady reading and one scripted base tip per turn.
+    struct Tips(VecDeque<Option<&'static str>>);
+
+    impl Feed for Tips {
+        fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
+            Some(UsageReading { percent: 10 })
+        }
+
+        fn signals(&mut self, _core: &mut Core) -> Vec<Signal> {
+            Vec::new()
+        }
+
+        fn base_tip(&mut self) -> Option<String> {
+            self.0.pop_front().flatten().map(String::from)
+        }
+    }
+
+    #[test]
+    fn the_give_out_sees_the_tip_the_feed_gives() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-tip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        // The tip given here is replaced by the one of the feed.
+        let inputs = GiveOutInputs {
+            base_tip: Some("stale".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([None, None, Some("abc")].into())),
+        );
+        let mut turn = || format!("{:?}", driver.turn(&mut core));
+        let refused = turn();
+        assert!(refused.contains(r#"Refused { unit: "U-1""#), "{refused}");
+        assert!(!refused.contains("Started"), "{refused}");
+        assert_eq!(turn(), "[]");
+        let started = turn();
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

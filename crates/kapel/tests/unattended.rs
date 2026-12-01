@@ -65,11 +65,11 @@ struct Shared {
 struct Worker(Arc<Shared>, Option<Signal>);
 
 impl Feed for Worker {
-    fn reading(&mut self) -> Option<UsageReading> {
+    fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
         Some(UsageReading { percent: 10 })
     }
 
-    fn signals(&mut self, core: &Core) -> Vec<Signal> {
+    fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let status = core.units().into_iter().find(|u| u.id == "U-1").and_then(|u| u.status);
         self.0.queued.fetch_or(status == Some(UnitStatus::InMergeQueue), SeqCst);
         if status != Some(UnitStatus::Running) {
@@ -82,6 +82,10 @@ impl Feed for Worker {
         let last = core.events_after(0).last().map_or(0, |r| r.event().seq);
         self.0.reported_after.store(last, SeqCst);
         self.1.take().into_iter().collect()
+    }
+
+    fn base_tip(&mut self) -> Option<String> {
+        Some("abc".into())
     }
 }
 
