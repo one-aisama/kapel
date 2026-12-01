@@ -247,6 +247,17 @@ mod tests {
     }
 
     #[test]
+    fn a_class_rule_refusal_wins_over_the_hook_order_refusal() {
+        let alter = |all: &mut Vec<Hook>| {
+            all[0].part.body = "looser".into();
+            all.swap(0, 1);
+        };
+        let no_word = Rule::Refused(ChangeError::OwnerWordRequired);
+        assert_eq!(forged(false, alter), broken_hook("scan", no_word));
+        assert_eq!(forged(true, alter), broken_hook("style", Rule::Reordered));
+    }
+
+    #[test]
     fn forged_in_place_append_and_quality_removal_pass() {
         type Alter = fn(&mut Vec<Hook>);
         let alters: [Alter; 3] = [
