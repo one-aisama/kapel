@@ -5,6 +5,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_merge::version::{Channels, ReleaseEvent, Version, VersionError, Word};
 use kapel_model::Role;
+use kapel_reqs::ready::{NotReady, Ready, ready};
 use kapel_reqs::releaselog::latest_version_word;
 use kapel_word::Verdict;
 use serde_json::{Value, json};
@@ -21,6 +22,25 @@ pub enum ReleaseError {
     NoVerdict,
     /// Every word on the version stands before a release or a decline of it.
     WordUsed,
+    /// The release was recorded, yet the journal does not show the version as ready.
+    NotReady(NotReady),
+}
+
+impl From<NotReady> for ReleaseError {
+    fn from(e: NotReady) -> Self {
+        Self::NotReady(e)
+    }
+}
+
+/// What the release path answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseAnswer {
+    /// The version was released: it is ready, on the owner's word.
+    Ready(Ready),
+    Declined {
+        version: Version,
+        reason: String,
+    },
 }
 
 impl From<VersionError> for ReleaseError {
@@ -78,7 +98,7 @@ pub fn release_version(
     project: &str,
     channels: &mut Channels,
     version: &Version,
-) -> Result<ReleaseEvent, ReleaseError> {
+) -> Result<ReleaseAnswer, ReleaseError> {
     let mut next = channels.clone();
     let word = unused_word(core.events_after(0), project, *version)?;
     let outcome = next.release(Some(&word), version)?;
@@ -93,7 +113,15 @@ pub fn release_version(
     event.project = project.to_string();
     core.record(event)?;
     *channels = next;
-    Ok(outcome)
+    Ok(match outcome {
+        ReleaseEvent::Released { version } => ReleaseAnswer::Ready(version_ready(core, project, version)?),
+        ReleaseEvent::Declined { version, reason } => ReleaseAnswer::Declined { version, reason },
+    })
+}
+
+/// Says from the journal as it is now whether the version is ready, so a later no is seen (R-042).
+pub fn version_ready(core: &Core, project: &str, version: Version) -> Result<Ready, NotReady> {
+    ready(version, project, core.events_after(0))
 }
 
 /// The owner's answer a release record stands for; `None` if a field is missing or bad.
@@ -171,7 +199,7 @@ mod tests {
         say(&mut core, "p", v, Some(Verdict::Yes), None)?;
         let before = core.events_after(0).len() as u64;
         let outcome = release_version(&mut core, "p", &mut channels, &v);
-        assert!(matches!(outcome, Ok(ReleaseEvent::Released { version }) if version == v));
+        assert!(matches!(outcome, Ok(ReleaseAnswer::Ready(r)) if r.version == v));
         assert_eq!(channels.stable, [v]);
         drop(core);
         let core = Core::open(&dir.join("j.jsonl"))?;
@@ -186,6 +214,21 @@ mod tests {
         assert_eq!((e.kind.as_str(), e.project.as_str()), ("version_released", "p"));
         assert_eq!(e.who.role, Role::Program);
         assert_eq!(e.data, Some(json!({"project": "p", "version": "0.1.0"})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_answers_ready_and_a_later_no_is_seen() -> R {
+        let (_dir, mut core, mut channels, v) = setup("ready")?;
+        say(&mut core, "p", v, Some(Verdict::Yes), None)?;
+        assert_eq!(version_ready(&core, "p", v), Err(NotReady::NotStable));
+        let Ok(ReleaseAnswer::Ready(answer)) = release_version(&mut core, "p", &mut channels, &v) else {
+            return Err("the release did not answer ready".into());
+        };
+        assert_eq!((answer.version, answer.word.text.as_str()), (v, "the owner's answer"));
+        assert_eq!(version_ready(&core, "p", v), Ok(answer));
+        say(&mut core, "p", v, Some(Verdict::No), Some("broken"))?;
+        assert_eq!(version_ready(&core, "p", v), Err(NotReady::VerdictNo));
         Ok(())
     }
 
@@ -225,7 +268,11 @@ mod tests {
         say(&mut core, "p", v, Some(Verdict::No), Some("broken"))?;
         let events = core.events_after(0).len();
         let outcome = release_version(&mut core, "p", &mut channels, &v);
-        assert!(matches!(outcome, Ok(ReleaseEvent::Declined { .. })));
+        let declined = ReleaseAnswer::Declined {
+            version: v,
+            reason: "broken".to_string(),
+        };
+        assert!(matches!(outcome, Ok(answer) if answer == declined));
         assert_eq!(channels.corrections.len(), 1);
         assert!(channels.stable.is_empty());
         let added = &core.events_after(0)[events..];
@@ -241,7 +288,7 @@ mod tests {
         assert_eq!(core.events_after(0).len(), events + 1);
         say(&mut core, "p", v, Some(Verdict::Yes), None)?;
         let outcome = release_version(&mut core, "p", &mut channels, &v);
-        assert!(matches!(outcome, Ok(ReleaseEvent::Released { .. })));
+        assert!(matches!(outcome, Ok(ReleaseAnswer::Ready(_))));
         assert_eq!(channels.stable, [v]);
         Ok(())
     }
