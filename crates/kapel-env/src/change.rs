@@ -1,6 +1,6 @@
 //! Who may change a guard or check: the center, or the owner's word for security-class elements.
 
-use crate::class::{Class, Element};
+use crate::class::{Class, Element, is_blank_text};
 
 /// Who asks for a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub enum ChangeError {
     OwnerWordRequired,
     /// The class is derived from the topic and cannot be lowered.
     TopicForcesSecurity,
-    /// The new text of an element must not be empty.
+    /// The new text of an element must not be empty or whitespace only.
     EmptyText,
 }
 
@@ -55,7 +55,7 @@ pub fn apply_change(element: &Element, change: Change, actor: &Actor) -> Result<
         return Err(ChangeError::OwnerWordRequired);
     }
     if let Change::Weaken { new_text } | Change::Edit { new_text } = &change
-        && new_text.is_empty()
+        && is_blank_text(new_text)
     {
         return Err(ChangeError::EmptyText);
     }
@@ -139,13 +139,28 @@ mod tests {
         ] {
             let e = el(Topic::Other, class);
             let before = e.clone();
-            for c in [
-                Change::Edit { new_text: "".into() },
-                Change::Weaken { new_text: "".into() },
-            ] {
-                assert_eq!(apply_change(&e, c, &actor), Err(refusal));
+            for blank in ["", "   ", "\t\n \u{a0}"] {
+                for c in [
+                    Change::Edit { new_text: blank.into() },
+                    Change::Weaken { new_text: blank.into() },
+                ] {
+                    assert_eq!(apply_change(&e, c, &actor), Err(refusal));
+                }
             }
             assert_eq!(e, before);
+        }
+    }
+
+    #[test]
+    fn surrounding_whitespace_is_stored_unchanged_at_change() {
+        let e = el(Topic::Other, Class::Quality);
+        let text = "  looser\n";
+        for c in [
+            Change::Edit { new_text: text.into() },
+            Change::Weaken { new_text: text.into() },
+        ] {
+            let r = apply_change(&e, c, &Actor::Center);
+            assert_eq!(r.map(|x| x.text), Ok(text.to_string()));
         }
     }
 
