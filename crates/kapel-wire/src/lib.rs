@@ -8,6 +8,7 @@ mod buildloop_faults;
 pub mod centeranswer;
 pub mod centerapply;
 pub mod centercase;
+pub mod centerfacts;
 pub mod centerplan;
 pub mod codegate;
 pub mod connlimit;
