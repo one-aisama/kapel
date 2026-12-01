@@ -6088,7 +6088,7 @@ what = """Serves R-015. New module crates/kapel-sessions/src/assigned.rs; add th
 id = "U-484"
 item = "P-026"
 title = "Executor start: checks, the unit as task, code rules in the starting prompt"
-deps = ["U-483"]
+deps = ["U-500"]
 files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-sessions"
@@ -6245,3 +6245,25 @@ files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/step
 size = 60
 check = "cargo test -p kapel-project"
 what = """Non-blocking review notes of U-480 and U-481 (R-051). 1) advance builds the new project's rules core twice (once for the over-limit reason and again inside Evidence::passes), and steplog::record builds it a third time. Remove the duplicate inside advance: for Principles evidence build the core and check the limit once per advance call, keeping the same results (order error first; CheckFailed for no non-blank principle takes precedence over CoreOverLimit; passes() stays false for a red core). Keep the code simple: if sharing the built core with record would complicate the public API, leave record's own build as it is. 2) The rules_core test's 'other project' case uses an unregistered name: also register a second new project in the same journal and assert rules_core is None for it while the first has its core. No behaviour change; existing tests stay unweakened."""
+
+# ---------- cut of U-483 by the center: over size: 167 lines. U-483 dropped; its draft is on unit/U-483.
+
+[[unit]]
+id = "U-499"
+item = "P-026"
+title = "An executor's task is a given-out unit"
+deps = ["U-482"]
+files = ["crates/kapel-sessions/src/assigned.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 75
+check = "cargo test -p kapel-sessions"
+what = """Serves R-015. Module crates/kapel-sessions/src/assigned.rs with the kapel-plan path dependency (Cargo.toml and Cargo.lock): only TaskRefusal, given_out and their tests (unit not in plan; each non-Running status; no status entry counts as InList; the running unit is returned). Exports and code map. No hand-in yet."""
+
+[[unit]]
+id = "U-500"
+item = "P-026"
+title = "An executor's result is accepted only for its given-out unit"
+deps = ["U-499"]
+files = ["crates/kapel-sessions/src/assigned.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-sessions"
+what = """Serves R-015. Add to assigned.rs: HandInRefusal, HandIn, hand_in (and its private check) with their tests (other unit, blank commit, a unit that is not running, accepted case with the event data). Export them."""
