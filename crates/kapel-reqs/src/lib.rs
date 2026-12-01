@@ -9,6 +9,7 @@ mod impact;
 pub mod outline;
 pub mod ready;
 pub mod redirect;
+pub mod releaselog;
 pub mod remark;
 pub mod view;
 pub mod wording;
