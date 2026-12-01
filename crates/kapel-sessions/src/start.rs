@@ -1,13 +1,19 @@
 //! Worker start request: record, role and input checks with a journalled refusal (R-095, R-015, R-005, R-016).
 
+use crate::assigned::{TaskRefusal, given_out};
 use crate::params::{Permissions, SystemRef};
 use crate::record::{NewSession, SessionError, SessionRecord};
+use crate::runcap::{CapReached, RunCap};
 use crate::startset::{StartItem, check_start_set};
 use crate::stream::{NewEvent, new_event};
 use crate::workerinput::{InputError, WorkerInput, check_worker_input};
-use kapel_model::Role;
+use kapel_env::codeprompt::prompt_section;
+use kapel_env::coderules::CodeRules;
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{PlanFile, Unit};
 use serde_json::json;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// What is asked for at the start of a worker.
 #[derive(Debug, Clone)]
@@ -17,6 +23,15 @@ pub struct WorkerRequest {
     pub number: String,
     pub inputs: Vec<WorkerInput>,
     pub items: Vec<StartItem>,
+}
+
+/// A worker start that passed every check.
+#[derive(Debug)]
+pub struct Started {
+    pub record: SessionRecord,
+    pub prompt: String,
+    /// What `decide_guarded` gets as the write roots of the session.
+    pub write_roots: Vec<PathBuf>,
 }
 
 /// Why a start is refused.
@@ -34,6 +49,10 @@ pub enum StartError {
     RelativeFolder,
     #[error("permissions {0:?} write without a permission request, past the write guard")]
     UnguardedPermissions(Permissions),
+    #[error(transparent)]
+    Task(TaskRefusal),
+    #[error(transparent)]
+    Cap(CapReached),
 }
 
 /// A refused start and its journal event; no event only when the record itself is invalid.
@@ -43,8 +62,54 @@ pub struct Refused {
     pub event: Option<NewEvent>,
 }
 
+/// The start of an executor on a given-out unit. `line_cap` is the cap of a sub-center whose line
+/// this start opens; it is counted last, so a refused start never counts.
+pub fn start_executor(
+    req: WorkerRequest,
+    project: &str,
+    unit_id: &str,
+    plan: &PlanFile,
+    statuses: &HashMap<String, UnitStatus>,
+    rules: &CodeRules,
+    line_cap: Option<&mut RunCap>,
+) -> Result<Started, Box<Refused>> {
+    let record = admit(req, Role::Executor, project, unit_id)?;
+    let checked = given_out(plan, statuses, unit_id)
+        .map_err(StartError::Task)
+        .and_then(|unit| {
+            if let Some(cap) = line_cap {
+                cap.start_line().map_err(StartError::Cap)?;
+            }
+            Ok(unit)
+        });
+    match checked {
+        Ok(unit) => Ok(Started {
+            prompt: prompt(unit, rules),
+            write_roots: vec![PathBuf::from(&record.folder)],
+            record,
+        }),
+        Err(error) => Err(refused(&record, project, Some(unit_id), error)),
+    }
+}
+
+/// The starting prompt of an executor: its unit, then the code rules of the project, if any.
+fn prompt(unit: &Unit, rules: &CodeRules) -> String {
+    let mut text = format!(
+        "Unit {}: {}\n{}\nFiles: {}\nCheck: {}",
+        unit.id,
+        unit.title,
+        unit.what,
+        unit.files.join(", "),
+        unit.check
+    );
+    if let Some(section) = prompt_section(rules) {
+        text.push_str("\n\n");
+        text.push_str(&section);
+    }
+    text
+}
+
 /// The record of a worker start that passed the checks of the request, for a start of `role`.
-#[allow(dead_code, reason = "the first caller is the executor start of unit U-519")]
 pub(crate) fn admit(
     req: WorkerRequest,
     role: Role,
@@ -94,6 +159,87 @@ pub(crate) fn refused(record: &SessionRecord, project: &str, unit_id: Option<&st
 mod tests {
     use super::*;
     use crate::params::Effort;
+    use kapel_env::coderules::{CodeRule, RuleScope};
+    use kapel_plan::parse_plan;
+
+    const PLAN: &str = r#"
+wave = 1
+unit = [
+  { id = "U-001", item = "P-001", title = "One", files = ["a.rs", "b.rs"], size = 10, check = "run it", what = "do one" },
+]
+"#;
+    const TASK: &str = "Unit U-001: One\ndo one\nFiles: a.rs, b.rs\nCheck: run it";
+
+    fn rules(ids: &[&str]) -> CodeRules {
+        let rule = |id: &&str| CodeRule {
+            id: id.to_string(),
+            scope: RuleScope::General,
+            text: format!("text of {id}"),
+        };
+        CodeRules::new(ids.iter().map(rule).collect()).expect("valid rules")
+    }
+
+    fn start(
+        req: WorkerRequest,
+        unit: &str,
+        rules: &CodeRules,
+        cap: Option<&mut RunCap>,
+    ) -> Result<Started, Box<Refused>> {
+        let plan = parse_plan(PLAN).expect("plan");
+        let statuses = HashMap::from([(unit.to_string(), UnitStatus::Running)]);
+        start_executor(req, "p", unit, &plan, &statuses, rules, cap)
+    }
+
+    fn assert_event(got: Box<Refused>, unit: &str, error: StartError) {
+        let event = got.event.expect("event");
+        assert_eq!(
+            (event.kind.as_str(), event.project.as_str()),
+            ("session_start_rejected", "p")
+        );
+        assert_eq!(event.data["unit"], unit);
+        assert_eq!(event.data["reason"], error.to_string());
+        assert_eq!(got.error, error);
+    }
+
+    #[test]
+    fn prompt_without_rules_is_the_task_and_the_folder_is_the_write_root() {
+        let got = start(request(), "U-001", &rules(&[]), None).expect("started");
+        assert_eq!(got.prompt, TASK);
+        assert_eq!(got.write_roots, vec![std::env::temp_dir().join("wt")]);
+        assert_eq!(got.record.number, "S-1");
+    }
+
+    #[test]
+    fn prompt_with_two_rules_ends_with_their_section() {
+        let got = start(request(), "U-001", &rules(&["r1", "r2"]), None).expect("started");
+        let section = "## Code rules of the project\n\n### r1\ntext of r1\n\n### r2\ntext of r2";
+        assert_eq!(got.prompt, format!("{TASK}\n\n{section}"));
+    }
+
+    #[test]
+    fn unit_not_in_the_task_list_is_refused_with_the_event() {
+        let got = start(request(), "U-009", &rules(&[]), None).expect_err("refused");
+        let refusal = TaskRefusal::NotInPlan { unit: "U-009".into() };
+        assert_event(got, "U-009", StartError::Task(refusal));
+    }
+
+    #[test]
+    fn reached_cap_is_refused_with_the_event() {
+        let mut cap = RunCap::new(1).expect("cap");
+        assert!(start(request(), "U-001", &rules(&[]), Some(&mut cap)).is_ok());
+        let got = start(request(), "U-001", &rules(&[]), Some(&mut cap)).expect_err("refused");
+        assert_event(got, "U-001", StartError::Cap(CapReached { cap: 1 }));
+    }
+
+    #[test]
+    fn refused_start_leaves_the_cap_uncounted() {
+        let mut cap = RunCap::new(1).expect("cap");
+        let mut relative = request();
+        relative.session.folder = "wt".into();
+        assert!(start(relative, "U-001", &rules(&[]), Some(&mut cap)).is_err());
+        assert!(start(request(), "U-009", &rules(&[]), Some(&mut cap)).is_err());
+        assert_eq!(cap.start_line(), Ok(1));
+    }
 
     fn request() -> WorkerRequest {
         WorkerRequest {
