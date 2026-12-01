@@ -2,10 +2,10 @@
 
 use kapel_core::channel;
 use kapel_core::core::Core;
-use kapel_core::protocol::{Response, UnitView};
+use kapel_core::protocol::{PROTOCOL_VERSION, Response, UnitView};
 use kapel_core::server::{request, serve};
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{JoinHandle, sleep};
@@ -68,13 +68,41 @@ fn start(name: &str) -> R<Live> {
 }
 
 /// The units as a new client sees them.
-fn units(socket: &std::path::Path) -> R<Vec<UnitView>> {
+fn units(socket: &Path) -> R<Vec<UnitView>> {
     let lines = request(socket, STATE, WAIT)?;
     match serde_json::from_str(lines.get(1).ok_or("no state reply")?)? {
         Response::State {
             units,
             journal_fault: None,
         } => Ok(units),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// A client that has been greeted; `sent` goes out as it is right behind its `hello`.
+fn client(socket: &Path, sent: &str) -> R<BufReader<channel::UnixStream>> {
+    let mut stream = channel::connect(socket)?;
+    stream.set_read_timeout(Some(WAIT))?;
+    stream.set_write_timeout(Some(WAIT))?;
+    write!(stream, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{sent}")?;
+    let mut reader = BufReader::new(stream);
+    match reply(&mut reader)? {
+        Response::Hello { .. } => Ok(reader),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// The next message of the core to this client.
+fn reply(reader: &mut impl BufRead) -> R<Response> {
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    Ok(serde_json::from_str(&line)?)
+}
+
+/// The seq of the next message, which must be an event.
+fn event_seq(reader: &mut impl BufRead) -> R<u64> {
+    match reply(reader)? {
+        Response::Event { seq, .. } => Ok(seq),
         other => Err(format!("{other:?}").into()),
     }
 }
@@ -107,6 +135,36 @@ fn finish(live: Live) -> R {
 fn a_client_dropped_before_hello_stops_nothing() -> R {
     let live = start("nohello")?;
     drop(channel::connect(&live.socket)?);
+    still_serving(&live)?;
+    finish(live)
+}
+
+#[test]
+fn a_subscriber_dropped_without_goodbye_stops_nothing() -> R {
+    let live = start("subscriber")?;
+    let mut subscriber = client(&live.socket, "{\"type\":\"subscribe\",\"from_seq\":0}\n")?;
+    // The whole history: the start of the core and the two units.
+    for seq in 1..=3 {
+        assert_eq!(event_seq(&mut subscriber)?, seq);
+    }
+    drop(subscriber);
+    sleep(SETTLE);
+    // A new event: the one the dropped subscriber was waiting for.
+    let pause = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+    let lines = request(&live.socket, pause, WAIT)?;
+    let ack = reply(&mut lines.get(1).ok_or("no command reply")?.as_bytes())?;
+    assert_eq!(ack, Response::Ack { seq: 4 });
+    still_serving(&live)?;
+    finish(live)
+}
+
+#[test]
+fn a_client_dropped_in_the_middle_of_a_line_stops_nothing() -> R {
+    let live = start("midline")?;
+    let half = client(&live.socket, &STATE[..STATE.len() / 2])?;
+    // The server takes the half line in before the client is gone.
+    sleep(SETTLE);
+    drop(half);
     still_serving(&live)?;
     finish(live)
 }
