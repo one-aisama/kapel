@@ -23,6 +23,7 @@
 | `crates/kapel-code/src/types.rs` | Weakened types in a diff, found by recorded signs (R-052). |
 | `crates/kapel-core/src/channel.rs` | Local channel layer: one socket API on Linux and Windows, the one place of the core that knows the OS. |
 | `crates/kapel-core/src/channel_acl.rs` | Windows access lists: restrict a file to the current user. |
+| `crates/kapel-core/src/client.rs` | CoreLink: the TUI's link to the core over its local socket (R-010, R-125). |
 | `crates/kapel-core/src/codec.rs` | Line codec of the client protocol: one JSON object per line. |
 | `crates/kapel-core/src/core.rs` | Core state: the journal opened, its events read, and the unit list rebuilt from them. |
 | `crates/kapel-core/src/failures.rs` | Records of the core's own failures: start, clean stop, guard crash, stuck-unit analysis (R-116, R-117, R-119). |
