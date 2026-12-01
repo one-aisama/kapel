@@ -25,6 +25,7 @@ use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
@@ -48,10 +49,13 @@ pub struct LocalFeed {
     reviews: Reviews,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
-    finished: HashSet<String>,
+    pub(crate) finished: HashSet<String>,
+    /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
+    stops: OwnerStops,
+    stopped: HashSet<String>,
     /// The running merge with its unit, and the units whose merge is blocked.
     merge: Option<(String, JoinHandle<Ran>)>,
-    held: HashSet<String>,
+    pub(crate) held: HashSet<String>,
 }
 
 impl LocalFeed {
@@ -61,9 +65,16 @@ impl LocalFeed {
             reviews: Reviews::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
+            stops: OwnerStops::default(),
+            stopped: HashSet::new(),
             merge: None,
             held: HashSet::new(),
         }
+    }
+
+    /// Where an owner action writes what this run must stop.
+    pub fn stops(&self) -> OwnerStops {
+        self.stops.clone()
     }
 
     /// The end of a turn of a session that is not finished yet.
@@ -182,6 +193,7 @@ impl Feed for LocalFeed {
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let mut signals = Vec::new();
+        self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {
@@ -192,6 +204,7 @@ impl Feed for LocalFeed {
                     }
                     if let Incoming::Result { is_error, text, .. } = &line
                         && !self.finished.contains(&tag.record.number)
+                        && !self.stopped.contains(&tag.record.number)
                     {
                         self.turn_ended(core, &tag, *is_error, text, &mut signals);
                     }
@@ -206,7 +219,14 @@ impl Feed for LocalFeed {
                     let mut event = new.into_event(0);
                     event.unit = Some(tag.unit.clone());
                     write(core, event);
-                    self.abandoned(core, &tag, &mut signals);
+                    // A stopped executor gives no NoHandIn: its Closed event follows.
+                    if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
+                        self.abandoned(core, &tag, &mut signals);
+                    }
+                }
+                // The archive already ended the line of a stopped executor; a stopped reviewer is dropped.
+                Seen::Closed(_) if tag.record.role != Role::Reviewer && self.stopped.contains(&tag.record.number) => {
+                    self.finished.insert(tag.record.number);
                 }
                 Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
                     self.dropped(core, &tag, why, &mut signals);
