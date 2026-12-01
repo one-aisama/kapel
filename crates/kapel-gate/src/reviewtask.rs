@@ -25,6 +25,25 @@ pub fn build_review_task(unit_title: &str, item_title: &str, parents: &[ParentTe
     Ok(task)
 }
 
+/// Text appended to a review task: the range under review and the answer format.
+pub fn answer_section(base: &str, commit: &str) -> String {
+    format!(
+        "The change under review is the commit range `{base}..{commit}`.\n\
+         The first line of your answer must be exactly `VERDICT: pass` or `VERDICT: fail`; the reasons follow it.\n"
+    )
+}
+
+/// Reads a reviewer's answer: (passed, reasons), or None when the first line is not a verdict (R-058).
+pub fn parse_verdict(text: &str) -> Option<(bool, String)> {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let passed = match first.trim_end() {
+        "VERDICT: pass" => true,
+        "VERDICT: fail" => false,
+        _ => return None,
+    };
+    Some((passed, rest.trim().to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +69,54 @@ mod tests {
     #[test]
     fn empty_parents_refused() {
         assert_eq!(build_review_task("u", "i", &[]), Err(NoParents));
+    }
+
+    #[test]
+    fn answer_section_names_range_and_format() {
+        let s = answer_section("abc123", "def456");
+        assert!(s.contains("`abc123..def456`"));
+        assert!(s.contains("first line"));
+        assert!(s.contains("`VERDICT: pass`") && s.contains("`VERDICT: fail`"));
+    }
+
+    #[test]
+    fn verdict_pass_and_fail_with_reasons() {
+        let pass = parse_verdict("VERDICT: pass\n\nsmall enough\nno extras\n\n");
+        assert_eq!(pass, Some((true, "small enough\nno extras".into())));
+        let fail = parse_verdict("VERDICT: fail\ntoo complex");
+        assert_eq!(fail, Some((false, "too complex".into())));
+    }
+
+    #[test]
+    fn verdict_without_reasons() {
+        assert_eq!(parse_verdict("VERDICT: pass"), Some((true, String::new())));
+        assert_eq!(parse_verdict("VERDICT: fail\n \n"), Some((false, String::new())));
+    }
+
+    #[test]
+    fn verdict_trailing_whitespace_ignored() {
+        assert_eq!(parse_verdict("VERDICT: pass \t\r\nok\r\n"), Some((true, "ok".into())));
+        assert_eq!(parse_verdict("VERDICT: fail\r"), Some((false, String::new())));
+    }
+
+    #[test]
+    fn unreadable_verdict_is_none() {
+        let texts = [
+            "",
+            "verdict: pass",
+            "VERDICT: Pass",
+            "VERDICT: pass with notes",
+            "VERDICT: passed",
+            "\nVERDICT: pass",
+            "Review done.\nVERDICT: pass",
+            " VERDICT: pass",
+            "**VERDICT: pass**",
+            "# VERDICT: pass",
+            "```\nVERDICT: pass\n```",
+        ];
+        for text in texts {
+            assert_eq!(parse_verdict(text), None, "{text:?}");
+        }
     }
 
     #[test]
