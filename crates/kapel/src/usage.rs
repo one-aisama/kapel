@@ -1,11 +1,13 @@
 //! The usage reading of a local run: a rejected rate limit, else the percent assumed by the local config (R-039).
 
+use kapel_claude::limit::rejection_in_force;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
 use kapel_plan::UsageReading;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ASSUMED_KEY: &str = "usage_assumed_percent";
 
@@ -23,10 +25,13 @@ pub fn assumed_percent(config_text: &str) -> Result<Option<u32>, String> {
         .ok_or_else(|| format!("{ASSUMED_KEY} must be an integer from 0 to 100"))
 }
 
-/// 100 when the latest event of any limit kind since the latest core start is a rejection, else the assumed percent.
+/// 100 when the latest event of any limit kind since the latest core start is a rejection still in force, else the
+/// assumed percent.
 /// With neither the reading is 0, and the journal says once per project that usage is not read.
 pub fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Result<UsageReading, CoreError> {
-    if rejected(core) {
+    // Seconds, as `resets_at` (the journal's `at_ms` is milliseconds). A clock before the epoch keeps a rejection.
+    let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if rejected(core, now_secs) {
         return Ok(UsageReading { percent: 100 });
     }
     if let Some(percent) = assumed {
@@ -42,17 +47,22 @@ pub fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Re
     Ok(UsageReading { percent: 0 })
 }
 
-fn rejected(core: &Core) -> bool {
+fn rejected(core: &Core, now_secs: u64) -> bool {
     let events = core.events_after(0);
     let start = events.iter().rposition(|r| r.event().kind == "core_started");
     let mut latest = BTreeMap::new();
     for recorded in events.iter().skip(start.unwrap_or(0)) {
         let event = recorded.event();
         if let (true, Some(data)) = (event.kind == "rate_limit", &event.data) {
-            latest.insert(data["kind"].as_str(), data["status"].as_str());
+            latest.insert(
+                data["kind"].as_str(),
+                (data["status"].as_str(), data["resets_at"].as_u64()),
+            );
         }
     }
-    latest.values().any(|status| *status == Some("rejected"))
+    latest
+        .values()
+        .any(|&(status, resets_at)| status.is_some_and(|status| rejection_in_force(status, resets_at, now_secs)))
 }
 
 /// A program event with seq 0; `Core::record` sets the seq.
@@ -148,6 +158,21 @@ mod tests {
         assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 100);
         assert_eq!(usage_reading(&mut core, "p", None)?.percent, 100);
         assert!(notes(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejection_counts_only_until_its_reset_time() -> R {
+        let dir = Dir::new("reset")?;
+        let mut core = dir.open()?;
+        // Seconds: 1_000_000_000 is long past, 100_000_000_000 is far ahead (yet below the time in milliseconds).
+        for (resets_at, percent) in [(1_000_000_000_u64, 40), (100_000_000_000, 100)] {
+            let data = json!({"kind": "five_hour", "status": "rejected", "resets_at": resets_at});
+            core.record(draft("p", "rate_limit", data))?;
+            assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, percent, "{resets_at}");
+        }
+        limit(&mut core, "five_hour", "rejected")?;
+        assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 100);
         Ok(())
     }
 
