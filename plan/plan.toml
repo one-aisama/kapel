@@ -11698,7 +11698,7 @@ what = """R-140. New module connections.rs in the style of projectsystem.rs. `pu
 id = "U-993"
 item = "P-039"
 title = "kapel-wire: connections and project connections are journaled"
-deps = ["U-992"]
+deps = ["U-1054"]
 files = ["crates/kapel-wire/src/connectionlife.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -11708,7 +11708,7 @@ what = """R-140, R-099. New module connectionlife.rs. `pub enum ConnectionLifeEr
 id = "U-994"
 item = "P-039"
 title = "kapel-wire: the loop's session starts record their connection"
-deps = ["U-989", "U-992"]
+deps = ["U-989", "U-1054"]
 files = ["crates/kapel-wire/src/sessionconn.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -11718,7 +11718,7 @@ what = """R-140. New module sessionconn.rs: `pub fn connection_for(events: &[Rec
 id = "U-995"
 item = "P-039"
 title = "kapel-wire: environment holders come from the connection record"
-deps = ["U-989", "U-992"]
+deps = ["U-989", "U-1054"]
 files = ["crates/kapel-wire/src/envsessions.rs", "crates/kapel-wire/src/envjournal.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -11799,7 +11799,7 @@ what = """R-142, R-099. New module projectfolders.rs in the style of projectsyst
 id = "U-1002"
 item = "P-040"
 title = "kapel-wire: a finished new-project draft is recorded"
-deps = ["U-999", "U-1038", "U-992"]
+deps = ["U-999", "U-1038", "U-1054"]
 files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -12029,7 +12029,7 @@ what = """R-141, R-039. New pure module connlimit.rs: `pub fn limited_connection
 id = "U-1023"
 item = "P-042"
 title = "kapel-wire: whose turn the central session is"
-deps = ["U-1022", "U-992"]
+deps = ["U-1022", "U-1054"]
 files = ["crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -12350,3 +12350,25 @@ files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/systemaction
 size = 100
 check = "cargo test -p kapel-pages"
 what = """R-136: crates/kapel-link/src/action.rs: Action gains ArchiveSystem{name: String} and CopySystem{source: String, name: String, owner_word: Option<String>} (add them to the round-trip test). New module crates/kapel-pages/src/systemactions.rs: `pub fn archive(core, name) -> Result<Done, Refusal>` with kapel_wire::systemlife::archive_system(core, "kapel", name, &LifeAuthor) where the author is kapel_system::record::LifeAuthor::new of a Who with role Owner and no session; `pub fn copy(core, source, name, owner_word: Option<&str>) -> Result<Done, Refusal>` with kapel_wire::systemword::copy_system_by(core, "kapel", &actor, &LifeAuthor, source, name), actor = Actor::owner_word(reference) when a word reference is given, else Actor::Center (read the current signatures in kapel-system and kapel-wire, they win over this text). A journal write error is Unavailable, every other refusal is Refused with its text; an archive refused because the system is in use or has units at work must name those projects or units in the reason. Done.seq = the seq of the system event written. backend.rs: act dispatches the two actions. Test: copy a system, archive the copy, and archiving a system a project is built by is refused with the project in the reason."""
+
+# ---------- cut of U-992 by the center: over the size limit (182 added lines). U-992 dropped; its draft is on unit/U-992.
+
+[[unit]]
+id = "U-1053"
+item = "P-039"
+title = "kapel-project: the event that sets a project's connections and its primary"
+deps = ["U-991"]
+files = ["crates/kapel-project/src/connections.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-project"
+what = """R-140. New module connections.rs in the style of projectsystem.rs. `pub const CONNECTIONS_SET: &str = "project_connections_set"`, data {connections: [names], primary: name}. `pub struct ProjectConnections { pub connections: Vec<String>, pub primary: String }`. `pub enum ConnectionsError` { NotRegistered, NotOwner, NoneListed, Repeated(String), Unknown(String), PrimaryNotListed(String) } with a Display in plain words. `pub fn set_connections(project: &str, events: &[Recorded], who: Who, connections: &[String], primary: &str) -> Result<Event, ConnectionsError>` (seq 0 event, not appended); known names are those of kapel_system::connection::Connections::from_events(events). In this part no fold. Tests: refusals table and the event's fields. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1054"
+item = "P-039"
+title = "kapel-project: a project's connections folded from the journal"
+deps = ["U-1053"]
+files = ["crates/kapel-project/src/connections.rs"]
+size = 85
+check = "cargo test -p kapel-project"
+what = """R-140, R-099. In connections.rs: `pub fn project_connections(project: &str, events: &[Recorded]) -> Option<ProjectConnections>`: the last event of kind CONNECTIONS_SET of this project, after its counted registration (as projectsystem::current_system does), by the owner, whose list is not empty and holds the primary. Add to ProjectConnections `pub fn order(&self) -> Vec<&str>`: the primary first, then the others in listed order. Test with a real journal: set, then a changed primary, read back; another project, a non-owner, an event before the registration and broken data are ignored. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
