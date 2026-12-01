@@ -1,6 +1,6 @@
 //! Hard write guard: the PreToolUse hook, its answer and the rule of a session (R-057).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::{HookSpec, is_pre_tool_use};
@@ -76,10 +76,10 @@ pub struct Launch {
 }
 
 /// A restricted launch: the OS gives one boundary for both the arguments and the rule.
-fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, write_roots: &[PathBuf]) -> Launch {
+fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, folder: &str, write_roots: &[PathBuf]) -> Launch {
     let boundary = BashBoundary::of(os);
     Launch {
-        args: launch_args(boundary, Some(write_roots)),
+        args: launch_args(os, Path::new(folder), Some(write_roots)),
         hooks: guard_hooks(),
         rule: session_rule(rules, asker, Some(write_roots.to_vec()), boundary),
     }
@@ -89,7 +89,7 @@ fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, write_roots: &[
 impl Started {
     /// The launch of the session on a device of this OS.
     pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Launch {
-        restricted_launch(os, rules, Asker::Executor, &self.write_roots)
+        restricted_launch(os, rules, Asker::Executor, &self.record.folder, &self.write_roots)
     }
 }
 
@@ -97,14 +97,13 @@ impl Started {
 impl SubcenterStart {
     /// The launch of the session on a device of this OS.
     pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Launch {
-        restricted_launch(os, rules, Asker::Center, &self.write_roots)
+        restricted_launch(os, rules, Asker::Center, &self.record.folder, &self.write_roots)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::path::Path;
 
     use kapel_env::coderules::CodeRules;
     use kapel_gate::reviewtask::ParentText;
@@ -268,7 +267,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
         assert!(got.write_roots.is_empty());
         let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
-        assert_eq!(args, launch_args(BashBoundary::Sandbox, Some(&[])));
+        let folder = Path::new(&got.record.folder);
+        assert_eq!(args, launch_args(Os::Linux, folder, Some(&[])));
         assert_eq!(args.first().map(String::as_str), Some("--settings"));
         assert!(!args.iter().any(|a| a.starts_with("--add-dir")), "{args:?}");
         assert_eq!(hooks, guard_hooks());
@@ -306,6 +306,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             .map(|r| format!("--add-dir={}", r.display()))
             .collect();
         assert_eq!(args[2..], added);
+        assert!(!args[1].contains("filesystem"), "{args:?}");
         let temp = std::env::temp_dir();
         let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
@@ -333,6 +334,11 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
         assert_eq!(hooks, guard_hooks());
         assert_eq!(args[2..], [format!("--add-dir={}", root.display())]);
+        let settings: Value = serde_json::from_str(&args[1]).expect("settings");
+        assert_eq!(
+            settings["sandbox"]["filesystem"]["denyWrite"],
+            json!([got.record.folder])
+        );
         let [(tool, inside), ..] = uses(&root.join("a.rs"));
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
         let [(tool, in_folder), ..] = uses(&session_folder.join("a.rs"));
