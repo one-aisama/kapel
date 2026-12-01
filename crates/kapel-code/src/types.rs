@@ -67,9 +67,9 @@ pub fn type_check_exit(found: &[TypeWeakening]) -> i32 {
     i32::from(!found.is_empty())
 }
 
-/// Whole-token matches of the pattern in the line, up to a `//` comment; an empty pattern has none.
+/// Whole-token matches of the pattern in the line, up to a `//` comment; a blank pattern has none.
 fn matches(text: &str, pattern: &str) -> usize {
-    if pattern.is_empty() {
+    if pattern.trim().is_empty() {
         return 0;
     }
     let code = text.split_once("//").map_or(text, |(code, _)| code);
@@ -156,6 +156,17 @@ mod tests {
             pattern: String::new(),
         };
         assert_eq!(weakened_types(&diff, &[sign]), []);
+    }
+
+    #[test]
+    fn a_pattern_of_only_white_space_is_no_match() {
+        let diff = "--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,2 @@\n\
+                    +    let x = 1;\n+\tlet y = 2;\n";
+        let signs = [" ", "    ", "\t"].map(|pattern| TypeSign {
+            extension: "ts".to_string(),
+            pattern: pattern.to_string(),
+        });
+        assert_eq!(weakened_types(&parse_diff(diff).unwrap(), &signs), []);
     }
 
     #[test]
