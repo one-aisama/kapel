@@ -7253,3 +7253,35 @@ files = ["crates/kapel-claude/src/outgoing.rs"]
 size = 20
 check = "cargo test -p kapel-claude"
 what = """Serves R-006, R-051 (review note of U-567: the missing-field case is shown only by the code). First read is_pre_tool_use in crates/kapel-claude/src/outgoing.rs. Add one unit test in its tests module: is_pre_tool_use is true for {"hook_event_name":"PreToolUse"} and false for an empty object, for null, for a non-string value of the field and for "PostToolUse". No product code changes."""
+
+# ---------- units added by a sub-center for item P-025: SC-43: the journal records which set of code rules the rules core was built from (R-095)
+
+[[unit]]
+id = "U-587"
+item = "P-025"
+title = "kapel-project: the source of the code rules of a rules core, as the journal keeps it"
+deps = []
+files = ["crates/kapel-project/src/rulessource.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """Serves R-095 (read its text in docs/requirements.md and the note 'Default code rules of a new project' in docs/requirements-decisions.md: the journal records which set the rules core was built from, built-in or the caller's own set with what identifies the own set, so a re-check uses the same choice). New module crates/kapel-project/src/rulessource.rs (declare it in lib.rs as a public module, rebuild the code map). An own set is identified by a stable name given by its owner, not by its content: the content may change and a later re-check follows the current content (R-085). pub struct OwnRules<'a> (Debug, Clone, Copy) with private fields name: &'a str and rules: &'a kapel_env::coderules::CodeRules; pub fn new(name, rules) -> Option<OwnRules>, None for a name that is blank after trim (the name is kept unchanged); accessors name() and rules(). pub enum RulesSource { BuiltIn, Own { name: String } } (Debug, Clone, PartialEq, Eq, Serialize, Deserialize; serde internally tagged by the key set, snake_case, so the JSON is {"set":"built_in"} or {"set":"own","name":"..."}). pub fn of(own: Option<OwnRules>) -> RulesSource. pub fn read(kept: Option<&serde_json::Value>) -> Option<RulesSource>: an absent value (a journal written before the field) is BuiltIn; a present value that cannot be read (null, unknown set, own without a name or with a blank name, wrong type) is None, so it is never taken as the built-in set. Do not change other modules (they switch in the next units). Tests: blank names refused; exact JSON of both variants and the round trip; of() for both cases; read() of an absent value, of both written forms and of each broken form."""
+
+[[unit]]
+id = "U-588"
+item = "P-025"
+title = "kapel-project: the Principles step journals the source of its code rules"
+deps = ["U-587"]
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/steplog.rs", "crates/kapel-project/src/sample.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """Serves R-095 and R-109 (see the note 'Default code rules of a new project' in docs/requirements-decisions.md). Use crates/kapel-project/src/rulessource.rs. The field code_rules of Evidence::Principles (stepcheck.rs) becomes Option<OwnRules<'a>>: None means the built-in general set; both places that build the core pass own.map(OwnRules::rules) (or a closure doing the same) to RulesCore::for_template. In steplog.rs record adds to the data of the Principles event the key rules_source holding rulessource::of(code_rules) next to core and principles. The replay reads it with rulessource::read from the same counted Principles event as core, and a new pub fn rules_source(project, events) -> Option<RulesSource> returns it: None while the step is not passed or when the kept value is unreadable; BuiltIn for an event without the key. sample.rs: principles_evidence passes Some own set made of self.code_rules under a fixed made-up name (no unwrap or expect outside tests; the module is test-only). Do not change recheck_core or corecheck.rs (next unit); it must still compile and its tests pass unchanged. Tests (compact): recording with None journals built_in; recording with an own set journals own with its name; before the step it is None; a counted Principles event without the key reads as BuiltIn; one with a broken value gives None; a repeated later event does not change it."""
+
+[[unit]]
+id = "U-589"
+item = "P-025"
+title = "kapel-project: the re-check takes the choice of code rules from the journal"
+deps = ["U-588"]
+files = ["crates/kapel-project/src/corecheck.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """Serves R-085 and R-095 (see the note 'Default code rules of a new project' in docs/requirements-decisions.md: a re-check uses the same choice as the Principles step, without relying on its caller). In crates/kapel-project/src/corecheck.rs recheck_core takes own_rules: Option<crate::rulessource::OwnRules> and reads steplog::rules_source. Journaled BuiltIn (also old events without the field): the core is rebuilt with the built-in set whatever the caller passes. Journaled Own { name }: the caller must pass the own set of that name, whose current content is used (R-085); nothing passed is the new error RecheckError::OwnRulesNotGiven, a set of another name is RecheckError::OtherOwnRules; never fall back to the built-in set. A kept source that cannot be read is RecheckError::UnreadableRulesSource. RecheckError stays Copy. The order of the earlier answers stays: Ok(None) while the step is not passed, then the principles error, then the source. Update the doc comments and the existing tests; events in existing tests that are written by hand without rules_source now mean the built-in set, so adjust their expectations. A small test helper that wraps a rule set into OwnRules under the name used by sample.rs keeps the edits short (if it needs the name from sample.rs and sample.rs has no readable constant, take the name from the evidence of the sample or record under a name made in the test; change only corecheck.rs). New tests: a step recorded with None and re-checked with a longer own set passed gives the same result as with nothing passed; a step recorded with an own set re-checked with nothing or with another name gives the two errors; an old-form event (principles, no rules_source) re-checked with a set passed uses the built-in set; a broken rules_source gives UnreadableRulesSource."""
