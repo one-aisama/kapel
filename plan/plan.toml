@@ -7571,3 +7571,15 @@ files = ["crates/kapel-sessions/src/hardguard.rs"]
 size = 40
 check = "cargo test -p kapel-sessions"
 what = """Serves R-057, R-016, R-051 (review note of U-597: SubcenterStart::hooks and rule have no direct test). First read crates/kapel-sessions/src/hardguard.rs and startsub.rs (its tests show how a sub-center start is built). Add one test in the tests module of hardguard.rs: a started sub-center (through start_subcenter, or the struct built directly if the test helpers of startsub.rs are private) registers guard_hooks(); with an allow-all rule set its rule continues a hook callback for a write inside a worktree root, answers HookDeny for one outside, and denies the same outside write as a permission request. No product code changes."""
+
+# ---------- units added by a sub-center for item P-026: SC-44: second review notes of the hard write guard (R-051)
+
+[[unit]]
+id = "U-616"
+item = "P-026"
+title = "kapel-sessions: Bash guard checks @file and brace paths glued to a short option"
+deps = []
+files = ["crates/kapel-sessions/src/bashguard.rs"]
+size = 25
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057, R-051 (review note of U-614). First read crates/kapel-sessions/src/bashguard.rs. Leading '@' and '{' are removed only from a whole word, so curl -d@/etc/a and -o{/etc/a,b} still pass. Remove them also from the text glued to a short option before it is tested for a path: -d@/etc/a and -o{/etc/a,b} are Outside on /etc/a, -d@~/a is Home; -d@data.json and -I./a still pass. Add tests for these; existing tests stay unchanged."""
