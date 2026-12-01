@@ -17,6 +17,10 @@ use std::process::Command;
 /// Switches hooks off: no hook can be found under a path that is not a folder.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 
+/// Keeps files in the merge folder byte for byte as committed, whatever the user's git config says;
+/// committed `.gitattributes` stay in force.
+const BYTE_EXACT: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+
 /// How the merge of a unit ended; `old` is the main branch commit the merge started from.
 #[derive(Debug)]
 pub enum Prepared {
@@ -85,14 +89,14 @@ pub fn prepare_merge(
     }
     let main_tip = format!("refs/heads/{main_branch}^{{commit}}");
     let old = git(repo, &["rev-parse", "--verify", &main_tip])?;
-    let mut add: Vec<&OsStr> = ["-c", NO_HOOKS, "worktree", "add", "-q", "--detach"]
-        .map(OsStr::new)
-        .to_vec();
+    let mut add: Vec<&OsStr> = BYTE_EXACT.map(OsStr::new).to_vec();
+    add.extend(["-c", NO_HOOKS, "worktree", "add", "-q", "--detach"].map(OsStr::new));
     add.extend([folder.as_os_str(), OsStr::new(&old)]);
     git(repo, &add)?;
     let message = format!("Merge {unit}");
     let branch = format!("refs/heads/unit/{unit}");
-    let mut merge = vec!["-c", "user.name=Kapel", "-c", "user.email=kapel@localhost"];
+    let mut merge = BYTE_EXACT.to_vec();
+    merge.extend(["-c", "user.name=Kapel", "-c", "user.email=kapel@localhost"]);
     merge.extend(["-c", "commit.gpgsign=false", "-c", NO_HOOKS]);
     merge.extend(["merge", "-q", "--no-ff", "-m", &message, &branch]);
     if let Err(error) = git(&folder, &merge) {
@@ -344,6 +348,22 @@ mod tests {
         let commit_line = git(&repo, &["show", "-s", "--format=%P|%s", &new])?;
         assert_eq!(commit_line, format!("{main} {unit}|Merge U-1"));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn merge_folder_is_byte_exact_when_the_repository_wants_crlf() -> Outcome {
+        let (repo, _) = forked("merge-bytes", "unit.rs")?;
+        git(&repo, &["config", "core.autocrlf", "true"])?;
+        let holder = TestDir::new("mergerun", "bytes")?;
+        let folder = holder.join("tree");
+        let outcome = prepare_merge(&repo, &folder, "main", "U-1")?;
+        assert!(matches!(outcome, Prepared::Merged { .. }));
+        // The checkout writes the first two files, the merge writes the last.
+        for (file, bytes) in [("lib.rs", "start\n"), ("shared", "main\n"), ("unit.rs", "unit\n")] {
+            assert_eq!(fs::read(folder.join(file))?, bytes.as_bytes(), "{file}");
+        }
+        assert_eq!(git(&repo, &["config", "--local", "core.autocrlf"])?, "true");
         Ok(())
     }
 
