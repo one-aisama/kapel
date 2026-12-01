@@ -9961,3 +9961,25 @@ files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
 size = 10
 check = "cargo test -p kapel-system"
 what = """Comments only (review notes on U-757 and U-760). The module line of replay.rs cites R-012 and R-099; add R-136 and rebuild docs/code-map.md. The doc comment of the test helper copied_by_word says web is at version 2; check the version it really has there and correct the comment. No code or test change."""
+
+# ---------- units added by a sub-center for item P-029: SC-66 native answer of AskUserQuestion (asked by the center)
+
+[[unit]]
+id = "U-828"
+item = "P-029"
+title = "kapel: a question is answered natively with its answers"
+deps = []
+files = ["crates/kapel-claude/src/session.rs", "crates/kapel-sessions/src/openrequest.rs", "crates/kapel-sessions/examples/fake_asking.rs", "crates/kapel-sessions/tests/open_answer.rs"]
+size = 100
+check = "cargo test -p kapel-claude -p kapel-sessions"
+what = """R-139, R-006. The native answer of AskUserQuestion is now verified live (docs/claude-code-stream.md, section "Answering a question"): the control_response of its can_use_tool is an allow whose updatedInput is {"questions": <the same questions>, "answers": {"<question text>": "<label or the owner's text>"}}. Replace the interim deny-message answer. 1) kapel-claude session.rs: new variant Answer::AllowWith(serde_json::Value), documented as: allow a can_use_tool with this updated input instead of the original; Session::answer sends it for a CanUseTool with outgoing::allow_tool(request_id, &value); for any other request it is Mismatch like the rest. The AllowWith arm is the only change in that crate. 2) openrequest.rs: answer_for on a question with OwnerReply::Text(t) returns Answer::AllowWith(json!({"questions": questions, "answers": {question_text: t}})) where questions is input["questions"] unchanged and question_text the string "question" of its only element. New ReplyError variants SeveralQuestions (Text on a request with more than one question: one text cannot answer them) and BadQuestion (input has no non-empty array "questions", or an element has no string "question"). Blank t stays EmptyText, Allow stays NeedsText, Deny stays Answer::Deny. Rewrite the doc comment of answer_for (no deny-message answer any more). 3) fake_asking.rs: when the tool name is AskUserQuestion the request's input is the input of the recorded line below, otherwise {"command":"ls"} as now. 4) Tests: in openrequest.rs parse this recorded can_use_tool line with kapel_claude::parse_line and check that Text("Blue") gives AllowWith with exactly {"questions": the recorded ones, "answers": {"Which colour do you prefer?": "Blue"}}; update the table test and cover SeveralQuestions and BadQuestion. In tests/open_answer.rs the question test requires that the process receives exactly outgoing::allow_tool("q1", &that updated input). The recorded line (put it in the test as a raw string, unchanged): {"type":"control_request","request_id":"0793c0f1-5235-48c4-ae6f-d783a8f56674","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","display_name":"AskUserQuestion","input":{"questions":[{"question":"Which colour do you prefer?","header":"Colour","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"},{"label":"Green","description":"Choose green"}],"multiSelect":false}]},"tool_use_id":"toolu_012YnX3jt9wFS6hUJx8CNget","requires_user_interaction":true}}"""
+
+[[unit]]
+id = "U-829"
+item = "P-029"
+title = "kapel-sessions: answers to several and multi-select questions"
+deps = ["U-828"]
+files = ["crates/kapel-sessions/src/openrequest.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """R-139. docs/claude-code-stream.md, "Answering a question": the answers object maps each question text to a label or the owner's text; for a multi-select question ("multiSelect": true) to an array of labels. One request may hold several questions, which OwnerReply::Text cannot answer. Add OwnerReply::Answers(BTreeMap<String, Vec<String>>): question text to the chosen labels or the owner's text. On a question request answer_for returns Answer::AllowWith with the same questions and an answers object holding every question: a multiSelect question gets the JSON array of its values (at least one), any other question needs exactly one value and gets it as a string. New ReplyError variant AnswersDoNotFit: a question of the request is missing from the map, the map has a key that is no question of the request, or the number of values is wrong; a blank value is EmptyText. On a permission request Answers gives NotAQuestion. OwnerReply::Text stays as it is. Tests: a request with two questions, one of them multiSelect, gives exactly the expected updated input; each refusal case; Answers on a single-select single question works too."""
