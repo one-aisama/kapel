@@ -6,12 +6,13 @@ use crate::linestart::{Executor, LineStart, open_run, start_line};
 use crate::pick::{LoopContext, give_out_ready};
 use crate::runevents::record_run_finished;
 use crate::status::{MoveRecordError, record_move};
+use crate::usageguard::check_usage;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
-use kapel_journal::State;
+use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{MoveProof, Refusal, UsageReading};
+use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_runs::run::RunId;
 
 /// What the loop is told; each signal is answered by one step.
@@ -24,6 +25,10 @@ pub enum Signal {
         mark: GateMark,
         verdict: Verdict,
         tip: Fingerprint,
+    },
+    /// The center decided that a running unit with no open run gets another run.
+    Rework {
+        unit: String,
     },
 }
 
@@ -57,7 +62,7 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running or has no open run.
+    /// The unit is not running, or its open run does not fit the signal: `Worked` needs one, `Rework` none.
     NotRunning(String),
 }
 
@@ -88,10 +93,7 @@ pub fn step(
             let refused = picked.refused.into_iter();
             outcomes.extend(refused.map(|(unit, refusals)| StepOutcome::Refused { unit, refusals }));
             if let Some(unit) = picked.unit {
-                outcomes.push(match start_line(core, ctx.project, executor, &unit)? {
-                    LineStart::Started(run) => StepOutcome::Started { unit, run },
-                    LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
-                });
+                outcomes.push(start(core, ctx.project, executor, unit)?);
             }
         }
         Signal::Worked {
@@ -101,8 +103,7 @@ pub fn step(
             tip,
         } => {
             let events = core.events_after(0);
-            let running = State::from_events(events).status(&unit) == Some(UnitStatus::Running);
-            let Some((run, device)) = open_run(events, &unit).filter(|_| running) else {
+            let Some((run, device)) = open_run(events, &unit).filter(|_| is_running(events, &unit)) else {
                 return Err(LoopError::NotRunning(unit));
             };
             record_run_finished(core, ctx.project, run, &unit, Some(&device), mark.outcome())?;
@@ -119,11 +120,47 @@ pub fn step(
                 StepOutcome::NeedsCenter { unit }
             });
         }
+        Signal::Rework { unit } => {
+            let events = core.events_after(0);
+            if !is_running(events, &unit) || open_run(events, &unit).is_some() {
+                return Err(LoopError::NotRunning(unit));
+            }
+            let stop = check_usage(core, reading, ctx.settings, ctx.running_subcenters)?;
+            outcomes.push(if stop.refuse_give_out {
+                let refusal = Refusal {
+                    kind: RefusalKind::UsageThreshold,
+                    reason: format!("Usage reached the stop threshold: unit {unit} gets no new run."),
+                };
+                StepOutcome::Refused {
+                    unit,
+                    refusals: vec![refusal],
+                }
+            } else {
+                start(core, ctx.project, executor, unit)?
+            });
+        }
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);
     }
     Ok(outcomes)
+}
+
+fn is_running(events: &[Recorded], unit: &str) -> bool {
+    State::from_events(events).status(unit) == Some(UnitStatus::Running)
+}
+
+/// Starts the line of a running unit and tells how it went.
+fn start(
+    core: &mut Core,
+    project: &str,
+    executor: &mut dyn Executor,
+    unit: String,
+) -> Result<StepOutcome, MoveRecordError> {
+    Ok(match start_line(core, project, executor, &unit)? {
+        LineStart::Started(run) => StepOutcome::Started { unit, run },
+        LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
+    })
 }
 
 #[cfg(test)]
@@ -246,6 +283,12 @@ mod tests {
         assert_eq!(next()?, [StepOutcome::Idle]);
         let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
         assert_eq!(status, Some(UnitStatus::Running));
+        let recorded = core.events_after(0).len();
+        let rework = Signal::Rework { unit: "U-1".into() };
+        let reading = UsageReading { percent: 10 };
+        let open = step(&mut core, &ctx, &mut StandIn(None), reading, rework);
+        assert!(matches!(open, Err(LoopError::NotRunning(u)) if u == "U-1"));
+        assert_eq!(core.events_after(0).len(), recorded);
         // The session event names no unit; the run events must name U-1.
         for (kind, unit) in [
             ("run_queued", Some("U-1")),
@@ -350,6 +393,24 @@ mod tests {
             let again = send(&mut core, worked);
             assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
             assert_eq!(core.events_after(0).len(), recorded);
+            if accepted {
+                continue;
+            }
+            let rework = Signal::Rework { unit: "U-1".into() };
+            let full = UsageReading { percent: 99 };
+            let refused = step(&mut core, &ctx, &mut StandIn(None), full, rework.clone());
+            let refused = refused.map_err(|e| format!("{e:?}"))?;
+            let [StepOutcome::Refused { unit, refusals }] = refused.as_slice() else {
+                return Err(format!("not one refusal: {refused:?}").into());
+            };
+            assert_eq!(unit, "U-1");
+            assert!(matches!(refusals.as_slice(), [r] if r.kind == RefusalKind::UsageThreshold));
+            let after = core.events_after(0).iter().skip(recorded);
+            let kinds: Vec<_> = after.map(|r| r.event().kind.as_str()).collect();
+            assert_eq!(kinds, ["usage_stop", "waiting_notice"]);
+            let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
+            let unit = "U-1".to_string();
+            assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);
         }
         Ok(())
     }
