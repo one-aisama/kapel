@@ -2,6 +2,7 @@
 
 pub mod connect;
 pub mod notices;
+pub mod jobs;
 pub mod projects;
 pub mod structure;
 pub mod tree;
