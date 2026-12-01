@@ -7691,3 +7691,45 @@ files = ["crates/kapel-wire/src/subcenterstart.rs"]
 size = 55
 check = "cargo test -p kapel-wire"
 what = """Serves R-016. Add to the test of subcenterstart.rs the draft's second case: a second sub-center with the same item is refused from the journalled scope and the journal gets session_start_rejected only. Also a case where the first sub-center's session has a terminal state in the journal (drive it with the session events the registry knows), after which the same item is accepted again. Every session folder and write root in tests must be absolute on Windows too (use std::env::temp_dir() or the TestDir path, never a literal like "/wt"). The whole draft passes kapel-wire tests and clippy."""
+
+# ---------- units added by a sub-center for item P-026: SC-45: review notes of U-608 to U-610
+
+[[unit]]
+id = "U-627"
+item = "P-026"
+title = "A failed Windows start kills only a kapel process, survives a pid file it cannot remove, and keeps the caller's module path"
+deps = []
+files = ["crates/kapel/src/detach.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """Serves R-010. Review notes of U-610, all in crates/kapel/src/detach.rs. (1) Started::kill for a relayed core runs taskkill on a bare pid that may meanwhile belong to another process: add the filter that restricts it to the image name of the started program (/FI with IMAGENAME eq <file name of program>, together with /F /PID). Put the argument list in a small pure function and unit-test it on all systems. (2) In start_core a failure of remove_file on the pid file after a successful read must not turn the start into an error that leaves the core running: ignore that failure. (3) PSModulePath is removed for PowerShell, so the core gets PowerShell's default instead of the caller's: carry the caller's value in one more KAPEL_RELAY_ variable (absent when the caller has none) and have the relay set it back on the core's environment (or remove it when absent); the extra variable is not passed on to the core. No unsafe code, no new dependency. Windows is checked by the Windows check of main; you may also run wincheck.sh test -p kapel (the Windows check script in the folder of the build helpers, next to kcargo.sh; exit 78 means busy). Do not change other crates."""
+
+[[unit]]
+id = "U-628"
+item = "P-026"
+title = "The Windows relay stops a core that nobody collected and reports its own errors"
+deps = ["U-627"]
+files = ["crates/kapel/src/detach.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Serves R-010. Review notes of U-610, crates/kapel/src/detach.rs. (1) If the relay answers after kapel start gave up, a core keeps running and its pid file stays: after writing the pid answer the relay (which holds the Child, so no pid reuse is possible) waits for the file to be removed by kapel start; if it is still there after a limit longer than the start's whole wait (e.g. 60 s), the relay kills and reaps the core and removes the file. A core that exits while the relay waits is reaped. When the file is removed the relay returns at once. Make the wait a function with the limit as a parameter and unit-test both outcomes on all systems with a harmless child process of the test itself (e.g. the current test executable or a system sleep command chosen per OS), short limits, no fixed long sleeps, and no process left behind. (2) An error in the relay before it has the child (a missing variable other than the answer path, bad JSON) is written to the answer file when the answer path is known, so kapel start shows the reason instead of `the relay did not answer`. Test it if cheap without changing the process environment (pass the values as parameters to the pure part; setting environment variables in tests needs unsafe, which is forbidden). No unsafe code, no new dependency. You may run wincheck.sh test -p kapel (the Windows check script next to kcargo.sh; exit 78 means busy). Do not change other crates."""
+
+[[unit]]
+id = "U-629"
+item = "P-026"
+title = "kapel stop tells a core that does not answer from no core"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Serves R-116. Review note of U-609: kapel_core::server::request drops every line when any read fails, so a core that accepts the connection but does not answer within the wait (a long turn of the build loop holds the core lock), or whose reply read fails, is reported as `kapel core is not running` (exit 3). Change crates/kapel/src/stop.rs only: when the socket cannot be connected to (kapel_core::channel::connect fails) it stays `not running`, exit 3; when it connects but request returns an error or no lines, print to stderr that the core did not answer (with the error text) and exit 1 - except that if the socket file is then gone, the core did stop: print `kapel core stopped`, exit 0. Let the wait be a parameter of an inner function so tests can use a short one. Unit tests in stop.rs with a stand-in listener (kapel_core::channel::UnixListener) on a socket in a temp folder, running on Linux and Windows: no listener gives 3; a listener that closes without answering gives 1; a stand-in that answers with an error line gives 1 with nothing on stdout; one that acks but leaves the socket file gives 1 after the short wait. On Windows channel::connect may need the key file of the socket: if so, make the stand-in with kapel_core::channel::owner_only. Temp folders are removed also after a failed assert. Do not change other crates."""
+
+[[unit]]
+id = "U-630"
+item = "P-026"
+title = "A refused stop and a journal fault leave the core running"
+deps = []
+files = ["crates/kapel-core/src/handler.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """Serves R-116. Review note of U-608: no test shows that a stop-like command that is refused, or a stop that cannot be recorded, does not request the stop. Tests only, in the test module of crates/kapel-core/src/handler.rs, reusing its helpers (failing_core, core_with_units): after hello, command `Stop` is answered unknown_command and Session.stop_requested stays false; on a core whose journal cannot be written, command `stop` is answered journal_unwritable and stop_requested stays false; on a healthy core `stop` sets it. No product code change. Do not change other crates."""
