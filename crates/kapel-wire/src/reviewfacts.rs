@@ -127,6 +127,10 @@ mod tests {
         assert_eq!(verdict.fingerprint(), &Fingerprint::of("c1", "env-1"));
         assert!(!verdict.accepted());
         assert_eq!(verdict.text(), "too complex");
+        // The reviewer's acceptance is passed through as well.
+        let events = core.events_after(0);
+        let passed = unit_verdict(events, "p", "U-1", "c1", "env-1", "2", true, "fine")?;
+        assert!(passed.accepted());
         // The latest hand-in of the commit decides.
         hand_in_c1(&mut core)?;
         let early = Err(FactsError::NotFresh(NotFresh::StartedBeforeCommit));
