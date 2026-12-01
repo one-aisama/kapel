@@ -29,6 +29,7 @@ pub struct Entry {
     pub(crate) system: System,
     pub(crate) history: Vec<Revision>,
     pub(crate) origin: Option<Origin>,
+    pub(crate) archived: bool,
 }
 
 impl Entry {
@@ -43,6 +44,11 @@ impl Entry {
     /// `None` for a created system.
     pub fn origin(&self) -> Option<&Origin> {
         self.origin.as_ref()
+    }
+
+    /// An archived system stays readable and can be copied (R-136).
+    pub fn is_archived(&self) -> bool {
+        self.archived
     }
 }
 
@@ -99,6 +105,7 @@ impl SystemStore {
             system,
             history,
             origin: None,
+            archived: false,
         };
         self.entries.insert(name, entry);
         Ok(event)

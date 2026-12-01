@@ -194,6 +194,7 @@
 | `crates/kapel-sessions/src/workrules.rs` | Built-in permission rules of executor and reviewer sessions (R-006, R-057, R-088). |
 | `crates/kapel-sessions/src/workway.rs` | Way of work chosen per model: how prepare tasks are cut and how big a unit may be (R-013). |
 | `crates/kapel-sessions/src/writeguard.rs` | Write guard: a sub-center writes only inside its worktrees (R-016). |
+| `crates/kapel-system/src/archive.rs` | Archiving a system, refused while a project outside the archive is built by it (R-136). |
 | `crates/kapel-system/src/change.rs` | Changing one system without changing the others, with a journal record per change (R-012). |
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
 | `crates/kapel-system/src/copy.rs` | Copying a system into a new one that names its origin (R-136, R-088). |
