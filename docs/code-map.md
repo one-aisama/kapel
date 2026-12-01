@@ -168,6 +168,7 @@
 | `crates/kapel-sessions/src/runcap.rs` | Cap of line runs of a sub-center: counts starts and refuses past the cap (R-016). |
 | `crates/kapel-sessions/src/scope.rs` | Sub-center scopes: items and path areas of two sub-centers never overlap (R-016). |
 | `crates/kapel-sessions/src/start.rs` | Worker start request: record, role and input checks with a journalled refusal (R-095, R-015, R-005, R-016). |
+| `crates/kapel-sessions/src/startreview.rs` | Reviewer start: the review task is the starting prompt (R-005, R-057). |
 | `crates/kapel-sessions/src/startset.rs` | Session start set: a session receives the project's system and nothing else (R-005). |
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
