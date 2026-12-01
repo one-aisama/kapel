@@ -10,7 +10,7 @@ use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
 use crate::projectlife::{ProjectLifeError, leave_merge_queue};
 use crate::runevents::{record_codemap_built, record_merge_finished};
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use crate::subcenterstart::start_subcenter_step;
 use crate::systemgate::SystemLogError;
 use crate::usageguard::check_usage;
@@ -294,7 +294,7 @@ pub fn step(
             admitted,
             codemap_built,
         } => outcomes.extend(core.batch(|core| merge(core, ctx.project, &admitted, codemap_built))?),
-        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, &failed))?),
+        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, ctx.project, &failed))?),
         Signal::FullRun { unit, green } => {
             outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
         }
@@ -357,7 +357,7 @@ fn keep_out_of_queue(core: &mut Core, project: &str, settled: StepOutcome) -> Re
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
-fn merge_failed(core: &mut Core, failed: &Failed) -> Result<StepOutcome, LoopError> {
+fn merge_failed(core: &mut Core, project: &str, failed: &Failed) -> Result<StepOutcome, LoopError> {
     let unit = failed.removed.unit.clone();
     if !is_queued(core.events_after(0), &unit) {
         return Err(LoopError::NotQueued(unit));
@@ -368,7 +368,7 @@ fn merge_failed(core: &mut Core, failed: &Failed) -> Result<StepOutcome, LoopErr
             merged: false,
             full_run_green: false,
         };
-        record_move(core, &unit, UnitStatus::Running, Role::Program, &proof)?;
+        record_move_in(core, project, &unit, UnitStatus::Running, Role::Program, &proof)?;
     }
     Ok(StepOutcome::NeedsCenter { unit })
 }
@@ -421,7 +421,7 @@ fn full_run(
                 merged: true,
                 full_run_green: green,
             };
-            record_move(core, &unit, UnitStatus::Done, Role::Program, &proof)?;
+            record_move_in(core, ctx.project, &unit, UnitStatus::Done, Role::Program, &proof)?;
             return Ok(Some(Vec::new()));
         }
         let results = finish_and_give_out(
@@ -492,6 +492,7 @@ pub(crate) mod tests {
     use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_env::class::{Class, Element, ElementKind, Topic};

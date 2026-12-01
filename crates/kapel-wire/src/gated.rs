@@ -6,7 +6,7 @@ use crate::gatepath::{GateInput, settle_unit_gate};
 use crate::linestart::open_run;
 use crate::pick::LoopContext;
 use crate::runevents::record_run_finished;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use crate::systemgate::{CommitSettled, record_system_mark, system_store};
 use kapel_core::core::Core;
 use kapel_device::card::Os;
@@ -34,7 +34,7 @@ pub(crate) fn end_run(
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit, to, Role::Program, &proof)?;
+    record_move_in(core, project, unit, to, Role::Program, &proof)?;
     Ok(())
 }
 
@@ -223,6 +223,7 @@ mod tests {
             assert_eq!(projects, ["demo"], "{kind}");
         }
         assert_eq!(of_kind("status").next_back().map(|e| e.project.as_str()), Some("demo"));
+        assert!(of_kind("status").all(|e| e.project == "demo"));
         assert!(
             marks
                 .iter()
