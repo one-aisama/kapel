@@ -743,65 +743,65 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 
 ## TUI
 
-The TUI structure awaits the owner's review (TUI structure (design notes)); the requirements below follow it and may change after the review. How the screen looks is not decided here.
+The structure and look of the TUI follow the clickable template agreed with the owner on 2026-12-01 (design notes: the template and the owner's remarks on it); the visible texts are Russian and come from locales.
 
-### R-120 Page hierarchy
-- What: the interface is a terminal program with a hierarchy of pages: Home; under it Waiting for you, Project, Devices, Runs, Journal; under Project: Center, Plan, Sessions, Merge, Versions, Environment, Metrics, Project card; depth no more than 6 levels.
-- Check: inspection: all the named pages open from "Home" by the Enter key along the chain; the path in the top line shows no more than 6 levels.
-- Source: TUI structure (design notes), sections 1-2; the owner on the hierarchy (R-129): "this is a hierarchy of pages with a description of purpose - what is where, to where, why and what it is responsible for" (translation of the owner's word)
-- Origin: derived, waiting for the owner's review (the TUI structure is a proposal of the center, TUI structure (design notes))
+### R-120 Home menu and page hierarchy
+- What: the interface starts on a home screen with the menu in this order: Projects, Sessions, Processes, Connect, Systems, Settings, Exit, each with its command (/project, /sessions, /processes, /connect, /system, /settings, /quit), the commands aligned by the slash; Projects opens the list of projects, and a project opens as a card with the tabs State, Sessions, Structure, Jobs, Information, Settings; Connect has the tabs Devices and IDE; Processes shows the machines (busy places, memory, processor), the running jobs and merges of all projects and a journal of finished and failed ones.
+- Check: inspection: the home screen shows the 7 items in this order; each opens its page by Enter and by its command; a project opens as a card with the 6 tabs in this order.
+- Source: the owner's words 2026-12-01 (translation): "on first start the menu is shown right on the main screen, in this order: Projects, Sessions, Devices, Connect, Systems, Exit"; "this should not be a menu at all, it should be a project card"; "the Devices section is no longer needed, they moved into Connect; instead the active processes must be shown: runs, tests, merges, which machines are busy, how much memory is used"; "settings must be added"
+- Origin: owner's decision
 
-### R-121 Down with Enter, up with Esc
-- What: on any page, Enter opens the selected object below, Esc returns one level up; the path is visible in the top line.
-- Check: test: from "Home" to "Attempt", 5 presses of Enter and 5 presses of Esc return to "Home"; the top line contains the path at each step.
-- Source: TUI structure (design notes), rule 2
-- Origin: derived
+### R-121 Keys and windows of one size
+- What: Enter opens, Esc goes one level up or closes, the up and down arrows select, the left and right arrows switch tabs and change values, `/` opens the command list, `?` shows the keys of the place; menus, cards and settings open as windows of one fixed size, centered over the work area; the size does not change when tabs switch.
+- Check: test: from the home screen to the Structure tab of a project and back with Enter and Esc; switching all tabs of a project card with the left and right arrows keeps the window rectangle the same.
+- Source: the owner's words 2026-12-01 (translation): "there is no control with the side arrows to move sideways through the menu"; "the size of the card is always fixed - now the card jumps like a flea when it is switched"
+- Origin: owner's decision
 
-### R-122 One home for each object
-- What: each object (plan item, unit, session, version, device, run, environment element) has one home; links from other places open the home, and Esc returns back; an action on an object is performed in its home, with these exceptions: a short answer to an inbox item in "Waiting for you", a message to a session from the "Sessions" page, and a remark about the product from the page of any object.
-- Check: test: from the "Unit" page open "Run" by a link, press Esc, and return to "Unit"; an action on an object, except the three named exceptions, is unavailable outside its home.
-- Source: TUI structure (design notes), rules 3-4
-- Origin: derived
+### R-122 The state is the rightmost column
+- What: in every table and list of the interface the state or value is the rightmost column at the right edge, in the same position on every row; names are on the left; a journal of finished items stands below the active list.
+- Check: inspection: in 10 tables of the interface the state column ends in the same position on every row.
+- Source: the owner's word 2026-12-01 (translation): "the state in all tables must be the first column from the right edge"
+- Origin: owner's decision
 
-### R-123 A jump outside the hierarchy
-- What: jumps: `:` a command with an object name, `Ctrl+P` search by part of a name, `!` "Waiting for you", `~` "Home".
-- Check: test: from any page, pressing `!` opens "Waiting for you", `~` opens "Home"; `:unit 38` opens unit 38; `Ctrl+P` with part of a name opens the found object.
-- Source: TUI structure (design notes), rule 5
-- Origin: derived
+### R-123 The top line
+- What: the top line shows on the left the place of the current session (device and folder): selecting it opens the session picker; on the right the notifications counter, which opens the notifications, and the context used out of the available one.
+- Check: test: a click or the key on the left part opens the session picker; the chosen session becomes the work area and the left part shows its place; a click on the counter opens the notifications.
+- Source: the owner's word 2026-12-01 (translation): "on the left - a press - choosing a session; on the right replace approval with notifications - a press - showing the notifications"
+- Origin: owner's decision
 
-### R-124 The owner's actions in panels
-- What: the owner's actions are performed by panels over their page; there are 11 action panels (the table in section 4 of the TUI structure (design notes): new project, answer, new session, message to a session, "yes"/"no" on a version, postpone/cancel/override a plan item, connect a device, admit projects, project weight, weaken a security ban, remark); the "Help" and "Search" panels record no actions; on pages without a panel only the actions from the TUI structure (design notes) are allowed: write to the center or a session, interrupt a step, continue a closed session, check a device card, take a device out of the pool; other pages are view only.
-- Check: test: on the "Plan" page there are no plan-changing actions; the "Yes/no on a version" panel opens only on "Version"; each of the 11 panel actions is written to the event journal: actions of the kind of word from R-020 as the owner's word, the rest as an ordinary entry with the owner as author; actions of pages without a panel are recorded the same way.
-- Source: TUI structure (design notes), sections 3-4; R-020
-- Origin: derived
+### R-124 Notifications, neutral names
+- What: every item that waits for the owner (a question or a permission request of a session, a version release, a security request) is in one Notifications window and is answered right there; the words of the interface are neutral nouns and never address the owner.
+- Check: test: three stand-in items appear in Notifications and each is answered in the window; no visible text of the interface addresses the owner.
+- Source: the owner's words 2026-12-01 (translation): "the name 'waiting for you' must be replaced"; "these are stupid names that do not fit a product at all - it is not a dialog, it is a menu"; R-017
+- Origin: owner's decision
 
 ### R-125 The owner works in the Kapel interface
 - What: the owner works with sessions, the plan and the course of work through the Kapel interface, not through the Claude Code interface.
-- Check: inspection: each owner action (R-124) can be done from the TUI without opening a Claude Code terminal; the conversation with the center goes on the "Center" page.
-- Source: design notes, section 0 ("The user works not in the Claude Code interface but in the Kapel interface"); TUI structure (design notes)
+- Check: inspection: each owner action can be done from the TUI without opening a Claude Code terminal; the conversation with a session goes in the work area of the TUI.
+- Source: design notes, section 0 ("The user works not in the Claude Code interface but in the Kapel interface")
 - Origin: owner's view
 
-### R-126 Always visible
-- What: always visible on screen: the path and urgent items (waiting for you: N, red branch, lost device) in the top line; page keys and signals in the bottom line.
-- Check: inspection: on 5 different pages the top line shows the path and "Waiting for you: N"; with a red branch and a lost device, the signals appear within one screen refresh.
-- Source: TUI structure (design notes), section 5
-- Origin: derived
+### R-126 Sessions by project
+- What: the Sessions page groups the active sessions by project: the project's central session with its project and the context used out of the available one, under it its sub-sessions and lines in their hierarchy, each with its own name and no role words; a journal of finished sessions stands below; the Sessions tab of a project card shows the same for one project; selecting a session makes it the work area.
+- Check: test: stand-in sessions of two projects are grouped under their central sessions in hierarchy; a finished session is only in the journal; no row shows a role word.
+- Source: the owner's words 2026-12-01 (translation): "there is no division by projects"; "the session is shown by hierarchy: the central session of the project and the sub-sessions that belong to it; only active ones are shown; below is a journal of the finished ones"; "there is an understanding of which project the central session belongs to and how much context it uses of what is available"
+- Origin: owner's decision
 
-### R-127 Help and page keys
-- What: on every page the `?` key shows that page's keys.
-- Check: test: press `?` on 10 different pages; for each, the list of that page's keys is shown.
-- Source: TUI structure (design notes), section 4 (the "Help" panel)
-- Origin: derived
+### R-127 The project card
+- What: State shows the active sessions, token use by model and the current state of the project; Structure shows the project structure (parts and sub-parts, which never change) with the works waiting or in progress inside their part and each section's state derived from its works, and a journal of finished works (date, name) below; Jobs shows the running and waiting jobs with a journal of done and failed ones below; Information shows the devices and folders of the project, its repository, the models of the central sessions, token and limit use; Settings shows the project's system and its connections with their settings.
+- Check: inspection with a sample project: each tab shows the named parts; a finished work leaves the structure tree and appears in the journal below it.
+- Source: the owner's words 2026-12-01 (translation) on the card, the plan ("I call it the structure of the project ... the section itself is always static"), the runs, the information and the settings ("in the settings the connected Claude Codes must be named")
+- Origin: owner's decision
 
 ### R-128 Russian keyboard layout
 - What: the interface keys work in the Russian keyboard layout as well.
-- Check: test: on 5 pages press the keys `j`, `k`, `?`, `q`, `~` in the Russian layout; the result is the same as in the Latin layout.
+- Check: test: on 5 pages press the letter keys of that page in the Russian layout; the result is the same as in the Latin layout.
 - Source: TUI structure (design notes), section 6 ("Keys work in the Russian layout too")
-- Origin: derived, waiting for the owner's review
+- Origin: derived
 
 ### R-129 A terminal, not a window
-- What: the interface is designed for a terminal and uses a page hierarchy, not the arrangement of window panes.
-- Check: inspection: a full-screen page has one list, tree or conversation; details open as a page below, not as a side pane.
+- What: the interface is designed for a terminal: one work area and windows of one size over it, no side panes.
+- Check: inspection: a page or window shows one list, tree, table, form or conversation; details open in place or one level below, never as a side pane.
 - Source: "your map won't do, you tried to stuff the structure of a graphical UI into a terminal / you need to understand the hierarchy for convenient use of a terminal" (translation of the owner's word)
 - Origin: owner's view
 
@@ -866,9 +866,29 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 - Origin: owner's decision
 
 ### R-139 Sessions by state
-- What: the TUI shows all sessions of Kapel in one list grouped by state: needs the owner, working, waiting, finished, each with role, name, project and age; sessions from outside Kapel (R-009) are shown apart; the owner answers an open permission request or question of a session from the list without opening it; opening a session makes it the work area.
+- What: Kapel gives every session its state (needs the owner, working, waiting, finished) with its name, project and age, which the TUI shows grouped by project (R-126); sessions from outside Kapel (R-009) are shown apart; the owner answers an open permission request or question of a session from the list without opening it; opening a session makes it the work area.
 - Check: test: stand-in sessions in the four states are grouped in that order with role, name, project and age; an answer given from the list reaches the session as the answer to its open request.
 - Source: as R-134, proposal "Sessions — overview by state"; analysis of Grok Build (Agent Dashboard) and Claude Code (Agent view)
+- Origin: owner's decision
+
+## Connections
+
+### R-140 Connections: any number of harness logins
+- What: the owner connects any number of connections; a connection is one harness (Claude Code now, others later) with one login on one device; a project lists its connections, one of them primary; every session records the connection it runs on.
+- Check: test: three Claude Code connections with different logins and one with a second harness are listed; a project with two of them names its primary one; each session event names its connection.
+- Source: the owner's words 2026-12-01 (translation): "you set it up as if only one Claude Code or one Codex can be connected - that is wrong, any number of Claude Codes can be connected"; "in the settings the connected Claude Codes must be named"; R-002
+- Origin: owner's decision
+
+### R-141 Central sessions follow one another
+- What: a project has one central session at a time; when the limit of its connection runs out, a new central session starts on the next connection of the project and continues from the journal and the hand-over of the previous one; earlier central sessions stay in the journal of finished sessions.
+- Check: test: with two stand-in connections, the first reports its limit reached; a central session starts on the second, the first is finished, and the journal links the two.
+- Source: the owner's words 2026-12-01 (translation): "the center may have several central sessions, not parallel but sequential"; "we have three Claude Codes: one works, its limits end, the next takes over; one project can be worked on sequentially by several Claude Codes, and from each Claude Code one session is the center"
+- Origin: owner's decision
+
+### R-142 A new project step by step
+- What: a new project is created in this order: name; primary connection (the start happens on it); device, by default the device of the primary connection; folder on that device, typed or chosen in a folder browser that can create a folder; additional connections; additional devices, each with its folder; the system; then the creation session starts in the primary folder.
+- Check: test: the steps come in this order; a changed primary connection changes the default device until the device is chosen by hand; the creation session starts in the chosen folder.
+- Source: the owner's words 2026-12-01 (translation): "a name is set - the primary IDE is set, the one on which the start will happen - the device becomes the IDE's by default - a folder is chosen or created: typed in or a file browser opens - then additional IDEs are connected - additional devices with choosing or creating folders - the system is chosen"
 - Origin: owner's decision
 
 ## Not in the first version

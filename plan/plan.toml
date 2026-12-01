@@ -10402,7 +10402,7 @@ what = """New pure module centercase.rs (R-014, R-091, R-119). `pub enum CaseKin
 id = "U-868"
 item = "P-035"
 title = "kapel-wire: the task of a center session"
-deps = ["U-866", "U-867"]
+deps = ["U-886", "U-867"]
 files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -10442,7 +10442,7 @@ what = """New module centerask.rs (R-018, R-019, R-017). `pub fn apply_ask(core:
 id = "U-872"
 item = "P-035"
 title = "kapel-wire: the center cuts a unit finer"
-deps = ["U-866", "U-869"]
+deps = ["U-886", "U-869"]
 files = ["crates/kapel-wire/src/centercutapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -10452,7 +10452,7 @@ what = """New module centercutapply.rs (R-035, R-043, R-048, R-031). `pub fn app
 id = "U-873"
 item = "P-035"
 title = "kapel-wire: the plan with the center's cuts applied"
-deps = ["U-866"]
+deps = ["U-886"]
 files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -10561,3 +10561,35 @@ files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/sessione
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-043, R-091. In centerapply.rs add `pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<String>`: the data.note of the latest event of this project and unit with kind center_decision, if that event's data.outcome is `rework`; any later center_decision of another outcome gives None. In sessionexec.rs, in the Executor::admit of SessionExecutor, after start_executor passed: if rework_note gives a note, append to started.prompt two newlines, the heading line `## From the center`, a newline and the note. Tests: in centerapply.rs for rework_note (none, latest note wins, another project or unit ignored, a later cut hides it); in sessionexec.rs one test with its existing stand-in harness that the launched prompt ends with the note when the journal holds a rework decision and has no such heading otherwise."""
+
+# ---------- cut of U-866 by the center: over the size limit. U-866 dropped; its draft is on unit/U-866.
+
+[[unit]]
+id = "U-884"
+item = "P-035"
+title = "kapel-wire: center answer: rework and withdraw"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """New pure module centeranswer.rs (R-043). The final text of a center session is its decision. `pub enum Decision { Rework { note: String }, Withdraw { reason: String } }` (Debug, Clone, PartialEq, Eq; later units add variants). `pub fn parse_decision(text: &str) -> Result<Decision, String>`: the first line (trailing whitespace ignored) must be exactly `DECISION: rework` or `DECISION: withdraw`; the rest, trimmed, must be one JSON object with exactly the fields of that variant (serde structs with deny_unknown_fields). Refused with a plain reason: any other first line, bad JSON, a blank note or reason. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-885"
+item = "P-035"
+title = "kapel-wire: center answer: ask the owner"
+deps = ["U-884"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """In centeranswer.rs add the variant `Ask { question: String, options: Vec<String>, recommended: usize, withdraw_item: bool }` (R-019, R-045), first line `DECISION: ask`; JSON fields with deny_unknown_fields; withdraw_item may be left out and is then false; with withdraw_item true, options and recommended may be left out and are then empty and 0. Refused: a blank question; with withdraw_item false, options not 2 or 3 non-blank texts, or recommended outside them. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-886"
+item = "P-035"
+title = "kapel-wire: center answer: cut finer, and the answer format text"
+deps = ["U-885"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """In centeranswer.rs add `pub struct Part { pub title: String, pub what: String, pub files: Vec<String>, pub size: u32, pub check: String }` (Debug, Clone, PartialEq, Eq, serde Serialize and Deserialize, deny_unknown_fields) and the variant `Cut { reason: String, parts: Vec<Part> }`, first line `DECISION: cut` (R-035). Refused: a blank reason, fewer than 2 parts, a part with a blank title, what or check, no files, a blank file, or size 0. Add `pub fn check_cut(parts: &[Part], target: u32) -> Result<(), String>` (refuses a part whose size is above the cut target) and `pub const ANSWER_FORMAT: &str`: the text that tells the center the answer format (first line, then one JSON object), with one example JSON line for each of rework, cut, withdraw and ask (a test parses each example). Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
