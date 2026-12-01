@@ -277,4 +277,10 @@ mod tests {
         let expected = [("a.rs::t".to_string(), 3)];
         assert_eq!(signs(plain).thresholds, expected.into());
     }
+
+    #[test]
+    fn shifted_number_is_not_a_threshold() {
+        let source = "#[test] fn t() { assert!(3 << x != y); assert!(a != 1 << b); }";
+        assert!(signs(source).thresholds.is_empty());
+    }
 }

@@ -72,4 +72,13 @@ mod tests {
         let deleted = Weakening::Deleted("a.rs::b".into());
         assert_eq!(weakened_tests(&old, &new), [lower("a.rs::a", 5, 0), deleted]);
     }
+
+    #[test]
+    fn bound_lost_with_its_assert_is_reported_as_fewer_checks_only() {
+        let old = files("#[test] fn a() { assert!(n > 5); assert!(x); }");
+        let new = files("#[test] fn a() { assert!(x); }");
+        let test = "a.rs::a".into();
+        let fewer = Weakening::FewerChecks { test, from: 2, to: 1 };
+        assert_eq!(weakened_tests(&old, &new), [fewer]);
+    }
 }
