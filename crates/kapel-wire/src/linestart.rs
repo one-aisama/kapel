@@ -83,7 +83,8 @@ impl From<CoreError> for StartLineError {
 
 /// Starts the line of a running unit and refuses any other one (R-091). A started line is recorded as active with its
 /// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck. A start that is
-/// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015).
+/// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
+/// and what a failed or refused start writes, is each one all-or-nothing batch (R-099).
 pub fn start_line(
     core: &mut Core,
     project: &str,
@@ -103,29 +104,33 @@ pub fn start_line(
     let starter = match admitted {
         Ok(starter) => starter,
         Err(Rejected { reason, event }) => {
-            if let Some(event) = event {
-                let event = event.into_event(core.next_seq()?);
-                core.append(event)?;
-            }
-            return Ok(leave_stuck(core, unit, reason)?);
+            return Ok(core.batch(|core| {
+                if let Some(event) = event {
+                    let event = event.into_event(core.next_seq()?);
+                    core.append(event)?;
+                }
+                leave_stuck(core, unit, reason)
+            })?);
         }
     };
     let run = next_run_id(core.events_after(0));
     record_run_queued(core, project, run, unit)?;
     match executor.start(unit) {
         Ok(ExecutorStart { session, device }) => {
-            record_created_for(core, &session, project, unit)?;
-            record_run_started(core, project, run, unit, &device)?;
             let own = session.started_by.as_deref().filter(|by| !by.trim().is_empty());
             let started_by = starter.as_deref().or(own).unwrap_or(&session.number);
             let id = run.0.to_string();
-            record_active_started(core, ActiveKind::Line, &id, Some(unit), started_by)?;
+            core.batch(|core| {
+                record_created_for(core, &session, project, unit)?;
+                record_run_started(core, project, run, unit, &device)?;
+                record_active_started(core, ActiveKind::Line, &id, Some(unit), started_by)
+            })?;
             Ok(LineStart::Started(run))
         }
-        Err(reason) => {
+        Err(reason) => Ok(core.batch(|core| {
             record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
-            Ok(leave_stuck(core, unit, reason)?)
-        }
+            leave_stuck(core, unit, reason)
+        })?),
     }
 }
 

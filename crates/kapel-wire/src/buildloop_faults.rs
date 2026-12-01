@@ -1,10 +1,10 @@
-//! Tests: a journal write that fails part way through a build loop step starts nothing further (R-091, R-099).
+//! Tests: a journal write that fails part way through a build loop step leaves only whole batches (R-091, R-099).
 
 use crate::base::draft;
 use crate::buildloop::tests::StandIn;
 use crate::buildloop::{LoopError, Signal, step};
 use crate::giveout::GiveOutInputs;
-use crate::linestart::{Executor, ExecutorStart};
+use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::pick::LoopContext;
 use crate::status::MoveRecordError;
 use crate::testdir::TestDir;
@@ -12,22 +12,47 @@ use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::{ReviewerFacts, Verdict};
 use kapel_gate::steps::{Gate, StepResult};
-use kapel_journal::State;
+use kapel_journal::{Recorded, State, Who};
 use kapel_merge::queue::{Admitted, Entry, Failed};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{UsageReading, parse_plan};
+use kapel_sessions::NewEvent;
 use serde_json::json;
 
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// Counts the executor sessions it launches.
-struct Counting(usize);
+/// Counts the executor sessions it launches; in the case `failed` a launch fails, in `refused` no start is admitted.
+struct Counting(usize, &'static str);
 
 impl Executor for Counting {
+    fn admit(&mut self, _unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
+        if self.1 != "refused" {
+            return Ok(None);
+        }
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let event = NewEvent {
+            kind: "start_rejected".into(),
+            project: "demo".into(),
+            who,
+            device: "dev-a".into(),
+            package_version: None,
+            data: json!({}),
+        };
+        Err(Rejected {
+            reason: "not admitted".into(),
+            event: Some(event),
+        })
+    }
+
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String> {
         self.0 += 1;
-        StandIn(None).start(unit)
+        StandIn((self.1 == "failed").then_some("no launch")).start(unit)
     }
 }
 
@@ -76,7 +101,7 @@ fn signals(merge_fails: bool) -> R<Vec<Signal>> {
 }
 
 #[test]
-fn a_failed_write_launches_no_further_session_and_appends_nothing_more() -> R<()> {
+fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -> R<()> {
     let mut text = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n".to_string();
     for (id, file, deps) in [("U-1", "a", ""), ("U-2", "b", "\"U-1\""), ("U-3", "c", "\"U-1\"")] {
         text += &format!(
@@ -97,20 +122,25 @@ fn a_failed_write_launches_no_further_session_and_appends_nothing_more() -> R<()
         settings: &Settings::default(),
         running_subcenters: &[],
     };
-    // Name, whether the merge fails, the index of the signal under test, and the events it writes unharmed.
-    for (name, merge_fails, at, writes) in [
-        ("next", false, 0, 8),
-        ("worked", false, 1, 6),
-        ("merged", false, 2, 4),
-        ("mergefailed", true, 2, 2),
-        ("fullrun", false, 3, 11),
-    ] {
-        let mut full: Vec<String> = Vec::new();
+    // Name, whether the merge fails, the index of the signal under test, and for a failure of each of its writes in
+    // turn how many first events of the unharmed list remain: it ends on a batch boundary (the line start has batches).
+    let cases: [(&str, bool, usize, &[usize]); 7] = [
+        ("next", false, 0, &[0, 1, 2, 3, 4, 5, 5, 5]),
+        ("failed", false, 0, &[0, 1, 2, 3, 4, 5, 5]),
+        ("refused", false, 0, &[0, 1, 2, 3, 4, 4]),
+        ("worked", false, 1, &[0, 1, 2, 3, 4, 5]),
+        ("merged", false, 2, &[0, 1, 2, 3]),
+        ("mergefailed", true, 2, &[0, 1]),
+        ("fullrun", false, 3, &[0, 1, 2, 3, 4, 4, 4, 7, 8, 8, 8]),
+    ];
+    for (name, merge_fails, at, kept) in cases {
+        let writes = kept.len() as u64;
+        let mut full: Vec<(String, Option<String>)> = Vec::new();
         // The first round fails nothing that the step writes and gives the full list of its events.
         for n in std::iter::once(writes).chain(0..writes) {
             let dir = TestDir::new("buildloop-faults", &format!("{name}-{n}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
-            let mut executor = Counting(0);
+            let mut executor = Counting(0, name);
             let mut script = signals(merge_fails)?.into_iter();
             let reading = UsageReading { percent: 10 };
             for signal in script.by_ref().take(at) {
@@ -124,7 +154,9 @@ fn a_failed_write_launches_no_further_session_and_appends_nothing_more() -> R<()
             let signal = script.next().ok_or("no signal")?;
             let done = step(&mut core, &ctx, &mut executor, reading, signal);
             let after = core.events_after(0).iter().skip(recorded);
-            let written: Vec<String> = after.map(|r| r.event().kind.clone()).collect();
+            let written: Vec<_> = after
+                .map(|r| (r.event().kind.clone(), r.event().unit.clone()))
+                .collect();
             if n == writes {
                 done.map_err(|e| format!("{e:?}"))?;
                 assert_eq!(written.len() as u64, writes, "{name}");
@@ -139,10 +171,16 @@ fn a_failed_write_launches_no_further_session_and_appends_nothing_more() -> R<()
                 ),
                 "{name} {n}: {done:?}"
             );
-            assert_eq!(Some(written.as_slice()), full.get(..written.len()), "{name} {n}");
-            assert_eq!(written.len() as u64, n, "{name} {n}");
+            let at_n = usize::try_from(n)?;
+            let mut expected = full[..kept[at_n]].to_vec();
+            // A full run goes on to the line of U-3 after that of U-2 failed. The seqs freed by the rolled back batch
+            // of U-2 let U-3 queue its run (a real write fault closes the journal instead).
+            if name == "fullrun" && (n == 5 || n == 6) {
+                expected.push(full[7].clone());
+            }
+            assert_eq!(written, expected, "{name} {n}");
             // A session is launched right after its `run_queued` is written, and only then.
-            let queued = written.iter().filter(|k| *k == "run_queued").count();
+            let queued = written.iter().filter(|(kind, _)| kind == "run_queued").count();
             assert_eq!(executor.0 - launched, queued, "{name} {n}");
             if name == "fullrun" && n == 0 {
                 let state = State::from_events(core.events_after(0));
