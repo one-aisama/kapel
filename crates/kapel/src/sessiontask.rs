@@ -54,7 +54,6 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
 }
 
 /// The life of one session: from its start to its Closed event.
-#[allow(dead_code, reason = "the host thread, a later unit, spawns it")]
 pub(crate) async fn run(
     l: Launching,
     reply: Reply,
