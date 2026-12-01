@@ -9543,3 +9543,95 @@ files = ["crates/kapel-wire/src/release.rs"]
 size = 20
 check = "cargo test -p kapel-wire"
 what = """R-042, R-051. Review note: the test helper in crates/kapel-wire/src/release.rs gives every owner word the same text, so the test of the ready answer cannot tell which word ready() picked. Change tests only: let the words of that test have distinct texts (for example an earlier no, then the yes that releases, and a later word), and assert that the release answer and version_ready carry the text of the yes that stood before the release, also after a later yes is journaled. Weaken no existing check."""
+
+# ---------- units added by a sub-center for item P-005: SC-67: center decisions A to E on SC-59 open points, wiring chain
+
+[[unit]]
+id = "U-790"
+item = "P-005"
+title = "kapel-runs: prepare fetches git dependencies only over https and ssh"
+deps = []
+files = ["crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/host.rs", "crates/kapel-runs/src/local.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision A (security): cargo fetch runs outside the sandbox and follows the unit's manifest, so a file:// git dependency copies any readable local repository to where a step can read it. In prepare.rs the fetch gets CARGO_NET_GIT_FETCH_WITH_CLI=true and GIT_ALLOW_PROTOCOL=https:ssh (cargo then fetches with the git command line, which refuses every other protocol, file included). Tests that need a local repository get an explicit TEST-ONLY override: a field in host.rs `#[cfg(test)] pub(crate) file_git: bool` (false from from_vars) which, when true, makes the list https:ssh:file; it must not exist in a non-test build, so no caller or project text can switch it on. Fix the struct literal in the prepare.rs tests, and the test dependencies_are_fetched_before_the_sandboxed_steps in local.rs sets the override. New test (prepare.rs or local.rs): without the override a unit with a git dependency by file:// URL to a real local repository gets a non-zero fetch, and no file of that repository appears anywhere under the cargo home (git/checkouts absent or empty). Verify the test fails without the fix. Submodules of git dependencies go through the same cargo fetch path, nothing extra is needed. On other systems than Linux nothing changes."""
+
+[[unit]]
+id = "U-791"
+item = "P-005"
+title = "kapel-runs: the sandbox can show a project cargo home"
+deps = ["U-790"]
+files = ["crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/host.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision A: each project has its own cargo home. Add to Sandbox a field `cargo_home: Option<PathBuf>` (None in Default). When Some(project): the sandbox shows read-only project/registry and project/git (those that are real folders, not symlinks) INSTEAD of the user's registry and git, still shows the user's cargo bin (the rustup proxies) and the rustup home, and sets CARGO_HOME to the project folder. The user's registry and git must then not be bound at all. The refusal of a step folder or build folder that is, holds or lies inside a cargo home must apply to BOTH the user's cargo home and the project one. A relative project path, or one that holds the home, gives None from command_line. When None, behaviour is exactly as today. In host.rs add a helper if needed (for example toolchains split so that the sandbox can take the user's bin and rustup only). Tests on the command line words: with Some, registry and git of the project are bound and those of the user are not, bin still is, CARGO_HOME is the project one; a build folder or step folder inside or above the project cargo home is refused. The struct literals using ..Sandbox::default() keep compiling."""
+
+[[unit]]
+id = "U-792"
+item = "P-005"
+title = "kapel-runs: prepare and steps use the project's own cargo home"
+deps = ["U-791", "U-786"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/host.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision A: each project has its own cargo home, so no other project's cache reaches a step. Uses ProjectStore (store.rs) and Sandbox.cargo_home (sandbox.rs). Add `data_home: PathBuf` to Host: XDG_DATA_HOME if set and absolute, else HOME/.local/share, empty without HOME. Add `project: Option<String>` to Sandbox (None in Default): the caller's name for the project. In local.rs, when the sandbox has a prepare and folder/Cargo.toml exists: the project key is `project` if Some, else the canonical PARENT of the checked folder (gate and unit folders of one project lie in its own units folder; run_gate callers keep their signature); store = ProjectStore::new(host.data_home, key), create it; failure to resolve or create = no result (never fall back to the user's cargo home). The store must not lie inside the checked folder (no result). The effective sandbox (a clone with cargo_home = store.cargo_home()) is used for the probe and every step, and the prepare gets a clone of host whose cargo_home is the store's. A cargo_home the caller already set is kept. Then, with Sandbox.cargo_home None, Host::toolchains no longer shows the user's registry and git at all (only bin and the rustup home): adjust host.rs and its tests, and sandbox tests if they expect them. A folder without Cargo.toml creates nothing on disk. EVERY test that runs a gate on a Cargo project must point host.data_home at its own temp folder (never the real user data folder); adapt dependencies_are_fetched_before_the_sandboxed_steps (the build without prepare must still be red, with a fresh data_home). Tests: two projects (two data keys) with the same dependency do not see each other's cache (a step in project B finds nothing of A's git checkouts and A's store path is not visible); two gate folders with the same parent share one store; an explicit project name overrides the parent."""
+
+[[unit]]
+id = "U-793"
+item = "P-005"
+title = "kapel-runs: one build folder per project, reused by every gate"
+deps = ["U-792"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision E: each project has one build folder per device outside the unit folders, writable in the sandbox, reused by every gate. In local.rs, where the project store is resolved: if Sandbox.build is None, the effective sandbox gets BuildDir { var: "CARGO_TARGET_DIR", path: store.build() }; a build folder the caller set is kept. A folder without Cargo.toml gets none, as today. Steps then see CARGO_TARGET_DIR and can write there. Cleaning it is not part of this unit. Tests (real bwrap): two gates on two different fresh folders under the same parent: a step of the first writes a file into "$CARGO_TARGET_DIR", a step of the second finds it; a project under another parent does not; cargo build in a gate leaves its output in the store build folder and no target/ in the checked folder; a caller's own BuildDir wins. Use a temp data_home in every test."""
+
+[[unit]]
+id = "U-794"
+item = "P-005"
+title = "kapel-runs: prepare writes cargo's output to a file"
+deps = ["U-793"]
+files = ["crates/kapel-runs/src/prepare.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision B needs cargo's output. In prepare.rs add a new function Prepare::run_logged(self, folder, host, timeout_secs, log: &Path) -> Option<i32>: like run, but stdout and stderr of cargo both go to the file `log` (created or truncated; a File handle for both, via try_clone, never a pipe, because a left-over child could hold a pipe open). If log is a symlink or cannot be created: None and nothing started. run keeps its signature and discards output as today (both call one private function). The log gets also CARGO_TERM_COLOR=never in the environment so that it is plain text. Tests: a broken manifest gives a non-zero code and the log holds cargo's error text; a good package leaves a log file and exit 0; a symlinked log gives None and the link target is unchanged."""
+
+[[unit]]
+id = "U-795"
+item = "P-005"
+title = "kapel-runs: three prepare failures in a row give red with cargo's output"
+deps = ["U-794", "U-787"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision B: a prepare that fails three times in a row on the same manifest and lock gives red with cargo's output; earlier failures give no result. Uses failures.rs and Prepare::run_logged. In local.rs do NOT change the signatures of run_gate or run_gate_in. Add pub struct GateRun { pub gate: Gate, pub prepare_output: Option<String> } and pub fn run_gate_report(folder, steps, limiter, sandbox) -> GateRun; run_gate_in returns run_gate_report(..).gate. The prepare log and the counter file lie in the project store root (not visible to steps): <root>/prepare.log, <root>/prepare.failures; the log name must be unique per call (process id and a counter) and removed after reading, because gates of one project can run at the same time. Compute the fingerprint BEFORE the prepare runs (cargo can create a lock). Prepare success: clear the counter, prepare_output None. A non-zero exit code: record_failure; prepare_output = the last 64 KiB of the log (lossy UTF-8); if the count >= RED_AFTER the FIRST step gets that exit code (so the gate is red), no step starts and the others stay without result; below it every step stays without result. No exit code (timeout, signal, not started, refused path) is not counted and never red. Without a project store (no Cargo.toml) nothing is counted. Tests with a broken manifest and a temp data_home: gate 1 and 2 are no result, gate 3 and 4 red, with cargo's error text in prepare_output and no step started; changing the manifest restarts at no result; a successful prepare in between restarts the count."""
+
+[[unit]]
+id = "U-796"
+item = "P-005"
+title = "kapel-runs: a committed Cargo.lock is fetched locked"
+deps = ["U-795"]
+files = ["crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/local.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision C: with a committed Cargo.lock prepare runs locked and a lock that needs a change is red; without one the lock is made in the checked folder only and never committed. The gate checks a fresh clone, so a Cargo.lock present before the prepare is the committed one (do NOT run git in the folder: its git configuration is untrusted). In prepare.rs: if folder/Cargo.lock exists, cargo fetch gets --locked. In local.rs: a non-zero prepare whose log shows cargo's refusal to change a locked lock file (find the exact text of this cargo version by running it, it mentions that --locked was passed; match a narrow fragment, kept as one named constant) is red AT ONCE (first step gets the exit code, prepare_output holds the text), not after three times. Any other failure follows the three-in-a-row rule. Without a lock behaviour is unchanged and the program commits nothing. Tests (local path dependency, no network needed): a committed lock that does not fit the manifest (for example a new path dependency inside the folder added to the manifest) is red on the first gate and the lock file bytes are unchanged; a fitting lock is green and unchanged; no lock: green and one is created in the folder."""
+
+[[unit]]
+id = "U-797"
+item = "P-005"
+title = "kapel-runs: a workspace root outside the checked folder gives no result"
+deps = ["U-796"]
+files = ["crates/kapel-runs/src/prepare.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision C: a workspace root outside the checked folder gives no result (cargo would read and write files outside, for example the lock file, through `package.workspace` or a parent folder's workspace). In prepare.rs, before the fetch: run `cargo locate-project --workspace --message-format plain --manifest-path <folder/Cargo.toml>` with exactly the same environment, current dir "/", timeout and cleared variables as the fetch (it needs no network and runs no project code). If it exits non-zero, that exit code and its stderr (into the same log) are the result of the prepare, and fetch does not start. If it succeeds: canonicalize the printed path's parent and the folder; unless the root is the folder or lies under it, the result is None and fetch does not start. A symlinked manifest or lock at that root inside the folder is also None. Capture stdout of locate-project in a file next to nothing in the checked folder, or with Command::output (it starts no long-lived child). Tests: package.workspace = ".." pointing to a real workspace outside gives None and no Cargo.lock is created outside or inside; a folder lying inside an outer workspace that lists it as member gives None; a workspace with root = folder is fetched; a broken manifest still gives a non-zero code with the error in the log."""
+
+[[unit]]
+id = "U-798"
+item = "P-005"
+title = "kapel-runs: prepare installs the pinned toolchain before the fetch"
+deps = ["U-797", "U-788"]
+files = ["crates/kapel-runs/src/prepare.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision D: prepare installs the toolchain the project pins (rust-toolchain.toml or rust-toolchain) before the steps; the user's cargo configuration stays hidden. Uses toolchain.rs (read_pin, Pin::install_args). In prepare.rs, after the symlink and manifest checks and before any cargo call: read_pin(folder). Linked pin file: None. Refused pin: a non-zero code (1) with the reason written to the log (it counts as a prepare failure). With a pin: run `rustup <install_args>` looked up on host.path, under the same timeout, current dir "/" (never the project), the same cleared environment, output into the log; non-zero exit is the result of the prepare; timeout or signal is None. Then every cargo call of this prepare gets RUSTUP_TOOLCHAIN=<channel>, so the fetch uses the pinned cargo. No pin: unchanged. Inside the sandbox nothing is needed: the rustup proxy reads the pin in the folder and the rustup home is visible read-only. The whole prepare keeps its single time limit per command. Tests must not download anything: put a fake `rustup` script (and, where needed, a fake or the real cargo) in a temp folder at the front of host.path; the fake records its arguments and its current dir. Assert: the arguments and current dir "/"; the fake cargo sees RUSTUP_TOOLCHAIN; a failing fake rustup gives its code and cargo is not called; a pin with a path key gives code 1, rustup not called; no pin: rustup not called."""
