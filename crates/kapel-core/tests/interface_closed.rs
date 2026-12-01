@@ -1,0 +1,112 @@
+//! Closing a client of the core stops nothing: the core keeps serving (R-010).
+
+use kapel_core::channel;
+use kapel_core::core::Core;
+use kapel_core::protocol::{Response, UnitView};
+use kapel_core::server::{request, serve};
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{JoinHandle, sleep};
+use std::time::{Duration, Instant};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const WAIT: Duration = Duration::from_secs(10);
+/// Many polls of the server: time for it to notice that a client is gone.
+const SETTLE: Duration = Duration::from_millis(200);
+const STATE: &str = "{\"type\":\"state\"}";
+
+/// The temp folder of one test, removed on drop.
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+/// A served core with two running units; `units` is what the first client saw.
+struct Live {
+    dir: Dir,
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+    server: JoinHandle<io::Result<()>>,
+    units: Vec<UnitView>,
+}
+
+fn start(name: &str) -> R<Live> {
+    let dir = Dir(std::env::temp_dir().join(format!("kapel-core-{}-{name}", std::process::id())));
+    std::fs::create_dir_all(&dir.0)?;
+    let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+    for unit in ["U-1", "U-2"] {
+        let event = serde_json::json!({"seq": core.next_seq()?, "kind": "status", "project": "kapel",
+            "who": {"role": "program"}, "unit": unit, "data": {"status": "running"}});
+        core.append(serde_json::from_value(event)?)?;
+    }
+    let (socket, stop) = (dir.0.join("s.sock"), Arc::new(AtomicBool::new(false)));
+    let (s, t) = (socket.clone(), stop.clone());
+    let server = std::thread::spawn(move || serve(core, &s, t));
+    let started = Instant::now();
+    let units = loop {
+        match units(&socket) {
+            Ok(units) => break units,
+            Err(e) if started.elapsed() > WAIT => return Err(e),
+            Err(_) => sleep(Duration::from_millis(10)),
+        }
+    };
+    assert_eq!(units.len(), 2);
+    assert!(units.iter().all(|u| u.status == Some(kapel_model::UnitStatus::Running)));
+    Ok(Live {
+        dir,
+        socket,
+        stop,
+        server,
+        units,
+    })
+}
+
+/// The units as a new client sees them.
+fn units(socket: &std::path::Path) -> R<Vec<UnitView>> {
+    let lines = request(socket, STATE, WAIT)?;
+    match serde_json::from_str(lines.get(1).ok_or("no state reply")?)? {
+        Response::State {
+            units,
+            journal_fault: None,
+        } => Ok(units),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+fn still_serving(live: &Live) -> R {
+    sleep(SETTLE);
+    assert!(!live.server.is_finished(), "the server ended");
+    assert!(!live.stop.load(Ordering::Relaxed));
+    assert_eq!(units(&live.socket)?, live.units);
+    Ok(())
+}
+
+/// Stops the server; the journal then ends with its only `core_stopped`.
+fn finish(live: Live) -> R {
+    live.stop.store(true, Ordering::Relaxed);
+    let started = Instant::now();
+    while !live.server.is_finished() && started.elapsed() < WAIT {
+        sleep(Duration::from_millis(10));
+    }
+    assert!(live.server.is_finished(), "stop did not end the server");
+    live.server.join().map_err(|_| "server panicked")??;
+    let events = kapel_journal::read_all(&live.dir.0.join("j.jsonl"))?.events;
+    let stops = events.iter().filter(|r| r.event().kind == "core_stopped").count();
+    assert_eq!(stops, 1);
+    assert_eq!(events.last().map(|r| r.event().kind.as_str()), Some("core_stopped"));
+    Ok(())
+}
+
+#[test]
+fn a_client_dropped_before_hello_stops_nothing() -> R {
+    let live = start("nohello")?;
+    drop(channel::connect(&live.socket)?);
+    still_serving(&live)?;
+    finish(live)
+}
