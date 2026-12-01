@@ -294,6 +294,17 @@ mod tests {
     }
 
     #[test]
+    fn cfg_attr_is_followed_to_exactly_32_levels() {
+        let skipped = |levels: usize| {
+            let open = "cfg_attr(unix, ".repeat(levels);
+            let close = ")".repeat(levels);
+            signs(&format!("#[test] #[{open}allow(ignore){close}] fn t() {{}}")).skipped
+        };
+        assert!(skipped(32).is_empty());
+        assert!(skipped(33).iter().eq(["a.rs::t"]));
+    }
+
+    #[test]
     fn tokio_test_with_arguments() {
         let source = r#"#[tokio::test(flavor = "multi_thread")] async fn t() { assert!(a); }"#;
         assert_eq!(checks(source), [("a.rs::t".into(), 1)]);
