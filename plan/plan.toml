@@ -10709,7 +10709,7 @@ what = """R-133, R-064. kapel-project localproject.rs GateStep: new optional key
 id = "U-897"
 item = "P-036"
 title = "a unit folder on a remote device"
-deps = ["U-894"]
+deps = ["U-1080"]
 files = ["crates/kapel/src/remoteclone.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -10739,7 +10739,7 @@ what = """R-058, R-077. In kapel remotehandin.rs: read_remote_hand_in(remote, re
 id = "U-900"
 item = "P-036"
 title = "the command line of a remote Claude Code session on Linux"
-deps = ["U-894"]
+deps = ["U-1080"]
 files = ["crates/kapel/src/claudeargs.rs", "crates/kapel/src/remotelaunch.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
@@ -10799,7 +10799,7 @@ what = """R-005, R-061. Hook-in: `kapel serve --project <dir> --device <id>`. ma
 id = "U-906"
 item = "P-036"
 title = "the sandbox command of a run on a remote Linux device"
-deps = ["U-894"]
+deps = ["U-1080"]
 files = ["crates/kapel/src/remotesandbox.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
@@ -12620,3 +12620,35 @@ files = ["crates/kapel/tests/local_center.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-091, R-119. New integration test crates/kapel/tests/local_center.rs (Linux), modelled on crates/kapel/tests/local_run.rs (read it: sample repository, stand-in claude program, the driver turned until the unit is done). The project file also sets roles.center with its own model name, so the stand-in knows its role from the --model argument. The executor's first session ends its turns without a commit (nudged once, then given up: the unit is stuck); the center stand-in answers `DECISION: rework` on the first line and {"note": "commit the work"} after it; the executor's second session sees `## From the center` and the note in its prompt, commits, and the unit goes through gate, review and merge to done. Assert from the journal, in order: center_called, session_created of role center, center_decision with outcome rework, stuck_analysis, status done; and that exactly one center session was started. A product defect found by this test is fixed only if small; otherwise report it. Keep tests compact (shared helpers, no more tests than named); the limit of 150 added lines counts tests too."""
+
+# ---------- cut of U-894 by the center: over size: 204 lines. U-894 dropped; its draft is on unit/U-894.
+
+[[unit]]
+id = "U-1078"
+item = "P-036"
+title = "typed keys of an ssh device table"
+deps = ["U-893"]
+files = ["crates/kapel-device/src/sshkeys.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-device"
+what = """R-061, R-106. New module kapel-device sshkeys.rs, from the draft crates/kapel-device/src/sshconfig.rs: pub ConfigError (Syntax; Key{device,key,problem}) with Display and Error, and pub(crate) refused, optional, required and good_root. Errors name device and key, never the value or file content. Tests: good_root accepts /work and C:/work and refuses the list of the draft; a bad value is refused without quoting it; a missing key. #[allow(dead_code, reason = ...)] only if the gate needs it."""
+
+[[unit]]
+id = "U-1079"
+item = "P-036"
+title = "one ssh device table of the local config"
+deps = ["U-1078"]
+files = ["crates/kapel-device/src/sshconfig.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-device"
+what = """R-061, R-073. New module kapel-device sshconfig.rs, from the draft: pub SshDevice and pub(crate) device(table, position) built on sshkeys (defaults kind own, limiter empty, busy code 78, ssh program ssh; unknown keys refused). Tests, calling device on a parsed table: the minimal entry with its defaults, the full entry keeps every value, a table of refused values (the draft's list). #[allow(dead_code, reason = ...)] only if the gate needs it."""
+
+[[unit]]
+id = "U-1080"
+item = "P-036"
+title = "ssh devices in the local config"
+deps = ["U-1079"]
+files = ["crates/kapel-device/src/sshconfig.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-device"
+what = """R-061, R-106. In kapel-device sshconfig.rs add, from the draft, pub parse_ssh_devices(config_text): the [[ssh_device]] tables, other top-level keys ignored, a duplicate id and a wrong shape refused, bad TOML is Syntax. Tests: no entries; two entries; duplicate, syntax and shape. Remove any dead_code allow that is no longer needed."""
