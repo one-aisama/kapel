@@ -83,3 +83,5 @@ The base version of the requirements is the tag `requirements-v1`.
 - R-055 with R-133: a green and a red result on the same system and the same fingerprint give red (one tip, one outcome); the case is also recorded as unstable.
 - R-052, R-054 (kapel-code): the signs of a weakened type and of a weakened test are data of the project; the defaults are TypeScript `any` and integer lower bounds in Rust assert calls; other languages and forms are added as data, not as code.
 - R-051 in practice: a review note that points to a wrong result or to a missing test becomes its own small unit; a note about wording or documentation does not.
+- R-085 (rules core): the length of a rules core is its physical lines, blank lines included, summed over all its parts; a core equal to the limit is green. kapel-env takes the limit as a parameter; the setting with its default of 200 lives in the settings (R-106). The text forms are the core, a skill and a path-based rule; a guard and a check never get the warning "convert to a guard".
+- Element text: an empty or whitespace-only text is refused at creation, at a change and at package validation alike.
