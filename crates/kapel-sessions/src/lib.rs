@@ -1,6 +1,7 @@
 //! Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-095).
 
 pub mod assigned;
+pub mod bashguard;
 pub mod capcheck;
 pub mod decision;
 pub mod guarded;
@@ -23,6 +24,7 @@ pub mod workway;
 pub mod writeguard;
 
 pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
+pub use bashguard::{BashRefused, check_command};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
