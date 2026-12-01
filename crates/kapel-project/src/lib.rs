@@ -7,6 +7,7 @@ pub mod corecheck;
 pub mod description;
 pub mod folders;
 pub mod localproject;
+pub mod newproject;
 pub mod projectsystem;
 pub mod registry;
 pub mod retelling;
