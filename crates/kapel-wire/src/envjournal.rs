@@ -70,6 +70,15 @@ mod tests {
             model: None,
         };
         core.record(registration_event(&reg, owner.clone())?)?;
+        let seen = |events: &[Recorded]| -> Vec<(String, String, String, bool)> {
+            let uses = role_uses(events).into_iter();
+            uses.map(|u| (u.project, u.role, u.environment, u.project_archived))
+                .collect()
+        };
+        let expected = |gone: bool| {
+            ["center", "executor", "reviewer"].map(|role| ("p".into(), role.into(), "claude_code".into(), gone))
+        };
+        assert_eq!(seen(core.events_after(0)), expected(false));
         let before = core.events_after(0).len();
         let refused = disconnect_from_journal(&mut core, "claude_code");
         let text = refused.err().map(|e| e.to_string()).unwrap_or_default();
@@ -77,6 +86,7 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         let archive = archive_project("p", core.events_after(0), owner).map_err(|e| format!("{e:?}"))?;
         core.record(archive)?;
+        assert_eq!(seen(core.events_after(0)), expected(true));
         disconnect_from_journal(&mut core, "claude_code")?;
         assert!(!Environments::from_events(core.events_after(0)).is_connected("claude_code"));
         Ok(())
