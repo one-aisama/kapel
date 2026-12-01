@@ -69,6 +69,7 @@ fn turn(n: usize) -> Turn {
         _ => Turn::RateLimit {
             kind: "not a turn".into(),
             status: n.to_string(),
+            resets_at: None,
         },
     }
 }
@@ -92,6 +93,13 @@ fn compaction_and_limits() {
     let limit = Turn::RateLimit {
         kind: "seven_day".into(),
         status: "allowed".into(),
+        resets_at: None,
     };
     assert_eq!(turn(10), limit);
+    let warning = Turn::RateLimit {
+        kind: "seven_day".into(),
+        status: "allowed_warning".into(),
+        resets_at: Some(1_796_158_800),
+    };
+    assert_eq!(turn(13), warning);
 }

@@ -62,7 +62,7 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
         }
         Incoming::HookCallback { callback_id, .. } => vec![ev("hook_callback", json!({"callback_id": callback_id}))],
         Incoming::Turn(Turn::CompactBoundary) => vec![ev("compaction", json!({}))],
-        Incoming::Turn(Turn::RateLimit { kind, status }) => {
+        Incoming::Turn(Turn::RateLimit { kind, status, .. }) => {
             vec![ev("rate_limit", json!({"kind": kind, "status": status}))]
         }
         Incoming::Turn(Turn::Message {
