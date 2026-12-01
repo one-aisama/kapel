@@ -4,6 +4,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_env::change::{Actor, Change};
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
+use kapel_system::archive::ArchiveError;
 use kapel_system::change::ChangeError;
 use kapel_system::copy::CopyError;
 use kapel_system::edit::Edit;
@@ -126,6 +127,7 @@ pub enum LiveError {
     Copy(CopyError),
     Change(ChangeError),
     Guard(GuardError),
+    Archive(ArchiveError),
     Journal(CoreError),
 }
 
@@ -171,7 +173,7 @@ pub fn change_system_guard(
 
 /// Checks a cited owner word, runs the call on the replayed store and appends its event;
 /// a refusal records nothing (R-021, R-099).
-fn record_checked(
+pub(crate) fn record_checked(
     core: &mut Core,
     asked: Asked,
     system: &str,
