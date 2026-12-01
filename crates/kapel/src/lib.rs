@@ -27,3 +27,4 @@ pub mod unitdirs;
 pub mod usage;
 pub mod wire_register;
 pub mod wire_secrets;
+pub mod wire_steps;
