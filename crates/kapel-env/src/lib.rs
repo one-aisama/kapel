@@ -7,6 +7,7 @@ pub mod coderules;
 pub mod counter;
 pub mod countersignal;
 pub mod devicecheck;
+pub mod generalrules;
 pub mod helpcount;
 pub mod package;
 pub mod rollback;
