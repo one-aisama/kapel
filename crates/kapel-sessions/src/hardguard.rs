@@ -97,9 +97,11 @@ mod tests {
 
     use super::*;
     use crate::decision::{Class, Effect};
+    use crate::scope::Scope;
     use crate::start::start_executor;
     use crate::start::tests::request;
     use crate::startreview::start_reviewer;
+    use crate::startsub::start_subcenter;
 
     const PLAN: &str = r#"
 wave = 1
@@ -274,5 +276,34 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let [(tool, outside), ..] = uses(&temp.join("a.rs"));
         let answer = rule(&callback(hook(tool, &outside)));
         assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+    }
+
+    #[test]
+    fn a_started_subcenter_writes_only_inside_its_roots() {
+        let mut req = request();
+        req.session.role = Role::Center;
+        req.session.started_by = Some("S-0".into());
+        let temp = std::env::temp_dir();
+        let scope = Scope {
+            owner: "S-1".into(),
+            items: vec!["P-001".into()],
+            areas: Vec::new(),
+        };
+        let roots = vec![temp.join("wt")];
+        let got = start_subcenter(req.session, req.system, "S-1".into(), "p", roots, &[], scope, 2).expect("started");
+        assert_eq!(got.hooks(), guard_hooks());
+        let mut rule = got.rule(allow_all());
+        let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
+        assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
+        let [(tool, outside), ..] = uses(&temp.join("a.rs"));
+        let answer = rule(&callback(hook(tool, &outside)));
+        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
+        let ask = Incoming::CanUseTool {
+            request_id: "q".into(),
+            tool_name: tool.into(),
+            input: outside,
+        };
+        let answer = rule(&ask);
+        assert!(matches!(answer, Some(Answer::Deny(_))), "{answer:?}");
     }
 }
