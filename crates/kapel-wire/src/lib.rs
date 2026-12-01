@@ -51,6 +51,7 @@ pub mod rulescheck;
 pub mod run;
 pub mod runevents;
 pub mod session;
+pub mod sessionconn;
 pub mod sessionexec;
 pub mod settingslog;
 pub mod skeletongate;
