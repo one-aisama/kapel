@@ -7469,3 +7469,15 @@ files = ["crates/kapel-wire/src/release.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """Review note of U-575. In crates/kapel-wire/src/release.rs: derive thiserror::Error for ReplayError with plain messages that name the event seq (and the refusal cause), and add a test that a failed journal write during a declined release leaves the channels unchanged (no correction added) and records nothing, the same way the test of the released path forces the failure."""
+
+# ---------- units added by a sub-center for item P-026: SC-42: review note of U-576 (R-051)
+
+[[unit]]
+id = "U-607"
+item = "P-026"
+title = "kapel-wire: a blank session number is refused before the launch"
+deps = ["U-603"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """Review note of U-576: a session record with an empty number still fails after the launch (record_active_started), and a number of spaces is recorded. In crates/kapel-wire/src/sessionexec.rs, SessionExecutor::admit refuses a request whose session number is blank (empty or whitespace) as a Rejected without event, before start_executor is called, so no line cap run is counted and nothing is launched. Test with the stand-in Harness: both blank forms are refused and nothing is launched."""
