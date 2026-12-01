@@ -40,6 +40,7 @@
 | `crates/kapel-device/src/silent.rs` | A withdrawn device that goes silent while its runs are going is reported lost (R-063, R-137). |
 | `crates/kapel-device/src/ssh.rs` | An ssh target of a device and the ssh command line that reaches it (R-005, R-061). |
 | `crates/kapel-device/src/sshchild.rs` | A child process run with a time limit (R-061, R-064). |
+| `crates/kapel-device/src/sshkeys.rs` | Typed keys of an ssh device table in the local machine config, and why one is refused (R-061, R-106). |
 | `crates/kapel-device/src/sshline.rs` | The one command string that ssh hands to the shell of a device (R-061, R-133). |
 | `crates/kapel-device/src/sshprobe.rs` | The probe of a device over ssh: detects its system and runs the probe plan (R-061, R-062, R-133). |
 | `crates/kapel-device/src/sshrun.rs` | One command run over ssh with a time limit (R-061, R-064). |
