@@ -53,7 +53,7 @@ pub(crate) fn journaled(name: &str, events: &[Value]) -> Vec<Recorded> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -63,13 +63,13 @@ mod tests {
         patch: 0,
     };
 
-    fn release(kind: &str, project: &str, version: &str) -> Value {
+    pub(crate) fn release(kind: &str, project: &str, version: &str) -> Value {
         let data = json!({"project": project, "version": version});
         json!({"seq": 1, "kind": kind, "project": project, "who": {"role": "program"}, "data": data})
     }
 
     /// An owner's word as the writer records it: the event names no project of its own.
-    fn word(text: &str, at_ms: u64) -> Value {
+    pub(crate) fn word(text: &str, at_ms: u64) -> Value {
         let subject = json!({"project": "p", "target": "0.1.0"});
         let data = json!({"kind": "version", "text": text, "subject": subject, "at_ms": at_ms, "verdict": "yes"});
         json!({"seq": 1, "kind": "owner_word", "project": "", "who": {"role": "owner"}, "data": data})

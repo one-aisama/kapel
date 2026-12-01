@@ -1,21 +1,21 @@
 //! "Ready" belongs to a version: it is in the stable channel and has the owner's yes on its number (R-042).
 
-use kapel_merge::version::{Channels, Version};
-use kapel_word::{OwnerWord, Verdict, WordKind};
+use kapel_journal::Recorded;
+use kapel_merge::version::Version;
+use kapel_word::{OwnerWord, Verdict};
+
+use crate::releaselog::{latest_version_word, release_position};
 
 /// Why a version is not ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotReady {
     NotStable,
     NoWord,
-    OtherKind,
-    OtherProject,
-    OtherVersion,
     VerdictNo,
     NoVerdict,
 }
 
-/// A ready version with the owner's word that precedes it.
+/// A ready version with the owner's word that stood before its release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
     pub version: Version,
@@ -23,30 +23,21 @@ pub struct Ready {
 }
 
 /// Says whether `version` of `project` is ready; only a version can be asked about.
-pub fn ready(
-    version: Version,
-    channels: &Channels,
-    project: &str,
-    word: Option<&OwnerWord>,
-) -> Result<Ready, NotReady> {
-    if !channels.stable.contains(&version) {
-        return Err(NotReady::NotStable);
-    }
+/// `events` are in journal order: positions decide, never times.
+pub fn ready(version: Version, project: &str, events: &[Recorded]) -> Result<Ready, NotReady> {
+    let released = release_position(events, project, version).ok_or(NotReady::NotStable)?;
+    let before = events.get(..released).unwrap_or_default();
+    let word = yes_of(latest_version_word(before, project, version))?;
+    // A later word wins over the one the release stood on.
+    yes_of(latest_version_word(events, project, version))?;
+    Ok(Ready { version, word })
+}
+
+/// The word, if there is one and it says yes.
+fn yes_of(word: Option<OwnerWord>) -> Result<OwnerWord, NotReady> {
     let word = word.ok_or(NotReady::NoWord)?;
-    if word.kind != WordKind::Version {
-        return Err(NotReady::OtherKind);
-    }
-    if word.subject.project != project {
-        return Err(NotReady::OtherProject);
-    }
-    if word.subject.target != version.to_string() {
-        return Err(NotReady::OtherVersion);
-    }
     match word.verdict {
-        Some(Verdict::Yes) => Ok(Ready {
-            version,
-            word: word.clone(),
-        }),
+        Some(Verdict::Yes) => Ok(word),
         Some(Verdict::No) => Err(NotReady::VerdictNo),
         None => Err(NotReady::NoVerdict),
     }
@@ -55,9 +46,11 @@ pub fn ready(
 #[cfg(test)]
 mod tests {
     use kapel_model::UnitStatus;
-    use kapel_word::Subject;
+    use serde_json::{Value, json};
 
     use super::*;
+    use crate::releaselog::journaled;
+    use crate::releaselog::tests::{release, word};
 
     const VERSION: Version = Version {
         major: 0,
@@ -65,70 +58,70 @@ mod tests {
         patch: 0,
     };
 
-    fn yes() -> OwnerWord {
-        OwnerWord {
-            kind: WordKind::Version,
-            text: " yes, release it\n".into(),
-            subject: Subject {
-                project: "kapel".into(),
-                target: "0.1.0".into(),
-            },
-            at_ms: 1,
-            verdict: Some(Verdict::Yes),
-            reason: None,
-            plan_change: None,
+    fn released() -> Value {
+        release("version_released", "p", "0.1.0")
+    }
+
+    fn yes() -> Value {
+        word("yes", 1)
+    }
+
+    fn verdict(verdict: Value) -> Value {
+        let mut event = word("later", 2);
+        event["data"]["verdict"] = verdict;
+        event
+    }
+
+    fn ask(name: &str, events: &[Value]) -> Result<Ready, NotReady> {
+        ready(VERSION, "p", &journaled(name, events))
+    }
+
+    #[test]
+    fn a_yes_before_the_release_is_ready_and_carries_that_word() {
+        let word_of = |answer: Result<Ready, NotReady>| answer.map(|r| (r.version, r.word.text));
+        let expected = Ok((VERSION, "yes".to_string()));
+        assert_eq!(word_of(ask("ready", &[yes(), released()])), expected);
+        let again = [yes(), released(), verdict(json!("no")), word("again", 3)];
+        assert_eq!(word_of(ask("again", &again)), expected);
+    }
+
+    #[test]
+    fn without_a_release_of_this_project_it_is_not_stable() {
+        let elsewhere = release("version_released", "q", "0.1.0");
+        assert_eq!(ask("elsewhere", &[yes(), elsewhere]), Err(NotReady::NotStable));
+        let declined = release("version_declined", "p", "0.1.0");
+        assert_eq!(ask("declined", &[yes(), declined]), Err(NotReady::NotStable));
+    }
+
+    #[test]
+    fn the_yes_must_stand_before_the_release() {
+        assert_eq!(ask("no-word", &[released()]), Err(NotReady::NoWord));
+        assert_eq!(ask("late-yes", &[released(), yes()]), Err(NotReady::NoWord));
+        for (name, pointer, value) in [
+            ("kind", "/data/kind", "view"),
+            ("project", "/data/subject/project", "q"),
+            ("version", "/data/subject/target", "0.1.1"),
+        ] {
+            let mut other = yes();
+            if let Some(field) = other.pointer_mut(pointer) {
+                *field = json!(value);
+            }
+            assert_eq!(ask(name, &[other, released()]), Err(NotReady::NoWord), "{name}");
         }
     }
 
-    fn stable() -> Channels {
-        Channels {
-            stable: vec![VERSION],
-            ..Channels::default()
-        }
-    }
-
-    fn ask(word: Option<&OwnerWord>) -> Result<Ready, NotReady> {
-        ready(VERSION, &stable(), "kapel", word)
-    }
-
     #[test]
-    fn a_stable_version_with_the_yes_is_ready_and_carries_the_word() {
-        let expected = Ready {
-            version: VERSION,
-            word: yes(),
-        };
-        assert_eq!(ask(Some(&yes())), Ok(expected));
-    }
-
-    #[test]
-    fn a_version_outside_stable_is_not_ready() {
-        let fast_only = Channels {
-            fast: vec![VERSION],
-            ..Channels::default()
-        };
-        let answer = ready(VERSION, &fast_only, "kapel", Some(&yes()));
-        assert_eq!(answer, Err(NotReady::NotStable));
-    }
-
-    #[test]
-    fn without_the_yes_on_this_version_it_is_not_ready() {
-        assert_eq!(ask(None), Err(NotReady::NoWord));
-        let refused = |change: fn(&mut OwnerWord)| {
-            let mut word = yes();
-            change(&mut word);
-            ask(Some(&word))
-        };
-        assert_eq!(refused(|w| w.verdict = Some(Verdict::No)), Err(NotReady::VerdictNo));
-        assert_eq!(refused(|w| w.verdict = None), Err(NotReady::NoVerdict));
-        assert_eq!(refused(|w| w.kind = WordKind::View), Err(NotReady::OtherKind));
-        assert_eq!(
-            refused(|w| w.subject.project = "other".into()),
-            Err(NotReady::OtherProject)
-        );
-        assert_eq!(
-            refused(|w| w.subject.target = "0.1.1".into()),
-            Err(NotReady::OtherVersion)
-        );
+    fn a_no_or_a_missing_verdict_refuses_before_and_after_the_release() {
+        let no = || verdict(json!("no"));
+        let silent = || verdict(Value::Null);
+        let early_no = [yes(), no(), released()];
+        assert_eq!(ask("early-no", &early_no), Err(NotReady::VerdictNo));
+        let late_no = [yes(), released(), no()];
+        assert_eq!(ask("late-no", &late_no), Err(NotReady::VerdictNo));
+        let early = [yes(), silent(), released()];
+        assert_eq!(ask("early-silent", &early), Err(NotReady::NoVerdict));
+        let late = [yes(), released(), silent()];
+        assert_eq!(ask("late-silent", &late), Err(NotReady::NoVerdict));
     }
 
     #[test]
