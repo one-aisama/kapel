@@ -4,6 +4,10 @@ use kapel_model::{EnvValue, Role, RunOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Project of an event that is about no project (core, devices, usage meter).
+/// Project registration refuses a blank name, so no real project collides.
+pub const KAPEL_WIDE: &str = "";
+
 /// Who made the event (R-100): role, session number, environment with version, model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
