@@ -8503,3 +8503,15 @@ files = ["crates/kapel-wire/src/unitclone.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """Review note on U-671, in create_unit_folder of unitclone.rs: when the clone or the checkout fails after the run created `folder` (for example an unknown base), remove the folder before returning the git error, so a retry does not get FolderExists; a folder that existed before is never removed. A failed removal does not replace the git error. Extend the unknown-base test: the folder is gone and a second call with a good base succeeds."""
+
+# ---------- units added by a sub-center for item P-015: SC-51: notes of the reviews, end-to-end run group D
+
+[[unit]]
+id = "U-700"
+item = "P-015"
+title = "Merge run: move_main refuses bad names and reports other update failures as git errors"
+deps = ["U-694"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """Review notes on U-675, in move_main of mergerun.rs: refuse main_branch, old and new that are empty or start with '-' (BadName, as prepare_merge does). When update-ref fails, return MainMoved only if refs/heads/<main_branch> no longer resolves to old; if it still is at old (for example a leftover lock file), return the Git error with its stderr. Tests: bad names are refused with main unchanged; a leftover refs/heads/main.lock gives a Git error; the stale-old test still gives MainMoved."""
