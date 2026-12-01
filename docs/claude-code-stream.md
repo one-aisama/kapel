@@ -53,6 +53,10 @@ Further live checks (2026-12-01): `sandbox.filesystem.denyWrite` with the workin
 
 A directory given with `--add-dir` that lies inside a `denyWrite` directory is not writable either (live, 2026-12-01): deny-write covers everything below it. The probe output of `socat -V` (socat 1.8) has the version on a line starting "socat version", not on the first line (seen on a real binary).
 
+## Messages between sessions
+
+Seen 2026-12-01 (Claude Code 2.1.332) and in its documentation: by default a message from another session is held for the owner's approval when the two sessions are in different permission-mode classes (bypass versus prompting: auto, acceptEdits, dontAsk count as prompting); a background session has nobody to approve, so the message expires undelivered. `crossSessionInbound: "accept"` delivers without approval, but a project or local value applies only when it is stricter than the user settings or the `--settings` flag, so it must come from the user settings or from `--settings` at launch. A session's name changes when it is restarted (resumed), so a name is not a stable address.
+
 ## Interrupt
 
 The program sends a `control_request` with `subtype: interrupt`. Claude Code answers with a `control_response` (`{"still_queued":[]}`), the running tool result says the user did not proceed, the stream contains the marker "Request interrupted by user for tool use", a `system/task_notification` with status `stopped` follows, and the turn ends with a `result` (`stop_reason: tool_use`). The session stays alive: the next user message got a normal answer. The long-running command was gone from the process list on both devices afterwards.
