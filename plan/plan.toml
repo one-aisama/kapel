@@ -12372,3 +12372,35 @@ files = ["crates/kapel-project/src/connections.rs"]
 size = 85
 check = "cargo test -p kapel-project"
 what = """R-140, R-099. In connections.rs: `pub fn project_connections(project: &str, events: &[Recorded]) -> Option<ProjectConnections>`: the last event of kind CONNECTIONS_SET of this project, after its counted registration (as projectsystem::current_system does), by the owner, whose list is not empty and holds the primary. Add to ProjectConnections `pub fn order(&self) -> Vec<&str>`: the primary first, then the others in listed order. Test with a real journal: set, then a changed primary, read back; another project, a non-owner, an event before the registration and broken data are ignored. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: the local run - version and capability check at start, owner answers and permission_answered
+
+[[unit]]
+id = "U-1055"
+item = "P-026"
+title = "a session whose init fails the pinned version or a required capability is refused"
+deps = ["U-1005"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/harness.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-008. The local run checks no pinned Claude Code version and no required capability against system/init. In crates/kapel: Launching gets pin: Option<Pin> where Pin is {version: Option<String>, required: Vec<String>} (defined in sessiontask.rs, re-exported by host.rs only if needed). The session task checks every Incoming::Init line (its version field holds claude_code_version) with kapel_sessions::check_start (DeviceCaps with the session record's device; with no pinned version the seen version counts as pinned, so only capabilities are checked). On a rejection it emits the init line, then a new Seen::Rejected(RejectReason), and ends the session (the process is killed; no further requests are answered). LocalFeed on Seen::Rejected records kapel_sessions::rejected_event (the journaled reason) with the unit, treats the session as finished, and goes on like for a dropped session: NoHandIn for an executor, the failed review for a reviewer, without also recording session_dropped. LocalHarness passes pin from a new HarnessParts field (serve.rs passes None in this unit if it must compile; the next unit fills it). Tests with the stand-in: another version is rejected with version_mismatch, a missing capability with missing_capabilities, a matching init passes. Keep edits in feed.rs small."""
+
+[[unit]]
+id = "U-1056"
+item = "P-026"
+title = "the host holds unanswered requests and journals permission_answered after a rule's answer"
+deps = ["U-1055"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-006, R-139. Each session task keeps a kapel_sessions::OpenRequests. It wraps the session's rule so that it knows whether the rule answered the request just returned by next(). For a can_use_tool line: when the rule answered, the task emits the line and then a new Seen::Answered; otherwise it holds the request (hold with the session number) and emits only the line. Hook callbacks are not permission requests. LocalFeed on Seen::Answered calls kapel_wire::session::record_permission_answered(core, record, project) (a failed write is printed like other writes), so the journal has permission_request then permission_answered and the registry is working again, and the later session_result is accepted. Tests with a stand-in that sends a can_use_tool control_request: answered by the rule -> both events in order and no registry anomaly; not answered -> no permission_answered. Keep edits in feed.rs small."""
+
+[[unit]]
+id = "U-1057"
+item = "P-026"
+title = "the owner's answer reaches the session's oldest open request"
+deps = ["U-1056"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/host.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-139, R-006. Host::answer(number, kapel_sessions::OwnerReply) -> Result<(), String> blocks until the session task has answered: a new Command::Answer carries the reply and a reply channel; the task calls kapel_sessions::answer_open with its OpenRequests and the live session (a question is answered natively: allow with updatedInput answers, see docs/claude-code-stream.md, Answering a question), replies the error text if it fails (the request then stays open), and on success emits Seen::Answered, so that the feed journals permission_answered as for a rule's answer. A number with no live session is an error. A command interrupts the wait in next(): say in a comment why that is sound while the session waits for this answer. Tests with a stand-in: the owner's allow of an open request reaches the stand-in and gives Seen::Answered; a text answers an AskUserQuestion; a refused reply (a plain allow on a question) is an error and the request stays open; an unknown number is an error. The client command that calls Host::answer is not part of this unit."""
