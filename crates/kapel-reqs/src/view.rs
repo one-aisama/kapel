@@ -155,6 +155,35 @@ mod tests {
         word(WordKind::View, Some(Verdict::Yes), "p", &current(number))
     }
 
+    /// `sha256sum` of `Seen`, `a page` and `open it` joined by line feeds, no final one.
+    const PINNED: &str = "R-003@213ce8fbb79c93cdacc24b8fc29e4f9e3537f0bb58d4c599386ca712356d4251";
+
+    #[test]
+    fn the_fingerprint_of_a_fixed_record_is_pinned() {
+        let record = "### R-003 Seen\n- What: a page\n- Check: open it\n";
+        let targets: Vec<_> = doc::parse(record).iter().map(target).collect();
+        assert_eq!(targets, [Some(PINNED.to_owned())]);
+    }
+
+    #[test]
+    fn origin_source_and_position_do_not_change_the_target() {
+        let moved = "\
+## Another section
+### R-001 Before it
+- What: another
+### R-003 Seen
+- Origin: derived
+- Source: other notes
+- What: a page
+- Check: open it
+";
+        for document in [DOCUMENT, moved] {
+            let blocks = doc::parse(document);
+            let mut targets = blocks.iter().filter_map(target);
+            assert!(targets.any(|t| t == PINNED), "{document}");
+        }
+    }
+
     #[test]
     fn the_three_origins_stay_distinct() {
         assert_eq!(Origin::of("owner's view (frame 1)"), Some(Origin::View));
