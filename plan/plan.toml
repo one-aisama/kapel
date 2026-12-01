@@ -8798,3 +8798,15 @@ files = ["crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/local.rs"]
 size = 10
 check = "cargo test -p kapel-runs"
 what = """Tests only, no product code changes (R-077, R-051; two non-blocking review notes of the gate sandbox). (1) sandbox.rs, test unsafe_paths_are_refused: also assert that a relative build path (for example "target") is refused (command_line gives None). (2) local.rs, test a_write_outside_the_folder_is_red: its proof of read-only needs the outside directory to exist inside the sandbox, which is not so when the target folder is under /tmp (the sandbox hides /tmp; the test would then pass for the wrong reason). Add a first step, `test -d '<the outside directory>'`, and assert the exits are [Some(0), Some(1)] with the two steps, so the test fails loudly if the directory is not visible; keep the assertion that the leaked file does not appear. About 10 changed lines."""
+
+# ---------- units added by a sub-center for item P-022: SC-60: byte-exact merge folder
+
+[[unit]]
+id = "U-726"
+item = "P-022"
+title = "kapel-wire: the merge folder checks out byte-exact"
+deps = []
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 35
+check = "cargo test -p kapel-wire"
+what = """R-133, R-077. Decision 'Byte-exact folders' in docs/requirements-decisions.md. Only crates/kapel-wire/src/mergerun.rs changes. prepare_merge makes the merge folder with the main repository's git config, so a user with core.autocrlf=true gets CRLF files there. Pass -c core.autocrlf=false and -c core.eol=lf, as unitclone.rs does with its BYTE_EXACT constant, to the git runs of prepare_merge that write files into the merge folder: both 'worktree add' and 'merge'. Do not write any config into the main repository or the user's config, and do not change how move_main updates the user's own checkout. Committed .gitattributes stay in force. Test, run on every OS: in the forked repository set core.autocrlf=true in the main repository config after the fixture commits (the fixture's files are committed with LF), run prepare_merge, and assert that the files in the merge folder hold exactly LF bytes, both a file written by the checkout (lib.rs or shared) and the file written by the merge (unit.rs); also assert that the main repository config still has core.autocrlf=true. The test must fail without the fix for each of the two git runs."""
