@@ -6473,3 +6473,35 @@ files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs
 size = 100
 check = "cargo test -p kapel-sessions"
 what = """Serves R-095, R-015, R-005, R-016. Module crates/kapel-sessions/src/start.rs, a library the build loop calls later; export its public items, rebuild the code map. Add the kapel-env path dependency. Add Started, the StartError variants Task and Cap, start_executor and the prompt function on top of admit and refused (remove any dead-code allow). Order: admit, then given_out, then last line_cap.start_line() when Some, so that a refused start never counts. Tests: exact prompt without rules and with two rules, write_roots, unit not in the task list refused with the event, reached cap refused, a refused start leaves the cap uncounted."""
+
+# ---------- units added by a sub-center for item P-015: SC-34: build loop notes (R-091)
+
+[[unit]]
+id = "U-520"
+item = "P-015"
+title = "start_line refuses a unit that is not running"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-091. In linestart.rs, start_line first reads the unit's status from the journal; when it is not Running it returns an error before anything is recorded and before the executor is called. Introduce a small error enum for start_line (not running with the unit id; a failed journal write or move, wrapping MoveRecordError, with From impls); in buildloop.rs map it into LoopError (the existing NotRunning variant for the first case). Tests on a real journal in a temp folder (TestDir): a unit that is only in the list, and a stuck unit, are refused, the executor is never called and no event is appended."""
+
+[[unit]]
+id = "U-521"
+item = "P-015"
+title = "a failed line start in a full run keeps the other units"
+deps = ["U-520"]
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-091. In buildloop.rs full_run: when starting the line of one given-out unit returns an error, the remaining given-out units still get their lines started, and a give-out error held earlier is not lost. The first error in give-out order is the one returned after all starts were tried (a give-out error and a start error compete by that order). Test on a real journal: two or more units become ready at once; the executor stand-in makes the first start fail with a journal-level error that leaves the journal writable (an executor session whose starter number is empty is refused by record_active_started), and the later unit still gets its run_started and active_started events while the step returns the first error. If that path cannot produce a writable-journal error, say so in the report and test the ordering with what can."""
+
+[[unit]]
+id = "U-522"
+item = "P-015"
+title = "a failed journal write in a loop step starts nothing further"
+deps = ["U-521"]
+files = ["crates/kapel-wire/src/buildloop_faults.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-091, R-099. Tests (in a new test-only module buildloop_faults.rs declared with #[cfg(test)] in lib.rs) that for the multi-event steps of the build loop (Next, Worked, Merged, MergeFailed, FullRun) a journal write that fails part way returns an error, launches no executor session that was not yet launched, and appends no event after the failing one. Make a write fail with the technique used in run.rs tests (append a note whose seq is u64::MAX - n so the n-th following record fails), on a real journal in a TestDir. Assert for FullRun with a failing Done write that no dependent is given out. Only change production code if a test shows a step doing something outside the journal after a failed write; keep such a fix minimal and in buildloop.rs."""
