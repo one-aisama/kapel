@@ -8467,3 +8467,15 @@ files = ["crates/kapel-code/src/diff.rs"]
 size = 15
 check = "cargo test -p kapel-code"
 what = """R-052. diff.rs tests: the test that a section with both a mode change and a content change gives exactly one entry checks only the added lines (review note of U-685). Make that diff have at least one removed line and assert the removed lines of the entry with their numbers and texts. Change tests only; if the assertion shows a defect in parse_diff, fix it."""
+
+# ---------- units added by a sub-center for item P-005: SC-51: notes of the reviews, end-to-end run group D
+
+[[unit]]
+id = "U-697"
+item = "P-005"
+title = "Local runner: tests for the untested limiter cases"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 35
+check = "cargo test -p kapel-runs"
+what = """Review notes on U-666 and U-667, tests and test helpers of local.rs only: limiter_env that is not a table (a string) is an error; a heavy step with an EMPTY prefix whose exit equals busy_code is red (Some), not None; the test temp folder is removed and recreated before use, so a folder left by an earlier process with the same id cannot affect a test."""
