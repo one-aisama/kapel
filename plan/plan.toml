@@ -12039,7 +12039,7 @@ what = """R-141. New pure module centerturn.rs. `pub struct CenterRef { pub numb
 id = "U-1024"
 item = "P-042"
 title = "kapel-wire: the next central session replaces the previous one"
-deps = ["U-1023"]
+deps = ["U-1154"]
 files = ["crates/kapel-wire/src/centerhandover.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -13436,3 +13436,25 @@ files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel/src/gatejob.rs", 
 size = 70
 check = "cargo test -p kapel"
 what = """R-106: crates/kapel/src/gatejob.rs holds `const CHECK_TIMEOUT_SECS: u64 = 600`, the timeout of a gate step with no declared longest time. Add the default (`gate_check_timeout_secs`, 600, with the comment style of the others) to DEFAULTS in crates/kapel-metrics/src/settings.rs, give `gate_steps` and `with_system_checks` a `default_timeout_secs: u64` parameter instead of the constant, and make the caller in crates/kapel/src/feed.rs pass the value from the settings (`settings.get(...)` with the default as fallback); keep the feed hook-in small. Tests: the default exists; a unit test that gate_steps uses the passed value when no longest time is declared and the declared value otherwise; settings default table test still passes. Serves R-106."""
+
+# ---------- cut of U-1023 by the center: over the size limit (219 added lines). U-1023 dropped; its draft is on unit/U-1023.
+
+[[unit]]
+id = "U-1153"
+item = "P-042"
+title = "kapel-wire: whose turn the central session is: keep or no connection"
+deps = ["U-1022", "U-1054"]
+files = ["crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141. New pure module centerturn.rs. `pub struct CenterRef { pub number: String, pub connection: Option<String> }`. `pub enum CenterTurn { Keep(String), Start { connection: String, after: Option<CenterRef> }, Wait { until: Option<u64> }, NoConnection }`. `pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterTurn`. Central sessions of a project are those of kapel_sessions::Registry with role Center and started_by None; the latest is the last in list order; it is open when its state is None or not terminal. In this part: no project_connections -> NoConnection; an open latest whose connection is not limited (crate::connlimit::limited_connections), or that names no connection -> Keep(number); every other case returns Wait { until: None } for now (the next part replaces it). Tests: a table of these cases. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers (reuse the test helpers of connlimit.rs and connectionlife.rs where they are visible); the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1154"
+item = "P-042"
+title = "kapel-wire: whose turn the central session is: the next connection"
+deps = ["U-1153"]
+files = ["crates/kapel-wire/src/centerturn.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141. In centerturn.rs, for the cases that are not NoConnection or Keep: Start { connection, after: the latest if any } on: if there is no latest (or its connection is not listed) the primary if free, else the first free after the primary in listed order, wrapping; if the latest's connection is listed and free (it ended without a limit) that one again; if it is limited, the first free one after it in listed order, wrapping. No free connection -> Wait with the earliest known reset among the project's connections, None if none is known. Tests: one table over journals with two or three stand-in connections, including the wrap and the all-limited case. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers (reuse the test helpers of connlimit.rs and connectionlife.rs where they are visible); the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
