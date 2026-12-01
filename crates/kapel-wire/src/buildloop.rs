@@ -3,7 +3,7 @@
 use crate::active::{ActiveKind, record_active_ended};
 use crate::gateresult::settle_at_gate;
 use crate::linestart::{Executor, LineStart, open_run, start_line};
-use crate::mergeapply::apply_merge;
+use crate::mergeapply::{apply_merge, apply_merge_failure};
 use crate::pick::{LoopContext, give_out_ready};
 use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
 use crate::status::{MoveRecordError, record_move};
@@ -12,7 +12,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_journal::{Recorded, State};
-use kapel_merge::queue::Admitted;
+use kapel_merge::queue::{Admitted, Failed};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_runs::run::RunId;
@@ -38,6 +38,8 @@ pub enum Signal {
         admitted: Admitted,
         codemap_built: bool,
     },
+    /// The merge check of a queued unit was red: the unit goes back to rework.
+    MergeFailed(Failed),
 }
 
 /// One thing a step did.
@@ -61,7 +63,7 @@ pub enum StepOutcome {
     Merged {
         unit: String,
     },
-    /// A failed gate or review: a decision event for the center.
+    /// A failed gate, review or merge: a decision event for the center.
     NeedsCenter {
         unit: String,
     },
@@ -75,7 +77,7 @@ pub enum LoopError {
     Core(CoreError),
     /// The unit is not running, or its open run does not fit the signal: `Worked` needs one, `Rework` none.
     NotRunning(String),
-    /// An admitted unit is not in the merge queue.
+    /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
 }
 
@@ -156,6 +158,7 @@ pub fn step(
             admitted,
             codemap_built,
         } => outcomes.extend(merge(core, ctx.project, &admitted, codemap_built)?),
+        Signal::MergeFailed(failed) => outcomes.push(merge_failed(core, &failed)?),
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);
@@ -165,6 +168,27 @@ pub fn step(
 
 fn is_running(events: &[Recorded], unit: &str) -> bool {
     State::from_events(events).status(unit) == Some(UnitStatus::Running)
+}
+
+fn is_queued(events: &[Recorded], unit: &str) -> bool {
+    State::from_events(events).status(unit) == Some(UnitStatus::InMergeQueue)
+}
+
+/// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
+fn merge_failed(core: &mut Core, failed: &Failed) -> Result<StepOutcome, LoopError> {
+    let unit = failed.removed.unit.clone();
+    if !is_queued(core.events_after(0), &unit) {
+        return Err(LoopError::NotQueued(unit));
+    }
+    apply_merge_failure(core, failed, &starters(core.events_after(0)))?;
+    if is_queued(core.events_after(0), &unit) {
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move(core, &unit, UnitStatus::Running, Role::Program, &proof)?;
+    }
+    Ok(StepOutcome::NeedsCenter { unit })
 }
 
 /// Applies a green merge of queued units and records what the metrics read.
@@ -540,6 +564,74 @@ mod tests {
             let times = kapel_metrics::codemap_times(events, "demo");
             assert_eq!((times.merged_ms.len(), times.built_ms.len()), (1, usize::from(built)));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_merge_calls_the_center_and_allows_a_rework() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("buildloop", "mergefailed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let send = |core: &mut Core, signal| {
+            let reading = UsageReading { percent: 10 };
+            step(core, &ctx, &mut StandIn(None), reading, signal)
+        };
+        send(&mut core, Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let failed = Signal::MergeFailed(Failed {
+            removed: Entry {
+                unit: "U-1".into(),
+                change: "c1".into(),
+            },
+            recheck: vec![],
+            counter_delta: 1,
+        });
+        let recorded = core.events_after(0).len();
+        let unqueued = send(&mut core, failed.clone());
+        assert!(matches!(unqueued, Err(LoopError::NotQueued(u)) if u == "U-1"));
+        assert_eq!(core.events_after(0).len(), recorded);
+        let tip = Fingerprint::of("abc", "1");
+        let green = StepResult {
+            name: "test".into(),
+            exit: Some(0),
+        };
+        let facts = ReviewerFacts {
+            reviewer_session: "r".into(),
+            executor_session: "e".into(),
+            reviewer_started_at: 2,
+            commit_at: 1,
+            history_items: 0,
+        };
+        let verdict = Verdict::record(&facts, tip.clone(), true, "text");
+        let worked = Signal::Worked {
+            unit: "U-1".into(),
+            mark: GateMark::from_gate(&Gate { steps: vec![green] }, tip.clone()),
+            verdict: verdict.map_err(|e| format!("{e:?}"))?,
+            tip,
+        };
+        send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+        let done = send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
+        let events = core.events_after(0);
+        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Running));
+        let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
+        assert!(kinds.contains(&"merge_failed"));
+        assert!(!kinds.contains(&"merge_finished"));
+        let rework = Signal::Rework { unit: "U-1".into() };
+        let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
+        let unit = "U-1".to_string();
+        assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);
         Ok(())
     }
 }
