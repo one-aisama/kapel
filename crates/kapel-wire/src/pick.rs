@@ -3,10 +3,11 @@
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::skeletongate::awaits_skeleton;
 use crate::status::{MoveRecordError, record_move};
-use kapel_core::core::Core;
+use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile, Refusal, RefusalKind, UsageReading, ready_units};
+use kapel_project::systemuse::given_out_event;
 use std::collections::HashMap;
 
 fn statuses(core: &Core) -> HashMap<String, UnitStatus> {
@@ -47,6 +48,14 @@ pub struct Picked {
     pub awaiting_skeleton: bool,
 }
 
+/// Records the system a just given-out unit works under, if the project has one (R-135).
+pub(crate) fn record_system(core: &mut Core, project: &str, unit: &str) -> Result<(), CoreError> {
+    if let Some(event) = given_out_event(project, unit, core.events_after(0)) {
+        core.record(event)?;
+    }
+    Ok(())
+}
+
 /// Gives out the first ready unit in plan order that is not refused, at most one per call;
 /// a usage threshold refusal ends the call, and a new project before a ready skeleton gets none (R-091, R-039, R-110).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
@@ -73,6 +82,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         );
         match result {
             Ok(()) => {
+                record_system(core, ctx.project, id)?;
                 picked.unit = Some(id.to_string());
                 break;
             }

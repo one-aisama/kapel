@@ -7,7 +7,7 @@ use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
-use crate::pick::{LoopContext, enlist, give_out_ready};
+use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
 use crate::runevents::{record_codemap_built, record_merge_finished};
 use crate::status::{MoveRecordError, record_move};
 use crate::subcenterstart::start_subcenter_step;
@@ -381,6 +381,9 @@ fn full_run(
             ctx.settings,
             ctx.running_subcenters,
         )?;
+        for (id, _) in results.iter().filter(|(_, result)| result.is_ok()) {
+            record_system(core, ctx.project, id)?;
+        }
         Ok(Some(results))
     })?;
     let Some(results) = results else {
@@ -437,12 +440,22 @@ pub(crate) mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
     use crate::testdir::TestDir;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
+    use kapel_journal::Who;
     use kapel_merge::queue::Entry;
     use kapel_metrics::settings::Settings;
     use kapel_plan::{RefusalKind, parse_plan};
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::projectsystem::switch_system;
+    use kapel_project::registry::registration_event;
+    use kapel_project::systemuse::system_of_unit;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
+    use kapel_system::record::Author;
+    use kapel_system::store::SystemStore;
+    use kapel_system::system::System;
 
     pub(crate) const PLAN: &str = r#"
         wave = 1
@@ -551,6 +564,8 @@ pub(crate) mod tests {
         assert_eq!(next()?, [StepOutcome::Idle]);
         let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
         assert_eq!(status, Some(UnitStatus::Running));
+        // A project without a system records nothing new (R-135).
+        assert!(!core.events_after(0).iter().any(|r| r.event().kind == "unit_given_out"));
         let recorded = core.events_after(0).len();
         let rework = Signal::Rework { unit: "U-1".into() };
         let reading = UsageReading { percent: 10 };
@@ -1029,6 +1044,100 @@ pub(crate) mod tests {
         assert_eq!(executor.launched, ["U-2", "U-3"]);
         // The failed record after the launch of U-2 rolls its whole batch back, `run_started` too (R-099).
         assert_eq!(started, u3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_switch_of_the_system_is_followed_from_the_next_give_out() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("buildloop", "systemswitch")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let more = [("U-2", "b.rs", ""), ("U-3", "c.rs", "\"U-2\"")].map(|(id, file, deps)| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"{file}\"]\nsize = 50\n\
+                 check = \"cargo test\"\nwhat = \"w\"\ndeps = [{deps}]\n"
+            )
+        });
+        let plan = parse_plan(&format!("{PLAN}\n{}", more.concat())).map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let mut store = SystemStore::default();
+        for name in ["web", "docs"] {
+            let system = System {
+                name: name.into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: package.clone(),
+            };
+            store.create(system, &author).map_err(|e| format!("{e:?}"))?;
+        }
+        let card = register(1, "demo", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        let switch = |core: &mut Core, system| -> Result<(), Box<dyn std::error::Error>> {
+            let event = switch_system("demo", core.events_after(0), who(Role::Owner), system, &store);
+            core.record(event.map_err(|e| format!("{e:?}"))?)?;
+            Ok(())
+        };
+        let send = |core: &mut Core, signal| {
+            let reading = UsageReading { percent: 10 };
+            let done = step(core, &ctx, &mut StandIn(None), reading, signal);
+            done.map_err(|e| format!("{e:?}"))
+        };
+        switch(&mut core, "web")?;
+        send(&mut core, Signal::Next)?;
+        switch(&mut core, "docs")?;
+        send(&mut core, Signal::Next)?;
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
+            record_move(&mut core, "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let full = Signal::FullRun {
+            unit: "U-2".into(),
+            green: true,
+        };
+        send(&mut core, full)?;
+        let events = core.events_after(0);
+        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Running));
+        assert_eq!(State::from_events(events).status("U-3"), Some(UnitStatus::Running));
+        let systems = ["U-1", "U-2", "U-3"].map(|unit| system_of_unit("demo", unit, events));
+        assert_eq!(systems, ["web", "docs", "docs"].map(|s| Some(s.to_string())));
         Ok(())
     }
 }
