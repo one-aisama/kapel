@@ -164,6 +164,8 @@ pub enum LoopError {
     NotMerged(String),
     /// A hand-in from a session that this project did not give a unit.
     UnknownSession(String),
+    /// The project is archived: a signal that would start a session records nothing (R-134).
+    ProjectArchived(String),
     SystemLog(SystemLogError),
     GatePath(GatePathError),
 }
@@ -253,6 +255,7 @@ pub fn step(
         }
         Signal::NoHandIn { unit } => outcomes.push(core.batch(|core| no_hand_in(core, ctx.project, unit))?),
         Signal::Rework { unit } => {
+            refuse_archived(core, ctx.project)?;
             let events = core.events_after(0);
             if !is_running(events, &unit) || open_run(events, &unit).is_some() {
                 return Err(LoopError::NotRunning(unit));
@@ -279,12 +282,24 @@ pub fn step(
         Signal::FullRun { unit, green } => {
             outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
         }
-        Signal::StartSubcenter(ask) => outcomes.extend(start_subcenter_step(core, ctx.project, executor, &ask)?),
+        Signal::StartSubcenter(ask) => {
+            refuse_archived(core, ctx.project)?;
+            outcomes.extend(start_subcenter_step(core, ctx.project, executor, &ask)?);
+        }
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);
     }
     Ok(outcomes)
+}
+
+/// Refuses a signal that would start a session in an archived project (R-134).
+pub(crate) fn refuse_archived(core: &Core, project: &str) -> Result<(), LoopError> {
+    if gives_out(project, core.events_after(0)) {
+        Ok(())
+    } else {
+        Err(LoopError::ProjectArchived(project.to_string()))
+    }
 }
 
 pub(crate) fn is_running(events: &[Recorded], unit: &str) -> bool {
@@ -1258,6 +1273,82 @@ pub(crate) mod tests {
             run: RunId(2),
         };
         assert_eq!(send(&mut core, &ctx, Signal::Next)?, [started]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_archived_project_starts_no_new_session() -> Fallible {
+        let dir = TestDir::new("buildloop", "archivedsessions")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = dependent_plan()?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let refused = |core: &mut Core, signal| {
+            let recorded = core.events_after(0).len();
+            let reading = UsageReading { percent: 10 };
+            let answer = step(core, &ctx, &mut StandIn(None), reading, signal);
+            assert!(
+                matches!(&answer, Err(LoopError::ProjectArchived(p)) if p == "demo"),
+                "{answer:?}"
+            );
+            assert_eq!(core.events_after(0).len(), recorded);
+        };
+        register_demo(&mut core)?;
+        send(&mut core, &ctx, Signal::Next)?;
+        set_archived(&mut core, true)?;
+        let hand_in = Signal::HandedIn {
+            session: "S-1".into(),
+            unit: "U-1".into(),
+            commit: "c1".into(),
+        };
+        refused(&mut core, hand_in);
+        let ask = SubcenterAsk {
+            items: vec!["P-1".into()],
+            areas: vec![],
+            worktree_roots: vec![],
+            line_cap: 1,
+        };
+        refused(&mut core, Signal::StartSubcenter(ask));
+        // A going run finishes while the project is archived, but gets no further run.
+        let tip = Fingerprint::of("abc", "1");
+        let green = StepResult {
+            name: "test".into(),
+            exit: Some(0),
+        };
+        let facts = ReviewerFacts {
+            reviewer_session: "r".into(),
+            executor_session: "e".into(),
+            reviewer_started_at: 2,
+            commit_at: 1,
+            history_items: 0,
+        };
+        let verdict = Verdict::record(&facts, tip.clone(), false, "text");
+        let worked = Signal::Worked {
+            unit: "U-1".into(),
+            mark: GateMark::from_gate(&Gate { steps: vec![green] }, tip.clone()),
+            verdict: verdict.map_err(|e| format!("{e:?}"))?,
+            tip,
+        };
+        let center = StepOutcome::NeedsCenter { unit: "U-1".into() };
+        assert_eq!(send(&mut core, &ctx, worked)?, [center]);
+        let rework = Signal::Rework { unit: "U-1".into() };
+        refused(&mut core, rework.clone());
+        set_archived(&mut core, false)?;
+        let started = StepOutcome::Started {
+            unit: "U-1".into(),
+            run: RunId(2),
+        };
+        assert_eq!(send(&mut core, &ctx, rework)?, [started]);
         Ok(())
     }
 }

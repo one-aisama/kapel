@@ -1,6 +1,6 @@
 //! An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015).
 
-use crate::buildloop::{LoopError, StepOutcome};
+use crate::buildloop::{LoopError, StepOutcome, refuse_archived};
 use crate::linestart::{Executor, Rejected};
 use crate::pick::LoopContext;
 use crate::session::record_created;
@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 /// Records the answer to a hand-in; an accepted one asks the executor for a reviewer.
 /// A commit this session already handed in for the unit is refused.
-/// A session that is unknown, of another project or given no unit records nothing.
+/// A session that is unknown, of another project or given no unit records nothing, as does an archived project (R-134).
 pub(crate) fn accept_hand_in(
     core: &mut Core,
     ctx: &LoopContext,
@@ -20,6 +20,7 @@ pub(crate) fn accept_hand_in(
     unit: String,
     commit: String,
 ) -> Result<Vec<StepOutcome>, LoopError> {
+    refuse_archived(core, ctx.project)?;
     let events = core.events_after(0);
     let unknown = || LoopError::UnknownSession(session.to_string());
     let registry = Registry::from_events(events);
