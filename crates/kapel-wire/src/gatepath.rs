@@ -51,7 +51,7 @@ pub fn settle_unit_gate(
     let findings = codegate::find_weakenings(&change);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.unit, &tip);
     let steps = codegate::code_steps(&findings, reviewed);
-    codegate::record_code_checks(core, input.unit, input.commit, &findings, &steps)?;
+    codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
     settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
 }
@@ -148,6 +148,8 @@ mod tests {
             let events = self.core.events_after(0);
             let status = State::from_events(events).status("U-1");
             let mut events = events.iter().map(|r| r.event());
+            let mut checks = events.clone().filter(|e| e.kind == "code_check");
+            assert!(checks.all(|e| e.project == "demo"));
             let result = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.as_ref());
             let failed = result.ok_or("no gate_result")?["failed_steps"].clone();
             Ok((settled, status, failed))
@@ -217,6 +219,7 @@ mod tests {
         let verdict = accepted(tip.clone())?;
         assert!(codegate::record_weakening_review(
             &mut unit.core,
+            "demo",
             "U-1",
             &verdict,
             &tip
