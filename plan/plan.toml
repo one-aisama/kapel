@@ -12915,3 +12915,172 @@ files = ["crates/kapel/src/serve.rs", "docs/code-map.md"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-098: serve::build_driver calls kapel_wire::planjournal::record_plan_file with the loaded plan and the project name (a failure is an error of build_driver, through the existing named helper). Extend the existing test of serve.rs: with a plan of one item and one unit, two builds of the driver leave exactly two plan_change events."""
+
+# Item added by a sub-center for the center: SC-83: environment rules, counters and guard recovery wired into the real program
+[[item]]
+id = "P-044"
+title = "Rules governance, counters and guard recovery reach the real program"
+parent = ["R-085", "R-086", "R-087", "R-089", "R-090", "R-094", "R-095", "R-096", "R-097", "R-117"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-044: SC-83: environment rules, counters and guard recovery wired into the real program
+
+[[unit]]
+id = "U-1105"
+item = "P-044"
+title = "kapel-env: one rule, one place: find duplicated and contradicting rules"
+deps = []
+files = ["crates/kapel-env/src/onehome.rs", "crates/kapel-env/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """R-086. New module onehome.rs. Input: a slice of PlacedText {place: String (file or source name), id: String, text: String}. Function find(rules) -> Vec<Finding>, Finding {kind: Duplicate | Contradiction, first: place and id, second: place and id}, in input order, one per offending pair. Compare normalized text: lowercase, runs of whitespace become one space, trailing punctuation dropped. Duplicate: equal normalized texts (whatever the ids), or the same id with the same text. Contradiction: the texts are equal after every run of digits is replaced by one placeholder but the numbers differ; also the same id with different texts. A Display of Finding names both places and both ids. Pure, no I/O. Tests: the same rule in two files names both places; a differing number is a contradiction; unrelated rules give nothing; case and spacing do not hide a duplicate."""
+
+[[unit]]
+id = "U-1106"
+item = "P-044"
+title = "kapel-project: the project file names its code rule files and the rules core limit"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """R-095, R-085, R-086. In localproject.rs add two optional keys of .kapel/project.toml to LocalProject: code_rules (list of paths, default empty) and rules_core_limit (Option<u64>, default None). Refuse as the other values are refused: a blank path, a path that is not inside the project (same rule as plan), the same path twice, a limit of 0. Nothing else reads them yet. Fix every place that builds LocalProject by hand. Tests for the defaults, the parsed values and each refusal."""
+
+[[unit]]
+id = "U-1107"
+item = "P-044"
+title = "kapel-wire: a reviewer's violation lines become violation records and conversion items"
+deps = []
+files = ["crates/kapel-wire/src/rulereport.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-087. New module rulereport.rs. parse(reasons: &str) -> Vec<(rule_id, place)> reads lines of exactly the form `VIOLATED: <rule id> | <place>` (other lines are ignored; blank id or place ignored; a repeated pair once). apply(core, project, plan: &PlanFile, wave, known_ids: &[String], reasons, who) records for each pair whose rule id is in known_ids: the violation with violation::record_violation (FoundBy::Review), then kapel_env::rulefollowup::follow_up with Checkability::Mechanical over the plan items (open) plus the items already recorded by earlier rule_item_added events of the project; on AddItem it records event rule_item_added (Role::Program, base::draft_in, data {item, title, parent: [rule], wave}); AlreadyPlanned records nothing more. The new item id is `RULE-<n>`, n the first number not used. A pair with an unknown rule id records rule_report_unknown {rule, place}. Also pub fn rule_items(events, project) -> Vec<kapel_plan::Item> folding rule_item_added. Tests on a real journal: one violation gives the three-field record and one item whose parent is the rule; a second violation of the same rule adds no second item; an unknown id gives only the unknown record."""
+
+[[unit]]
+id = "U-1108"
+item = "P-044"
+title = "kapel-wire: a rule violated twice reaches its counter and is offered to the rules keeper"
+deps = ["U-1107"]
+files = ["crates/kapel-wire/src/keeperwire.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-090, R-094. New module keeperwire.rs (add the kapel-code dependency if missing). after_violation(core, project, rule_id, check: Option<&str>) -> builds a kapel_env::counter::Counter id `violations:<rule>`, threshold 2, action `offer to the rules keeper`, feeds it one record() per rule_violated event of the project with that rule; only when the number of such events is exactly 2 or more and no rules_keeper_accepted record exists for the rule: run kapel_env::countersignal::on_reached with cause None and an ActionRunner that calls kapel_code::ruleskeeper::RulesKeeper::offer with CodeRule{name: rule, class: rule, check} and one ErrorFound per rule_violated event (finding = its seq). Record the returned center event (kind counter_reached, once per rule, not again when already journaled) and then rules_keeper_accepted {rule, check} or rules_keeper_refused {rule, reasons} (a refusal is recorded again only when a later violation changes the outcome or the check appears). The Outcome inbox is None and nothing goes to the owner's inbox. Also pub fn accepted_checks(events, project) -> Vec<(rule, check)>. Tests: one violation does nothing; two with a check are accepted once; two without a check are refused with the reason; no inbox event appears."""
+
+[[unit]]
+id = "U-1109"
+item = "P-044"
+title = "kapel-system: switch a check of a system off or on as a recorded change"
+deps = []
+files = ["crates/kapel-system/src/switch.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-089, R-088. New module switch.rs: SystemStore::switch_element(name, element_id, enabled, actor, why, author) -> Result<SystemEvent, SwitchError>: changes only `enabled` of that guard or check in the system's package, allowed by kapel_env::change::apply_change for the actor (a security element is refused to the center), saved with change::save (and record_owner_word), so the existing replay accepts it. Errors: unknown system, archived, blank why, unknown element, no change, refused by the class rules. Tests: a quality check switched off by the center replays from the journal events as disabled; a security check is refused and the store is unchanged."""
+
+[[unit]]
+id = "U-1110"
+item = "P-044"
+title = "kapel-system: return the previous version of a system's package"
+deps = ["U-1109"]
+files = ["crates/kapel-system/src/restore.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-096. New module restore.rs: SystemStore::restore_previous(name, broken_version, why, author) -> Result<SystemEvent, RestoreRefused>: only when the current package version equals broken_version (so a second report restores nothing: NotCurrent); takes the content of the revision before the current one (NoPrevious when there is none; a revision that was itself left by an earlier restore is not returned to) and saves it as a new, higher version with change::save. Before saving it checks the result with replayguard::recheck and hookrules::check_hooks for Actor::Center: a restore that would weaken, switch off or drop a security element is refused (R-088) and nothing changes. The saved event must replay. Tests: restore returns the previous content and replays; a second call for the same broken version changes nothing; a restore that would drop a security guard is refused."""
+
+[[unit]]
+id = "U-1111"
+item = "P-044"
+title = "kapel-wire: did-not-help marks and check triggers are journaled and judged"
+deps = ["U-1109"]
+files = ["crates/kapel-wire/src/helpwire.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-089, R-097. New module helpwire.rs. record_trigger(core, project, check) records check_triggered {check} (kind constant of kapel_metrics). mark_not_helped(core, project, check, reason, role, cause: Option<u64>) -> refuses a blank reason and more marks than recorded triggers of the check in that project (nothing recorded), using kapel_env::helpcount::CheckStats built from the journal with kapel_metrics::check_counts over the project's events; records check_marked {check, reason}. Then judges with helpcount::evaluate and DEFAULT_LIMIT_PERCENT on the element of that id found among the checks of the systems in the journal (systemword::systems_from_journal): SwitchOff -> switch the element off with SystemStore::switch_element (Actor::Center) and record its system_changed event the way other system changes are journaled in this crate, plus the check_switched_off record; SecurityProtected -> record security_check_needs_fix only. A check already disabled is not switched again. No inbox item is created (R-097). Tests on a real journal: 11 marks of 100 triggers switch a quality check off with a record and system_checks no longer lists it; a security check stays on; 10 of 100 does nothing; no owner inbox event is added."""
+
+[[unit]]
+id = "U-1112"
+item = "P-044"
+title = "kapel-runs: a gate step killed by a signal is reported as crashed"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/gatejob.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """R-117, R-096. In local.rs GateRun gets `crashed: Vec<Crashed{step: String, exit: i32}>`. Today exit_of folds a step killed by a signal (codes 129..=192) into no result; keep the gate result exactly as it is (no result, never green) but also report the step and code in `crashed`. A timeout (124), a busy limiter and a step that never ran are not crashes. A script that cannot be executed (126) or is not found (127) stays red as today and is also reported as crashed. Fix every place that builds GateRun. Tests (they follow how the existing local.rs tests use the sandbox): a step running `kill -9 $$` is reported crashed, a failing step (exit 1) and a timed-out step are not."""
+
+[[unit]]
+id = "U-1113"
+item = "P-044"
+title = "kapel-wire: a crashed check is recorded and the system package is returned to the previous version"
+deps = ["U-1110"]
+files = ["crates/kapel-wire/src/guardcrash.rs", "crates/kapel-wire/src/failure.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-096, R-117. New module guardcrash.rs. check_crashed(core, project, system: &str, check_id, exit: Option<i32>, ran_version) : records the crash with failure::record_guard_crash (extend it with a project parameter only if needed to key the event to the project), then restores the previous version of that system with SystemStore::restore_previous(system, ran_version) on the store replayed by systemword::systems_from_journal, journals the system_changed event and records package_restored {system, from, to, check}; a refusal records package_restore_failed {system, check, reason}; a NotCurrent refusal (already restored) records nothing beyond the crash. Also guard_crashed_without_package(core, project, guard, why) records only the crash. Tests on a real journal: a crash restores the previous version once, the second report restores nothing more; with no previous version the failure is recorded."""
+
+[[unit]]
+id = "U-1114"
+item = "P-044"
+title = "kapel serve: the project's own code rules reach the executor"
+deps = ["U-1106"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/rules_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-095. New file crates/kapel/src/wire_rules.rs: load_rules(repo, file: &LocalProject) -> Result<LoadedRules, String> reads each JSON file of file.code_rules (array of {id, scope, text, check?}; unknown keys refused; an unreadable file is an error naming it), and returns the CodeRules for the executor (built-in general rules followed by the project's, CodeRules::new refusing a clash of ids) plus per rule its place (file path, or `built-in`) and its optional check. serve.rs build_driver uses it instead of general_code_rules() (small edit). End-to-end test in a new file crates/kapel/tests/rules_run.rs (follow tests/local_run.rs: stand-in claude that saves the prompt it reads to a file outside the unit folder): the executor's starting prompt contains the text of the project's rule."""
+
+[[unit]]
+id = "U-1115"
+item = "P-044"
+title = "kapel serve: a too long rules core or a duplicated rule makes the gate red"
+deps = ["U-1114", "U-1105"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/rules_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-085, R-086. In wire_rules.rs: check_rules(core, project, loaded, settings) at build_driver: (1) when file.rules_core_limit is set and differs from the journal's setting, change it with kapel_wire::rulescheck::change_core_limit (who program, why from .kapel/project.toml; it also re-checks a journaled Principles step; a Recheck error is printed, the red record stays); also call recheck_rules_core when the limit did not change. (2) run kapel_env::rulescore::check_core on the executor's code rules section (kapel_env::codeprompt::prompt_section) against the limit and journal rules_core_checked {lines, limit, red} for it; (3) run kapel_env::onehome::find over all loaded rules with their places and journal rules_one_home_checked {red, findings: [text naming both places]}. Every gate of this run gets, for each red verdict, a step placed first, named `rules core` or `rules one home`, whose run is `false` (put it in with a function of wire_rules used where feed.rs builds the gate steps; small edit of feed.rs). A green verdict adds no step. Tests in tests/rules_run.rs: a rule duplicated in two files leaves a red record naming both files and the unit does not reach Done; a limit of 1 records red."""
+
+[[unit]]
+id = "U-1116"
+item = "P-044"
+title = "kapel serve: a reviewer reports violated rules and they are journaled and planned"
+deps = ["U-1115", "U-1107", "U-1108"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/serve.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/tests/rules_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-087, R-090, R-094. The reviewer's prompt gets, after its task, a section listing the code rules (id and text) and the instruction: for each rule the change violates add a line `VIOLATED: <rule id> | <place>` after the verdict line (give SessionExecutor the text to append in start_review, in kapel-wire sessionexec.rs, using codeprompt::prompt_section). In crates/kapel, when the reviewer's readable verdict arrives (reviews.rs Reviews::answer or its caller in feed.rs), call a function in wire_rules.rs that runs kapel_wire::rulereport::apply (who: the executor's session or role text, known ids from the loaded rules, wave from the plan) and then kapel_wire::keeperwire::after_violation for each reported rule with that rule's optional check. A journal failure is printed, never silently dropped. Keep edits of reviews.rs and feed.rs small. Test in tests/rules_run.rs: a stand-in reviewer answering with a VIOLATED line leaves a rule_violated record and a rule_item_added whose parent is the rule."""
+
+[[unit]]
+id = "U-1117"
+item = "P-044"
+title = "kapel serve: checks accepted by the rules keeper run in the gate"
+deps = ["U-1116"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/rules_run.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-094. In wire_rules.rs: when feed.rs builds the gate steps of a unit, append for each kapel_wire::keeperwire::accepted_checks(events, project) a step named `rules keeper <rule>` whose run is the accepted check command (the same timeout rule as the system checks; before the unit check like them). Test in tests/rules_run.rs: with a journal that already holds an accepted failing check, the unit's gate is red and the unit does not reach Done."""
+
+[[unit]]
+id = "U-1118"
+item = "P-044"
+title = "kapel serve: red system checks count as triggers and did-not-help commands are applied"
+deps = ["U-1117", "U-1111"]
+files = ["crates/kapel/src/wire_help.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/help_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-089, R-097. New file crates/kapel/src/wire_help.rs. (1) When a unit gate finishes (reviews.rs, where run.gate is taken), every step named `system check <id>` with a non-zero exit code records helpwire::record_trigger. (2) At each turn of the feed, every owner_command event with command `check_not_helped` and args {project, check, reason} of this project that no check_marked or check_mark_refused record names as its cause is applied with helpwire::mark_not_helped (role Owner, cause = its seq); a refusal records check_mark_refused {check, why} with that cause, so it is tried once. Keep edits of feed.rs and reviews.rs small. End-to-end test in a new file crates/kapel/tests/help_run.rs or a unit test over a real journal if a system with a check cannot be given to the local run: the command sent into the journal leaves a check_marked record, and no owner inbox record appears."""
+
+[[unit]]
+id = "U-1119"
+item = "P-044"
+title = "kapel serve: a crashed system check is recorded and the system is rolled back"
+deps = ["U-1118", "U-1112", "U-1113"]
+files = ["crates/kapel/src/wire_guard.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/help_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-096, R-117. In crates/kapel (wire_help.rs or a new wire_guard.rs): when a unit gate finishes with GateRun.crashed entries, for each crashed step named `system check <id>` call kapel_wire::guardcrash::check_crashed with the unit's system (kapel_project::systemuse::system_of_unit) and the package version the gate's checks were read from (take it when the steps are built, not after the run); a crashed project gate step records guardcrash::guard_crashed_without_package. The gate result stays not green. Keep the edit of reviews.rs small. Test: a real journal and a GateRun with a crashed entry give a guard_crashed record and the rollback record; end to end through the stand-in claude if the sandbox allows a gate step that kills itself (guard_crashed in the journal and the unit not Done)."""
+
+[[unit]]
+id = "U-1120"
+item = "P-044"
+title = "kapel serve: a write guard that panics blocks the action and its crash is journaled"
+deps = ["U-1119"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-096, R-117. The live guard of a session is its rule closure (hard write guard). In crates/kapel/src/sessiontask.rs wrap the rule so that a panic is caught (std::panic::catch_unwind with AssertUnwindSafe): the request is then denied (Answer::HookDeny for a hook callback, a deny for a permission request), never allowed and never left unanswered, and the session task emits a new Seen::GuardCrashed(why). feed.rs records it with kapel_wire::guardcrash::guard_crashed_without_package(core, project, `write guard`, why) (small edit; the built-in guard has no package version to return to). Tests in sessiontask.rs: a panicking rule gives a deny answer and the crash event."""
