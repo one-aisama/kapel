@@ -9,6 +9,8 @@ pub enum Incoming {
         session_id: String,
         model: String,
         capabilities: Vec<String>,
+        /// The `claude_code_version` of the line; empty when the key is absent.
+        version: String,
     },
     Result {
         subtype: String,
@@ -65,6 +67,7 @@ pub fn parse_line(line: &str) -> Result<Incoming, ParseError> {
                 session_id: s(&v, "session_id"),
                 model: s(&v, "model"),
                 capabilities: caps(&j(&v, "capabilities")).unwrap_or_default(),
+                version: s(&v, "claude_code_version"),
             },
             ("result", sub, _) => Incoming::Result {
                 subtype: sub.into(),
