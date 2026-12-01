@@ -2,13 +2,17 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
+use crate::failures;
+use crate::host::Host;
 use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
@@ -18,6 +22,9 @@ const DEFAULT_BUSY_CODE: i32 = 78;
 
 /// Time limit of each prepare of a gate.
 const PREPARE_TIMEOUT_SECS: u64 = 600;
+
+/// How much of the end of a failed prepare's output is handed back.
+const PREPARE_OUTPUT_BYTES: u64 = 64 * 1024;
 
 /// The run limiter of this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -74,35 +81,59 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 ///
 /// Before the first step, and only if the sandbox can be used, every prepare of the sandbox
 /// runs once, outside the sandbox and not through the limiter. If one does not succeed, no
-/// step is started and there is no result.
+/// step is started and there is no result, except as [`run_gate_report`] says.
 ///
 /// With a prepare, a cargo project gets from the store of its project the cargo home for
 /// the prepares and the steps, and as `CARGO_TARGET_DIR` the build folder that all gates of
 /// the project reuse; what the sandbox names is kept. If the store cannot be had, there is
 /// no result.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
-    let mut gate = Gate::planned(steps.iter().map(|step| step.name.as_str()));
-    if steps.is_empty() {
-        return gate;
-    }
-    let Some(sandbox) = &of_project(folder, sandbox) else {
-        return gate;
+    run_gate_report(folder, steps, limiter, sandbox).gate
+}
+
+/// A gate and what its failed prepare said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateRun {
+    pub gate: Gate,
+    /// The end of the output of a prepare that failed with an exit code.
+    pub prepare_output: Option<String>,
+}
+
+/// [`run_gate_in`], with the output of a failed prepare. With a project store, failures in a
+/// row on the same manifest and lock are counted; from [`failures::RED_AFTER`] on, the first
+/// step gets the prepare's exit code, although it did not start (R-077).
+pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> GateRun {
+    let mut run = GateRun {
+        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+        prepare_output: None,
     };
-    if !prepared(folder, sandbox) {
-        return gate;
+    if steps.is_empty() {
+        return run;
     }
-    for (step, result) in steps.iter().zip(&mut gate.steps) {
+    let Some((sandbox, store)) = &of_project(folder, sandbox) else {
+        return run;
+    };
+    if let Err(failed) = prepared(folder, sandbox, store.as_ref()) {
+        run.prepare_output = failed.output;
+        if let Some(first) = run.gate.steps.first_mut() {
+            first.exit = failed.red;
+        }
+        return run;
+    }
+    for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         result.exit = exit_of(folder, step, limiter, sandbox);
         if result.exit != Some(0) {
             break;
         }
     }
-    gate
+    run
 }
 
-/// The sandbox of this gate; `None` means that the project's store cannot be had.
-fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<Sandbox> {
+/// The sandbox of this gate and the project store made for it, if one was needed; `None` means
+/// that the project's store cannot be had.
+fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<ProjectStore>)> {
     let mut own = sandbox.clone();
+    let mut made = None;
     let lacks = own.cargo_home.is_none() || own.build.is_none();
     if lacks && !own.prepare.is_empty() && folder.join("Cargo.toml").exists() {
         let store = made_store(folder, sandbox)?;
@@ -111,8 +142,9 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<Sandbox> {
             var: "CARGO_TARGET_DIR".to_owned(),
             path: store.build(),
         });
+        made = Some(store);
     }
-    Some(own)
+    Some((own, made))
 }
 
 /// Makes the store of the project of `folder`.
@@ -162,15 +194,78 @@ fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> 
     (!matches!(code, 124 | 129..=192) && !busy).then_some(code)
 }
 
+/// Why no step may start; the default is no result.
+#[derive(Default)]
+struct Unprepared {
+    /// The exit code that makes the gate red.
+    red: Option<i32>,
+    output: Option<String>,
+}
+
 /// Runs the prepares of the sandbox, but nothing if the sandbox cannot be used for `folder`.
-fn prepared(folder: &Path, sandbox: &Sandbox) -> bool {
+fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> Result<(), Unprepared> {
+    if usable_wrap(folder, sandbox).is_none() {
+        return Err(Unprepared::default());
+    }
     // A prepare fills the cargo home that the steps see.
     let mut host = sandbox.host.clone();
     if let Some(cargo_home) = &sandbox.cargo_home {
         host.cargo_home.clone_from(cargo_home);
     }
-    let succeeds = |prepare: &Prepare| prepare.run(folder, &host, PREPARE_TIMEOUT_SECS) == Some(0);
-    usable_wrap(folder, sandbox).is_some() && sandbox.prepare.iter().all(succeeds)
+    // Taken before any prepare: cargo can create the lock.
+    let fingerprint = failures::fingerprint(folder);
+    let counter = store.map(|store| store.root().join("prepare.failures"));
+    for prepare in &sandbox.prepare {
+        let (code, output) = prepare_once(*prepare, folder, &host, store);
+        match code {
+            Some(0) => {}
+            None => return Err(Unprepared::default()),
+            Some(code) => {
+                let count = counter
+                    .as_ref()
+                    .and_then(|file| failures::record_failure(file, &fingerprint).ok());
+                let red = count.filter(|count| *count >= failures::RED_AFTER).map(|_| code);
+                return Err(Unprepared { red, output });
+            }
+        }
+    }
+    // A counter that cannot be removed does not take the result from a good prepare.
+    if let Some(file) = &counter {
+        drop(failures::clear(file));
+    }
+    Ok(())
+}
+
+/// The exit code of one prepare and, with a store, the end of its output if it is not 0.
+fn prepare_once(
+    prepare: Prepare,
+    folder: &Path,
+    host: &Host,
+    store: Option<&ProjectStore>,
+) -> (Option<i32>, Option<String>) {
+    let Some(store) = store else {
+        return (prepare.run(folder, host, PREPARE_TIMEOUT_SECS), None);
+    };
+    // One name per call: gates of one project can run at the same time.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let log = store.root().join(format!("prepare.log.{}.{call}", std::process::id()));
+    let code = prepare.run_logged(folder, host, PREPARE_TIMEOUT_SECS, &log);
+    let failed = code.is_some_and(|code| code != 0);
+    let output = failed.then(|| tail(&log).ok()).flatten();
+    // A log that is left over does no harm: no later call reads it.
+    drop(fs::remove_file(&log));
+    (code, output)
+}
+
+/// The last [`PREPARE_OUTPUT_BYTES`] of `log` as text.
+fn tail(log: &Path) -> io::Result<String> {
+    let mut file = File::open(log)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(PREPARE_OUTPUT_BYTES)))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The sandbox words for `folder`, if the sandbox can run a command that cannot fail by itself.
@@ -730,6 +825,49 @@ mod tests {
         let got: Vec<_> = gate.steps.iter().map(|s| s.exit).collect();
         assert_eq!(got, [None, None]);
         assert!(!folder.0.join("ran").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_third_prepare_failure_in_a_row_is_red() -> std::io::Result<()> {
+        let folder = Folder::new("third")?;
+        let homes = Folder::new("homes-third")?;
+        let sandbox = with_homes(&homes)?;
+        library(&folder.0, "sample", "")?;
+        let manifest = folder.0.join("Cargo.toml");
+        let good = std::fs::read_to_string(&manifest)?;
+        let steps = [step("touch ran", false), step("true", false)];
+        let fails = |text: &str, expected: &[bool]| -> std::io::Result<()> {
+            std::fs::write(&manifest, text)?;
+            for red in expected {
+                let run = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+                let got: Vec<_> = run.gate.steps.iter().map(|s| s.exit).collect();
+                assert_eq!(got, [red.then_some(101), None], "{text}");
+                let output = run.prepare_output.unwrap_or_default();
+                assert!(output.contains("error") && output.contains("Cargo.toml"), "{output}");
+            }
+            assert!(!folder.0.join("ran").exists());
+            Ok(())
+        };
+        fails("[package", &[false, false, true, true])?;
+        fails("[package\n", &[false, false])?;
+        std::fs::write(&manifest, good)?;
+        let run = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        assert_eq!(run.gate.steps[0].exit, Some(0));
+        assert_eq!(run.prepare_output, None);
+        // Without the lock of the good prepare the fingerprint is the earlier one again.
+        std::fs::remove_file(folder.0.join("Cargo.lock"))?;
+        fails("[package\n", &[false, false, true])?;
+        // The logs are removed and the counter is all that the failures leave.
+        let real = std::fs::canonicalize(&folder.0)?;
+        let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
+        let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
+        for entry in std::fs::read_dir(store.root())? {
+            let name = entry?.file_name();
+            assert!(!name.to_string_lossy().starts_with("prepare.log"), "{name:?}");
+        }
+        assert!(store.root().join("prepare.failures").is_file());
         Ok(())
     }
 
