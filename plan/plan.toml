@@ -12526,3 +12526,25 @@ files = ["crates/kapel-project/src/connections.rs"]
 size = 90
 check = "cargo test -p kapel-project"
 what = """R-140. In connections.rs: `pub const CONNECTIONS_SET: &str = "project_connections_set"`, data {connections: [names], primary: name}. `pub fn set_connections(project: &str, events: &[Recorded], who: Who, connections: &[String], primary: &str) -> Result<Event, ConnectionsError>` (seq 0 event, not appended, in the style of projectsystem::switch_system): NotRegistered, then NotOwner, then check_list with the names of kapel_system::connection::Connections::from_events(events). Tests with a real journal: the two refusals that need events and the event's fields; keep the setup small. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: the local run resumes its work after a restart
+
+[[unit]]
+id = "U-1069"
+item = "P-026"
+title = "after a restart the feed gives orphaned units out again and finishes merged ones"
+deps = ["U-1047", "U-1057"]
+files = ["crates/kapel/src/resume.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-015, R-099. Wire recover.rs into the running feed. New module resume.rs holding the restart state of one LocalFeed: on its FIRST signals() call it calls recover::recover(core, project, plan) (an error is printed and the call is repeated at the next turn, nothing else of the resume happens before it succeeded) and notes the plan units whose status is Merged and that have a result_handed_in of this project (the core died between the merge and its full run: the full gate ran on the merged commit, so one Signal::FullRun {unit, green: true} is given for each, once). On every call it gives Signal::Rework {unit} for each unit of recover::to_give_out. Rework can be refused (usage at the stop threshold, an archived project) and the unit then stays in to_give_out: so a unit's Rework is given again only when the usage percent of the feed's latest reading differs from the one at its last attempt (LocalFeed::reading is called before signals; remember the percent there), never at every turn. The resume signals come before the other signals of the first call, so orphaned units are given out before any new unit. The usage stop and archive refusals stay the loop's. Held merges need nothing: the held set is in memory only, so a restarted feed tries a queued unit again; say that in the module header or a comment. Reviews in progress need nothing more: the orphaned unit is given out again and its new executor hands in. Tests on a real journal: first call gives Rework for an orphaned unit and FullRun for a merged unit of this project only; the second call with the same percent gives nothing for them; a changed percent gives Rework again while the unit is still orphaned; after a run_queued of the unit no more Rework. Keep edits in feed.rs small."""
+
+[[unit]]
+id = "U-1070"
+item = "P-026"
+title = "a killed local run resumes: executor, review and held merge"
+deps = ["U-1069"]
+files = ["crates/kapel/tests/restart.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-099. New end-to-end test crates/kapel/tests/restart.rs (Linux, same shape and stand-in claude program as tests/local_run.rs; keep its helpers short, every wait has a deadline). One test: a unit is given out to a stand-in executor that, the first time (marker file outside the repository), never ends its turn; after the executor session is in the journal the driver and the core are dropped (the host kills its sessions) and a new core and driver are built on the same journal and folders; the unit must reach Done, with session_dropped for the first executor, a unit_orphaned event, a second executor session and one merge on main. Second case, same file: the same with the first REVIEWER never answering (the restart happens after the reviewer session is in the journal): the unit is given out again and reaches Done. Third case: a merge that is held the first time (for example the unit branch moved away, or the first run of a gate step gives no result by a marker file) is retried by the restarted core and the unit reaches Done. If a case cannot be built without changing product code, report exactly why instead of changing product code."""
