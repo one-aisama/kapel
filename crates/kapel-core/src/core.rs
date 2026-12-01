@@ -588,6 +588,31 @@ mod tests {
     }
 
     #[test]
+    fn inner_batch_that_appended_before_failing_leaves_nothing() -> R {
+        let dir = tmp("batchinner")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        cmd(&mut core, "run", json!({}))?;
+        let (events, file) = (core.events.clone(), std::fs::read(&path)?);
+        let result = core.batch(|c| {
+            cmd(c, "pause", json!({}))?;
+            let inner = c.batch(|c| {
+                cmd(c, "resume", json!({}))?;
+                Err::<(), _>(CoreError::UnknownCommand)
+            });
+            assert!(matches!(inner, Err(CoreError::UnknownCommand)));
+            cmd(c, "retry", json!({}))
+        });
+        assert!(matches!(result, Err(CoreError::BatchAborted)));
+        assert_eq!((&core.events, std::fs::read(&path)?), (&events, file));
+        cmd(&mut core, "stop", json!({}))?;
+        let reopened = Core::open_quiet(&path)?;
+        assert_eq!((reopened.events.len(), reopened.torn_tail()), (2, false));
+        assert_eq!(reopened.events, core.events);
+        Ok(())
+    }
+
+    #[test]
     fn failed_commit_sets_fault_and_leaves_memory_unchanged() -> R {
         let dir = tmp("batchfault")?;
         let path = dir.join("j.jsonl");
