@@ -9779,3 +9779,15 @@ files = ["crates/kapel-sessions/src/overview.rs"]
 size = 25
 check = "cargo test -p kapel-sessions"
 what = """R-139. Non-blocking review notes on the overview units (R-051), no behaviour change. 1) The first doc line of sessions_by_state says the rows are those of session_rows split by group, which no longer holds in full since a session_result after the latest permission_request changes the row's state and group: make the doc comment say it in one accurate sentence or two. 2) The test journal helper removes the journal file while the Journal is still open, which would leave the temp file behind on Windows: drop the journal before removing the file."""
+
+# ---------- units added by a sub-center for item P-029: SC-66 Os::ALL in the launch args test (asked by the center, SC-62 report)
+
+[[unit]]
+id = "U-812"
+item = "P-029"
+title = "kapel-sessions: the launch args test walks Os::ALL"
+deps = []
+files = ["crates/kapel-sessions/src/launchargs.rs"]
+size = 8
+check = "cargo test -p kapel-sessions"
+what = """R-051 note, test only. In launchargs.rs the test windows_and_unrestricted_carry_none loops over a hand-written list of all systems ([Os::Linux, Os::Macos, Os::Windows]): loop over kapel_device::card::Os::ALL instead, so a new system is covered by itself. Change nothing else; the other lists in this file name only some systems or carry data per system and stay."""
