@@ -8,7 +8,6 @@ use std::thread::JoinHandle;
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
-use kapel_device::card::Os;
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
@@ -22,6 +21,7 @@ use serde_json::{Value, json};
 use crate::drive::Feed;
 use crate::gatejob::{gate_steps, spawn_gate};
 use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::queued::next_queued;
 use crate::reviews::{ReviewCtx, Reviews};
@@ -86,6 +86,8 @@ impl LocalFeed {
                 }
                 TurnEnd::Nudge(message) => {
                     parts.host.send(number, &message);
+                    let data = json!({"session": number, "message": message});
+                    self.note(core, "executor_nudged", unit, data);
                     self.nudged.insert(number.clone());
                     return;
                 }
@@ -211,11 +213,7 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
         repo: &parts.repo,
         project: &parts.project.name,
         env_version: &parts.project.env_version,
-        system: if cfg!(target_os = "macos") {
-            Os::Macos
-        } else {
-            Os::Linux
-        },
+        system: local_os(),
     }
 }
 
