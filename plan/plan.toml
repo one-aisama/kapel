@@ -8175,3 +8175,25 @@ files = ["crates/kapel/src/drive.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-010, R-037. In trait Feed: reading takes `&mut Core` (a usage reading may record a journal event), signals takes `&mut Core` (the feed records what it saw in a session stream), and a new fn base_tip(&mut self) -> Option<String> gives the commit the main branch is at now. Driver::turn: reading first (None still does nothing), then signals, then inputs.base_tip = feed.base_tip() (after signals, so a merge the feed reports is already in the tip), then the context is built and the steps run. A Next that started nothing is skipped only while the journal, the reading AND the base tip stay the same. Update the stand-in feed of the tests; add a test: the tip the feed gives is the one the give-out sees (a feed giving None for the tip gets no unit started; once it gives a commit the unit starts, with no other journal change in between required by the test)."""
+
+# ---------- units added by a sub-center for item P-022: SC-51: end-to-end run, group D
+
+[[unit]]
+id = "U-671"
+item = "P-022"
+title = "Unit folder: a local clone on the unit branch"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New module unitclone.rs in kapel-wire (R-015, R-077): `create_unit_folder(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError>`: `git clone -q --local --no-hardlinks --no-checkout <repo> <folder>` (no hard links: an agent that writes in its clone must not be able to change object files of the main repository), then in the clone `git checkout -q -b unit/<unit> <base>`. git is run without a shell; a failing git is CloneError::Git { args, stderr } and never ignored. Refused before any git run: a folder that already exists; unit or base that is empty or starts with '-'; unit with characters other than ASCII letters, digits, '-' and '_'. Tests use real git in temp folders (testdir::TestDir; see the repository/commit helpers in unitdiff.rs tests): the clone is on unit/U-1 at base even when main has moved on; a commit in the clone leaves the main repository's refs unchanged; no file under the clone's .git/objects is the same inode as one of the main repository (cfg(unix)); existing folder and bad names are refused; unknown base is a git error."""
+
+[[unit]]
+id = "U-672"
+item = "P-022"
+title = "Unit folder: reading the hand-in without trusting the clone's git config"
+deps = ["U-671"]
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """In unitclone.rs (R-058, R-077): `read_hand_in(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<HandInRead, CloneError>` with `enum HandInRead { Commit(String), NoCommit, Dirty, WrongBranch }`. SECURITY: the unit folder is writable by an agent, so NO git command may run with the folder as its repository (no `git -C <folder>`): its .git/config could name commands (fsmonitor, filters, hooks) that git would execute outside the sandbox. All commands run on the main repository `repo`: (1) `git -C repo ls-remote --symref <folder> HEAD`: HEAD must be the symref refs/heads/unit/<unit>, else WrongBranch; the hash it gives is the tip; tip == base -> NoCommit. (2) `git -C repo fetch -q --no-tags <folder> +refs/heads/unit/<unit>:refs/heads/unit/<unit>` (this is the fetch into the main repository; use the same name checks as create_unit_folder; fetching only the unit refspec must never touch main). The fetched ref must equal the tip, and base must be its ancestor (`merge-base --is-ancestor`), else WrongBranch. (3) Tree clean: with environment GIT_INDEX_FILE = a fresh temp index file (removed afterwards, also on error) and `git --git-dir=<repo git dir> --work-tree=<folder>` run `read-tree <tip>`, then `diff-files --quiet --ignore-submodules=all` after `update-index -q --refresh`, and `ls-files --others --exclude-standard` run with the work tree as current directory; any change or untracked file -> Dirty. Check that none of this writes into repo's own index or the folder. Resolve <repo git dir> with `git -C repo rev-parse --absolute-git-dir`. Tests with real git: a commit gives Commit(hash) and repo has refs/heads/unit/U-1 at it; no commit -> NoCommit; modified and untracked files -> Dirty; another branch checked out -> WrongBranch; (cfg(unix)) a core.fsmonitor command set in the clone's config that would create a marker file is NOT executed."""
