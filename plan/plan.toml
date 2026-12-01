@@ -6189,3 +6189,35 @@ files = ["crates/kapel-core/src/server.rs"]
 size = 35
 check = "cargo test -p kapel-core"
 what = """Serves R-010. In serve() of crates/kapel-core/src/server.rs any accept error other than would-block stops the whole core (stop flag set, serve returns the error), so one interface that closes at the wrong moment can end the core where the system reports that as an accept error (connection aborted or reset; interrupted calls too). Add fn transient_accept(e: &io::Error) -> bool: true for the kinds ConnectionAborted, ConnectionReset and Interrupted; such an error sleeps POLL and goes on accepting; would-block and timed-out keep today's behaviour; every other error still stops the server as today. Tests in server.rs: the classification of each of these kinds and of two fatal ones (for example PermissionDenied and Other). Change nothing else."""
+
+# ---------- units added by a sub-center for item P-020: SC-15b: non-blocking review notes of U-338, U-446, U-447, U-391 (R-051)
+
+[[unit]]
+id = "U-494"
+item = "P-020"
+title = "kapel-reqs: the latest view word on a record decides"
+deps = []
+files = ["crates/kapel-reqs/src/view.rs"]
+size = 45
+check = "cargo test -p kapel-reqs"
+what = """R-026, review note of U-338. In view.rs any Yes confirms a record even when a later No exists for the same target. Follow the rule of kapel-project retelling::confirmed: words are in journal order (say so in the doc comment), and among the View words of this project with this record target the latest one decides; it confirms only when its verdict is Yes (a later No or a later word without a verdict makes the record wait again). Words of another kind, project or target are skipped. Tests: Yes then No waits; No then Yes is confirmed; Yes then a word without a verdict waits; a later unrelated No changes nothing."""
+
+[[unit]]
+id = "U-495"
+item = "P-020"
+title = "kapel-reqs: ids with surrounding spaces are not written into a remark item"
+deps = ["U-494"]
+files = ["crates/kapel-reqs/src/remark.rs"]
+size = 40
+check = "cargo test -p kapel-reqs"
+what = """R-033, review notes of U-446 and U-447. In remark.rs the id and title are trimmed only for the empty check, so a remark id ' 7' is written as the parent 'remark: 7' and an item id ' P-2' is stored with its leading space. An item id or a remark id with leading or trailing whitespace is refused with the refusal value the module already uses for that id (empty item id: EmptyId; remark: UnknownRemark), even when a recorded remark holds the same spaced id. The title is stored trimmed. Tests for each of the three."""
+
+[[unit]]
+id = "U-496"
+item = "P-020"
+title = "kapel-reqs: tests pin the record fingerprint"
+deps = ["U-495"]
+files = ["crates/kapel-reqs/src/view.rs"]
+size = 35
+check = "cargo test -p kapel-reqs"
+what = """R-026, review note of U-391. The tests of view.rs compute expected targets with the function under test, so nothing checks that the fingerprint stays the same across builds, or that only the title, What and Check count. Add tests only: one literal expected target for a fixed small record (take the digest from an independent tool such as sha256sum over title, What and Check joined by line feeds), and one showing that a changed Origin or Source or another position of the record in the document gives the same target."""
