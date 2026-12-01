@@ -1,17 +1,17 @@
 //! Device pool rebuilt from journal events.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_device::vanish::{Vanished, sweep};
 use kapel_device::{DeviceCard, DeviceId, Pool, PoolState, Verdict};
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use serde_json::{Value, json};
 
 /// R-060, R-099: a pool change as an event of the device; kinds are `device_added`,
 /// `device_confirmed`, `device_rejected`, `device_vanished`, `device_retired` and `device_reconnected`.
 pub fn device_event(kind: &str, id: &DeviceId, data: Value) -> Event {
-    let mut event = draft(kind, Role::Program, None, data);
+    let mut event = draft_in(KAPEL_WIDE, kind, Role::Program, None, data);
     event.device = Some(id.as_str().to_string());
     event
 }
@@ -125,6 +125,7 @@ pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_device::parse_devices;
@@ -231,6 +232,12 @@ mod tests {
         let gone = sweep_and_record(&mut core, &mut pool, 1010, 100)?;
         assert_eq!(gone.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
         assert_eq!(vanished_events(&core), vec![Some("a".to_string())]);
+        let mut events = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .filter(|e| e.device.is_some());
+        assert!(events.all(|e| e.project == KAPEL_WIDE));
         assert_eq!(pool.state(&id("a")?), Some(PoolState::Vanished));
         assert_eq!(pool.state(&id("b")?), Some(PoolState::InPool));
         Ok(())

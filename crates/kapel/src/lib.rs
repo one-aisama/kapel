@@ -13,6 +13,7 @@ mod localos;
 pub mod mergejob;
 pub mod projectfiles;
 pub mod queued;
+pub mod recover;
 mod reviewjournal;
 pub mod reviews;
 pub mod serve;

@@ -16,6 +16,7 @@ use crate::host::Host;
 use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
+use crate::storeuse::StoreLock;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
@@ -150,8 +151,8 @@ fn mark_build(sandbox: &Sandbox, store: Option<&ProjectStore>) {
     }
 }
 
-/// A project store with its lock against removal, held until the file is dropped.
-type InUse = (ProjectStore, File);
+/// A project store with its lock against removal, held until the guard is dropped.
+type InUse = (ProjectStore, StoreLock);
 
 /// The sandbox of this gate and the project store made for it, if one was needed; `None` means
 /// that the project's store cannot be had.

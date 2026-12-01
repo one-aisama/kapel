@@ -17,6 +17,9 @@ use std::collections::HashMap;
 
 /// The only thing that touches a real session.
 pub trait Harness {
+    /// The system the unit of the next worker request was given out under, if recorded (R-135).
+    fn unit_system(&mut self, _system: Option<String>) {}
+
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
 
@@ -103,6 +106,7 @@ impl<H: Harness> SessionExecutor<H> {
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn start_review(&mut self, unit: &str, events: &[Recorded]) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
+        self.harness.unit_system(system_of_unit(&self.project, unit, events));
         let request = self.requested(Role::Reviewer, unit)?;
         self.under_unit_system(&request, unit, events)?;
         let unrecorded = |reason| Rejected { reason, event: None };
@@ -162,6 +166,7 @@ impl<H: Harness> SessionExecutor<H> {
 impl<H: Harness> Executor for SessionExecutor<H> {
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
+        self.harness.unit_system(system_of_unit(&self.project, unit, events));
         let request = self.requested(Role::Executor, unit)?;
         self.under_unit_system(&request, unit, events)?;
         let status = State::from_events(events).status(unit);
@@ -222,10 +227,16 @@ pub(crate) mod tests {
     use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
     use kapel_gate::reviewtask::{answer_section, build_review_task};
+    use kapel_journal::Who;
     use kapel_metrics::settings::Settings;
     use kapel_model::UnitStatus;
     use kapel_plan::{MoveProof, parse_plan};
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_project::systemuse::given_out_event;
     use kapel_runs::run::RunId;
     use kapel_sessions::{Effort, NewSession, Permissions, StartItem, SystemRef, WorkerInput};
 
@@ -614,6 +625,102 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let reviewed = executor.review("U-001", &events).ok_or("no reviews")?;
         reviewed.map_err(|refused| refused.reason)?;
         assert_eq!(executor.harness.launched.len(), 2);
+        Ok(())
+    }
+
+    /// A stand-in that asks for the next worker under the system it was told.
+    struct Following(StandIn, Option<String>);
+
+    impl Harness for Following {
+        fn unit_system(&mut self, system: Option<String>) {
+            self.1 = system;
+        }
+
+        fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
+            let mut request = self.0.request(role, unit)?;
+            if let Some(system) = self.1.take() {
+                request.system.name = system;
+            }
+            Ok(request)
+        }
+
+        fn parents(&mut self, unit: &str) -> Vec<ParentText> {
+            self.0.parents(unit)
+        }
+
+        fn base(&mut self, unit: &str) -> Option<String> {
+            self.0.base(unit)
+        }
+
+        fn launch(&mut self, started: &Started) -> Result<(), String> {
+            self.0.launch(started)
+        }
+    }
+
+    #[test]
+    fn a_worker_is_asked_for_under_the_system_of_the_give_out_and_admitted() -> R {
+        let dir = TestDir::new("sessionexec", "asked-system")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let element = Element {
+            id: "a".into(),
+            kind: ElementKind::Guard,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "x".into(),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![element],
+            docs: Vec::new(),
+        };
+        let card = register(1, "p", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(registration_event(&card, owner)?)?;
+        let switched = |system| {
+            let data = json!({"system": system});
+            let mut event = crate::base::draft("project_system_switched", Role::Owner, None, data);
+            event.project = "p".into();
+            event
+        };
+        core.record(switched("old"))?;
+        let given = given_out_event("p", "U-001", core.events_after(0)).ok_or("no give-out")?;
+        core.record(given)?;
+        core.record(switched("new"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let mut data = crate::base::draft(
+            "result_handed_in",
+            Role::Executor,
+            Some("U-001"),
+            json!({"commit": "c1"}),
+        );
+        data.project = "p".into();
+        core.record(data)?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let stand_in = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(Following(stand_in, None), "p".into(), plan, rules, None);
+        let admitted = executor.admit("U-001", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        assert_eq!(executor.start("U-001")?.session.system.name, "old");
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        assert_eq!(reviewed.map_err(|refused| refused.reason)?.system.name, "old");
         Ok(())
     }
 

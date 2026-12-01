@@ -8,6 +8,7 @@ use kapel_journal::Recorded;
 /// Records the stuck analysis event of a stuck counter action; other actions record nothing (R-099, R-119).
 pub fn record_counter_action(
     core: &mut Core,
+    project: &str,
     unit: &str,
     action: CounterAction,
 ) -> Result<Option<Recorded>, CoreError> {
@@ -25,7 +26,7 @@ pub fn record_counter_action(
         .map(Recorded::event)
         .find(|e| e.kind == "merge_failed" && e.unit.as_deref() == Some(unit))
         .map(|e| e.seq);
-    let event = stuck_analysis(unit, &format!("{reason:?}"), cause_seq);
+    let event = stuck_analysis(project, unit, &format!("{reason:?}"), cause_seq);
     core.record(event).map(|r| Some(r.clone()))
 }
 
@@ -75,13 +76,14 @@ mod tests {
             (StuckReason::NoMovement, "NoMovement"),
         ] {
             let (_dir, mut core) = core_with_failure(name)?;
-            let rec = record_counter_action(&mut core, "U-1", stuck(reason))?.ok_or(CoreError::SeqExhausted)?;
+            let rec = record_counter_action(&mut core, "web", "U-1", stuck(reason))?.ok_or(CoreError::SeqExhausted)?;
             let analyses = core
                 .events_after(0)
                 .iter()
                 .filter(|r| r.event().kind == "stuck_analysis");
             assert_eq!(analyses.count(), 1);
             assert_eq!(rec.event().data, Some(json!({"analysis": name})));
+            assert_eq!(rec.event().project, "web");
         }
         Ok(())
     }
@@ -91,7 +93,7 @@ mod tests {
         let (_dir, mut core) = core_with_failure("quiet")?;
         let before = core.events_after(0).len();
         for action in [CounterAction::Continue, CounterAction::CutFiner] {
-            assert!(record_counter_action(&mut core, "U-1", action)?.is_none());
+            assert!(record_counter_action(&mut core, "web", "U-1", action)?.is_none());
         }
         assert_eq!(core.events_after(0).len(), before);
         Ok(())
@@ -101,7 +103,7 @@ mod tests {
     fn the_analysis_points_at_the_merge_failed_event() -> Result<(), CoreError> {
         let (_dir, mut core) = core_with_failure("cause")?;
         let failed_seq = core.events_after(0).last().map(|r| r.event().seq);
-        let rec = record_counter_action(&mut core, "U-1", stuck(StuckReason::NoMovement))?;
+        let rec = record_counter_action(&mut core, "web", "U-1", stuck(StuckReason::NoMovement))?;
         let event = rec.ok_or(CoreError::SeqExhausted)?.event().clone();
         assert_eq!(event.unit.as_deref(), Some("U-1"));
         assert_eq!(event.cause, failed_seq);

@@ -2,6 +2,7 @@
 
 use crate::codec::{decode_request, encode_line};
 use crate::core::{Core, CoreError};
+use crate::pages::{NoPages, Pages, Refusal};
 use crate::protocol::{ErrorCode, PROTOCOL_VERSION, Request, Response};
 
 /// Per-connection state.
@@ -21,8 +22,20 @@ fn error(code: ErrorCode, message: &str) -> Vec<Response> {
     }]
 }
 
-/// Answers one request. The first request of a connection must be `hello`.
+fn refusal(refusal: Refusal) -> Vec<Response> {
+    match refusal {
+        Refusal::Refused(message) => error(ErrorCode::Refused, &message),
+        Refusal::Unavailable(message) => error(ErrorCode::Unavailable, &message),
+    }
+}
+
+/// Answers one request of a core that serves no pages.
 pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<Response> {
+    handle_with(core, session, request, &mut NoPages)
+}
+
+/// Answers one request; `pages` answers pages and actions. The first request of a connection must be `hello`.
+pub fn handle_with(core: &mut Core, session: &mut Session, request: Request, pages: &mut dyn Pages) -> Vec<Response> {
     match request {
         Request::Hello { version } if version == PROTOCOL_VERSION => {
             session.greeted = true;
@@ -53,6 +66,12 @@ pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<R
             Err(e @ CoreError::UnknownCommand) => error(ErrorCode::UnknownCommand, &e.to_string()),
             Err(e) => error(ErrorCode::JournalUnwritable, &e.to_string()),
         },
+        Request::Page { query } => pages
+            .page(core, &query)
+            .map_or_else(refusal, |page| vec![Response::Page { page: Box::new(page) }]),
+        Request::Act { action } => pages
+            .act(core, &action)
+            .map_or_else(refusal, |done| vec![Response::Done { seq: done.seq }]),
     }
 }
 
@@ -79,8 +98,13 @@ pub fn pending_events(core: &Core, session: &mut Session) -> Vec<Response> {
 
 /// Decodes one line, handles it and encodes every response. A bad line gives one `bad_request`.
 pub fn respond_line(core: &mut Core, session: &mut Session, line: &str) -> Vec<String> {
+    respond_line_with(core, session, line, &mut NoPages)
+}
+
+/// Like `respond_line`, with `pages` answering pages and actions.
+pub fn respond_line_with(core: &mut Core, session: &mut Session, line: &str, pages: &mut dyn Pages) -> Vec<String> {
     let responses = match decode_request(line) {
-        Ok(request) => handle(core, session, request),
+        Ok(request) => handle_with(core, session, request, pages),
         Err(e) => error(ErrorCode::BadRequest, &e.to_string()),
     };
     responses.iter().filter_map(|r| encode_line(r).ok()).collect()

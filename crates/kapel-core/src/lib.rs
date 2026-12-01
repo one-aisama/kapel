@@ -5,5 +5,6 @@ pub mod codec;
 pub mod core;
 pub mod failures;
 pub mod handler;
+pub mod pages;
 pub mod protocol;
 pub mod server;

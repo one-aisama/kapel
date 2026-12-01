@@ -1,0 +1,197 @@
+//! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
+
+use crate::centeranswer::ANSWER_FORMAT;
+use crate::centercase::Case;
+use kapel_gate::reviewtask::ParentText;
+use kapel_journal::{Event, Recorded};
+use kapel_plan::PlanFile;
+use serde_json::Value;
+
+const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
+You only read and decide, the program carries the decision out.
+Decide one of:
+- rework: the executor works again with your note.
+- cut: split the unit into 2 or more smaller parts; the old unit is dropped.
+- withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
+- ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
+set withdraw_item true to ask to withdraw the item of this unit.
+";
+
+/// The kinds of events about a unit that the center reads.
+const KINDS: [&str; 12] = [
+    "gate_result",
+    "system_gate_result",
+    "review_verdict",
+    "merge_failed",
+    "merge_blocked",
+    "review_failed",
+    "executor_gave_up",
+    "session_start_rejected",
+    "session_dropped",
+    "result_refused",
+    "center_decision",
+    "inbox_item_answered",
+];
+/// The kinds journaled under a fixed project name: the project of such an event is not compared.
+const FIXED_PROJECT: [&str; 4] = [
+    "gate_result",
+    "system_gate_result",
+    "review_verdict",
+    "inbox_item_answered",
+];
+const LAST_EVENTS: usize = 20;
+const LINE_CHARS: usize = 2000;
+
+/// One line for each of the last events about the unit, in journal order.
+fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
+    let about = |e: &&Event| {
+        let kind = e.kind.as_str();
+        let names = |key: &str| {
+            let value = e.data.as_ref().and_then(|d| d.get(key));
+            value.and_then(Value::as_str) == Some(unit)
+        };
+        let named = if kind == "inbox_item_answered" {
+            names("unit_to_release")
+        } else {
+            e.unit.as_deref() == Some(unit) || names("unit")
+        };
+        named && KINDS.contains(&kind) && (e.project == project || FIXED_PROJECT.contains(&kind))
+    };
+    let back = events.iter().rev().map(Recorded::event);
+    let mut lines: Vec<String> = back
+        .filter(about)
+        .take(LAST_EVENTS)
+        .map(|e| {
+            let data = e.data.as_ref().unwrap_or(&Value::Null);
+            let line = format!("{} {data}", e.kind);
+            line.chars().take(LINE_CHARS).chain(['\n']).collect()
+        })
+        .collect();
+    lines.reverse();
+    lines.concat()
+}
+
+/// The whole task of a fresh center session about one case.
+pub fn case_prompt(
+    events: &[Recorded],
+    project: &str,
+    plan: &PlanFile,
+    case: &Case,
+    parents: &[ParentText],
+    folder: &str,
+) -> String {
+    let mut text = format!("{PREAMBLE}\nCase: {}\n", case.kind.name());
+    if let Some(unit) = plan.units.iter().find(|u| u.id == case.unit) {
+        text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
+        text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
+        text += &format!("Check: {}\n", unit.check);
+        text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        if let Some(item) = plan.items.iter().find(|i| i.id == unit.item) {
+            let view = if item.view { "yes" } else { "no" };
+            text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
+        }
+    }
+    for parent in parents {
+        text += &format!("Parent {}: {}\n", parent.id, parent.text);
+    }
+    let journal = journal_lines(events, project, &case.unit);
+    text + &format!("Code: {folder}\n\n## What the journal says\n{journal}\n## Answer\n{ANSWER_FORMAT}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::draft_in;
+    use crate::centercase::CaseKind;
+    use crate::testdir::TestDir;
+    use kapel_core::core::Core;
+    use kapel_model::Role;
+    use serde_json::json;
+
+    const PLAN: &str = "wave=1
+settings={cut_target_lines=77}
+item=[{id='P-1',title='the item',wave=1,view=true}]
+unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs'],size=55,check='the check'}]";
+
+    #[test]
+    fn the_parts_are_present_in_order() -> Result<(), Box<dyn std::error::Error>> {
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::RolledBack,
+            seq: 1,
+        };
+        let parents = [("R-1", "first"), ("R-2", "second")].map(|(id, text)| ParentText {
+            id: id.to_string(),
+            text: text.to_string(),
+        });
+        let text = case_prompt(&[], "mine", &plan, &case, &parents, "/code");
+        let mut rest = text.as_str();
+        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|withdraw:|owner's word|\
+            ask:|set withdraw_item true|Case: rolled_back|Unit U-1: the title|What: the what|Files: a.rs, b.rs|\
+            Size: 55|Check: the check|Cut target: 77|Plan item P-1: the item|Owner's view: yes|\
+            Parent R-1: first|Parent R-2: second|Code: /code|## Answer";
+        for part in parts.split('|') {
+            let (_, after) = rest.split_once(part).ok_or(part)?;
+            rest = after;
+        }
+        assert_eq!(rest, format!("\n{ANSWER_FORMAT}"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_journal_part_has_the_last_events_of_this_unit_and_project() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "journal")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut note = |project: &str, kind: &str, unit: Option<&str>, data: Value| {
+            core.record(draft_in(project, kind, Role::Program, unit, data))
+                .map(drop)
+        };
+        for n in 0..19 {
+            note("mine", "merge_failed", Some("U-1"), json!({"n": n}))?;
+        }
+        note("mine", "merge_failed", Some("U-2"), json!({"unit": "U-2"}))?;
+        note("other", "merge_failed", Some("U-1"), json!({}))?;
+        note("mine", "note", Some("U-1"), json!({}))?;
+        note(
+            "kapel",
+            "inbox_item_answered",
+            Some("U-1"),
+            json!({"unit_to_release": "U-2"}),
+        )?;
+        note("kapel", "inbox_item_answered", None, json!({"unit_to_release": "U-1"}))?;
+        for kind in ["gate_result", "system_gate_result", "review_verdict"] {
+            note("kapel", kind, Some("U-1"), json!({}))?;
+        }
+        note("mine", "result_refused", None, json!({"unit": "U-1"}))?;
+        // Three bytes for each character, so a cut by bytes would split one or keep too few.
+        note("mine", "session_dropped", Some("U-1"), json!("\u{20ac}".repeat(3000)))?;
+
+        let got = journal_lines(core.events_after(0), "mine", "U-1");
+        let mut want: Vec<String> = (5..19).map(|n| format!("merge_failed {{\"n\":{n}}}")).collect();
+        want.extend(
+            [
+                r#"inbox_item_answered {"unit_to_release":"U-1"}"#,
+                "gate_result {}",
+                "system_gate_result {}",
+                "review_verdict {}",
+                r#"result_refused {"unit":"U-1"}"#,
+            ]
+            .map(String::from),
+        );
+        let start = "session_dropped \"";
+        want.push(format!("{start}{}", "\u{20ac}".repeat(2000 - start.len())));
+        assert_eq!(got.lines().collect::<Vec<_>>(), want);
+
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let section = format!("Code: /code\n\n## What the journal says\n{got}\n## Answer\n");
+        assert!(text.contains(&section));
+        Ok(())
+    }
+}

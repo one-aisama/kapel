@@ -33,7 +33,10 @@ def sh(cmd, heavy=False, secs=110, tries=15, pause=20):
             break
         time.sleep(pause)
     out = (p.stdout + p.stderr).strip().splitlines()
-    return p.returncode, "\n".join(out[-25:])
+    # The failing tests are named first: the last 25 lines alone often cut their names off (2026-12-01).
+    failed = [l for l in out if re.match(r"^(---- .+ stdout ----|test .+ \.\.\. FAILED|thread .+ panicked at )", l)][:20]
+    head = ["failing:", *failed, "last lines:"] if p.returncode and failed else []
+    return p.returncode, "\n".join(head + out[-25:])
 
 
 def no_result_codes():
@@ -130,8 +133,9 @@ def modules_check():
 
 
 def covered_by_workspace_tests(check):
-    """True for `cargo test -p <crate>...` with at most one plain test-name filter and no other options."""
-    return re.fullmatch(r"cargo test(?: -p [A-Za-z0-9_-]+)+(?: [A-Za-z0-9_:]+)?", check.strip()) is not None
+    """True for `cargo test -p <crate>...` (at most one plain test-name filter, no other options), or several joined by &&."""
+    one = r"cargo test(?: -p [A-Za-z0-9_-]+)+(?: [A-Za-z0-9_:]+)?"
+    return re.fullmatch(rf"{one}(?: && {one})*", check.strip()) is not None
 
 
 def steps(unit_check):
