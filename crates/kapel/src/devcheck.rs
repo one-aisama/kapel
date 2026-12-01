@@ -1,6 +1,7 @@
 //! The local device check before the build loop starts (R-057, R-061, R-083).
 
-use kapel_device::card::{DeviceCard, DeviceId, Kind, Os, Processor, session_programs};
+use crate::localos::local_os;
+use kapel_device::card::{DeviceCard, DeviceId, Kind, Processor, session_programs};
 use kapel_device::confirm::Verdict;
 use kapel_device::fit::{Need, fit_session};
 use kapel_device::pool::Pool;
@@ -86,11 +87,7 @@ fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result
         .zip(commands.iter().zip(flags))
         .filter_map(|(name, (command, flag))| Some((name.to_string(), probe(command, flag, limit)?)))
         .collect();
-    let os = if cfg!(target_os = "macos") {
-        Os::Macos
-    } else {
-        Os::Linux
-    };
+    let os = local_os();
     let required = ["claude", "git"];
     let missing: Vec<&str> = required
         .iter()

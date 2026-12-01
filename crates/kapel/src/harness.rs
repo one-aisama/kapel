@@ -2,8 +2,8 @@
 
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
+use crate::localos::local_os;
 use crate::unitdirs;
-use kapel_device::card::Os;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
@@ -92,18 +92,19 @@ impl Harness for LocalHarness {
     }
 
     /// An executor's unit folder is made or reused here; a reviewer's must be there already.
+    /// A number is launched once: it is forgotten here, also when the launch fails.
     fn launch(&mut self, started: &Started) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
         let unknown = || format!("session {} was not asked for", record.number);
-        let unit = self.asked.get(&record.number).ok_or_else(unknown)?;
+        let unit = self.asked.remove(&record.number).ok_or_else(unknown)?;
         let (folder, rules) = match record.role {
             Role::Executor => {
                 let main = &parts.project.main_branch;
-                let folder = unitdirs::ensure_unit_folder(&parts.repo, &parts.units, unit, main)?;
+                let folder = unitdirs::ensure_unit_folder(&parts.repo, &parts.units, &unit, main)?;
                 (folder, executor_rules())
             }
             Role::Reviewer => {
-                let folder = parts.units.join(unit);
+                let folder = parts.units.join(&unit);
                 if !folder.is_dir() {
                     return Err(format!("there is no unit folder {}", folder.display()));
                 }
@@ -111,16 +112,11 @@ impl Harness for LocalHarness {
             }
             _ => return Err(ROLES.into()),
         };
-        let os = if cfg!(target_os = "macos") {
-            Os::Macos
-        } else {
-            Os::Linux
-        };
-        let launch = started.launch(os, rules).map_err(|e| e.to_string())?;
+        let launch = started.launch(local_os(), rules).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
             tag: Tag {
                 record: record.clone(),
-                unit: unit.clone(),
+                unit,
             },
             program: "sh".into(),
             args: claude_args(record, &parts.claude, &folder, launch.args),
@@ -247,6 +243,8 @@ cat > /dev/null
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
+        let again = format!("session {} was not asked for", started.record.number);
+        assert_eq!(harness.launch(&started), Err(again));
         let seen_file = dir.0.join("claude.seen");
         let wait_seen = || {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -296,6 +294,8 @@ cat > /dev/null
             let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, "b0", "c1")
                 .map_err(|refused| refused.error)?;
             assert_eq!(harness.launch(&started), Err(error));
+            let again = format!("session {} was not asked for", started.record.number);
+            assert_eq!(harness.launch(&started), Err(again));
         }
         assert!(!folder.exists());
         Ok(())
