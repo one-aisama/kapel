@@ -264,6 +264,22 @@ async fn init_without_a_required_capability_names_it_and_kills_the_process() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn stderr_before_init_neither_stands_in_for_it_nor_blocks_it() -> R {
+    let args = ["err-first".into()];
+    let mut s = Session::start(&program()?, &args, &[], &[], Box::new(|_| None)).await?;
+    let first = timeout(Duration::from_secs(5), s.next()).await?.ok_or("closed")??;
+    assert!(matches!(first, Incoming::Init { .. }));
+    s.close().await?;
+    let mut s = Session::start(&program()?, &args, &[], &["y".into()], Box::new(|_| None)).await?;
+    let item = timeout(Duration::from_secs(5), s.next()).await?;
+    let Some(Err(SessionError::MissingCapabilities(m))) = item else {
+        return Err(format!("got {item:?}").into());
+    };
+    assert_eq!(m, ["y"]);
+    Ok(())
+}
+
 /// Pid the fake process wrote to `file`, and whether that process is gone within 5 seconds.
 async fn gone_within_5s(file: &std::path::Path) -> Result<bool, Box<dyn std::error::Error>> {
     let pid: u32 = std::fs::read_to_string(file)?.trim().parse()?;

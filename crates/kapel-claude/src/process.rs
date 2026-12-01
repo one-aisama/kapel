@@ -93,6 +93,7 @@ impl Process {
     }
 
     /// Next event; `None` once the process closed its output and stderr.
+    /// Stderr lines and stdout events have no defined order between them; each stream keeps its own order.
     pub async fn recv(&mut self) -> Option<Event> {
         self.lines.recv().await
     }

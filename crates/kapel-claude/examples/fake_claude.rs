@@ -11,6 +11,7 @@
 // "caps" <json>: init carries these capabilities, then stay alive.
 // "pid-ask" <file>: write the own pid to the file, init, ask can_use_tool (q1), stay alive.
 // "pid-bad" <file>: write the own pid to the file, no init, print a line that is not UTF-8, stay alive.
+// "err-first": 200 short stderr lines (more than the channel of Process holds), only then init, then stay alive.
 // "Stay alive" lasts 60 s at most.
 
 use filedescriptor::{FileDescriptor, Pipe, StdioDescriptor};
@@ -55,6 +56,11 @@ fn main() -> io::Result<()> {
         out(b"\xff")?;
         return stay_alive();
     }
+    if mode == "err-first" {
+        for i in 0..200 {
+            emit(io::stderr().lock(), format!("err {i}").as_bytes())?;
+        }
+    }
     let caps = if mode == "caps" { value } else { "[]" };
     let init =
         format!(r#"{{"type":"system","subtype":"init","session_id":"{pid}","model":"fake","capabilities":{caps}}}"#);
@@ -76,7 +82,7 @@ fn main() -> io::Result<()> {
             out(CAN_USE_TOOL.as_bytes())?;
             return stay_alive();
         }
-        "caps" => return stay_alive(),
+        "caps" | "err-first" => return stay_alive(),
         "pid-ask" => {
             out(CAN_USE_TOOL.as_bytes())?;
             return stay_alive();
