@@ -56,7 +56,7 @@ impl Executor for Counting {
     }
 }
 
-/// Next, Worked, Merged and FullRun of U-1; with `merge_fails` the third signal is MergeFailed.
+/// Next, Worked, Merged and FullRun of U-1; with `merge_fails` the third signal is MergeFailed, then Rework.
 fn signals(merge_fails: bool) -> R<Vec<Signal>> {
     let tip = Fingerprint::of("abc", "1");
     let passed = StepResult {
@@ -87,7 +87,8 @@ fn signals(merge_fails: bool) -> R<Vec<Signal>> {
             recheck: vec![],
             counter_delta: 1,
         };
-        return Ok(vec![Signal::Next, worked, Signal::MergeFailed(failed)]);
+        let rework = Signal::Rework { unit: "U-1".into() };
+        return Ok(vec![Signal::Next, worked, Signal::MergeFailed(failed), rework]);
     }
     let merged = Signal::Merged {
         admitted: Admitted { merged: vec![entry] },
@@ -124,15 +125,16 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
     };
     // Name, whether the merge fails, the index of the signal under test, and for a failure of each of its writes in
     // turn how many first events of the unharmed list remain: it ends on a batch boundary (the give-out of Next and
-    // the line start have batches; Worked, Merged and MergeFailed are one batch each, so nothing of them remains).
+    // the line start have batches; Worked, Merged, MergeFailed and the usage stop of Rework are one batch each, so nothing of them remains).
     // In a full run a failed give-out stays its unit's own result, so Done and the earlier give-outs are committed.
-    let cases: [(&str, bool, usize, &[usize]); 7] = [
+    let cases: [(&str, bool, usize, &[usize]); 8] = [
         ("next", false, 0, &[0, 0, 0, 0, 4, 5, 5, 5]),
         ("failed", false, 0, &[0, 0, 0, 0, 4, 5, 5]),
         ("refused", false, 0, &[0, 0, 0, 0, 4, 4]),
         ("worked", false, 1, &[0; 6]),
         ("merged", false, 2, &[0; 4]),
         ("mergefailed", true, 2, &[0; 2]),
+        ("rework", true, 3, &[0; 2]),
         ("fullrun", false, 3, &[0, 1, 2, 3, 4, 4, 4, 7, 8, 8, 8]),
     ];
     for (name, merge_fails, at, kept) in cases {
@@ -154,7 +156,9 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
             let recorded = core.events_after(0).len();
             let launched = executor.0;
             let signal = script.next().ok_or("no signal")?;
-            let done = step(&mut core, &ctx, &mut executor, reading, signal);
+            // The signal under test of `rework` comes with a reading at the stop threshold.
+            let percent = if name == "rework" { 99 } else { reading.percent };
+            let done = step(&mut core, &ctx, &mut executor, UsageReading { percent }, signal);
             let after = core.events_after(0).iter().skip(recorded);
             let written: Vec<_> = after
                 .map(|r| (r.event().kind.clone(), r.event().unit.clone()))
@@ -175,6 +179,10 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
                     let line = [false, true, true, false];
                     assert_eq!(more, [&[true, true, false][..], &line, &line].concat());
                 }
+                if name == "rework" {
+                    let kinds: Vec<_> = written.iter().map(|(kind, _)| kind.as_str()).collect();
+                    assert_eq!(kinds, ["usage_stop", "waiting_notice"]);
+                }
                 full = written;
                 continue;
             }
@@ -194,7 +202,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
                 expected.push(full[7].clone());
             }
             assert_eq!(written, expected, "{name} {n}");
-            if ["worked", "merged", "mergefailed"].contains(&name) {
+            if ["worked", "merged", "mergefailed", "rework"].contains(&name) {
                 // Read as a reopen reads it: `Core::open` refuses the journal whose note has the last seq.
                 let reopened = read_all(&dir.join("j.jsonl"))?.events;
                 assert_eq!(reopened, core.events_after(0), "{name} {n}");
