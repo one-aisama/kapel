@@ -16,6 +16,8 @@ const VARS: [&str; 4] = [
     "KAPEL_RELAY_LOG",
     "KAPEL_RELAY_PID",
 ];
+/// The caller's `PSModulePath` on its way to the core; absent when the caller has none.
+const MODULES: &str = "KAPEL_RELAY_MODULES";
 /// Fixed text without values. With no redirect and no `-NoNewWindow` it is a shell launch, which passes no handles.
 const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
     Start-Process -FilePath $env:KAPEL_RELAY_PROGRAM -ArgumentList 'relay-serve' -WindowStyle Hidden";
@@ -24,6 +26,7 @@ const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
 pub struct Started {
     pub pid: u32,
     child: Option<Child>,
+    image: String,
 }
 
 impl Started {
@@ -41,11 +44,22 @@ impl Started {
             }
             None => {
                 let mut kill = Command::new("taskkill");
-                kill.args(["/F", "/PID", &self.pid.to_string()]);
+                kill.args(taskkill_args(self.pid, &self.image));
                 drop(kill.output());
             }
         }
     }
+}
+
+fn image_name(program: &Path) -> String {
+    let name = program.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// What `taskkill` gets: the filter keeps it off another program that has taken over `pid`.
+fn taskkill_args(pid: u32, image: &str) -> [String; 5] {
+    let filter = format!("IMAGENAME eq {image}");
+    ["/F", "/PID", &pid.to_string(), "/FI", &filter].map(String::from)
 }
 
 /// Starts the core `program`; on Windows through the relay, as std would pass the caller's pipe handles on to it.
@@ -55,6 +69,7 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
         return Ok(Started {
             pid: child.id(),
             child: Some(child),
+            image: image_name(program),
         });
     }
     // A name of its own for every start, so the answer of an earlier one is never read.
@@ -70,6 +85,11 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
     command.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT]);
     // The module path of a newer PowerShell among the callers would break this one.
     command.env_remove("PSModulePath").envs(VARS.into_iter().zip(values));
+    // The core still gets the caller's module path, through the relay.
+    match std::env::var_os("PSModulePath") {
+        Some(modules) => command.env(MODULES, modules),
+        None => command.env_remove(MODULES),
+    };
     let run = command.output()?;
     if !run.status.success() {
         let message = String::from_utf8_lossy(&run.stderr);
@@ -77,10 +97,16 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
     }
     while Instant::now() < deadline {
         if let Ok(text) = std::fs::read_to_string(&answer) {
-            std::fs::remove_file(&answer)?;
+            // A file that stays behind must not fail a start whose core is already running.
+            drop(std::fs::remove_file(&answer));
             // The text is the process id, or why the relay has none.
             let pid = text.parse().map_err(|_| io::Error::other(text))?;
-            return Ok(Started { pid, child: None });
+            let image = image_name(program);
+            return Ok(Started {
+                pid,
+                child: None,
+                image,
+            });
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -99,7 +125,10 @@ pub fn relay() -> io::Result<()> {
     let args: Vec<String> = serde_json::from_str(&args?)?;
     let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
     let answer = PathBuf::from(answer?);
-    let text = spawn_without(Path::new(&program?), &args, Path::new(&log?), &VARS)
+    let hidden = VARS.into_iter().chain([MODULES]).map(|name| (name, None));
+    // PowerShell has put its own module path here; the core gets the caller's, or none.
+    let env: Vec<_> = hidden.chain([("PSModulePath", std::env::var_os(MODULES))]).collect();
+    let text = spawn_with(Path::new(&program?), &args, Path::new(&log?), &env)
         .map_or_else(|e| e.to_string(), |child| child.id().to_string());
     // Renamed into place, so the reader never sees a part of it.
     let part = answer.with_extension("part");
@@ -109,16 +138,19 @@ pub fn relay() -> io::Result<()> {
 
 /// Spawns `program` apart from the caller's process group, with no input and both outputs appended to `log`.
 pub fn spawn_detached(program: &Path, args: &[OsString], log: &Path) -> io::Result<Child> {
-    spawn_without(program, args, log, &[])
+    spawn_with(program, args, log, &[])
 }
 
-/// `spawn_detached` with the `hidden` variables left out of the child's environment.
-fn spawn_without(program: &Path, args: &[OsString], log: &Path, hidden: &[&str]) -> io::Result<Child> {
+/// `spawn_detached` with each `env` variable set in the child's environment, or left out of it when it has no value.
+fn spawn_with(program: &Path, args: &[OsString], log: &Path, env: &[(&str, Option<OsString>)]) -> io::Result<Child> {
     let out = OpenOptions::new().create(true).append(true).open(log)?;
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
-    for name in hidden {
-        command.env_remove(name);
+    for (name, value) in env {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
     }
     command.stdout(out.try_clone()?).stderr(out);
     // A Ctrl-C or hangup aimed at the caller's group does not reach the child.
@@ -134,4 +166,18 @@ fn spawn_without(program: &Path, args: &[OsString], log: &Path, hidden: &[&str])
         );
     }
     command.spawn()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taskkill_is_limited_to_the_image_of_the_started_program() {
+        let image = image_name(Path::new("some dir/kapel.exe"));
+        assert_eq!(
+            taskkill_args(42, &image),
+            ["/F", "/PID", "42", "/FI", "IMAGENAME eq kapel.exe"]
+        );
+    }
 }
