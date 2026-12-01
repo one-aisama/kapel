@@ -4,12 +4,14 @@ use serde::{Deserialize, Serialize};
 
 pub mod projects;
 pub mod query;
+pub mod work;
 
 pub use projects::{
     ContextUse, DeviceFolder, FinishedSession, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
     ProjectState, SessionNode, SessionState, StatusCount,
 };
 pub use query::Query;
+pub use work::{FinishedJob, FinishedWork, Job, JobKind, JobOutcome, JobState, Jobs, Part, PartState, Structure, Work};
 
 /// Version of the client link.
 pub const LINK_VERSION: u32 = 1;
