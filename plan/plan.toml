@@ -12460,3 +12460,25 @@ files = ["crates/kapel-runs/src/storeuse.rs", "crates/kapel-runs/src/local.rs"]
 size = 70
 check = "cargo test -p kapel-runs"
 what = """R-077, urgent: local::tests::a_gate_locks_its_store_and_marks_its_build is flaky (assertion try_lock_for_removal() is some, after the gate) and reddens other gates. Cause to PROVE: a file lock of the standard library belongs to the open file description. Rust already opens files close-on-exec, but between fork and exec a child spawned by ANOTHER thread of the process holds a duplicate of the descriptor; when the gate then only closes its handle, the lock stays until that child execs. This is a product defect too (a lock outlives the gate). FIX in storeuse.rs: lock_in_use and try_lock_for_removal return a guard type (such as pub struct StoreLock holding the File, must_use) whose Drop calls File::unlock explicitly, which releases the lock for every duplicate of the descriptor; adjust local.rs (the InUse type) and other users. PROVE FIRST with a deterministic test in storeuse.rs: take a lock, make a duplicate of the underlying file with try_clone (it shares the open file description exactly like the forked child), drop the guard while the duplicate is still alive, and assert that try_lock_for_removal() gives the lock; do it for the shared and for the removal lock. Show that this test fails without the explicit unlock (temporarily remove the Drop body) and passes with it. Do not weaken any assertion: no retries and no sleeps in the existing tests. Then run the whole kapel-runs tests with default parallel threads at least 100 times in a row with 0 failures (all heavy runs through the run limiter as for the gate; build once, then you may run the test binary in a loop, in batches short enough for your command time limit) and state the counts you observed in your final report."""
+
+# ---------- cut of U-868 by the center: over the size limit (177 added lines). U-868 dropped; its draft is on unit/U-868.
+
+[[unit]]
+id = "U-1063"
+item = "P-035"
+title = "kapel-wire: the center's task: preamble, unit and answer format"
+deps = ["U-886", "U-888"]
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """New pure module centerfacts.rs (R-091: the center is called in a fresh session with a short context). `pub fn case_prompt(events: &[Recorded], project: &str, plan: &PlanFile, case: &crate::centercase::Case, parents: &[kapel_gate::reviewtask::ParentText], folder: &str) -> String`. The text, in this order: (a) a fixed preamble: you are the center of this project's build; one unit waits for you; you only read and decide, the program carries the decision out; decide rework (the executor works again with your note), cut (split into 2 or more smaller parts, the old unit is dropped), withdraw (the unit is not needed; for an item that carries the owner's view only after the owner's word), or ask (the owner, only about how the product is built, money, risk to data or security, or release of a version; set withdraw_item true to ask to withdraw the item of this unit); (b) `Case: <kind name>`; (c) the unit: id, title, what, files, size, check, plus the cut target plan.settings.cut_target_lines; its plan item id and title and whether the item carries the owner's view (Item.view); each parent as `Parent <id>: <text>`; (d) `Code: <folder>`; (e) `## Answer` and crate::centeranswer::ANSWER_FORMAT. The events and project arguments are for the next unit; a reasoned allow for the unused ones is fine. Test: the parts are present and in this order. Keep tests compact (one fixture, shared helpers); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1064"
+item = "P-035"
+title = "kapel-wire: the center's task: what the journal says about the unit"
+deps = ["U-1063"]
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In centerfacts.rs, case_prompt gets the section `## What the journal says` between the `Code:` line and `## Answer`: one line `<kind> <data as compact JSON>` for each of the last 20 events, in journal order, that name the unit (event.unit or data.unit is the unit id) and whose kind is one of gate_result, system_gate_result, review_verdict, merge_failed, merge_blocked, review_failed, executor_gave_up, session_start_rejected, session_dropped, result_refused, center_decision, inbox_item_answered (for inbox_item_answered match data.unit_to_release); events of another project are left out except kinds gate_result, system_gate_result, review_verdict and inbox_item_answered, which are journaled under a fixed project name; a line longer than 2000 characters is cut at a character boundary. Tests: another unit's and another project's events are absent, only the last 20 are kept, a long multi-byte line is cut safely. Keep tests compact (one fixture, shared helpers); the limit of 150 added lines counts tests too."""
