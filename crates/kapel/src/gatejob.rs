@@ -102,6 +102,7 @@ mod tests {
                 name: name.to_owned(),
                 run: format!("run {name}"),
                 heavy,
+                windows: false,
                 timeout,
             })
             .collect();

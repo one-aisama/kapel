@@ -29,6 +29,9 @@ pub struct GateStep {
     pub run: String,
     #[serde(default)]
     pub heavy: bool,
+    /// The step may run on a Windows device, which has no sandbox.
+    #[serde(default)]
+    pub windows: bool,
     /// In seconds.
     pub timeout: u64,
 }
@@ -219,6 +222,7 @@ effort = "high"
             name: name.into(),
             run: run.into(),
             heavy,
+            windows: false,
             timeout,
         };
         let role = |model: &str, effort| RoleSetting {
@@ -281,6 +285,18 @@ effort = "high"
             "missing field `reviewer`",
         );
         refused("\"high\"", "\"extreme\"", "unknown variant `extreme`");
+    }
+
+    #[test]
+    fn windows_is_false_by_default_true_when_set_and_only_a_bool() -> Result<(), ProjectFileError> {
+        let marks = |text: &str| -> Result<Vec<bool>, ProjectFileError> {
+            Ok(parse_project(text)?.gate.iter().map(|step| step.windows).collect())
+        };
+        assert_eq!(marks(FULL)?, [false, false]);
+        let set = FULL.replacen("heavy = true", "heavy = true\nwindows = true", 1);
+        assert_eq!(marks(&set)?, [false, true]);
+        refused("heavy = true", "windows = \"yes\"", "expected a boolean");
+        Ok(())
     }
 
     #[test]
