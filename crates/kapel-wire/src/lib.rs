@@ -7,6 +7,7 @@ pub mod buildloop;
 mod buildloop_faults;
 pub mod centeranswer;
 pub mod centercase;
+pub mod centerplan;
 pub mod codegate;
 pub mod counter;
 pub mod device;
