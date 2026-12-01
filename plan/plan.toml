@@ -6118,7 +6118,7 @@ what = """Serves R-016. New module crates/kapel-sessions/src/startsub.rs: check_
 id = "U-487"
 item = "P-026"
 title = "The session registry knows the harness session id of its own sessions"
-deps = ["U-486"]
+deps = ["U-546"]
 files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/src/registry.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
@@ -6793,3 +6793,25 @@ files = ["crates/kapel-env/tests/generalrules.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-env"
 what = """Serves R-095 and R-085. Tests only, in a new test module crates/kapel-env/tests/generalrules.rs, over general_code_rules(). (a) Size: the text given by codeprompt::prompt_section for the set, measured with rulescore::check_core, has at most 125 lines, so that a rules core with the default limit of 200 lines keeps at least 74 lines for the principles and the blank line; also every rule text is one line. (b) The rules name no project, machine or person, checked mechanically and without listing any such name: every id holds only lowercase ASCII letters, digits and hyphens; every text is ASCII; no text holds a slash, a backslash, an at sign or a tilde, nor a digit-dot-digit sequence (addresses, versions, host names with numbers); no dot is followed directly by a letter (domains, file names); every word that holds an uppercase letter, except the first word of a text, is in a short allowed list written in the test: API, SQL, CORS, SSRF, httpOnly, localStorage (compare words after trimming punctuation; an apostrophe suffix is not part of the word). If a rule breaks a check, do not change the rule text: report it. Add one small test showing that the name check flags a made-up text with a capitalized made-up name."""
+
+# ---------- cut of U-486 by the center: over size: 202 lines. U-486 dropped; its draft is on unit/U-486.
+
+[[unit]]
+id = "U-545"
+item = "P-026"
+title = "Sub-center start: starter, guarded session and absolute write roots"
+deps = ["U-485"]
+files = ["crates/kapel-sessions/src/startsub.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-016 (start of a sub-center, a session started by the center's session). Module crates/kapel-sessions/src/startsub.rs reusing Refused, StartError, check_guarded and refused of start.rs (make check_guarded pub(crate); do not duplicate). Only: SubcenterStart { record, write_roots }; start_subcenter(session, system, number, project, worktree_roots) with the checks record valid, role Center, started_by is Some (variant NoStarter), check_guarded, every root absolute (variant RelativeRoot; an empty list is allowed). No scope and no line cap yet (next unit). The RelativeFolder error text must fit any session, not only a worker. Tests, compact: each refusal with its event (no unit key), invalid record without event, a good start with its roots. Do not take the other tests of the draft."""
+
+[[unit]]
+id = "U-546"
+item = "P-026"
+title = "Sub-center start: its scope overlaps none and its line cap exists"
+deps = ["U-545"]
+files = ["crates/kapel-sessions/src/startsub.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-016 (start of a sub-center, a session started by the center's session). Module crates/kapel-sessions/src/startsub.rs reusing Refused, StartError, check_guarded and refused of start.rs (make check_guarded pub(crate); do not duplicate). Extend start_subcenter with existing: &[Scope], scope: Scope, line_cap: u32 (allow too_many_arguments with a reason if the lint fires); SubcenterStart gains scope and cap: RunCap. After the earlier checks and before the roots: scope.owner equals the new session number (variant OwnerMismatch), check_new_scope (variant Scope), RunCap::new (variant ZeroCap). Tests: these three refusals, a good start returns the scope and a cap with nothing started, and the returned roots guard writes through decide_guarded (outside denied, inside allowed by an allow rule)."""
