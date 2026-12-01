@@ -41,6 +41,8 @@ Before a tool runs, Claude Code sends a `control_request` with `subtype: can_use
 
 A hook registered in `initialize` arrives as a `control_request` with `subtype: hook_callback` (callback id, hook input with `hook_event_name` and `tool_name`). The program answered `{"continue":true}`. The hook request comes before the permission request for the same tool call.
 
+Live check (2026-12-01, Claude Code 2.1.332, model haiku, `--permission-prompt-tool stdio`, `--setting-sources=`): a `PreToolUse` hook registered for `Write|Edit|Bash` and answered with `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` stopped the call before any permission request, and no file appeared: a Write call, a Bash `echo > file` call, and a Write call under `--permission-mode acceptEdits` (a pre-approved write). The control case (the hook answered `{"continue":true}`, the permission request answered allow) created the file. So a hook deny is a hard stop that also covers shell commands and pre-approved writes.
+
 ## Interrupt
 
 The program sends a `control_request` with `subtype: interrupt`. Claude Code answers with a `control_response` (`{"still_queued":[]}`), the running tool result says the user did not proceed, the stream contains the marker "Request interrupted by user for tool use", a `system/task_notification` with status `stopped` follows, and the turn ends with a `result` (`stop_reason: tool_use`). The session stays alive: the next user message got a normal answer. The long-running command was gone from the process list on both devices afterwards.
@@ -55,7 +57,7 @@ A plain `sleep 60` is blocked by Claude Code itself before it runs ("standalone 
 
 ## Not verified
 
-- Denying a tool from the hook itself (a `permissionDecision` in the hook answer) and changing a tool input from a hook; in the experiment the hook answer was only `{"continue":true}`. For a hook deny or allow Kapel now sends `hookSpecificOutput` with `hookEventName`, `permissionDecision` and `permissionDecisionReason` (functions `hook_deny` and `hook_allow`), but no live run has shown that Claude Code obeys them.
+- Changing a tool input from a hook. (A hook deny is verified: see Hooks. Whether a hook allow lets a call skip the permission request is not verified.)
 - A question from the model to the user (`AskUserQuestion`), `set_permission_mode`, `--include-partial-messages`, `control_cancel_request`, `can_use_tool` with `updatedPermissions`.
 - An SSH drop in the middle of a turn (does the remote `claude` stay alive or die), buffering of a large stream, several sessions over one SSH connection.
 - Running without `--setting-sources=` (device settings and permissions may allow tools without asking the program).
