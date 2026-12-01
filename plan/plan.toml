@@ -6883,3 +6883,35 @@ files = ["crates/kapel-wire/src/skeletongate.rs", "crates/kapel-wire/src/pick.rs
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-110, R-091. In kapel-wire only. A project registered in the journal as new (kapel_project::registry::registry, ProjectKind::New) whose template progress (kapel_project::steplog::progress) has not passed the Skeleton step (the step is journaled only when build, linter and tests ran green) gets no unit: pick.rs give_out_ready, after enlisting, checks this for ctx.project; when blocked and at least one unit is ready, it gives out nothing, records nothing more and says so in a new field of Picked; buildloop.rs turns it into a new StepOutcome variant naming the project, for Signal::Next. A project that is not registered, or registered as existing (its safety rules are R-111), is not gated. Put the check function in a new module skeletongate.rs. Add kapel-project to kapel-wire's dependencies. Tests on a real journal in a TestDir: a new project with steps passed up to but not including Skeleton gives out nothing and starts no session; after the Skeleton step event (kapel_project::steplog::step_event for each step in order) the first unit is given out; unregistered and existing projects are given out as before."""
+
+# ---------- units added by a sub-center for item P-026: SC-28: non-blocking review notes as their own units (R-051)
+
+[[unit]]
+id = "U-553"
+item = "P-026"
+title = "Module headers of the session start modules say what the modules do now"
+deps = []
+files = ["crates/kapel-sessions/src/assigned.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 5
+check = "cargo test -p kapel-sessions"
+what = """Non-blocking review note of the P-026 units (R-051). Change nothing else; do not change other crates; no existing check may be weakened. The first-line headers of assigned.rs (also describes hand-in), start.rs (also the executor start with its starting prompt) and lib.rs (also the starts and sessions outside Kapel, with their requirement numbers R-009, R-015, R-095) are outdated: update these three header lines and rebuild docs/code-map.md. No code change."""
+
+[[unit]]
+id = "U-554"
+item = "P-026"
+title = "A refused start for foreign inputs or items has a readable reason in the journal"
+deps = ["U-553"]
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 55
+check = "cargo test -p kapel-sessions"
+what = """Non-blocking review note of the P-026 units (R-051). Change nothing else; do not change other crates; no existing check may be weakened. StartError::Input and StartError::Foreign print the Rust debug form ({0:?}) into the journalled reason. Give them readable English text that names each refused input or item in plain words (a small private fn per enum with an exhaustive match; InputError::MissingTask reads as a missing task). Tests: the exact reason text of each of the three cases, with two foreign values in order."""
+
+[[unit]]
+id = "U-555"
+item = "P-026"
+title = "Session tests: exact event count, one refusal helper, a not-running unit at executor start"
+deps = ["U-554"]
+files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/src/start.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """Non-blocking review note of the P-026 units (R-051). Change nothing else; do not change other crates; no existing check may be weakened. Tests only. (1) The stream.rs test for harness_session must also assert that exactly the expected number of events came out, so that an unparsed line cannot make it pass empty. (2) start.rs tests have two helpers doing the same assertion (assert_event repeats assert_refused): keep one. (3) Add through start_executor: a unit that is in the plan but not running is refused with StartError::Task and the event."""
