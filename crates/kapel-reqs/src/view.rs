@@ -3,8 +3,9 @@
 use std::fmt;
 
 use kapel_word::{OwnerWord, Verdict, WordKind};
+use sha2::{Digest, Sha256};
 
-use crate::doc::{self, Heading};
+use crate::doc::{self, Block, Heading};
 
 /// Whose record a requirement is, as its `Origin` field says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,28 +30,45 @@ impl Origin {
     }
 }
 
-/// The numbers of the View records, in document order.
-fn view_records(document: &str) -> impl Iterator<Item = u16> {
+/// The target of the View word on a requirement: `R-NNN@<fingerprint>`, the SHA-256
+/// of its title, What and Check; `None` for a malformed heading.
+pub fn target(block: &Block) -> Option<String> {
+    let Heading::Requirement { number, name } = &block.heading else {
+        return None;
+    };
+    let what = block.what.as_deref().unwrap_or_default();
+    let check = block.check.as_deref().unwrap_or_default();
+    // Parsed fields hold no line feed, so it separates them unambiguously.
+    let fingerprint = Sha256::digest(format!("{name}\n{what}\n{check}"));
+    Some(format!("R-{number:03}@{fingerprint:x}"))
+}
+
+/// The numbers and word targets of the View records, in document order.
+fn view_records(document: &str) -> impl Iterator<Item = (u16, String)> {
     doc::parse(document).into_iter().filter_map(|block| {
         let Heading::Requirement { number, .. } = block.heading else {
             return None;
         };
-        (Origin::of(block.origin.as_deref()?)? == Origin::View).then_some(number)
+        if Origin::of(block.origin.as_deref()?)? != Origin::View {
+            return None;
+        }
+        Some((number, target(&block)?))
     })
 }
 
-/// A yes of kind View on this project whose target is the requirement, written `R-NNN`.
-fn confirms(word: &OwnerWord, project: &str, number: u16) -> bool {
+/// A yes of kind View on this project whose target is the record with its current text.
+fn confirms(word: &OwnerWord, project: &str, target: &str) -> bool {
     word.kind == WordKind::View
         && word.verdict == Some(Verdict::Yes)
         && word.subject.project == project
-        && word.subject.target == format!("R-{number:03}")
+        && word.subject.target == target
 }
 
 /// The View records that wait for the owner's confirmation, in document order.
 pub fn waiting(document: &str, project: &str, words: &[OwnerWord]) -> Vec<u16> {
     view_records(document)
-        .filter(|&number| !words.iter().any(|word| confirms(word, project, number)))
+        .filter(|(_, target)| !words.iter().any(|word| confirms(word, project, target)))
+        .map(|(number, _)| number)
         .collect()
 }
 
@@ -74,7 +92,7 @@ impl std::error::Error for NotView {}
 /// Refuses the requested confirmations unless every number is a View record;
 /// the error names the others in the order they were requested.
 pub fn check_requested(document: &str, requested: &[u16]) -> Result<(), NotView> {
-    let views: Vec<u16> = view_records(document).collect();
+    let views: Vec<u16> = view_records(document).map(|(number, _)| number).collect();
     let refused: Vec<u16> = requested
         .iter()
         .copied()
@@ -95,6 +113,8 @@ mod tests {
 
     const DOCUMENT: &str = "\
 ### R-003 Seen
+- What: a page
+- Check: open it
 - Origin: owner's view (frame 1)
 ### R-004 Decided
 - Origin: owner's decision
@@ -119,6 +139,19 @@ mod tests {
         }
     }
 
+    /// The current target of the record of `DOCUMENT` with this number.
+    fn current(number: u16) -> String {
+        let prefix = format!("R-{number:03}@");
+        let blocks = doc::parse(DOCUMENT);
+        let mut targets = blocks.iter().filter_map(target);
+        targets.find(|t| t.starts_with(&prefix)).unwrap_or_default()
+    }
+
+    /// A yes of kind View on project `p`, given for the current text of the record.
+    fn yes_for(number: u16) -> OwnerWord {
+        word(WordKind::View, Some(Verdict::Yes), "p", &current(number))
+    }
+
     #[test]
     fn the_three_origins_stay_distinct() {
         assert_eq!(Origin::of("owner's view (frame 1)"), Some(Origin::View));
@@ -134,19 +167,41 @@ mod tests {
 
     #[test]
     fn a_yes_of_kind_view_confirms_its_record() {
-        let yes = word(WordKind::View, Some(Verdict::Yes), "p", "R-003");
-        assert_eq!(waiting(DOCUMENT, "p", &[yes]), [1]);
+        assert_eq!(waiting(DOCUMENT, "p", &[yes_for(3)]), [1]);
+    }
+
+    #[test]
+    fn a_changed_what_check_or_title_waits_again() {
+        let words = [yes_for(3), yes_for(1)];
+        for (old, new) in [("a page", "two pages"), ("open it", "close it"), ("Seen", "Shown")] {
+            let changed = DOCUMENT.replace(old, new);
+            assert_eq!(waiting(&changed, "p", &words), [3], "{new}");
+        }
+    }
+
+    #[test]
+    fn an_unchanged_record_stays_confirmed_when_another_changes() {
+        let changed = DOCUMENT.replace("### R-004 Decided", "### R-004 Redone");
+        let changed = changed.replace("a page", "two pages");
+        assert_eq!(waiting(&changed, "p", &[yes_for(1)]), [3]);
+    }
+
+    #[test]
+    fn a_bare_number_target_does_not_confirm() {
+        let bare = word(WordKind::View, Some(Verdict::Yes), "p", "R-003");
+        assert_eq!(waiting(DOCUMENT, "p", &[bare]), [3, 1]);
     }
 
     #[test]
     fn any_other_word_does_not_confirm() {
         let yes = Some(Verdict::Yes);
+        let seen = current(3);
         let words = [
-            word(WordKind::View, Some(Verdict::No), "p", "R-003"),
-            word(WordKind::View, None, "p", "R-003"),
-            word(WordKind::Version, yes, "p", "R-003"),
-            word(WordKind::View, yes, "other", "R-003"),
-            word(WordKind::View, yes, "p", "R-004"),
+            word(WordKind::View, Some(Verdict::No), "p", &seen),
+            word(WordKind::View, None, "p", &seen),
+            word(WordKind::Version, yes, "p", &seen),
+            word(WordKind::View, yes, "other", &seen),
+            yes_for(4),
         ];
         assert_eq!(waiting(DOCUMENT, "p", &words), [3, 1]);
     }
