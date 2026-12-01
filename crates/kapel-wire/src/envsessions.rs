@@ -34,11 +34,13 @@ mod tests {
     fn created_and_working_sessions_are_open_and_ended_ones_are_not() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("envsessions", "open")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let sessions: [(&str, &str, &[&str]); 4] = [
+        let sessions: [(&str, &str, &[&str]); 5] = [
             ("10", "p", &["session_init"]),
             ("2", "q", &[]),
             ("3", "p", &["session_init", "session_result"]),
             ("4", "p", &["session_init", "session_dropped"]),
+            // A rejected start ends the session in the state Error.
+            ("5", "p", &["session_start_rejected"]),
         ];
         for (number, project, kinds) in sessions {
             let record = SessionRecord {
