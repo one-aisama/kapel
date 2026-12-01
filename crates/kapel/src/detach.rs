@@ -20,6 +20,8 @@ const VARS: [&str; 4] = [
 const MODULES: &str = "KAPEL_RELAY_MODULES";
 /// How long the relay waits for its answer to be collected: well past the whole wait of `kapel start`.
 const UNCOLLECTED: Duration = Duration::from_secs(60);
+/// How long `start_core` goes on trying to remove an answer that another process holds.
+const REMOVAL: Duration = Duration::from_secs(5);
 /// Fixed text without values. With no redirect and no `-NoNewWindow` it is a shell launch, which passes no handles.
 const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
     Start-Process -FilePath $env:KAPEL_RELAY_PROGRAM -ArgumentList 'relay-serve' -WindowStyle Hidden";
@@ -102,10 +104,15 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
     }
     while Instant::now() < deadline {
         if let Ok(text) = std::fs::read_to_string(&answer) {
-            // A file that stays behind must not fail a start whose core is already running.
-            drop(std::fs::remove_file(&answer));
             // The text is the process id, or why the relay has none.
-            let pid = text.parse().map_err(|_| io::Error::other(text))?;
+            let pid = text.parse().map_err(|_| io::Error::other(text));
+            // Only a relay with a core waits. A new file tells it even while someone holds the answer.
+            if pid.is_ok() {
+                drop(std::fs::File::create_new(marker_path(&answer)));
+            }
+            // A file that stays behind must not fail a start whose core is already running.
+            drop(remove_retrying(REMOVAL, || std::fs::remove_file(&answer)));
+            let pid = pid?;
             let image = image_name(program);
             return Ok(Started {
                 pid,
@@ -116,6 +123,23 @@ pub fn start_core(program: &Path, args: &[OsString], log: &Path, deadline: Insta
         std::thread::sleep(Duration::from_millis(20));
     }
     Err(io::Error::other("the relay did not answer"))
+}
+
+/// The empty file next to `answer` by which `start_core` says that it has the process id.
+fn marker_path(answer: &Path) -> PathBuf {
+    answer.with_extension("collected")
+}
+
+/// Runs `remove` until it succeeds or finds the file gone, with short pauses; after `limit` returns its last error.
+fn remove_retrying(limit: Duration, mut remove: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match remove() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            result => return result,
+        }
+    }
 }
 
 fn unicode(path: &Path) -> io::Result<&str> {
@@ -166,22 +190,29 @@ fn launch([program, args, log]: [io::Result<String>; 3], modules: Option<OsStrin
     spawn_with(Path::new(&program?), &args, Path::new(&log?), &env)
 }
 
-/// Returns once `answer` is removed; after `limit` removes it itself and stops the core nobody collected.
+/// Returns once `answer` is collected: removed, or its marker made; then removes both as far as it can.
+/// After `limit` removes the answer itself and stops the core nobody collected.
 /// The caller holds `child`, so its process id cannot have passed to another process.
 fn await_collection(child: &mut Child, answer: &Path, limit: Duration) {
+    let marker = marker_path(answer);
+    let marked = || matches!(marker.try_exists(), Ok(true));
     let deadline = Instant::now() + limit;
-    while !matches!(answer.try_exists(), Ok(false)) {
+    while !matches!(answer.try_exists(), Ok(false)) && !marked() {
         // Reaps a core that exits during the wait.
         drop(child.try_wait());
         if Instant::now() >= deadline {
-            // A file gone just now was collected after all.
-            if !matches!(std::fs::remove_file(answer), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            // A file gone or a marker made just now means it was collected after all.
+            let gone = matches!(std::fs::remove_file(answer), Err(e) if e.kind() == io::ErrorKind::NotFound);
+            if !gone && !marked() {
                 stop(child);
+                return;
             }
-            return;
+            break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    drop(std::fs::remove_file(answer));
+    drop(std::fs::remove_file(&marker));
 }
 
 /// Spawns `program` apart from the caller's process group, with no input and both outputs appended to `log`.
@@ -276,6 +307,57 @@ mod tests {
         stop(&mut child);
         assert!(running);
         assert!(waited < limit);
+    }
+
+    #[test]
+    fn a_marker_ends_the_wait_and_keeps_the_core_though_the_answer_stays() {
+        let answer = answer_path("marked");
+        // A directory stays through `remove_file` on every system, like a file that another process holds.
+        std::fs::create_dir_all(&answer).unwrap();
+        let marker = marker_path(&answer);
+        std::fs::write(&marker, "").unwrap();
+        let mut child = idle_child();
+        let limit = Duration::from_secs(30);
+        let since = Instant::now();
+        await_collection(&mut child, &answer, limit);
+        let waited = since.elapsed();
+        let running = matches!(child.try_wait(), Ok(None));
+        stop(&mut child);
+        let stayed = std::fs::remove_dir(&answer).is_ok();
+        let left = std::fs::remove_file(&marker).is_ok();
+        assert!(running);
+        assert!(waited < limit);
+        assert!(stayed);
+        assert!(!left);
+    }
+
+    #[test]
+    fn a_removal_is_retried_until_it_succeeds() {
+        let mut calls = 0;
+        let result = remove_retrying(Duration::from_secs(30), || {
+            calls += 1;
+            match calls {
+                1 | 2 => Err(io::ErrorKind::PermissionDenied.into()),
+                _ => Ok(()),
+            }
+        });
+        assert!(result.is_ok());
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn a_removal_that_always_fails_is_given_up_within_the_limit() {
+        let mut calls = 0;
+        let limit = Duration::from_millis(100);
+        let since = Instant::now();
+        let result = remove_retrying(limit, || {
+            calls += 1;
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        assert_eq!(result.map_err(|e| e.kind()), Err(io::ErrorKind::PermissionDenied));
+        assert!(calls > 1);
+        // Far more than the limit, so a busy machine does not fail the test.
+        assert!(since.elapsed() >= limit && since.elapsed() < Duration::from_secs(30));
     }
 
     #[test]
