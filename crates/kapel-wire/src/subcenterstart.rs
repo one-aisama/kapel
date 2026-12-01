@@ -78,6 +78,7 @@ mod tests {
     use crate::buildloop::{Signal, step};
     use crate::giveout::GiveOutInputs;
     use crate::pick::LoopContext;
+    use crate::session::record_incoming;
     use crate::sessionexec::SessionExecutor;
     use crate::sessionexec::tests::StandIn;
     use crate::testdir::TestDir;
@@ -86,7 +87,8 @@ mod tests {
     use kapel_plan::{UsageReading, parse_plan};
 
     #[test]
-    fn a_started_subcenter_is_reported_and_recorded_with_its_scope() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_subcenter_is_recorded_with_its_scope_which_refuses_another_until_its_session_ends()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("subcenterstart", "started")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let plan = parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
@@ -108,22 +110,47 @@ mod tests {
             worktree_roots: vec![dir.to_path_buf()],
             line_cap: 2,
         };
-        let harness = StandIn {
-            folder: dir.to_string_lossy().into_owned(),
-            number: "S-1".into(),
-            launched: Vec::new(),
-            write_roots: 0,
-        };
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
-        let mut executor = SessionExecutor::new(harness, "p".into(), plan.clone(), rules, None);
-        let before = core.events_after(0).len();
-        let signal = Signal::StartSubcenter(ask);
-        let reading = UsageReading { percent: 10 };
-        let outcomes = step(&mut core, &ctx, &mut executor, reading, signal).map_err(|e| format!("{e:?}"))?;
+        // Asks for a sub-center as session `number`; gives the outcomes and the kinds it recorded.
+        let start = |core: &mut Core, number: &str| {
+            let harness = StandIn {
+                folder: dir.to_string_lossy().into_owned(),
+                number: number.into(),
+                launched: Vec::new(),
+                write_roots: 0,
+            };
+            let mut executor = SessionExecutor::new(harness, "p".into(), plan.clone(), rules.clone(), None);
+            let before = core.events_after(0).len();
+            let signal = Signal::StartSubcenter(ask.clone());
+            let reading = UsageReading { percent: 10 };
+            let outcomes = step(core, &ctx, &mut executor, reading, signal).map_err(|e| format!("{e:?}"))?;
+            let recorded = core.events_after(0).iter().skip(before);
+            let kinds: Vec<_> = recorded.map(|r| r.event().kind.clone()).collect();
+            Ok::<_, String>((outcomes, kinds))
+        };
+        let (outcomes, kinds) = start(&mut core, "S-1")?;
         let started = StepOutcome::SubcenterStarted { session: "S-1".into() };
         assert_eq!(outcomes, [started]);
-        let recorded = core.events_after(0).iter().skip(before);
-        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["session_created", "subcenter_scope"]);
+
+        let (outcomes, kinds) = start(&mut core, "S-2")?;
+        let reason = "item P-001 already belongs to S-1".into();
+        assert_eq!(outcomes, [StepOutcome::SubcenterRejected { reason }]);
+        assert_eq!(kinds, ["session_start_rejected"]);
+
+        let first = registry_of(&core).get("S-1").ok_or("no session S-1")?.record.clone();
+        for line in [
+            r#"{"type": "system", "subtype": "init", "model": "m1"}"#,
+            r#"{"type": "result", "subtype": "success", "is_error": false}"#,
+        ] {
+            let incoming = kapel_claude::parse_line(line).map_err(|e| format!("{e:?}"))?;
+            record_incoming(&mut core, &first, "p", &incoming)?;
+        }
+        let state = registry_of(&core).get("S-1").and_then(|entry| entry.state);
+        assert_eq!(state, Some(SessionState::Finished));
+        let (outcomes, kinds) = start(&mut core, "S-3")?;
+        let started = StepOutcome::SubcenterStarted { session: "S-3".into() };
+        assert_eq!(outcomes, [started]);
         assert_eq!(kinds, ["session_created", "subcenter_scope"]);
         Ok(())
     }
