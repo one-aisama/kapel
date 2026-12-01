@@ -10719,7 +10719,7 @@ what = """R-015, R-077, R-005. New module kapel remoteclone.rs. RemoteRepo { dev
 id = "U-898"
 item = "P-036"
 title = "the hand-in commit of a remote unit folder reaches the core repository"
-deps = ["U-897"]
+deps = ["U-1142"]
 files = ["crates/kapel/src/remotehandin.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -10809,7 +10809,7 @@ what = """R-077, R-053. New module kapel remotesandbox.rs (pure text, nothing ru
 id = "U-907"
 item = "P-036"
 title = "a run step on a remote Linux device under its limiter"
-deps = ["U-906", "U-897"]
+deps = ["U-906", "U-1142"]
 files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13301,3 +13301,25 @@ files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/k
 size = 100
 check = "cargo test -p kapel"
 what = """R-079, R-041, R-078. Hook the red path into fullrunner.rs: while kapel_wire::fullrun's fold has an open red, LocalFeed starts no new unit merge (small check in feed.rs merges(); a merge already running is settled as before) and no new snapshot; the runner runs redbisect for it, records snapshot_bisected {snapshot, unit, commit, probes}, then rollbackjob, then the queue goes on. A restart finds the open red in the journal and does the same again. NotReproducible, Inconclusive or rollback_failed record their event, print one line to stderr for the center and leave the queue stopped (not retried in a loop; after a restart tried once). End-to-end test crates/kapel/tests/red_full_run.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): U-1 adds b.txt (check test -f b.txt); U-2 depends on U-1, its executor removes b.txt and adds c.txt (check test -f c.txt), so its own merge gate is green and the full run is red. Expect: U-1 done; snapshot_red; snapshot_bisected naming U-2; main has b.txt again and no c.txt; U-2 ends rolled_back and was never done; unit_rolled_back and fix_unit_needed are journaled."""
+
+# ---------- cut of U-897 by the center: over size: 184 lines. U-897 dropped; its draft is on unit/U-897.
+
+[[unit]]
+id = "U-1141"
+item = "P-036"
+title = "a remote repository handle that runs git on the device"
+deps = ["U-1080"]
+files = ["crates/kapel/src/remoteclone.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-015. New module kapel remoteclone.rs, from the draft: pub RemoteRepo { device, os, project } with folder(unit), judge(unit) (a bare repository outside the agent's write root), git(args, env, input) -> Result<SshOutput, String> (kapel_device command_line + sshrun run, limit 600 s) and the private checked(args, input), failure(args, code, stderr) and plain_name(name). Tests (unix) with the stand-in ssh of the draft (Fixture with a stand-in script, remote() helper): folder and judge strings; git runs through the stand-in and gives its output; a non-zero exit is an output, and checked turns it into an error naming the git words and stderr; plain_name. #[allow(dead_code, reason = ...)] only where the gate needs it until the next unit."""
+
+[[unit]]
+id = "U-1142"
+item = "P-036"
+title = "make the judge repository and the unit folder on a device"
+deps = ["U-1141"]
+files = ["crates/kapel/src/remoteclone.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077. In remoteclone.rs add, from the draft, core_git and pub create(remote, repo, unit, base) as the draft has it: names and base checked, base ref and bundle on the core, init --bare, bundle unbundle from stdin, update-ref, clone with core.autocrlf=false and core.eol=lf, then the identity Kapel executor / kapel@localhost in the new folder. Tests (unix) with the Fixture of part one: the clone is on branch unit/U-1 at base with byte-exact config and the identity; a file with CRLF stays byte-exact; bad names and a bad base are refused; an unreachable device (stand-in exits 255) is an error. Remove dead_code allows that are no longer needed."""
