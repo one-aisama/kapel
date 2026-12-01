@@ -44,6 +44,7 @@ pub mod mergerun;
 pub mod mergetestmap;
 pub mod pick;
 pub mod plan;
+pub mod planjournal;
 pub mod projectlife;
 pub mod reconcile;
 pub mod release;
