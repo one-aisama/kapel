@@ -11809,7 +11809,7 @@ what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(c
 id = "U-1003"
 item = "P-040"
 title = "kapel-wire: the creation session starts in the primary folder"
-deps = ["U-1002"]
+deps = ["U-1165"]
 files = ["crates/kapel-wire/src/creationstart.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -13558,3 +13558,25 @@ files = ["crates/kapel-pages/src/card.rs"]
 size = 80
 check = "cargo test -p kapel-pages"
 what = """R-127: crates/kapel-pages/src/card.rs gains `pub fn project_info(events, project, now_ms) -> kapel_link::ProjectInfo`: folders = distinct (device, folder) of the project's session records in list order; repository None; center_models = distinct models of its Center sessions; tokens = token_sums; limit = the last rate_limit event with who.session among the project's sessions or event.project == project: status = data.status, resets_at = data.resets_at as u64. Clippy: no needless borrows in the tests. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: two sessions, token events and a rate limit give each part. Draft: the dropped unit's code is on branch unit/U-977 (`git show unit/U-977:crates/kapel-pages/src/card.rs`); take only this part."""
+
+# ---------- cut of U-1002 by the center: over the size limit (186 added lines). U-1002 dropped; its draft is on unit/U-1002.
+
+[[unit]]
+id = "U-1164"
+item = "P-040"
+title = "kapel-wire: a finished new-project draft is recorded"
+deps = ["U-999", "U-1038", "U-1054"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(core: &mut Core, plan: &NewProjectPlan, who: Who, default_package: &Package) -> Result<Registration, CreateError>`: author must be the owner; in one Core::batch: registration (kapel_project::registry::register_next over registry(events) with ProjectKind::New, registration_event), then kapel_project::connections::set_connections with plan.connections and plan.primary, then the system switch (kapel_project::projectsystem::switch_system with the store the journal gives, see crate::systemword::systems_from_journal as crate::projectlife does), then kapel_project::projectfolders::folders_event (primary device and folder, the other devices as others). CreateError wraps the refusals of each step with a plain Display. It records only; making folders on disk is the caller's part (kapel_project::folders). Test: success read back after reopen (registry, project_connections, current_system, project_folders). The draft is on branch unit/U-1002 (`git show unit/U-1002:crates/kapel-wire/src/newprojectrecord.rs`); take the code and the success test only, with shared helpers for the system and connection setup that the next part reuses. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1165"
+item = "P-040"
+title = "kapel-wire: a refused new-project draft writes nothing"
+deps = ["U-1164"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-142, R-099. In newprojectrecord.rs add tests only (a small fix of the code if a test shows a fault): an unknown connection, an unknown system and a non-owner author each return their refusal and leave the journal byte-identical (compare the file before and after); a repeated project name is refused and writes nothing. Reuse the helpers of the first part. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
