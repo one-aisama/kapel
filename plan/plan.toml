@@ -7893,3 +7893,15 @@ files = ["crates/kapel-wire/src/buildloop_faults.rs"]
 size = 55
 check = "cargo test -p kapel-wire"
 what = """Review note of U-585. In crates/kapel-wire/src/buildloop_faults.rs: a test for Signal::Rework with a usage reading at the stop threshold (the step writes usage_stop and waiting_notice as one batch): for every failure position inside that batch none of the two events remains, in memory and after reading the journal file again; the unharmed run writes both. No product code changes."""
+
+# ---------- units added by a sub-center for item P-026: SC-45: review note of U-639
+
+[[unit]]
+id = "U-646"
+item = "P-026"
+title = "Removing the pid file never makes kapel start give up on a healthy core"
+deps = []
+files = ["crates/kapel/src/detach.rs", "crates/kapel/src/main.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Serves R-010. Review note of U-639: after reading the core's pid, start_core retries removing the answer file for up to 5 s regardless of the start deadline; when the pid is read near the deadline and the file stays held, launch in main.rs finds its deadline passed and kills a healthy core. First read launch and start_core. Fix so that after a valid pid was collected there is always time left to see the core's socket: e.g. the collected marker already tells the relay, so limit the retry to a short part of the time left before the deadline (never beyond it, zero when none is left) and make sure launch tries to connect at least once after start_core returns, also when the deadline has passed; keep killing a core that really does not bind. Put the retry limit in a small pure function and unit-test it (much time left, little, none). Also add the missing test of remove_retrying: a file already gone counts as removed (one call). Tests never set process environment variables; no temp file or child left, also after a failed assert. No unsafe code, no new dependency. You may run wincheck.sh test -p kapel (the Windows check script next to kcargo.sh; exit 78 means busy). Do not change other crates."""
