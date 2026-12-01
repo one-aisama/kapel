@@ -50,4 +50,4 @@ pub use stream::{NewEvent, map_incoming};
 pub use wake::{WaitDecision, WaitInput, decide_wait};
 pub use workerinput::{InputError, WorkerInput, check_worker_input};
 pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
-pub use writeguard::{WriteRefused, check_write};
+pub use writeguard::{WriteRefused, check_write, check_write_on};
