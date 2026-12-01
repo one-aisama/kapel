@@ -21,15 +21,16 @@ mod tests {
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, StepOutcome, step};
     use crate::giveout::GiveOutInputs;
-    use crate::pick::{LoopContext, enlist};
+    use crate::pick::{LoopContext, enlist, give_out_ready};
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_metrics::settings::Settings;
-    use kapel_model::Role;
-    use kapel_plan::{PlanFile, UsageReading, parse_plan};
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::{MoveProof, PlanFile, UsageReading, parse_plan};
     use kapel_project::registry::{register_next, registration_event};
     use kapel_project::steplog::step_event;
     use kapel_runs::run::RunId;
@@ -118,6 +119,50 @@ mod tests {
         assert_eq!(core.events_after(0).len(), recorded);
         core.record(step_event("demo", Step::Skeleton, who()))?;
         assert_eq!(next(&mut core, &plan)?, [started()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gated_new_project_with_nothing_ready_is_idle() -> Outcome {
+        for (name, path) in [
+            ("running", &[UnitStatus::Running][..]),
+            ("stuck", &[UnitStatus::Running, UnitStatus::Stuck][..]),
+        ] {
+            let dir = TestDir::new("skeletongate", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            register(&mut core, ProjectKind::New)?;
+            enlist(&mut core, &plan).map_err(|e| format!("{e:?}"))?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            for to in path {
+                record_move(&mut core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            // The gate is closed, so only the lack of a ready unit keeps it silent.
+            assert!(awaits_skeleton("demo", core.events_after(0)), "{name}");
+            let recorded = core.events_after(0).len();
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &Settings::default(),
+                running_subcenters: &[],
+            };
+            let reading = UsageReading { percent: 10 };
+            let picked = give_out_ready(&mut core, &ctx, reading).map_err(|e| format!("{e:?}"))?;
+            assert!(!picked.awaiting_skeleton, "{name}");
+            assert_eq!(picked.unit, None, "{name}");
+            assert!(picked.refused.is_empty(), "{name}");
+            assert_eq!(next(&mut core, &plan)?, [StepOutcome::Idle], "{name}");
+            assert_eq!(core.events_after(0).len(), recorded, "{name}");
+        }
         Ok(())
     }
 
