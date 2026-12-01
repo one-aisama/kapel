@@ -4,7 +4,6 @@ use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 
 /// Whether the journal accepted the hand-in of `commit` (false: not there yet); an error ends the review.
-#[allow(dead_code, reason = "the pending reviews that call it come in a later unit")]
 pub(crate) fn accepted_hand_in(events: &[Recorded], project: &str, unit: &str, commit: &str) -> Result<bool, String> {
     let field = |event: &'_ Event, name: &str| Some(event.data.as_ref()?.get(name)?.as_str()?.to_owned());
     let ours: Vec<&Event> = events
