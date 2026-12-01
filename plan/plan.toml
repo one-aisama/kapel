@@ -9084,7 +9084,7 @@ what = """R-139, R-009. New module overview.rs, listed and re-exported in lib.rs
 id = "U-750"
 item = "P-029"
 title = "kapel-sessions: a turn result closes an unanswered request in the overview"
-deps = ["U-749"]
+deps = ["U-780"]
 files = ["crates/kapel-sessions/src/overview.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
@@ -9423,3 +9423,25 @@ files = ["crates/kapel-sessions/src/stream.rs"]
 size = 45
 check = "cargo test -p kapel-sessions"
 what = """R-039 (docs/requirements-decisions.md: the reset time of a rate limit is read from the stream so a rejection clears at the reset). In stream.rs map_incoming, the data of the rate_limit journal event also carries "resets_at" taken from Turn::RateLimit resets_at (Option<u64>, seconds since the Unix epoch): Some(t) puts the number t under that key, None leaves the key out (no null). kind and status stay as they are. Test with a rate_limit_event stream line whose rate_limit_info has resetsAt (the event data holds the same number) and one without it (the data has no resets_at key)."""
+
+# ---------- cut of U-749 by the center: SC-66: 174 lines, over the size limit. U-749 dropped; its draft is on unit/U-749.
+
+[[unit]]
+id = "U-779"
+item = "P-029"
+title = "kapel-sessions: the overview row of every session"
+deps = ["U-748"]
+files = ["crates/kapel-sessions/src/overview.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-139. New module overview.rs, listed and re-exported in lib.rs. pub struct SessionRow { number, role: Role, name, project: String, age_ms: u64, state: Option<SessionState>, group: Group } (all fields pub; Debug, Clone, PartialEq, Eq). pub fn session_rows(registry: &Registry, events: &[Recorded], now_ms: u64) -> Vec<SessionRow>: one row for every session of the registry, of every project, in Registry::list order. The record has no name field, so name is the unit of the session's first session_created event (event.who.session is the number, event.unit is the unit), and "session <number>" when it names none. age_ms is now_ms minus at_ms of that same event, saturating at 0. The open_tool given to stategroup::group_of is data "tool" of the latest permission_request event of that session. Tests use a small temp journal helper (Journal::open and append, as registry.rs tests do): rows of two sessions in two projects, one with a unit and one without, with role, name, project, age and group; an executor whose latest request is AskUserQuestion is in Waiting while an earlier request was another tool; now_ms 0 gives age 0."""
+
+[[unit]]
+id = "U-780"
+item = "P-029"
+title = "kapel-sessions: sessions by state; outside apart"
+deps = ["U-779"]
+files = ["crates/kapel-sessions/src/overview.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """R-139, R-009. In overview.rs: pub struct Overview { groups: Vec<(Group, Vec<SessionRow>)>, outside: Vec<OutsideSession> } (all fields pub; Debug, Clone, PartialEq, Eq), re-exported in lib.rs with pub fn sessions_by_state(registry: &Registry, events: &[Recorded], seen: &[SeenSession], now_ms: u64) -> Overview. groups always holds all four of stategroup::ALL in order, empty ones too; the rows are those of session_rows, keeping their order inside a group; outside is outside_sessions(registry, seen), apart and in no group. Tests (reuse the journal helper of the module): stand-in sessions in the four states, created in an order unlike the group order, come out grouped in the order needs the owner, working, waiting, finished; a seen session whose harness id no registry entry has is only in outside while Kapel's own is not there; an empty journal gives four empty groups."""
