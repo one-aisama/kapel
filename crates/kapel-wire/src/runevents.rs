@@ -1,6 +1,6 @@
 //! Run, merge and code map events that the metrics read (R-091).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_metrics::kind;
@@ -10,10 +10,7 @@ use serde_json::{Value, json};
 
 /// A program event of `project` with empty data.
 fn event(kind: &str, project: &str, unit: Option<&str>) -> Event {
-    Event {
-        project: project.to_string(),
-        ..draft(kind, Role::Program, unit, json!({}))
-    }
+    draft_in(project, kind, Role::Program, unit, json!({}))
 }
 
 /// Like `event`, with the run number as decimal text in the envelope.
@@ -96,6 +93,7 @@ pub fn next_run_id(events: &[Recorded]) -> RunId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
