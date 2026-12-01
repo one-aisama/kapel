@@ -51,6 +51,7 @@ pub mod systemword;
 mod testdir;
 pub mod unitclone;
 pub mod unitdiff;
+pub mod unpinreplay;
 pub mod usageguard;
 pub mod violation;
 pub mod waker;
