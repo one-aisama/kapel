@@ -8112,7 +8112,7 @@ what = """R-050, R-133, R-058. New Signal::Gated { unit: String, repo: PathBuf, 
 id = "U-665"
 item = "P-024"
 title = "kapel-wire: tests of the Gated step when red, without a result, or without required systems"
-deps = ["U-664"]
+deps = ["U-678"]
 files = ["crates/kapel-wire/src/gated.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -8241,3 +8241,25 @@ files = ["crates/kapel-wire/src/mergerun.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """In mergerun.rs (R-041, R-049, R-076, R-077): `run_merge(core: &mut Core, queue: &mut Queue, job: &MergeJob, gate: impl FnOnce(&Path) -> kapel_gate::steps::Gate) -> Result<MergeOutcome, MergeRunError>` where `MergeJob { repo, merge_folder: PathBuf, main_branch, unit, change: String, code_map: Option<PathBuf> }` (change = the unit commit held in the queue entry) and `enum MergeOutcome { Admitted { admitted: Admitted, merge_commit: String }, Failed(kapel_merge::queue::Failed), NoResult }`. Steps: prepare_merge; Check { base: old, stack: [change] } (the caller keeps queue.head equal to main's tip, so a stale head is the queue's StaleBase error); refs/heads/unit/<unit> must resolve to change, else an error. Conflict -> queue.fail(&check, &change) -> Failed. Otherwise run gate(merge_folder): Red -> queue.fail -> Failed; NoResult -> NoResult with the queue unchanged; Green -> admit through mergeadmit::admit_checked on a CLONE of the queue with a CheckedTree::read(merge_folder, code_map) tree - a project with no code_map has no map to check, so use a tree whose committed and rebuilt texts are both empty; then move_main(old, new); only after it succeeds assign the clone to *queue and set queue.head = merge commit. A refusal or a move error leaves the queue and main unchanged. The merge folder is removed on every path, errors too. run_merge records only what admit_checked records (map_refused); merged / merge_failed events are the caller's. Tests with real git and a closure gate: green moves main to a Merge U-1 commit and the gate saw the merged files; red gives Failed, main unchanged, folder removed; no result keeps the queue; a stale committed code map (code_map set) is refused with main unchanged; main moved while the gate ran -> error and queue unchanged. If this does not fit in about 100 lines of code plus compact tests, keep the tests compact."""
+
+# ---------- cut of U-664 by the center: draft over size. U-664 dropped; its draft is on unit/U-664.
+
+[[unit]]
+id = "U-677"
+item = "P-024"
+title = "kapel-wire: Signal::Gated is wired into the build loop"
+deps = []
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-050, R-133, R-058, R-099. All the product code of the draft: Signal::Gated, the new module gated.rs called by step inside one core.batch, the LoopError variants SystemLog and GatePath with their From impls, and the helper end_run_at_gate shared with Signal::Worked (Worked behaves as before). Do NOT take the draft's green test (next unit). This unit's only new test, small and in gated.rs, needs no git repository: Next, then Gated with required_systems unset is an error, records nothing, and the unit stays running with its run open."""
+
+[[unit]]
+id = "U-678"
+item = "P-024"
+title = "kapel-wire: test of the green Gated step on a real repository"
+deps = ["U-677"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-050, R-133. Tests only: the draft's green case on a real journal and a real git repository (helpers unitdiff::tests::repository and commit), required_systems = [linux]: Next, then Gated gives Queued, the journal has system_gate_result for linux and a finished run. Put the shared setup so that further Gated tests can reuse it."""
