@@ -9399,3 +9399,15 @@ files = ["crates/kapel-runs/src/prepare.rs"]
 size = 30
 check = "cargo test -p kapel-runs"
 what = """R-077, review note on U-738: a committed real target folder holding a symlink target/.rustc_info.json would make cargo fetch, which runs outside the sandbox, write its rustc info cache through that link. Turn the cache off for the prepare (cargo reads the variable CARGO_CACHE_RUSTC_INFO=0; check that it really works) so that nothing is written there. Test: with such a link to a file outside the project, which holds a known text, a prepare of a package without dependencies gives Some(0) and the linked file is unchanged; check that the test fails without the fix."""
+
+# ---------- units added by a sub-center for item P-016: SC-58: center request, a rate-limit rejection ends at its reset time
+
+[[unit]]
+id = "U-777"
+item = "P-016"
+title = "kapel usage: a rate-limit rejection counts only until its reset time"
+deps = []
+files = ["crates/kapel/src/usage.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-039. In crates/kapel/src/usage.rs fn rejected: keep, with the latest status per limit kind, its data["resets_at"].as_u64() (seconds since the epoch; absent when the stream gave none), and count a rejection only when kapel_claude::limit::rejection_in_force(status, resets_at, now_secs) holds, where now_secs is the current time in SECONDS since the epoch (the journal's at_ms is milliseconds, do not mix them). A rejected status blocks whatever the overage; an unknown reset time keeps the rejection. The public signature of usage_reading stays; keep the time read in one place so that it can be tested. kapel-claude is already a dependency of the kapel crate. Tests: a rejection with a reset time in the past no longer gives 100 (the assumed percent applies); one with a reset time far in the future gives 100; one without resets_at gives 100. Existing tests stay as strong."""
