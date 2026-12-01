@@ -1,8 +1,14 @@
 //! Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053).
 
-use std::ffi::OsString;
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::host::Host;
+
+/// The step's home folder, new and empty in its private temp.
+const HOME: &str = "/tmp/home";
 
 /// The build folder of a gate step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +23,10 @@ pub struct BuildDir {
 pub struct Sandbox {
     pub program: PathBuf,
     pub build: Option<BuildDir>,
+    /// What is taken from the caller.
+    pub host: Host,
+    /// The variables a step declares.
+    pub vars: BTreeMap<String, String>,
 }
 
 impl Default for Sandbox {
@@ -24,63 +34,84 @@ impl Default for Sandbox {
         Self {
             program: PathBuf::from("bwrap"),
             build: None,
+            host: Host::from_env(),
+            vars: BTreeMap::new(),
         }
     }
 }
 
 impl Sandbox {
-    /// The words from the program up to and including `--`: the filesystem is read-only except
-    /// `folder`, the build folder and a private temp; the network is allowed.
+    /// The words up to and including `--`. There is no network, and the environment is
+    /// built from `host`, `vars` and the build variable only. Of the files, a step sees the
+    /// system folders and the toolchains, all read-only, and can write only to `folder`, the
+    /// build folder and a private temp (and the private `/dev`).
     /// `None` means that a path is refused.
     pub fn command_line(&self, folder: &Path) -> Option<Vec<OsString>> {
         if !folder.is_absolute() {
             return None;
         }
         let real_folder = fs::canonicalize(folder).ok()?;
-        if real_folder == Path::new("/") {
+        let home = fs::canonicalize(&self.host.home).ok();
+        let holds_home = |real: &Path| home.as_ref().is_some_and(|home| home.starts_with(real));
+        if real_folder == Path::new("/") || holds_home(&real_folder) {
             return None;
         }
-        let mut words = vec![self.program.clone().into_os_string()];
-        push(&mut words, &["--die-with-parent", "--new-session", "--unshare-all"]);
-        push(&mut words, &["--share-net", "--ro-bind", "/", "/"]);
-        push(&mut words, &["--dev", "/dev", "--proc", "/proc"]);
-        // A read-only mount does not stop connecting to a unix socket, so the user's service
-        // bus and other daemon sockets under /run must be hidden.
-        push(&mut words, &["--tmpfs", "/tmp", "--tmpfs", "/run"]);
-        // Name lookup: the target of resolv.conf may be hidden with /run.
-        if let Ok(resolv) = fs::canonicalize("/etc/resolv.conf")
-            && resolv.starts_with("/run")
-        {
-            push(&mut words, &["--ro-bind-try"]);
-            words.extend([resolv.clone().into(), resolv.into()]);
-        }
-        push(&mut words, &["--bind"]);
-        words.extend([folder.into(), folder.into()]);
-        match &self.build {
-            // An inherited value points outside, so the build stays inside the folder.
-            None => push(&mut words, &["--unsetenv", "CARGO_TARGET_DIR"]),
-            Some(build) => {
-                if !build.path.is_absolute() {
-                    return None;
-                }
-                // No extra bind under the folder: a link inside it that leads outside
-                // then stays read-only and is never made writable.
-                if !build.path.starts_with(folder) {
-                    // A trailing slash would make symlink_metadata follow a link.
-                    let path: PathBuf = build.path.components().collect();
-                    if !fs::symlink_metadata(&path).ok()?.is_dir()
-                        || real_folder.starts_with(fs::canonicalize(&path).ok()?)
-                    {
-                        return None;
-                    }
-                    push(&mut words, &["--bind"]);
-                    words.extend([(&build.path).into(), (&build.path).into()]);
-                }
-                push(&mut words, &["--setenv", &build.var]);
-                words.push((&build.path).into());
+        // `env -i`: a step can read the environment of bwrap's own process in `/proc`.
+        let mut path = OsString::from("PATH=");
+        path.push(&self.host.path);
+        let mut words = vec!["env".into(), "-i".into(), path, (&self.program).into()];
+        push(
+            &mut words,
+            &["--die-with-parent", "--new-session", "--unshare-all", "--clearenv"],
+        );
+        push(&mut words, &["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"]);
+        for system in ["/bin", "/sbin", "/lib", "/lib64"] {
+            match fs::read_link(system) {
+                Ok(target) => words.extend(["--symlink".into(), target.into(), system.into()]),
+                Err(_) => push(&mut words, &["--ro-bind-try", system, system]),
             }
         }
-        push(&mut words, &["--setenv", "TMPDIR", "/tmp", "--chdir"]);
+        // The binds come after the private temp, because a bound folder may lie under /tmp.
+        push(
+            &mut words,
+            &["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", HOME],
+        );
+        for toolchain in self.host.toolchains() {
+            bind(&mut words, "--ro-bind", &toolchain);
+        }
+        bind(&mut words, "--bind", folder);
+        // No extra bind under the folder: a link inside it that leads outside is then
+        // never made writable.
+        if let Some(build) = &self.build {
+            if !build.path.is_absolute() {
+                return None;
+            }
+            if !build.path.starts_with(folder) {
+                // A trailing slash would make symlink_metadata follow a link.
+                let path: PathBuf = build.path.components().collect();
+                let real = fs::canonicalize(&path).ok()?;
+                if !fs::symlink_metadata(&path).ok()?.is_dir() || real_folder.starts_with(&real) || holds_home(&real) {
+                    return None;
+                }
+                bind(&mut words, "--bind", &build.path);
+            }
+        }
+        setenv(&mut words, "PATH", &self.host.path);
+        setenv(&mut words, "HOME", HOME);
+        setenv(&mut words, "TMPDIR", "/tmp");
+        if let Some(lang) = &self.host.lang {
+            setenv(&mut words, "LANG", lang);
+        }
+        setenv(&mut words, "CARGO_HOME", &self.host.cargo_home);
+        setenv(&mut words, "RUSTUP_HOME", &self.host.rustup_home);
+        setenv(&mut words, "CARGO_NET_OFFLINE", "true");
+        for (name, value) in &self.vars {
+            setenv(&mut words, name, value);
+        }
+        if let Some(build) = &self.build {
+            setenv(&mut words, &build.var, &build.path);
+        }
+        push(&mut words, &["--remount-ro", "/", "--chdir"]);
         words.push(folder.into());
         push(&mut words, &["--"]);
         Some(words)
@@ -89,6 +120,15 @@ impl Sandbox {
 
 fn push(words: &mut Vec<OsString>, more: &[&str]) {
     words.extend(more.iter().map(OsString::from));
+}
+
+/// Shows `path` inside the sandbox at the same place.
+fn bind(words: &mut Vec<OsString>, how: &str, path: &Path) {
+    words.extend([how.into(), path.into(), path.into()]);
+}
+
+fn setenv(words: &mut Vec<OsString>, name: &str, value: impl AsRef<OsStr>) {
+    words.extend(["--setenv".into(), name.into(), value.as_ref().into()]);
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -131,12 +171,13 @@ mod tests {
         let temp = Temp::new("plain")?;
         let folder = temp.0.join("unit");
         let line = words(&folder, None).unwrap();
-        assert!(line.starts_with("bwrap "));
-        assert!(line.contains(" --ro-bind / / "));
+        assert!(line.starts_with("env -i PATH="));
+        assert!(line.contains(" --unshare-all --clearenv --ro-bind /usr /usr "));
+        assert!(!line.contains("--share-net") && !line.contains(" --ro-bind / / "));
         assert_eq!(line.matches(" --bind ").count(), 1);
         let bind = format!(" --bind {0} {0} ", folder.display());
         assert!(line.contains(&bind));
-        assert!(line.contains(" --unsetenv CARGO_TARGET_DIR "));
+        assert!(line.contains(" --remount-ro / --chdir "));
         assert!(line.ends_with(" --"));
         Ok(())
     }
@@ -148,12 +189,30 @@ mod tests {
         let outside = temp.0.join("build");
         let line = words(&folder, Some(&outside)).unwrap();
         assert_eq!(line.matches(" --bind ").count(), 2);
-        let bind = format!(" --bind {0} {0} --setenv OUT_DIR {0} ", outside.display());
-        assert!(line.contains(&bind));
+        assert!(line.contains(&format!(" --bind {0} {0} ", outside.display())));
+        let set = format!(" --setenv OUT_DIR {} --remount-ro ", outside.display());
+        assert!(line.contains(&set));
         let inside = folder.join("target");
         let line = words(&folder, Some(&inside)).unwrap();
         assert_eq!(line.matches(" --bind ").count(), 1);
         assert!(line.contains(&format!(" --setenv OUT_DIR {} ", inside.display())));
+        Ok(())
+    }
+
+    #[test]
+    fn the_home_and_its_parents_are_refused() -> std::io::Result<()> {
+        let temp = Temp::new("home")?;
+        let (unit, build) = (temp.0.join("unit"), temp.0.join("build"));
+        for home in [&unit, &unit.join("home"), &build, &build.join("home")] {
+            fs::create_dir_all(home)?;
+            let mut sandbox = Sandbox::default();
+            sandbox.host.home = home.clone();
+            sandbox.build = Some(BuildDir {
+                var: "OUT_DIR".to_string(),
+                path: build.clone(),
+            });
+            assert_eq!(sandbox.command_line(&unit), None, "{}", home.display());
+        }
         Ok(())
     }
 
