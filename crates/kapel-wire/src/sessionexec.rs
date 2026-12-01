@@ -20,6 +20,9 @@ pub trait Harness {
     /// The system the unit of the next worker request was given out under, if recorded (R-135).
     fn unit_system(&mut self, _system: Option<String>) {}
 
+    /// The plan was replaced: later requests are about units of this one (R-031).
+    fn replan(&mut self, _plan: &PlanFile) {}
+
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
 
@@ -200,6 +203,11 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             device: started.record.device.clone(),
             session: started.record,
         })
+    }
+
+    fn replan(&mut self, plan: &PlanFile) {
+        self.plan = plan.clone();
+        self.harness.replan(plan);
     }
 
     fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
@@ -628,12 +636,16 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         Ok(())
     }
 
-    /// A stand-in that asks for the next worker under the system it was told.
-    struct Following(StandIn, Option<String>);
+    /// A stand-in that asks for the next worker under the system it was told and keeps the plan it was given.
+    struct Following(StandIn, Option<String>, Option<PlanFile>);
 
     impl Harness for Following {
         fn unit_system(&mut self, system: Option<String>) {
             self.1 = system;
+        }
+
+        fn replan(&mut self, plan: &PlanFile) {
+            self.2 = Some(plan.clone());
         }
 
         fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
@@ -715,12 +727,44 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             launched: Vec::new(),
             write_roots: 0,
         };
-        let mut executor = SessionExecutor::new(Following(stand_in, None), "p".into(), plan, rules, None);
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
         assert_eq!(executor.start("U-001")?.session.system.name, "old");
         let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
         assert_eq!(reviewed.map_err(|refused| refused.reason)?.system.name, "old");
+        Ok(())
+    }
+
+    #[test]
+    fn after_a_replan_a_unit_of_the_new_plan_is_admitted_and_the_harness_saw_the_plan() -> R {
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let mut next = plan.clone();
+        let mut unit = next.units.first().cloned().ok_or("no unit")?;
+        unit.id = "U-002".into();
+        next.units.push(unit);
+        let stand_in = StandIn {
+            folder: std::env::temp_dir().join("wt").to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let dir = TestDir::new("sessionexec", "replan")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
+        assert!(executor.admit("U-002", core.events_after(0)).is_err());
+        executor.replan(&next);
+        let admitted = executor.admit("U-002", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        assert_eq!(executor.harness.2, Some(next));
         Ok(())
     }
 
