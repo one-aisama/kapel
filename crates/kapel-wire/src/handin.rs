@@ -54,6 +54,8 @@ mod tests {
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, step};
     use crate::giveout::GiveOutInputs;
+    use crate::linestart::Executor;
+    use crate::session::{record_created, record_created_for};
     use crate::testdir::TestDir;
     use kapel_metrics::settings::Settings;
     use kapel_plan::{UsageReading, parse_plan};
@@ -108,6 +110,52 @@ mod tests {
         let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
         let recorded: Vec<_> = recorded.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
         assert_eq!(recorded, [("result_handed_in", Some("U-1"))]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_claimed_other_unit_is_refused_and_recorded() -> R {
+        let dir = TestDir::new("handin", "other-unit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        send(&mut core, Signal::Next)?;
+        let before = core.events_after(0).len();
+        let signal = Signal::HandedIn {
+            session: "S-1".into(),
+            unit: "U-2".into(),
+            commit: "c1".into(),
+        };
+        let refused = StepOutcome::ResultRefused {
+            unit: "U-2".into(),
+            reason: "the session was given unit U-1, not U-2".into(),
+        };
+        assert_eq!(send(&mut core, signal)?, [refused]);
+        let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
+        let recorded: Vec<_> = recorded.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
+        assert_eq!(recorded, [("result_refused", Some("U-2"))]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_foreign_or_unassigned_session_records_nothing() -> R {
+        let dir = TestDir::new("handin", "no-session")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        send(&mut core, Signal::Next)?;
+        let mut session = StandIn(None).start("U-1")?.session;
+        session.number = "S-2".into();
+        record_created_for(&mut core, &session, "other", "U-1")?;
+        session.number = "S-3".into();
+        record_created(&mut core, &session, "demo")?;
+        let before = core.events_after(0).len();
+        for number in ["S-9", "S-2", "S-3"] {
+            let signal = Signal::HandedIn {
+                session: number.into(),
+                unit: "U-1".into(),
+                commit: "c1".into(),
+            };
+            let error = format!("UnknownSession({number:?})");
+            assert_eq!(send(&mut core, signal), Err(error));
+            assert_eq!(core.events_after(0).len(), before, "{number}");
+        }
         Ok(())
     }
 }
