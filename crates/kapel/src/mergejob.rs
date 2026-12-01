@@ -1,6 +1,5 @@
 //! The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::JoinHandle;
@@ -116,9 +115,9 @@ fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Option<Sandbox>
     };
     if folder.join("Cargo.toml").exists() {
         let store = ProjectStore::new(&sandbox.host.data_home, project.as_ref())?;
-        let path = store.root().join("merge-build");
-        // The store refuses symlinked folders; the sandbox refuses a `path` that is a link.
-        store.create().and_then(|()| fs::create_dir_all(&path)).ok()?;
+        // Makes the merge build folder too, and refuses symlinked folders.
+        store.create().ok()?;
+        let path = store.merge_build();
         let var = "CARGO_TARGET_DIR".to_owned();
         sandbox.build = Some(BuildDir { var, path });
     }
@@ -243,6 +242,7 @@ pub(crate) mod tests {
     use super::*;
     use kapel_journal::Recorded;
     use std::error::Error;
+    use std::fs;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -448,9 +448,20 @@ pub(crate) mod tests {
         assert_eq!(sandbox.project.as_deref(), Some("demo"));
         let build = sandbox.build.ok_or("no build folder")?;
         assert_eq!(build.var, "CARGO_TARGET_DIR");
-        assert_ne!(build.path, store.build());
-        assert!(build.path.starts_with(store.root()));
+        assert_eq!(build.path, store.merge_build());
         assert!(build.path.is_dir());
+        assert_eq!(sandbox.cargo_home, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_without_a_cargo_manifest_names_no_build_folder() -> Outcome {
+        let temp = Temp::forked("no-manifest", "unit.rs")?;
+        let mut base = Sandbox::default();
+        base.host.data_home = temp.0.join("data");
+        let sandbox = merge_sandbox(base, "demo", &temp.0.join("repo")).ok_or("no sandbox")?;
+        assert!(sandbox.build.is_none());
+        assert!(!temp.0.join("data").exists());
         Ok(())
     }
 
