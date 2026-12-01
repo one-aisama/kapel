@@ -219,6 +219,7 @@
 | `crates/kapel-wire/src/run.rs` | Wiring of run records to the journal. |
 | `crates/kapel-wire/src/runevents.rs` | Run, merge and code map events that the metrics read (R-091). |
 | `crates/kapel-wire/src/session.rs` | Wiring of the session list to the journal. |
+| `crates/kapel-wire/src/settingslog.rs` | Setting changes, lists included, are journaled and replayed (R-106). |
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
 | `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, and each system's gate mark in the journal (R-133, R-055, R-106). |

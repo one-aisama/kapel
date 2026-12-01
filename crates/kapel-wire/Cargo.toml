@@ -25,6 +25,7 @@ kapel-claude = { path = "../kapel-claude" }
 kapel-code = { path = "../kapel-code" }
 kapel-metrics = { path = "../kapel-metrics" }
 serde_json = "1"
+thiserror = "2"
 
 [lints]
 workspace = true
