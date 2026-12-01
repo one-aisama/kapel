@@ -1,7 +1,8 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
 use crate::active::{ActiveKind, record_active_ended};
-use crate::gatepath::GatePathError;
+use crate::gated::gated;
+use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
@@ -14,8 +15,10 @@ use crate::subcenterstart::start_subcenter_step;
 use crate::systemgate::SystemLogError;
 use crate::usageguard::check_usage;
 use kapel_core::core::{Core, CoreError};
+use kapel_device::card::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
+use kapel_gate::steps::Gate;
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
 use kapel_model::{Role, RunOutcome, UnitStatus};
@@ -43,6 +46,17 @@ pub enum Signal {
         mark: GateMark,
         verdict: Verdict,
         tip: Fingerprint,
+    },
+    /// The gate of one system ended for `commit` of a unit, reviewed with this verdict (R-133).
+    Gated {
+        unit: String,
+        repo: PathBuf,
+        base: String,
+        commit: String,
+        env_version: String,
+        system: Os,
+        gate: Gate,
+        verdict: Verdict,
     },
     /// The executor's session hands in `commit` as the result of `unit` (R-015).
     HandedIn {
@@ -138,7 +152,7 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked` needs one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked` and `Gated` need one, `Rework` none.
     NotRunning(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
@@ -211,6 +225,25 @@ pub fn step(
             verdict,
             tip,
         } => outcomes.push(core.batch(|core| worked(core, ctx.project, unit, &mark, &verdict, &tip))?),
+        Signal::Gated {
+            unit,
+            repo,
+            base,
+            commit,
+            env_version,
+            system,
+            gate,
+            verdict,
+        } => {
+            let input = GateInput {
+                unit: &unit,
+                repo: &repo,
+                base: &base,
+                commit: &commit,
+                env_version: &env_version,
+            };
+            outcomes.push(core.batch(|core| gated(core, ctx, &input, system, &gate, &verdict))?);
+        }
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
@@ -428,7 +461,7 @@ pub(crate) mod tests {
     use kapel_plan::{RefusalKind, parse_plan};
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
 
-    const PLAN: &str = r#"
+    pub(crate) const PLAN: &str = r#"
         wave = 1
         item = [{ id = "P-1", title = "t", parent = ["R-1"], wave = 1 }]
         [[unit]]
