@@ -16,7 +16,7 @@ pub enum BashRefused {
 }
 
 /// Characters that end a word, besides whitespace.
-const SEPARATORS: &str = ";|&<>()`=";
+const SEPARATORS: &str = ";|&<>()`=,";
 
 /// The path glued to a short option, as in `-o/etc/a`; any other word is returned whole.
 fn unglued(word: &str) -> &str {
@@ -25,7 +25,7 @@ fn unglued(word: &str) -> &str {
         return word;
     }
     let rest = chars.as_str();
-    let is_path = ["/", "~", "$HOME", "${HOME}", ".."]
+    let is_path = ["/", "~", "$HOME", "${HOME}", "..", "./"]
         .iter()
         .any(|start| rest.starts_with(start));
     if is_path { rest } else { word }
@@ -51,17 +51,23 @@ fn climbs_above_start(word: &str) -> bool {
 /// roots (only exactly `/dev/null` is exempt), or a relative path that climbs above its start
 /// through `..`: the working directory of the command is unknown, so any such climb is refused.
 /// A path glued to a short option (`-o/etc/a`, `-C..`) is checked like a word of its own.
+/// A comma separates words, leading `{` and `@` are removed from a word (`{/etc/a,b}`,
+/// `@/etc/a`), and the `$` of a dollar quote (`$'..'`, `$".."`) is dropped.
 ///
 /// This is a lexical check of the command text, not a shell parser. It cannot see variables
-/// other than `HOME`, paths computed by programs, or links on disk.
+/// other than `HOME`, paths computed by programs, links on disk, a path after `:` inside a
+/// word (`PATH=a:/b`), escape sequences inside dollar quotes, or Windows drive-relative
+/// words such as `C:x`.
 pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
     // On Windows the backslash separates paths, so it stays.
     let text: String = command
+        .replace("$'", "'")
+        .replace("$\"", "\"")
         .chars()
         .filter(|&c| !matches!(c, '\'' | '"') && (cfg!(windows) || c != '\\'))
         .collect();
     for word in text.split(|c: char| c.is_whitespace() || SEPARATORS.contains(c)) {
-        let word = unglued(word);
+        let word = unglued(word.trim_start_matches(['{', '@']));
         if ["~", "$HOME", "${HOME}"].iter().any(|home| word.starts_with(home)) {
             return Err(BashRefused::Home(word.to_string()));
         }
@@ -190,6 +196,37 @@ mod tests {
     fn other_dash_words_pass() {
         for command in ["cc -Isrc/include", "cc -I./a", "tool --o/etc/a", "tool -1/etc/a"] {
             assert_eq!(check_command(command, &roots()), Ok(()), "{command}");
+        }
+    }
+
+    #[test]
+    fn dot_slash_glued_to_a_short_option_is_checked() {
+        let got = check_command("cc -o./../x", &roots());
+        assert_eq!(got, Err(BashRefused::Escape("./../x".into())));
+    }
+
+    #[test]
+    fn brace_lists_are_checked() {
+        let got = check_command("cat {/etc/a,b}", &roots());
+        assert_eq!(got, Err(BashRefused::Outside("/etc/a".into())));
+        let got = check_command("cat {x,~/a}", &roots());
+        assert_eq!(got, Err(BashRefused::Home("~/a}".into())));
+    }
+
+    #[test]
+    fn at_file_arguments_are_checked() {
+        let got = check_command("curl -d @/etc/a", &roots());
+        assert_eq!(got, Err(BashRefused::Outside("/etc/a".into())));
+        let got = check_command("curl -d @~/a", &roots());
+        assert_eq!(got, Err(BashRefused::Home("~/a".into())));
+        assert_eq!(check_command("npm i @types/node", &roots()), Ok(()));
+    }
+
+    #[test]
+    fn dollar_quotes_are_checked() {
+        for command in ["cat $'/etc/a'", "cat $\"/etc/a\""] {
+            let got = check_command(command, &roots());
+            assert_eq!(got, Err(BashRefused::Outside("/etc/a".into())), "{command}");
         }
     }
 
