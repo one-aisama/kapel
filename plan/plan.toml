@@ -11579,7 +11579,7 @@ what = """R-124, R-139: new module crates/kapel-pages/src/notices.rs. `pub fn no
 id = "U-982"
 item = "P-037"
 title = "Pages backend: every page query answered, with a Live hook for what the journal does not hold"
-deps = ["U-977", "U-978", "U-979", "U-980", "U-981"]
+deps = ["U-977", "U-978", "U-1145", "U-980", "U-981"]
 files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -13323,3 +13323,35 @@ files = ["crates/kapel/src/remoteclone.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-015, R-077. In remoteclone.rs add, from the draft, core_git and pub create(remote, repo, unit, base) as the draft has it: names and base checked, base ref and bundle on the core, init --bare, bundle unbundle from stdin, update-ref, clone with core.autocrlf=false and core.eol=lf, then the identity Kapel executor / kapel@localhost in the new folder. Tests (unix) with the Fixture of part one: the clone is on branch unit/U-1 at base with byte-exact config and the identity; a file with CRLF stays byte-exact; bad names and a bad base are refused; an unreachable device (stand-in exits 255) is an error. Remove dead_code allows that are no longer needed."""
+
+# ---------- cut of U-979 by the center: over the size limit (166 lines, limit 150). U-979 dropped; its draft is on unit/U-979.
+
+[[unit]]
+id = "U-1143"
+item = "P-037"
+title = "TUI jobs data: active runs"
+deps = ["U-975"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-120, R-127: new module crates/kapel-pages/src/jobs.rs. `pub fn jobs(events: &[Recorded], project: Option<&str>) -> kapel_link::Jobs` (None = all projects), in this part only the active runs. Runs from the journal by (event.project, run id): run_queued makes a Waiting job (id = the envelope run text, unit, since_ms = event time); run_started makes it Running with the device; run_returned (data.run number; a Kapel-wide event is matched by the run number alone) makes it Waiting again without device; run_cancelled (data.run) removes it. active in start order; journal stays empty here. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: queued, running, returned and cancelled runs, and the project filter."""
+
+[[unit]]
+id = "U-1144"
+item = "P-037"
+title = "TUI jobs data: finished runs in the journal"
+deps = ["U-1143"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 40
+check = "cargo test -p kapel-pages"
+what = """R-127: crates/kapel-pages/src/jobs.rs: run_finished moves the run to the journal list as a FinishedJob of kind Run with outcome Done for green, Failed for red, NoResult otherwise, at_ms = event time; the journal is newest first and honours the project filter. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: a green, a red and a no-result run give the journal in that order newest first."""
+
+[[unit]]
+id = "U-1145"
+item = "P-037"
+title = "TUI jobs data: merges"
+deps = ["U-1144"]
+files = ["crates/kapel-pages/src/jobs.rs", "crates/kapel-pages/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-pages"
+what = """R-127: crates/kapel-pages/src/jobs.rs: merges. A status event making a unit in_merge_queue opens a Merge job (id "merge/<unit>", Waiting); a merged event of the unit closes it into the journal as Done, a merge_failed event as Failed; queue_left or another later status removes it. The project of status and merge events is that of the latest run_queued naming the unit; a unit with no run_queued keeps the project on its own envelope. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: a failed merge and a left queue."""
