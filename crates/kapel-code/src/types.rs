@@ -108,6 +108,35 @@ mod tests {
     }
 
     #[test]
+    fn a_net_increase_reports_the_last_added_carriers() {
+        let diff = "--- a/a.ts\n+++ b/a.ts\n@@ -3 +7,3 @@\n-let a: any;\n\
+                    +let a: any;\n+let b: any;\n+let c: any;\n";
+        let found = weakened_types(&parse_diff(diff).unwrap(), &default_signs());
+        let at = |line| TypeWeakening {
+            path: "a.ts".to_string(),
+            line,
+            pattern: ": any".to_string(),
+        };
+        assert_eq!(found, [at(8), at(9)]);
+    }
+
+    #[test]
+    fn a_deleted_file_gives_no_findings_and_hides_none() {
+        let deleted = "--- a/gone.ts\n+++ /dev/null\n@@ -1,2 +0,0 @@\n\
+                       -let a: any;\n-let b: any;\n";
+        let alone = weakened_types(&parse_diff(deleted).unwrap(), &default_signs());
+        assert_eq!(alone, []);
+        let both = format!("{deleted}--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+let c: any;\n");
+        let found = weakened_types(&parse_diff(&both).unwrap(), &default_signs());
+        let expected = TypeWeakening {
+            path: "a.ts".to_string(),
+            line: 1,
+            pattern: ": any".to_string(),
+        };
+        assert_eq!(found, [expected]);
+    }
+
+    #[test]
     fn unchanged_moved_line_is_green() {
         let found = check("a.ts", "let x: any;", "  let x: any;");
         assert_eq!(type_check_exit(&found), 0);
