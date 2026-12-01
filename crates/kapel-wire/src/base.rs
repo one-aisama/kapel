@@ -7,10 +7,15 @@ use serde_json::Value;
 /// The event literal with seq 0; the caller sets the seq through `Core::record`.
 #[allow(dead_code, reason = "used by the connection modules added in later units")]
 pub(crate) fn draft(kind: &str, role: Role, unit: Option<&str>, data: Value) -> Event {
+    draft_in("kapel", kind, role, unit, data)
+}
+
+/// [`draft`] for the given project.
+pub(crate) fn draft_in(project: &str, kind: &str, role: Role, unit: Option<&str>, data: Value) -> Event {
     Event {
         seq: 0,
         kind: kind.to_string(),
-        project: "kapel".to_string(),
+        project: project.to_string(),
         who: Who {
             role,
             session: None,

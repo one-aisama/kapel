@@ -1,6 +1,6 @@
 //! Plan status moves recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_model::{Role, UnitStatus};
@@ -15,8 +15,21 @@ pub fn status_event(
     who: Role,
     proof: &MoveProof,
 ) -> Result<Event, MoveError> {
+    status_event_in("kapel", unit, current, to, who, proof)
+}
+
+/// [`status_event`] for a unit of the given project.
+pub fn status_event_in(
+    project: &str,
+    unit: &str,
+    current: Option<UnitStatus>,
+    to: UnitStatus,
+    who: Role,
+    proof: &MoveProof,
+) -> Result<Event, MoveError> {
     check_move(current, to, who, proof)?;
-    Ok(draft(STATUS_KIND, who, Some(unit), json!({ "status": to })))
+    let data = json!({ "status": to });
+    Ok(draft_in(project, STATUS_KIND, who, Some(unit), data))
 }
 
 /// Why a status move was not recorded.
@@ -46,8 +59,20 @@ pub fn record_move(
     who: Role,
     proof: &MoveProof,
 ) -> Result<Recorded, MoveRecordError> {
+    record_move_in(core, "kapel", unit, to, who, proof)
+}
+
+/// [`record_move`] writing the given project; the current status is still read by unit id alone.
+pub fn record_move_in(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    to: UnitStatus,
+    who: Role,
+    proof: &MoveProof,
+) -> Result<Recorded, MoveRecordError> {
     let current = State::from_events(core.events_after(0)).status(unit);
-    let event = status_event(unit, current, to, who, proof)?;
+    let event = status_event_in(project, unit, current, to, who, proof)?;
     Ok(core.record(event)?.clone())
 }
 
@@ -129,5 +154,19 @@ mod tests {
         let after = std::fs::read(core.path()).unwrap();
         assert!(matches!(r, Err(MoveRecordError::Move(MoveError::IllegalMove { .. }))));
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn moves_of_one_unit_id_in_two_projects_carry_each_project() {
+        let (_dir, mut core) = temp_core("projects");
+        let first = record_move_in(&mut core, "p", "U-1", UnitStatus::InList, Role::Program, &NONE).unwrap();
+        let second = record_move_in(&mut core, "q", "U-1", UnitStatus::Running, Role::Program, &NONE).unwrap();
+        assert_eq!(
+            (first.event().project.as_str(), second.event().project.as_str()),
+            ("p", "q")
+        );
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::InList));
+        assert_eq!(state.status_in("q", "U-1"), Some(UnitStatus::Running));
     }
 }
