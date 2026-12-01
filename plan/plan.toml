@@ -10047,3 +10047,152 @@ files = ["crates/kapel-sessions/src/openrequest.rs"]
 size = 40
 check = "cargo test -p kapel-sessions"
 what = """R-139. Non-blocking review notes on the native question answer (R-051). 1) Two questions with the same text in one request would silently share one answer, because the answers object is keyed by the question text: such a request is BadQuestion, for OwnerReply::Text and OwnerReply::Answers alike (with Text the check comes before SeveralQuestions). 2) In OwnerReply::Answers the same value given twice for one question is AnswersDoNotFit. 3) The table test does not check that OwnerReply::Answers on a request that is not CanUseTool gives NoOpenRequest: add it. Test each refusal; change nothing else."""
+
+# Item added by a sub-center for the center: SC-64: wiring of the life cycle of projects and systems into kapel-wire (center)
+[[item]]
+id = "P-034"
+title = "Wiring of the life cycle of projects and systems into the build loop"
+parent = ["R-134", "R-135", "R-136"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-034: SC-64: wiring of the life cycle of projects and systems into kapel-wire (center)
+
+[[unit]]
+id = "U-836"
+item = "P-034"
+title = "kapel-wire: owner words on a system copy are checked; a live system copy"
+deps = []
+files = ["crates/kapel-wire/src/systemword.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """SECURITY, R-088, R-021, R-136. In systemword.rs both filters look only at system_created and system_changed: the AlreadyUsed check of check_owner_word and the loop of systems_from_journal. A system_copied event can carry owner_word, so add system_copied to both (one shared helper for the three kinds). Add `pub fn copy_system(core, asked: Asked, source: &str, new_name: &str) -> Result<(), LiveError>` through record_checked, so a cited word must be an unused yes of the owner about the NEW system name of asked.project (the name the event data holds); LiveError gets a Copy(CopyError) variant. Tests: a forged copy event citing a missing, foreign or already used word makes systems_from_journal fail with that seq; a word used by a copy cannot be cited again; a live copy of a system with a switched off security element works only with such a word and records nothing otherwise."""
+
+[[unit]]
+id = "U-837"
+item = "P-034"
+title = "kapel-wire: live archive and history of a system"
+deps = ["U-836"]
+files = ["crates/kapel-wire/src/systemlife.rs", "crates/kapel-wire/src/systemword.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-136. New module systemlife.rs. `archive_system(core, project: &str, name: &str, author: &Author) -> Result<(), LiveError>`: the users are kapel_project::systemuse::users_of(name, core.events_after(0)), the same journal state the store is replayed from (systems_from_journal); the event of SystemStore::archive is appended under `project`; a refusal records nothing and the InUse answer names the projects (add LiveError::Archive(ArchiveError); make record_checked of systemword.rs pub(crate) if it fits, with Actor::Center). `system_history(core, name) -> Result<Vec<LifeRow>, JournalSystemsError>`: first systems_from_journal must accept the journal, then kapel_system::lifehistory::life_history over its events. Test: refused while a registered project's current system is it (write the project_system_switched event with kapel_project::projectsystem::switch_system), done after the switch away; history lists create and archive."""
+
+[[unit]]
+id = "U-838"
+item = "P-034"
+title = "kapel-project: the unit's system comes from the give-out record"
+deps = []
+files = ["crates/kapel-project/src/systemuse.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-135, defect fix. system_of_unit folds status events filtered by event.project, but the wiring writes status events with the fixed project name of kapel-wire's base::draft, not the real project, so in the running loop it always answers None. Replace the status folding: add `pub fn given_out_event(project, unit, events: &[Recorded]) -> Option<Event>`: None when current_system(project, events) is None, otherwise an event (seq 0) of kind unit_given_out with the real project, the unit, who role Program and data {system}, for the wiring to append at each give-out. system_of_unit(project, unit, events) keeps its signature and returns data.system of the latest unit_given_out event of this project and unit written by role Program with a non-blank name. The old tests of the status folding (waits_slot, rework) describe the removed logic: replace them with tests of the new record: a switch after the give-out keeps the old system, the next give-out gets the new one, other projects and other roles are ignored, no system gives no event. Keep the users_of tests and the return/archive tests unchanged."""
+
+[[unit]]
+id = "U-839"
+item = "P-034"
+title = "kapel-wire: every give-out records the unit's system"
+deps = ["U-838"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/buildloop.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-135. After a successful give-out append kapel_project::systemuse::given_out_event(ctx.project, unit, events) when it is Some, in the same journal batch as the move to running: in pick::give_out_ready, and in buildloop full_run for each unit that finish_and_give_out gave out (inside its batch). Do not change public signatures. A project without a system records nothing new. Test through build loop steps: give out a unit, switch the project's system (kapel_project::projectsystem::switch_system, owner), give out the next one by Next and one by a green FullRun: system_of_unit answers the old system for the unit at work and the new one for the others."""
+
+[[unit]]
+id = "U-840"
+item = "P-034"
+title = "kapel-wire: an archived project gets no give-out and no new session"
+deps = ["U-839"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/handin.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-134. Use kapel_project::archiveeffects::gives_out(ctx.project, events). In pick::give_out_ready an archived project is given nothing (after enlist, return an empty Picked, nothing recorded for a give-out), so Next is Idle. In buildloop full_run of an archived project the unit still moves to done but no dependent is given out. Signals that would start a session are refused with a new LoopError::ProjectArchived(project) variant that records nothing: Rework, StartSubcenter and HandedIn (a hand-in asks for a reviewer). Other signals work as before: going runs finish. Do not change public signatures (crates/kapel calls step). Test each of these and that after the owner returns the project (kapel_project::archive::return_project) Next gives out the next ready unit."""
+
+[[unit]]
+id = "U-841"
+item = "P-034"
+title = "kapel-wire: live switch of a project's system and return from the archive"
+deps = []
+files = ["crates/kapel-wire/src/projectlife.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-134, R-135, R-099. New module projectlife.rs with ProjectLifeError (the journal systems error, the project errors and CoreError). `switch_project_system(core, project, who: Who, system) -> Result<(), ProjectLifeError>` and `return_project(core, project, who) -> Result<(), ProjectLifeError>`: replay the systems with crate::systemword::systems_from_journal, call kapel_project::projectsystem::switch_system / kapel_project::archive::return_project with that store and the same events, append the event with core.record; a refusal records nothing. Tests with a real journal: switch and journal record; unknown and archived system refused; a non-owner refused; return of a project that is not archived refused; return onto an archived system refused until the switch (archive the project by appending kapel_project::archive::archive_project)."""
+
+[[unit]]
+id = "U-842"
+item = "P-034"
+title = "kapel-wire: live archive of a project closes its sessions and takes its runs out of the queue"
+deps = ["U-841"]
+files = ["crates/kapel-wire/src/projectlife.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-134, R-099. In projectlife.rs add `archive_project(core, list: &mut kapel_runs::list::RunList, project, who: Who) -> Result<Archived, ProjectLifeError>` where `pub struct Archived { pub closed_sessions: Vec<String>, pub left_runs: Vec<RunId> }` (the caller must stop the processes of closed_sessions; say so in the doc comment). In one core.batch: append kapel_project::archive::archive_project; append each kapel_project::archiveeffects::closing_events(project, events after the archive event) with the next seq (NewEvent::into_event); for each id of runs_to_leave(project, events, list.runs()) record a run_cancelled event as withdraw.rs does (data {run}) with the real project. Journal first: cancel in the RunList only after the batch succeeded. A refusal records nothing and changes nothing. Test with two projects: only the archived project's sessions are closed and its waiting runs leave; started runs stay."""
+
+[[unit]]
+id = "U-843"
+item = "P-034"
+title = "kapel-wire: an archive ends the lines whose executor was still working"
+deps = ["U-842"]
+files = ["crates/kapel-wire/src/projectlife.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-134, R-091, R-016. Closing an executor session leaves the unit's open line run (linestart::open_run) and its active line, so after a return Rework would be refused for ever. Inside the batch of projectlife::archive_project: for each unit of this project (the units named by its run_queued events; status events do not carry the real project) with an open run: if a result_handed_in event of this project and unit exists after that run's run_started event, the result is at the gate or review and the going run finishes: leave it. Otherwise record the run as finished with no result and its line as ended (see gated::end_run; make what you need pub(crate)) and leave the unit running; a unit waiting for an answer moves to running. Test: after archive and return the unit whose executor was working accepts Rework (through buildloop step) and the handed-in one still has its open run."""
+
+[[unit]]
+id = "U-844"
+item = "P-034"
+title = "kapel-wire: on archive the project's units leave the merge queue unmerged"
+deps = ["U-843"]
+files = ["crates/kapel-wire/src/projectlife.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-134, decision of the center: on archive the project's units in the merge queue leave it unmerged and enter again through the gate after a return. In projectlife.rs add `pub(crate) fn leave_merge_queue(core, project, unit)`: records a queue_left event (as withdraw.rs, with the real project and the unit) and moves the unit from in_merge_queue to running by the program (record_move), so it goes through a new run and the gate again. Call it inside the batch of archive_project for each unit of this project (named by its run_queued events) whose status is in_merge_queue; add `pub left_queue: Vec<String>` to Archived. Test: the queued unit is running with no open run, is recorded as left, and a unit of another project stays queued."""
+
+[[unit]]
+id = "U-845"
+item = "P-034"
+title = "kapel-wire: a unit settled while its project is archived does not stay in the merge queue"
+deps = ["U-840", "U-844"]
+files = ["crates/kapel-wire/src/buildloop.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-134. A going run may finish while the project is archived. In buildloop step, after the Worked and Gated signals: when the unit settled into the merge queue and the project is archived (archiveeffects::gives_out is false), call projectlife::leave_merge_queue in the same batch and answer StepOutcome::NeedsCenter for the unit instead of Queued. Tests for both signals; a project that is not archived is queued as before."""
+
+[[unit]]
+id = "U-846"
+item = "P-034"
+title = "kapel-wire: a merge in flight does not move main for a unit that left the queue"
+deps = ["U-844"]
+files = ["crates/kapel-wire/src/mergeadmit.rs", "crates/kapel-wire/src/mergerun.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-134, R-041. A merge may be running in a thread when the project is archived; admit_and_move would then still move the main branch. In admit_checked (mergeadmit.rs, the way both go through), before anything is recorded or admitted, refuse with a new MergeAdmitError variant LeftQueue(unit) when a unit of an entry named in check.stack has a queue_left event in the journal that is later than its latest status event moving it to in_merge_queue (a unit that entered the queue again passes; a unit with no such events passes as today). Test: the refusal moves nothing and records no admission; after re-entering the queue the same unit is admitted."""
+
+[[unit]]
+id = "U-847"
+item = "P-034"
+title = "kapel-wire: a session of a unit starts under the unit's system"
+deps = ["U-839"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-135: units already given out finish under the old system. In SessionExecutor, for the executor (admit) and the reviewer (start_review): when kapel_project::systemuse::system_of_unit(project, unit, events) is Some(name) and the WorkerRequest's system name (SystemRef) differs, refuse the start before anything is launched, with a reason naming the unit, the required system and the asked one, and the same kind of session_start_rejected event other refusals carry when you can build it with created_event (as launch_recorded does). A unit with no recorded system starts as before. Tests for both roles: refused with the other system, started with the unit's system after a switch."""
+
+[[unit]]
+id = "U-848"
+item = "P-034"
+title = "kapel-wire tests: R-134 end to end"
+deps = ["U-840", "U-845", "U-846"]
+files = ["crates/kapel-wire/src/lifecycle_tests.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-134, test only. New cfg(test) module lifecycle_tests.rs running the requirement's check through the live functions on a real journal: register the project, give out and start a unit through buildloop step (open executor session), put a waiting run of the project into a RunList; archive with projectlife::archive_project; Next gives out nothing although a unit is ready, the session is closed in the registry, the run is out of the list, the earlier journal events and the plan read as before; after projectlife::return_project the next ready unit is given out. If the check cannot pass, report the product defect; do not weaken the check."""
+
+[[unit]]
+id = "U-849"
+item = "P-034"
+title = "kapel-wire tests: R-135 and R-136 end to end"
+deps = ["U-837", "U-840", "U-847"]
+files = ["crates/kapel-wire/src/lifecycle_system_tests.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-135, R-136, test only. New cfg(test) module lifecycle_system_tests.rs on a real journal through the live functions (systemword::create_system, change_system, copy_system, systemlife::archive_system and system_history, projectlife::switch_project_system, buildloop step). R-135: one unit at work, switch the project's system: system_of_unit keeps the old one for it, the next give-out has the new one, the journal has the switch. R-136: archive a system used by one project is refused and the answer names the project; after the switch it is done; a copy has the same parts and names its origin; the history lists the change, the copy and the archive. If a check cannot pass, report the product defect; do not weaken it."""
