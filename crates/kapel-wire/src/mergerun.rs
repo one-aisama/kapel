@@ -3,8 +3,10 @@
 use crate::freshtree::CheckedTree;
 use crate::mergeadmit::{MergeAdmitError, admit_checked};
 use kapel_core::core::Core;
-use kapel_merge::mapqueue::FreshTree;
-use kapel_merge::queue::{Admitted, Check, Queue};
+use kapel_gate::steps::Gate;
+use kapel_merge::mapqueue::{FreshTree, MapAdmitError};
+use kapel_merge::queue::{Admitted, Check, Failed, Queue};
+use kapel_model::RunOutcome;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
@@ -27,6 +29,8 @@ pub enum Prepared {
 pub enum MergeRunError {
     BadName(String),
     FolderExists,
+    /// The unit branch, or what was merged of it, is not the change held in the queue.
+    ChangeMoved,
     /// A checkout of the main branch holds changes or files that the move would run over.
     DirtyMain,
     /// The main branch could not be moved from the commit the check ran on.
@@ -45,6 +49,7 @@ impl fmt::Display for MergeRunError {
         match self {
             Self::BadName(name) => write!(f, "bad name {name:?}"),
             Self::FolderExists => write!(f, "the merge folder already exists"),
+            Self::ChangeMoved => write!(f, "the unit branch is not at the queued change"),
             Self::DirtyMain => write!(f, "the checkout of the main branch is not clean"),
             Self::MainMoved => write!(f, "the main branch is not where the check ran"),
             Self::Admit(error) => write!(f, "admission failed: {error:?}"),
@@ -165,6 +170,77 @@ pub fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result
     Ok(())
 }
 
+/// What to merge: `change` is the unit commit held in the queue entry.
+pub struct MergeJob {
+    pub repo: PathBuf,
+    pub merge_folder: PathBuf,
+    pub main_branch: String,
+    pub unit: String,
+    pub change: String,
+    pub code_map: Option<PathBuf>,
+}
+
+/// How a merge run ended.
+#[derive(Debug)]
+pub enum MergeOutcome {
+    Admitted { admitted: Admitted, merge_commit: String },
+    Failed(Failed),
+    NoResult,
+}
+
+/// Settles the queue and the main branch for `prepared`, the merge of `job`: a clean merge by the
+/// result of `gate` on the merged tree, a conflict as a failure. The merge folder stays. Recording
+/// the `merged` and `merge_failed` events is the caller's.
+pub fn check_merge(
+    core: &mut Core,
+    queue: &mut Queue,
+    job: &MergeJob,
+    prepared: Prepared,
+    gate: impl FnOnce(&Path) -> Gate,
+) -> Result<MergeOutcome, MergeRunError> {
+    let branch = format!("refs/heads/unit/{}", job.unit);
+    let tip = git(&job.repo, &["rev-parse", "--verify", &branch])?;
+    if tip != job.change {
+        return Err(MergeRunError::ChangeMoved);
+    }
+    let (old, merged) = match prepared {
+        Prepared::Conflict { old } => (old, None),
+        Prepared::Merged { old, new } => (old, Some(new)),
+    };
+    let stack = vec![job.change.clone()];
+    let check = Check { base: old, stack };
+    let Some(new) = merged else {
+        return fail(queue, &check, &job.change);
+    };
+    // The branch may have moved between the merge and the look at it above.
+    let second_parent = format!("{new}^2");
+    if git(&job.repo, &["rev-parse", "--verify", &second_parent])? != job.change {
+        return Err(MergeRunError::ChangeMoved);
+    }
+    // Read before the gate: nothing the gate writes can freshen a stale map.
+    let tree = MapTree::read(&job.merge_folder, job.code_map.as_deref())?;
+    match gate(&job.merge_folder).outcome() {
+        RunOutcome::Red => fail(queue, &check, &job.change),
+        RunOutcome::NoResult => Ok(MergeOutcome::NoResult),
+        RunOutcome::Green => {
+            let admitted = admit_and_move(core, queue, &check, &tree, &job.repo, &job.main_branch, &new)?;
+            Ok(MergeOutcome::Admitted {
+                admitted,
+                merge_commit: new,
+            })
+        }
+    }
+}
+
+/// Takes `change` out of the queue after a conflict or a red gate.
+fn fail(queue: &mut Queue, check: &Check, change: &str) -> Result<MergeOutcome, MergeRunError> {
+    let failed = queue.fail(check, change).map_err(|error| {
+        let refused = MapAdmitError::Queue(error);
+        MergeRunError::Admit(MergeAdmitError::Refused(refused))
+    })?;
+    Ok(MergeOutcome::Failed(failed))
+}
+
 /// The worktree of `repo` that has `full_ref` checked out, if one has.
 fn checkout_of(repo: &Path, full_ref: &str) -> Result<Option<PathBuf>, MergeRunError> {
     let list = git(repo, &["worktree", "list", "--porcelain"])?;
@@ -207,7 +283,7 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
-    use kapel_merge::mapqueue::MapAdmitError;
+    use kapel_gate::steps::StepResult;
     use kapel_merge::queue::Entry;
     use std::fs;
 
@@ -337,20 +413,38 @@ mod tests {
         Ok(())
     }
 
+    type Run = (TestDir, TestDir, Core, Queue, MergeJob, String);
+
+    /// A forked repository with unit U-1 queued, its merge job, and the tip of main.
+    fn queued(name: &str, unit_file: &str) -> Result<Run, Box<dyn Error>> {
+        let (repo, main) = forked(name, unit_file)?;
+        let holder = TestDir::new("mergerun", name)?;
+        let change = git(&repo, &["rev-parse", "unit/U-1"])?;
+        let mut queue = Queue::new(&main);
+        let (unit, held) = ("U-1".to_string(), change.clone());
+        let entry = Entry { unit, change: held };
+        queue.push(entry).map_err(|e| format!("{e:?}"))?;
+        let core = Core::open(&holder.join("journal.jsonl"))?;
+        let job = MergeJob {
+            repo: repo.to_path_buf(),
+            merge_folder: holder.join("tree"),
+            main_branch: "main".into(),
+            unit: "U-1".into(),
+            change,
+            code_map: None,
+        };
+        Ok((repo, holder, core, queue, job, main))
+    }
+
     type Merge = (TestDir, TestDir, Core, Queue, Check, String);
 
     /// A forked repository with unit U-1 queued and merged in a merge folder.
     fn merged(name: &str) -> Result<Merge, Box<dyn Error>> {
-        let (repo, main) = forked(name, "unit.rs")?;
-        let holder = TestDir::new("mergerun", name)?;
-        let Prepared::Merged { old, new } = prepare_merge(&repo, &holder.join("tree"), "main", "U-1")? else {
+        let (repo, holder, core, queue, job, _) = queued(name, "unit.rs")?;
+        let Prepared::Merged { old, new } = prepare_merge(&repo, &job.merge_folder, "main", "U-1")? else {
             return Err("expected a merge".into());
         };
-        let change = git(&repo, &["rev-parse", "unit/U-1"])?;
-        let mut queue = Queue::new(&main);
-        let (unit, stack) = ("U-1".to_string(), vec![change.clone()]);
-        queue.push(Entry { unit, change }).map_err(|e| format!("{e:?}"))?;
-        let core = Core::open(&holder.join("journal.jsonl"))?;
+        let stack = vec![job.change];
         Ok((repo, holder, core, queue, Check { base: old, stack }, new))
     }
 
@@ -391,6 +485,49 @@ mod tests {
         assert!(matches!(moved, Err(MergeRunError::MainMoved)));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, tip);
         assert_eq!(queue, before);
+        Ok(())
+    }
+
+    fn gate(exit: Option<i32>) -> Gate {
+        let name = "test".to_string();
+        Gate {
+            steps: vec![StepResult { name, exit }],
+        }
+    }
+
+    #[test]
+    fn green_check_moves_main_to_the_merge_and_drains_the_queue() -> Outcome {
+        let (repo, _holder, mut core, mut queue, job, _) = queued("check-green", "unit.rs")?;
+        let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit)?;
+        let ran = check_merge(&mut core, &mut queue, &job, prepared, |tree| {
+            let both = tree.join("unit.rs").is_file() && tree.join("shared").is_file();
+            gate(Some(i32::from(!both)))
+        })?;
+        let MergeOutcome::Admitted { admitted, merge_commit } = ran else {
+            return Err(format!("not admitted: {ran:?}").into());
+        };
+        assert_eq!(admitted.merged.len(), 1);
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, merge_commit);
+        assert_eq!((queue.head, queue.entries.len()), (merge_commit, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn red_check_fails_the_unit_and_no_result_keeps_the_queue_with_main_unchanged() -> Outcome {
+        for (name, exit, red) in [("check-red", Some(1), true), ("check-no-result", None, false)] {
+            let (repo, _holder, mut core, mut queue, job, main) = queued(name, "unit.rs")?;
+            let before = queue.clone();
+            let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit)?;
+            let ran = check_merge(&mut core, &mut queue, &job, prepared, |_| gate(exit))?;
+            if red {
+                assert!(matches!(ran, MergeOutcome::Failed(failed) if failed.removed.unit == "U-1"));
+                assert!(queue.entries.is_empty());
+            } else {
+                assert!(matches!(ran, MergeOutcome::NoResult));
+                assert_eq!(queue, before);
+            }
+            assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        }
         Ok(())
     }
 }
