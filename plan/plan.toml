@@ -10457,3 +10457,75 @@ files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", 
 size = 90
 check = "cargo test -p kapel-wire"
 what = """New pure module centerplan.rs (R-031: the plan is a view from the journal). `pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile`: for each event of this project with kind center_decision and data.outcome `cut`, in journal order: data.ids is a list of strings and data.parts a list of objects {title, what, files, size, check} (serde of crate::centeranswer::Part), same length; the event's unit is the cut one. If that unit is in the plan (else skip, also when the lists do not fit): replace it, at its place, by the parts as units of the same item (other Unit fields default: cut CutKind::Chained for all but the first, contract None, size_limit None); the first part gets the old unit's deps, each next one depends on the part before it; in every other unit a dependency on the old id becomes a dependency on the last part id. Applying it to its own result changes nothing, and a later cut of a part works on the result of the earlier one. Tests: no events leaves the plan equal; one cut with a dependent unit; a cut of a part; another project's event is ignored; applying twice."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: local run - gate store per project, own merge build folder, queued pick, restart recovery module, init version, small notes
+
+[[unit]]
+id = "U-874"
+item = "P-026"
+title = "the unit gate names its project and journals a failed prepare"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-053, R-058, R-077. crates/kapel/src/gatejob.rs spawn_gate calls kapel_runs::local::run_gate: the Sandbox then has no project name (the store is keyed by the parent folder) and the output of a failed prepare is lost. spawn_gate takes the project name, builds a default Sandbox with project = Some(name) (kapel_runs::sandbox::Sandbox, field project) and calls run_gate_report; its thread returns the whole GateRun (gate and prepare_output). reviews.rs: when the gate thread is joined and prepare_output is Some, a program event of kind prepare_failed with the unit, the project, the commit and data {output, gate: "unit"} is recorded once; the review then goes on with the gate as before. Tests: an event is recorded once for a run with prepare output and none without it. The call site in feed.rs passes the project name. Keep edits in feed.rs minimal (another work edits that file too)."""
+
+[[unit]]
+id = "U-875"
+item = "P-026"
+title = "the merge gate has its own build folder and journals a failed prepare"
+deps = ["U-874"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-041, R-077. Security: unit gate steps can write the build folder of the project store, so the merge gate must never reuse it. crates/kapel/src/mergejob.rs: MergeAsk gets the project name; the merge gate runs run_gate_report with a Sandbox whose project is Some(name) and, when the merged folder has a Cargo.toml, whose build is a BuildDir with var CARGO_TARGET_DIR and the path <ProjectStore root of this project (kapel_runs::store::ProjectStore::new(&sandbox.host.data_home, name))>/merge-build, created by the program before the run; a build folder that cannot be made gives no result (the merge is held), never the shared one. A BuildDir set by the caller wins over the store's one (see run_gate_in). When the report has prepare_output, settle records a program event prepare_failed with the unit and data {output, gate: "merge"}. Tests: the merge sandbox build path differs from ProjectStore::build() of the same project and lies under its root; the event is recorded for a prepare output. Keep the edit in feed.rs to the construction of MergeAsk."""
+
+[[unit]]
+id = "U-876"
+item = "P-026"
+title = "the next queued unit is picked per project and in plan order"
+deps = ["U-875"]
+files = ["crates/kapel/src/queued.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-041, R-091. LocalFeed::merges in feed.rs takes the first unit of core.units() in the merge queue: that list is not filtered by project and not in plan order. New module queued.rs: next_queued(plan: &PlanFile, events, project, held) -> Option of (unit id, handed-in commit): walks plan.units in plan order and gives the first unit whose status (kapel_journal::State) is InMergeQueue, that is not held, and that has a result_handed_in event of THIS project (the latest one gives the commit). A queued unit with no hand-in of this project is skipped, not held. merges() uses it and the now unused handed_in helper moves there. Tests: plan order wins over journal order; a unit of another project and a unit outside the plan are skipped; a held unit is skipped. Keep edits in feed.rs small."""
+
+[[unit]]
+id = "U-877"
+item = "P-026"
+title = "one local system detection; the harness forgets launched requests; a nudge is journaled"
+deps = ["U-876"]
+files = ["crates/kapel/src/localos.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/devcheck.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-007, R-061. Three review notes. (1) devcheck.rs, harness.rs (launch) and feed.rs (context) each repeat the macOS-or-Linux choice, so Windows would be labelled Linux: one new module localos.rs with local_os() -> kapel_device::card::Os that answers Windows, Macos or Linux by cfg, used by all three. (2) LocalHarness::asked is never cleared: launch removes the entry of the number it launches (also when the launch then fails); test that a second launch of the same number is refused as not asked for. (3) A nudge of an executor is not journaled: LocalFeed records a program event executor_nudged with the unit and data {session, message} when it sends the nudge. Keep edits in feed.rs small."""
+
+[[unit]]
+id = "U-878"
+item = "P-026"
+title = "the stream's init carries the Claude Code version"
+deps = []
+files = ["crates/kapel-claude/src/incoming.rs", "crates/kapel-claude/tests/samples.rs", "crates/kapel-sessions/src/stream.rs", "docs/code-map.md"]
+size = 40
+check = "cargo test -p kapel-claude -p kapel-sessions"
+what = """R-007, R-008. Kapel must check the pinned Claude Code version against system/init, but Incoming::Init drops it. The real line has the key claude_code_version (a string such as three numbers with dots, as in `claude --version`). Add version: String to Incoming::Init (empty when the key is absent) in incoming.rs; map_incoming in kapel-sessions/src/stream.rs puts version into the session_init data only when it is not empty. Fix every place that builds or fully destructures the variant (grep the workspace for 'Incoming::Init {'). Tests: parsed with and without the key; the journal data has it only when present."""
+
+[[unit]]
+id = "U-879"
+item = "P-026"
+title = "the session host drops finished sessions from its map"
+deps = ["U-878"]
+files = ["crates/kapel/src/host.rs", "docs/code-map.md"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-010. host.rs serve() keeps a command sender for every session ever launched. A session task drops its command receiver when it ends: serve() removes ended entries (for example retain those whose sender is not is_closed()) whenever it takes an order. Keep the map logic in a small function so that a test can show that an ended session's entry is gone and a live one stays. A command to a removed number stays a silent no-op."""
+
+[[unit]]
+id = "U-880"
+item = "P-026"
+title = "restart recovery: what a restarted core must give out again"
+deps = ["U-879"]
+files = ["crates/kapel/src/recover.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-099, R-015. After a core restart no session of the previous process is alive, but its units stay 'running' with nobody on them. New module recover.rs (journal logic only; the feed calls it in a later unit). Rule: such a unit is GIVEN OUT AGAIN (a new executor in the same unit folder, which keeps the committed work); the old sessions are not resumed. (1) recover(core, project, plan) -> Result<(), CoreError>, called once at start, in one core.batch: every session of the project in kapel_sessions::Registry whose state is not terminal gets a program event session_dropped with data {reason: "the core restarted"}, who.session = its number and who.role = its role; then each plan unit whose status is Running and that either has a run_queued of this project with no run_finished of that run, or has no run_queued of any project at all (a crash between give-out and line start), gets: that open run finished with no result (kapel_wire::runevents::record_run_finished, device from its run_started if any), its active line ended (kapel_wire::active::record_active_ended, only if active_now lists the line with that run id), and a program event unit_orphaned with the unit and data {reason}. A Running unit whose last run is finished (waiting for the center) is left alone. (2) to_give_out(events, project, plan) -> Vec<String>: in plan order the units that are Running and have a unit_orphaned event of the project with no run_queued of that unit after it (so it survives a second restart and a refused start). Tests on a real journal in a temp folder: an open started run, a queued-not-started run, a never-queued running unit, a finished run left alone, a unit of another project left alone, recover twice records nothing new, to_give_out empties after a later run_queued. Cut nothing from the rule; if kapel_wire items needed are not public, say so instead of changing kapel-wire."""
