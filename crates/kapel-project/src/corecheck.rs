@@ -8,7 +8,8 @@ use kapel_env::rulescore::CoreCheck;
 use kapel_journal::Recorded;
 use kapel_metrics::Settings;
 
-/// The Principles step is passed but its event keeps no readable principles, so the core cannot be rebuilt.
+/// The Principles step is passed but its event keeps no readable principles or no non-blank one (an
+/// empty list or only blank strings), so the core cannot be rebuilt: `record` never writes such an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoStoredPrinciples;
 
@@ -27,6 +28,9 @@ pub fn recheck_core(
         return Ok(None);
     }
     let kept = principles(project, events).ok_or(NoStoredPrinciples)?;
+    if kept.iter().all(|principle| principle.trim().is_empty()) {
+        return Err(NoStoredPrinciples);
+    }
     Ok(Some(RulesCore::build(&kept, code_rules).check(settings)))
 }
 
@@ -54,7 +58,7 @@ mod tests {
         }
     }
 
-    /// Registers the new project "p", writes the events through a journal and reads all back.
+    /// Registers the new projects "p" and "r", writes the events through a journal and reads all back.
     fn journaled(name: &str, events: Vec<Event>) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
         let default = Package {
             version: Version(1),
@@ -68,13 +72,17 @@ mod tests {
             }],
             docs: vec![],
         };
-        let reg = register(1, "p", ProjectKind::New, &default).map_err(|e| format!("{e:?}"))?;
+        let registered = |number, project| -> Result<Event, Box<dyn std::error::Error>> {
+            let reg = register(number, project, ProjectKind::New, &default).map_err(|e| format!("{e:?}"))?;
+            Ok(registration_event(&reg, who())?)
+        };
+        let registrations = [registered(1, "p")?, registered(2, "r")?];
         let dir = std::env::temp_dir().join(format!("kapel-project-recheck-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_file(&path);
         let mut journal = Journal::open(&path)?;
-        for event in std::iter::once(registration_event(&reg, who())?).chain(events) {
+        for event in registrations.into_iter().chain(events) {
             journal.append(event)?;
         }
         let read = read_all(&path)?.events;
@@ -108,6 +116,9 @@ mod tests {
         let events = journaled("passed", written)?;
         let other = recheck_core("q", &events, &sample.code_rules, &sample.settings);
         assert_eq!(other, Ok(None));
+        let stepless = recheck_core("r", &events, &sample.code_rules, &sample.settings);
+        assert_eq!(stepless, Ok(None));
+        assert_eq!(principles("r", &events), None);
         let lines = rules_core("p", &events).ok_or("no rules core")?.lines().count();
         let unchanged = recheck_core("p", &events, &sample.code_rules, &sample.settings);
         assert_eq!(unchanged, Ok(Some(CoreCheck { lines, limit: 200 })));
@@ -143,6 +154,26 @@ mod tests {
         let events = journaled("unkept", done.to_vec())?;
         let check = recheck_core("p", &events, &sample.code_rules, &sample.settings);
         assert_eq!(check, Err(NoStoredPrinciples));
+        Ok(())
+    }
+
+    #[test]
+    fn stored_principles_need_a_non_blank_one() -> Outcome {
+        let sample = Sample::sound();
+        let rechecked = |name, list: &[&str]| -> Result<_, Box<dyn std::error::Error>> {
+            let data = serde_json::json!({ "step": Step::Principles, "principles": list });
+            let kept = Event {
+                data: Some(data),
+                ..step_event("p", Step::Principles, who())
+            };
+            let events = journaled(name, vec![step_event("p", Step::Description, who()), kept])?;
+            Ok(recheck_core("p", &events, &sample.code_rules, &sample.settings))
+        };
+        assert_eq!(rechecked("empty", &[])?, Err(NoStoredPrinciples));
+        assert_eq!(rechecked("blank", &["", " \t\n"])?, Err(NoStoredPrinciples));
+        let mixed = rechecked("mixed", &[" ", "tests first"])?;
+        let core = RulesCore::build(&["tests first".into()], &sample.code_rules);
+        assert_eq!(mixed, Ok(Some(core.check(&sample.settings))));
         Ok(())
     }
 }
