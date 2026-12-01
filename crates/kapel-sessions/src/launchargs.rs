@@ -1,11 +1,11 @@
 //! Launch arguments of the Bash sandbox for sessions with write roots (R-057).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kapel_device::card::Os;
+use serde_json::{Value, json};
 
-/// The settings that switch the Claude Code Bash sandbox on, without an unsandboxed retry.
-const SANDBOX_SETTINGS: &str = r#"{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true}}"#;
+use crate::writeguard::check_write_on;
 
 /// What holds the Bash writes of a session inside its write roots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,12 +26,29 @@ impl BashBoundary {
     }
 }
 
+/// The settings that switch the Claude Code Bash sandbox on, without an unsandboxed retry; every
+/// Bash call still reaches Kapel as a permission request. `denied` is a folder Bash may not write.
+fn sandbox_settings(denied: Option<&Path>) -> Value {
+    let mut settings = json!({"sandbox": {
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false,
+        "autoAllowBashIfSandboxed": false,
+    }});
+    if let Some(folder) = denied {
+        settings["sandbox"]["filesystem"] = json!({"denyWrite": [folder.to_string_lossy()]});
+    }
+    settings
+}
+
 /// The launch arguments; `None` means unrestricted writes, an empty list no added directory.
-pub fn launch_args(boundary: BashBoundary, write_roots: Option<&[PathBuf]>) -> Vec<String> {
-    let (BashBoundary::Sandbox, Some(roots)) = (boundary, write_roots) else {
+/// A working folder outside the write roots is denied to Bash writes.
+pub fn launch_args(os: Os, folder: &Path, write_roots: Option<&[PathBuf]>) -> Vec<String> {
+    let (BashBoundary::Sandbox, Some(roots)) = (BashBoundary::of(os), write_roots) else {
         return Vec::new();
     };
-    let mut args = vec!["--settings".to_owned(), SANDBOX_SETTINGS.to_owned()];
+    let denied = check_write_on(os, folder, roots).is_err().then_some(folder);
+    let mut args = vec!["--settings".to_owned(), sandbox_settings(denied).to_string()];
     args.extend(roots.iter().map(|root| format!("--add-dir={}", root.to_string_lossy())));
     args
 }
@@ -39,44 +56,58 @@ pub fn launch_args(boundary: BashBoundary, write_roots: Option<&[PathBuf]>) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
 
-    fn assert_settings(args: &[String]) {
+    fn assert_settings(args: &[String], denied: Option<&str>) {
         assert_eq!(args[0], "--settings");
         let settings: Value = serde_json::from_str(&args[1]).unwrap_or_default();
-        let expected = json!({"sandbox": {
+        let mut expected = json!({"sandbox": {
             "enabled": true,
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
-            "autoAllowBashIfSandboxed": true,
+            "autoAllowBashIfSandboxed": false,
         }});
+        if let Some(folder) = denied {
+            expected["sandbox"]["filesystem"] = json!({"denyWrite": [folder]});
+        }
         assert_eq!(settings, expected);
     }
 
     #[test]
-    fn linux_and_macos_carry_the_sandbox_and_the_roots_in_order() {
+    fn a_folder_that_is_the_root_has_no_filesystem_key_and_the_roots_come_in_order() {
         let roots = [PathBuf::from("/work/b"), PathBuf::from("/work/a")];
         for os in [Os::Linux, Os::Macos] {
-            let args = launch_args(BashBoundary::of(os), Some(&roots));
-            assert_eq!(args.len(), 4);
-            assert_settings(&args);
-            assert_eq!(args[2..], ["--add-dir=/work/b", "--add-dir=/work/a"]);
+            for folder in ["/work/a", "/work/b/inner"] {
+                let args = launch_args(os, Path::new(folder), Some(&roots));
+                assert_eq!(args.len(), 4);
+                assert_settings(&args, None);
+                assert_eq!(args[2..], ["--add-dir=/work/b", "--add-dir=/work/a"]);
+            }
         }
+    }
+
+    #[test]
+    fn a_folder_outside_the_roots_is_denied_and_the_roots_are_still_added() {
+        let roots = [PathBuf::from("/work/a"), PathBuf::from("/work/b")];
+        let folder = r#"/work/"quoted"\folder"#;
+        let args = launch_args(Os::Linux, Path::new(folder), Some(&roots));
+        assert_settings(&args, Some(folder));
+        assert_eq!(args[2..], ["--add-dir=/work/a", "--add-dir=/work/b"]);
     }
 
     #[test]
     fn windows_and_unrestricted_carry_none() {
         let roots = [PathBuf::from("/work/a")];
-        assert!(launch_args(BashBoundary::of(Os::Windows), Some(&roots)).is_empty());
+        let folder = Path::new("/work/c");
+        assert!(launch_args(Os::Windows, folder, Some(&roots)).is_empty());
         for os in [Os::Linux, Os::Macos, Os::Windows] {
-            assert!(launch_args(BashBoundary::of(os), None).is_empty());
+            assert!(launch_args(os, folder, None).is_empty());
         }
     }
 
     #[test]
-    fn empty_roots_give_the_settings_without_added_directories() {
-        let args = launch_args(BashBoundary::Sandbox, Some(&[]));
+    fn empty_roots_deny_the_folder_without_added_directories() {
+        let args = launch_args(Os::Linux, Path::new("/work/a"), Some(&[]));
         assert_eq!(args.len(), 2);
-        assert_settings(&args);
+        assert_settings(&args, Some("/work/a"));
     }
 }
