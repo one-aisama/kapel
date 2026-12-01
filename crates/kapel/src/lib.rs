@@ -7,6 +7,7 @@ pub mod drive;
 pub mod gatejob;
 pub mod harness;
 pub mod host;
+pub mod mergejob;
 pub mod sessiontask;
 pub mod stop;
 pub mod turns;
