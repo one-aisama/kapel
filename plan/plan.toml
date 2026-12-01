@@ -5868,3 +5868,25 @@ files = ["crates/kapel-wire/src/buildloop.rs"]
 size = 85
 check = "cargo test -p kapel-wire"
 what = """R-091: in the tests of crates/kapel-wire/src/buildloop.rs let the stand-in executor also succeed: it returns a SessionRecord of role Executor started by session S-0 on device dev-a (later units reuse it). Tests: Next gives Started for U-1 (run 1) with the journal holding running status and one each of run_queued, session_created, run_started for the unit; a second Next is [Idle]; at usage 99 Next gives Refused for U-1, starts no session and the unit stays in_list. Change test code only unless a test shows a defect (then name it in the summary). No real agent session."""
+
+# ---------- units added by a sub-center for item P-017: review notes of U-385, U-395
+
+[[unit]]
+id = "U-465"
+item = "P-017"
+title = "Windows: the socket check runs fsutil by its system path"
+deps = ["U-385"]
+files = ["crates/kapel-core/src/channel.rs", "crates/kapel-core/src/channel_acl.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """R-133. Review note of U-385: `has_socket_tag` in crates/kapel-core/src/channel.rs starts `fsutil.exe` by name, so a file of that name in the program's own folder would run instead of the system tool. Run it by its absolute path under %SystemRoot% System32 in the same way channel_acl.rs runs its system tools (reuse that function or the same path building; one place, not two copies). A missing SystemRoot or a failing tool stays an error. Test on Windows that checks the program is addressed by an absolute path under System32; the existing socket tests keep passing. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
+
+[[unit]]
+id = "U-466"
+item = "P-017"
+title = "The admit test catches an admit that reads past the key"
+deps = ["U-465"]
+files = ["crates/kapel-core/src/channel.rs"]
+size = 15
+check = "cargo test -p kapel-core"
+what = """R-133. Review note of U-395: the test `connect_is_admitted_and_the_next_line_arrives_whole` in crates/kapel-core/src/channel.rs writes its line after admit has returned, so it cannot fail if admit reads more than the key. Send the line right after connect, before accept and admit (with the write timeout set before writing), then admit and read the line, which must arrive whole. Tests only, on both systems. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
