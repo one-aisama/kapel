@@ -5,36 +5,86 @@ use kapel_device::confirm::Verdict;
 use kapel_device::fit::{Need, fit_session};
 use kapel_device::pool::Pool;
 use std::collections::BTreeMap;
-use std::process::{Command, Stdio};
+use std::io::Read;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// The keys of the local card's `programs`, in the order the probed commands are given.
 const PROGRAMS: [&str; 4] = ["claude", "git", "bwrap", "socat"];
 
+/// How long one probed program may run.
+const PROBE_LIMIT: Duration = Duration::from_secs(30);
+
 /// Checks that this device can run sessions of the project; `claude` is the command that runs it.
 pub fn check_local_device(claude: &str, project: &str) -> Result<(), String> {
-    check_commands([claude, "git", "bwrap", "socat"], project)
+    check_commands([claude, "git", "bwrap", "socat"], project, PROBE_LIMIT)
 }
 
-/// The version of a program that starts and exits with success; `None` when it is not present.
-fn probe(command: &str, flag: &str) -> Option<String> {
-    let output = Command::new(command).arg(flag).stdin(Stdio::null()).output().ok()?;
-    if !output.status.success() {
+/// The version of a program that exits with success within the limit; `None` when it is not present.
+fn probe(command: &str, flag: &str, limit: Duration) -> Option<String> {
+    let started = Instant::now();
+    let mut child = Command::new(command)
+        .arg(flag)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    // Threads drain the pipes, so a large output cannot block the child.
+    let output = [drain(child.stdout.take()), drain(child.stderr.take())];
+    if !wait_within(&mut child, started, limit)?.success() {
         return None;
     }
-    let text = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    // A process left behind may hold a pipe open: the wait for the output is bounded too.
+    let output = output.map(|o| {
+        o.recv_timeout(limit.saturating_sub(started.elapsed()))
+            .unwrap_or_default()
+    });
+    let text = output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let mut words = text.iter().flat_map(|t| t.split_whitespace());
     let version = words.find(|w| w.starts_with(|c: char| c.is_ascii_digit()));
     Some(version.unwrap_or("0").to_string())
 }
 
+/// Reads a pipe to its end on a thread of its own and sends the bytes.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if pipe.is_some_and(|mut p| p.read_to_end(&mut bytes).is_ok()) {
+            // Nobody listens once the probe has given up.
+            sender.send(bytes).ok();
+        }
+    });
+    receiver
+}
+
+/// The exit status of the child; a child still running at the limit is killed and waited for.
+fn wait_within(child: &mut Child, started: Instant, limit: Duration) -> Option<ExitStatus> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(10)),
+            _ => {
+                // Either call fails only when there is nothing left to stop.
+                child.kill().ok();
+                child.wait().ok();
+                return None;
+            }
+        }
+    }
+}
+
 /// Probes the commands, given in the order of `PROGRAMS`, and fits a session to the local card.
-fn check_commands(commands: [&str; 4], project: &str) -> Result<(), String> {
+fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result<(), String> {
     // socat does not know `--version`.
     let flags = ["--version", "--version", "--version", "-V"];
     let programs: BTreeMap<String, String> = PROGRAMS
         .iter()
         .zip(commands.iter().zip(flags))
-        .filter_map(|(name, (command, flag))| Some((name.to_string(), probe(command, flag)?)))
+        .filter_map(|(name, (command, flag))| Some((name.to_string(), probe(command, flag, limit)?)))
         .collect();
     let os = if cfg!(target_os = "macos") {
         Os::Macos
@@ -90,12 +140,12 @@ mod tests {
 
     #[test]
     fn all_stand_ins_succeeding_pass() {
-        assert_eq!(check_commands(["true"; 4], "proj-a"), Ok(()));
+        assert_eq!(check_commands(["true"; 4], "proj-a", PROBE_LIMIT), Ok(()));
     }
 
     #[test]
     fn a_failing_claude_is_refused_and_named() {
-        let refusal = check_commands(["false", "true", "true", "true"], "proj-a");
+        let refusal = check_commands(["false", "true", "true", "true"], "proj-a", PROBE_LIMIT);
         let expected = "the local device cannot run sessions: no_device_with_program; missing programs: claude";
         assert_eq!(refusal, Err(expected.to_string()));
     }
@@ -103,8 +153,28 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_socat_is_refused_and_named() {
-        let refusal = check_commands(["true", "true", "true", "/missing/socat"], "proj-a");
+        let refusal = check_commands(["true", "true", "true", "/missing/socat"], "proj-a", PROBE_LIMIT);
         let expected = "the local device cannot run sessions: no_device_with_program; missing programs: socat";
         assert_eq!(refusal, Err(expected.to_string()));
+    }
+
+    #[test]
+    fn a_hanging_claude_is_refused_and_named() -> std::io::Result<()> {
+        let path = std::env::temp_dir().join(format!("kapel-devcheck-hang-{}", std::process::id()));
+        // A child writes the script: a writer open here could be inherited by a parallel spawn
+        // and make the script busy.
+        let script = r#"printf '#!/bin/sh\nexec sleep 30\n' > "$1" && chmod +x "$1""#;
+        let written = Command::new("sh").args(["-c", script, "sh"]).arg(&path).status()?;
+        assert!(written.success());
+        let stand_in = path.to_string_lossy();
+        let started = Instant::now();
+        let limit = Duration::from_millis(800);
+        let refusal = check_commands([&stand_in, "true", "true", "true"], "proj-a", limit);
+        let elapsed = started.elapsed();
+        std::fs::remove_file(&path)?;
+        let expected = "the local device cannot run sessions: no_device_with_program; missing programs: claude";
+        assert_eq!(refusal, Err(expected.to_string()));
+        assert!(elapsed >= limit && elapsed < Duration::from_secs(5), "{elapsed:?}");
+        Ok(())
     }
 }
