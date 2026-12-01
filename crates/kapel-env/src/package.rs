@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::class::{Class, Element};
+use crate::class::{Class, Element, is_blank_text};
 
 /// Package version; a higher number is newer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ pub enum PackageError {
     DuplicateDoc(String),
     SecurityTopicNotQuality(String),
     BadDocPath(String),
+    /// Carries the id of the element whose text is blank.
+    EmptyText(String),
 }
 
 /// Pure string rule, independent of the host OS: both `/` and `\\` separate,
@@ -43,7 +45,7 @@ fn is_relative(path: &str) -> bool {
 }
 
 impl Package {
-    /// Checks unique ids, the class rule, relative doc paths and at least one element.
+    /// Checks unique ids, the class rule, non-blank element texts, relative doc paths and at least one element.
     pub fn validate(&self) -> Result<(), PackageError> {
         if self.elements.is_empty() {
             return Err(PackageError::NoElements);
@@ -55,6 +57,9 @@ impl Package {
             }
             if e.topic.forces_security() && e.class == Class::Quality {
                 return Err(PackageError::SecurityTopicNotQuality(e.id.clone()));
+            }
+            if is_blank_text(&e.text) {
+                return Err(PackageError::EmptyText(e.id.clone()));
             }
         }
         let mut doc_ids = BTreeSet::new();
@@ -155,7 +160,7 @@ pub(crate) fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::class::{ElementKind, Topic};
+    use crate::class::{CreateError, ElementKind, Topic, create_element};
 
     fn el(id: &str, class: Class, text: &str) -> Element {
         let topic = if class == Class::Security {
@@ -334,5 +339,30 @@ mod tests {
         s.topic = Topic::Secrets;
         assert!(s.topic.forces_security());
         assert_eq!(pkg(1, vec![s]).validate(), Ok(()));
+    }
+
+    #[test]
+    fn blank_element_text_fails() {
+        for blank in ["", " \t\n "] {
+            let first = pkg(1, vec![el("a", Class::Quality, blank)]);
+            assert_eq!(first.validate(), Err(PackageError::EmptyText("a".into())));
+            let later = pkg(1, vec![el("a", Class::Quality, "x"), el("b", Class::Quality, blank)]);
+            assert_eq!(later.validate(), Err(PackageError::EmptyText("b".into())));
+            let err = InstallError::Invalid(PackageError::EmptyText("b".into()));
+            assert_eq!(plan_install(&later, None), Err(err));
+        }
+    }
+
+    #[test]
+    fn validate_agrees_with_create_element_on_text() {
+        let create = |text| create_element("a", ElementKind::Guard, Topic::Other, Some(Class::Quality), text);
+        let refused = "\u{a0}\t";
+        assert_eq!(create(refused), Err(CreateError::EmptyText));
+        assert_eq!(
+            pkg(1, vec![el("a", Class::Quality, refused)]).validate(),
+            Err(PackageError::EmptyText("a".into()))
+        );
+        let accepted = create("  rule\n").map(|e| pkg(1, vec![e]).validate());
+        assert_eq!(accepted, Ok(Ok(())));
     }
 }

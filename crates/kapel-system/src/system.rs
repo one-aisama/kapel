@@ -81,7 +81,7 @@ impl System {
             class: Class::Quality,
             topic: Topic::Other,
             enabled: false,
-            text: String::new(),
+            text: "stand-in".into(),
         });
         copy.validate().map_err(SystemError::Package)
     }
