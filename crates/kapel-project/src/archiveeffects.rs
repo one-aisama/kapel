@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(states, want);
         assert!(closing_events("p", &events).is_empty());
 
-        journal.append(return_project("p", &events, owner()).map_err(|e| format!("{e:?}"))?)?;
+        journal.append(return_project("p", &events, owner(), &Default::default()).map_err(|e| format!("{e:?}"))?)?;
         let events = read_all(&path)?.events;
         for project in ["p", "q"] {
             assert!(gives_out(project, &events));

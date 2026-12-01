@@ -1,19 +1,23 @@
 //! Archive and return of a project, journaled by the owner; nothing is erased (R-134, R-044, R-099).
 
+use crate::projectsystem::current_system;
 use crate::registry::registry;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
+use kapel_system::store::SystemStore;
 
 const ARCHIVED: &str = "project_archived";
 const RETURNED: &str = "project_returned";
 
 /// Why an archive or a return is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArchiveError {
     NotRegistered,
     NotOwner,
     AlreadyArchived,
     NotArchived,
+    /// The system the project is built by is archived: the project switches to another one first.
+    SystemArchived(String),
 }
 
 /// Whether the project is archived: the owner's events after its counted registration, in order.
@@ -39,8 +43,19 @@ pub fn archive_project(project: &str, events: &[Recorded], who: Who) -> Result<E
 }
 
 /// The event of the owner's return of an archived project, for the caller to append.
-pub fn return_project(project: &str, events: &[Recorded], who: Who) -> Result<Event, ArchiveError> {
-    change(project, events, who, RETURNED)
+pub fn return_project(
+    project: &str,
+    events: &[Recorded],
+    who: Who,
+    store: &SystemStore,
+) -> Result<Event, ArchiveError> {
+    let event = change(project, events, who, RETURNED)?;
+    match current_system(project, events) {
+        Some(name) if store.get(&name).is_some_and(|entry| entry.is_archived()) => {
+            Err(ArchiveError::SystemArchived(name))
+        }
+        _ => Ok(event),
+    }
 }
 
 /// Checks the change of the given kind and builds its event with `seq` 0, as `registration_event` does.
@@ -132,15 +147,16 @@ mod tests {
         })?;
         let events = read_all(&path)?.events;
         assert!(!archived("p", &events));
-        let not_archived = return_project("p", &events, owner());
+        let not_archived = return_project("p", &events, owner(), &SystemStore::default());
         assert_eq!(not_archived, Err(ArchiveError::NotArchived));
         let by_center = archive_project("p", &events, who(Role::Center));
         assert_eq!(by_center, Err(ArchiveError::NotOwner));
 
         type Change = fn(&str, &[Recorded], Who) -> Result<Event, ArchiveError>;
+        let give_back: Change = |project, events, who| return_project(project, events, who, &SystemStore::default());
         let changes: [(Change, bool, ArchiveError); 3] = [
             (archive_project, true, ArchiveError::AlreadyArchived),
-            (return_project, false, ArchiveError::NotArchived),
+            (give_back, false, ArchiveError::NotArchived),
             (archive_project, true, ArchiveError::AlreadyArchived),
         ];
         for (change, state, repeated) in changes {
