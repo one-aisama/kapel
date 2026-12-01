@@ -10306,3 +10306,65 @@ files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/handin.rs"
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-134. Signals of an archived project that would start a session are refused with a new LoopError::ProjectArchived(project) variant that records nothing: Rework, StartSubcenter and HandedIn (a hand-in asks for a reviewer; handin.rs). Other signals work as before: going runs finish. One compact test in buildloop.rs reusing the helpers of the previous part: the three refusals record nothing; a Worked signal with a rejected verdict is still answered while archived; after return_project Rework starts a run. Do not assert anything about a unit that settles into the merge queue while archived (a later unit changes that). Draft: the dropped unit's code is on branch unit/U-840 (git show unit/U-840:<path>); take only this part. Count the added .rs lines before running the gate: the limit is 150."""
+
+# ---------- units added by a sub-center for item P-005: SC-71 cleaning of the per-project store and the merge-gate build folder
+
+[[unit]]
+id = "U-860"
+item = "P-005"
+title = "Project store: a separate build folder for the merge gate"
+deps = []
+files = ["crates/kapel-runs/src/store.rs"]
+size = 35
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision: the merge gate uses its own build folder, never the one the unit gates share and write. Add to ProjectStore a public path function merge_build(): the folder named merge-build in the store root, next to build. create() makes it like the other folders and refuses, before making anything, when it is a symlink. Unit gates keep using build(); do not change local.rs or sandbox.rs, and do not touch crates/kapel (the caller sets the sandbox build folder to merge_build() later). Tests: merge_build differs from build and neither lies in the other; create makes it; a symlink there is refused."""
+
+[[unit]]
+id = "U-861"
+item = "P-005"
+title = "Project store: in-use lock and last-use marks"
+deps = ["U-860"]
+files = ["crates/kapel-runs/src/storeuse.rs", "crates/kapel-runs/src/store.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077: cleaning of project stores must never remove a folder in use by a running gate, also when the gate is in another process. New module storeuse (module header line), methods on ProjectStore using std file locks. (1) The lock file lies NEXT TO the store root, not inside it (the root's folder name plus .lock in the same projects folder), so removing a root never removes the lock; it is never removed; opening it makes the missing parent folders and does not truncate. lock_in_use() returns the open file holding a SHARED lock (blocking, so a gate waits while a removal runs); try_lock_for_removal() returns an io result of an Option: the file holding an EXCLUSIVE lock, or None when somebody holds the lock; dropping the file releases it. (2) Last-use marks: a mark file in the store root (never inside a build folder, which gate steps can write) named after the build folder plus .used, for a build folder path given by the caller that is build() or merge_build(); mark_used(build) sets its modification time to now (make the file if missing, set the time explicitly with set_modified); last_used(build) returns the time or None when there is no mark. A path that is neither of the two store build folders is not marked and has no time. Add an accessor in store.rs only if needed. Tests: two shared locks live together; no removal lock while a shared one is held, one after it is dropped; the lock file lies outside the root; mark then read back; a foreign path is ignored; the two folders have separate marks."""
+
+[[unit]]
+id = "U-862"
+item = "P-005"
+title = "Gate holds the store lock and marks the build folder it uses"
+deps = ["U-861"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-077: while a gate runs, its project store is in use. In local.rs, where the gate makes the project store (made_store / of_project): after the existing check that the store would not lie inside the checked folder and BEFORE store.create(), take the shared lock (ProjectStore::lock_in_use, module storeuse) and keep the file alive until run_gate_report returns (prepare and all steps); a lock that cannot be taken means the store cannot be had (no result). When the sandbox build folder of the gate is the store's build() or merge_build() (the caller may set merge_build() as the sandbox build folder, with the project name set), mark it used at the start of the gate and again after the last step (a failed mark does not change the result). A caller that names both the cargo home and the build folder gets no store, so no lock: say so in the doc comment of run_gate_in. Tests: during a step or from the limiter the removal lock cannot be had and after the gate it can (test the helper that returns the guard if a running step cannot be observed); after a gate the mark of the used build folder exists, also for merge_build set by the caller. Keep the existing tests green."""
+
+[[unit]]
+id = "U-863"
+item = "P-005"
+title = "Store cleaning: stores of archived and gone projects are removed"
+deps = ["U-861"]
+files = ["crates/kapel-runs/src/cleanup.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision E: build folders and project cargo homes are cleaned by the program. New module cleanup (module header line). Public function clean_stores(data_home, live, running) where data_home is the absolute data folder (a relative or empty one removes nothing), live is a slice of the project keys (the names the caller gives gates in Sandbox.project) of all registered and NOT archived projects, and running is the RunList (field running is visible in the crate). It returns a Cleaned value with the removed paths and the failures (path and error text); an io error only when the projects folder (data_home/kapel/projects) cannot be listed; a missing one means nothing to do. A candidate is only a direct entry that is a real directory (symlink_metadata, never a symlink, nothing followed) whose name ends with a dash and 16 lowercase hex digits; everything else, lock files included, is left. A candidate whose folder name is not the store folder name of any live key (compare with ProjectStore::new(data_home, key).root()) belongs to an archived or gone project: its whole root (cargo home, build folders, logs, counters) is removed, UNLESS some started run in the run list belongs to the project of that store (same folder name from Run.project) or try_lock_for_removal() does not give the lock (a gate is using it); hold that lock during the removal. One failed removal is reported and the others go on. Tests: gone store removed and a live one kept; a store of a project with a started run kept, with only a waiting run removed; a locked store kept; a symlink entry and a foreign folder left with the target untouched; a symlink inside a removed build folder does not lose its target."""
+
+[[unit]]
+id = "U-864"
+item = "P-005"
+title = "Store cleaning: build folders unused for the set time are removed"
+deps = ["U-863"]
+files = ["crates/kapel-runs/src/cleanup.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077: extend clean_stores with two more parameters, unused_days (the value of the setting, default 7, given by the caller; also export the constant DEFAULT_UNUSED_BUILD_DAYS = 7) and now (SystemTime). For the store of a LIVE project that has no started run in the run list and whose removal lock can be had (hold it): each of its two build folders, build() and merge_build(), that is a real directory (not a symlink, and the store root itself a real directory) is removed when its last-use mark (last_used, module storeuse) is more than unused_days * 86400 seconds older than now (saturating arithmetic). Judged one by one. A folder without a mark is not removed: it gets a mark now (mark_used), so its age starts at the first look. A mark in the future keeps the folder. The cargo home of a live project is never removed. Tests: old mark removed and young kept, per folder (set the times with set_modified, or move now forward); exactly the limit is kept; no mark keeps and marks; cargo home stays; a running project and a locked store keep old folders."""
+
+[[unit]]
+id = "U-865"
+item = "P-005"
+title = "Setting: days after which an unused build folder is removed"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 10
+check = "cargo test -p kapel-metrics"
+what = """R-106, R-077: add the number setting unused_build_days with default 7 to DEFAULTS (comment: days a project build folder may stay unused before the program removes it; placeholder, refinable by metrics). Update the tests that list the defaults. Nothing else."""
