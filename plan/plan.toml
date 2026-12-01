@@ -6671,3 +6671,35 @@ files = ["crates/kapel-project/src/corecheck.rs"]
 size = 55
 check = "cargo test -p kapel-project"
 what = """R-085, review notes of U-512 and U-513 (R-051). In module corecheck: when the Principles step is passed and the kept principles hold no non-blank item (an empty list, or only blank strings), recheck_core returns Err(NoStoredPrinciples) instead of rebuilding a core from the general rules alone: record() never writes such an event, because the step needs a principle, so the core cannot be rebuilt from it and must not look green. Update the doc comment of NoStoredPrinciples. Tests: Err for a passed Principles event whose data has an empty list and for one with only blank strings; a principle list with one blank and one real item is still checked; recheck_core is Ok(None) for a second REGISTERED new project that has no step events while "p" has passed the step (and steplog::principles gives None for it)."""
+
+# ---------- units added by a sub-center for item P-021: SC-34: the owner's word in system changes (R-021)
+
+[[unit]]
+id = "U-538"
+item = "P-021"
+title = "a cited owner word must be an owner word record in the journal"
+deps = ["U-527"]
+files = ["crates/kapel-wire/src/systemword.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-021, R-088. New module systemword.rs in kapel-wire. The reference of kapel_env::change::Actor::OwnerWord is 'J-<seq>' of an event in the journal. check_owner_word(events, reference, project, system) accepts it only when that seq is an event of kind owner_word with envelope role Owner whose data parses as kapel_word::OwnerWord, of kind SecurityBan or SecurityClassChange, with verdict Yes, whose subject is this project with target equal to the system name, and whose reference no earlier system_created or system_changed event already cites in its owner_word field (one word, one change). Return a distinct error for each failure (bad reference form, no such record, wrong kind, not a yes, other subject, already used). Add kapel-env and kapel-system to kapel-wire's dependencies. Tests on a real journal in a TestDir, one row per refusal and one acceptance."""
+
+[[unit]]
+id = "U-539"
+item = "P-021"
+title = "system creation and changes are recorded only with a real owner word"
+deps = ["U-538"]
+files = ["crates/kapel-wire/src/systemword.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-021, R-012, R-099. In systemword.rs add the live path: functions that create a system (SystemStore::create_with), change a system (SystemStore::change) and change a guard (SystemStore::change_guard) with the store rebuilt from the journal by kapel_system::replay::replay: when the actor is an owner word, check_owner_word runs first and a refusal records nothing; then the store call builds the SystemEvent and it is appended with SystemEvent::into_event(core.next_seq, project). The center's changes need no word. Tests on a real journal in a TestDir: loosening a security element with no record, with an unrelated record and a second time with a used record is refused and the journal is unchanged; with a proper record it is appended and kapel_system replay shows it."""
+
+[[unit]]
+id = "U-540"
+item = "P-021"
+title = "replay of system events rejects an owner word without a record"
+deps = ["U-539"]
+files = ["crates/kapel-wire/src/systemword.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-021, R-099. In systemword.rs add systems_from_journal(events, project): before kapel_system::replay::replay, every system_created and system_changed event that cites owner_word must pass check_owner_word against the events before it; otherwise return an error naming the event seq. A system event whose owner_word is not a string is refused too. Tests on a real journal in a TestDir: a forged system_changed event citing no record, citing a record that comes after it, and a reused record are rejected; a correct history replays."""
