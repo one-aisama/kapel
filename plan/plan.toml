@@ -8549,3 +8549,15 @@ files = ["crates/kapel-wire/src/unitclone.rs"]
 size = 25
 check = "cargo test -p kapel-wire"
 what = """Review note on U-699, tests of unitclone.rs only: after a FolderExists refusal the existing folder and a file in it are still there; a failing clone step (repo path that is no repository, not a failing checkout) also leaves no folder."""
+
+# ---------- units added by a sub-center for item P-003: SC-55: red Windows check, a process test assumes an order between stdout and stderr
+
+[[unit]]
+id = "U-704"
+item = "P-003"
+title = "kapel-claude: process tests do not depend on the order of stdout and stderr"
+deps = []
+files = ["crates/kapel-claude/tests/process.rs", "crates/kapel-claude/tests/session.rs", "crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/src/process.rs"]
+size = 60
+check = "cargo test -p kapel-claude"
+what = """Serves R-133, R-002. A check on Windows went red: tests/process.rs noise_gives_exact_stdout_events_and_stderr_survives_bad_bytes failed with Error: not init: Stderr(boom). Cause: Process reads stdout and stderr in two separate tasks that send into one channel, so no order between the two streams exists (on any system); only the test helper fake() assumes that the first event is init. The product does not: Session::next skips Stderr events. Fix the test, not the product behaviour. (1) tests/process.rs: fake() reads until the first event that is not Stderr, requires it to be init (any other stdout event or the end is still an error, each read keeps the 5 s limit), and returns the stderr lines it passed over, in their order, together with the process and pid. The noise test starts its err list with those lines, so it still asserts the exact list boom, the replacement character, after-bad, and the exact stdout list. Other tests that use fake() ignore the lines. No assertion is removed or loosened. (2) A deterministic regression test in tests/session.rs that stderr never stands in for or blocks init: a new stand-in mode (for example 'err-first', listed in the mode comment of examples/fake_claude.rs) writes more stderr lines than the channel holds (the channel holds 64; write 200 short lines) and only then the init line, then stays alive (bounded as the other modes). Session::start against it, then the first item of next() (under a timeout of 5 s) is Init. With a required capability that init lacks, it is the MissingCapabilities error. (3) src/process.rs: only a doc comment line on Event or recv saying that stderr lines and stdout events have no defined order between them (each stream keeps its own order). No code change there. Before finishing, from the worktree run `wincheck.sh test -p kapel-claude --examples --test process --test session` three times and `wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings` once (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); all must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh."""
