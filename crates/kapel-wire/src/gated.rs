@@ -222,7 +222,7 @@ mod tests {
             let projects: Vec<_> = of_kind(kind).map(|e| e.project.as_str()).collect();
             assert_eq!(projects, ["demo"], "{kind}");
         }
-        assert_eq!(of_kind("status").last().map(|e| e.project.as_str()), Some("demo"));
+        assert_eq!(of_kind("status").next_back().map(|e| e.project.as_str()), Some("demo"));
         assert!(
             marks
                 .iter()
