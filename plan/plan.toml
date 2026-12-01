@@ -6927,3 +6927,15 @@ files = ["crates/kapel-wire/src/systemword.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-021, R-099 (review notes of U-539 and U-540). In kapel-wire systemword.rs: record_checked rebuilds the store with plain kapel_system::replay::replay, so a journal with a forged owner_word citation is accepted by the live path. Make it rebuild through systems_from_journal. Systems are Kapel-wide (one journal), so systems_from_journal must check each cited word against the project field of the citing event itself, not one project given by the caller: drop its project parameter. Keep a distinct LiveError for a refused history. Tests on a real journal in a TestDir: after a forged system_changed event, create_system and change_system are refused and the journal is unchanged; a correct history that cites words under two different projects replays."""
+
+# ---------- units added by a sub-center for item P-020: SC-38: confirmed_impact judges the latest word on the target
+
+[[unit]]
+id = "U-557"
+item = "P-020"
+title = "kapel-reqs: confirmed_impact judges the latest View word on the record's target"
+deps = []
+files = ["crates/kapel-reqs/src/redirect.rs"]
+size = 95
+check = "cargo test -p kapel-reqs"
+what = """R-046, R-026 (docs/requirements-decisions.md: a confirmation is judged from the latest word on the target in the journal, so a later no wins). In crates/kapel-reqs/src/redirect.rs, confirmed_impact takes the owner's words as a slice `words: &[OwnerWord]` in journal order instead of one `Option<&OwnerWord>`. The word that decides is the latest one (by slice position, not at_ms) with kind View, this project and subject target equal to record.target(); every other word is skipped, as in view::waiting (view.rs) and retelling::confirmed of kapel-project. Latest verdict Yes gives ConfirmedView with the text of that word; No gives VerdictNo; no verdict gives NoVerdict; no such word at all gives NoWord. The variants OtherKind, OtherProject and OtherRecord of Unconfirmed described one passed word and can no longer happen: remove them, and update the doc comments. Do not change ViewRecord or target(). There are no callers outside this file (check with grep and keep the workspace building). Tests: yes then later no is refused with VerdictNo; no then later yes is confirmed and carries the text of the later yes; yes then later word without verdict gives NoVerdict; a later no of another kind, project or target changes nothing; only unrelated words (other kind, project, bare id, other record id, older retelling) give NoWord; an empty list gives NoWord; a changed retelling needs a new yes. Keep the existing tests of ViewRecord::new and of the pinned target."""
