@@ -1,10 +1,16 @@
 //! A project's switch of system, archive and return, recorded in the journal (R-134, R-135, R-099).
 
+use crate::active::{ActiveKind, record_active_ended};
 use crate::base::draft;
+use crate::linestart::open_run;
+use crate::runevents::record_run_finished;
+use crate::status::{MoveRecordError, record_move};
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, Recorded, Who};
-use kapel_model::Role;
+use kapel_journal::{Event, Recorded, State, Who};
+use kapel_metrics::kind;
+use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_plan::MoveProof;
 use kapel_project::archive::{self, ArchiveError};
 use kapel_project::archiveeffects::{closing_events, runs_to_leave};
 use kapel_project::projectsystem::{self, SwitchError};
@@ -12,6 +18,7 @@ use kapel_runs::list::RunList;
 use kapel_runs::run::RunId;
 use kapel_system::store::SystemStore;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// Why a project's system was not switched, or the project not archived or returned.
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +31,14 @@ pub enum ProjectLifeError {
     Archive(ArchiveError),
     #[error("{0}")]
     Core(#[from] CoreError),
+    #[error("a status move was not recorded: {0:?}")]
+    Move(MoveRecordError),
+}
+
+impl From<MoveRecordError> for ProjectLifeError {
+    fn from(e: MoveRecordError) -> Self {
+        Self::Move(e)
+    }
 }
 
 /// The owner's live switch of the system the project is built by (R-135).
@@ -41,9 +56,10 @@ pub struct Archived {
     pub left_runs: Vec<RunId>,
 }
 
-/// The owner's live archive of a project (R-134): records the archive, closes its open sessions
-/// and takes its waiting runs out of the queue; started runs stay. The journal only records the
-/// closing: the caller must stop the processes of `closed_sessions`.
+/// The owner's live archive of a project (R-134): records the archive, closes its open sessions,
+/// takes its waiting runs out of the queue and ends the lines whose executor was still working;
+/// a run with a handed-in result stays. The journal only records the closing: the caller must stop
+/// the processes of `closed_sessions`.
 /// All events are one batch, and the list changes only after it succeeded.
 pub fn archive_project(
     core: &mut Core,
@@ -66,6 +82,7 @@ pub fn archive_project(
             event.project = project.into();
             core.record(event)?;
         }
+        end_working_lines(core, project)?;
         Ok::<_, ProjectLifeError>(Archived {
             closed_sessions,
             left_runs,
@@ -75,6 +92,47 @@ pub fn archive_project(
         list.cancel(id);
     }
     Ok(done)
+}
+
+/// Ends the open run and the line of each unit of the project that has no result handed in since the run
+/// started: the run has no result and the unit stays running, so that it can be reworked after a return (R-091, R-016).
+fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeError> {
+    // The units come from the run events: status events do not carry the real project.
+    let events = core.events_after(0).iter().map(Recorded::event);
+    let queued = events.filter(|e| e.kind == kind::RUN_QUEUED && e.project == project);
+    let units: BTreeSet<String> = queued.filter_map(|e| e.unit.clone()).collect();
+    for unit in units {
+        let events = core.events_after(0);
+        let Some((run, device)) = open_run(events, &unit) else {
+            continue;
+        };
+        let id = run.0.to_string();
+        let mut since_start = events.iter().map(Recorded::event).skip_while(|e| {
+            !(e.kind == kind::RUN_STARTED && e.project == project && e.run.as_deref() == Some(id.as_str()))
+        });
+        // No start in this project: the open run is another project's unit of the same name.
+        if since_start.next().is_none() {
+            continue;
+        }
+        let of_unit = |e: &Event| {
+            let named = e.unit.as_deref() == Some(unit.as_str());
+            named && e.project == project && e.kind == "result_handed_in"
+        };
+        if since_start.any(of_unit) {
+            continue;
+        }
+        let waits = State::from_events(events).status(&unit) == Some(UnitStatus::WaitsAnswer);
+        record_run_finished(core, project, run, &unit, Some(&device), RunOutcome::NoResult)?;
+        record_active_ended(core, ActiveKind::Line, &id)?;
+        if waits {
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move(core, &unit, UnitStatus::Running, Role::Program, &proof)?;
+        }
+    }
+    Ok(())
 }
 
 /// The owner's return of an archived project (R-134).
@@ -101,11 +159,19 @@ fn record_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::active::active_now;
+    use crate::buildloop::tests::{PLAN, StandIn};
+    use crate::buildloop::{Signal, StepOutcome, step};
+    use crate::giveout::GiveOutInputs;
+    use crate::linestart::start_line;
+    use crate::pick::LoopContext;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
+    use kapel_metrics::settings::Settings;
+    use kapel_plan::{UsageReading, parse_plan};
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_runs::list::Run;
@@ -291,6 +357,88 @@ mod tests {
         assert_eq!(list.runs().len(), 1);
         // A started run is still in the list: cancelling it finds it.
         assert!(list.cancel(RunId(2)) && list.cancel(RunId(4)));
+        Ok(())
+    }
+
+    #[test]
+    fn after_a_return_only_the_working_executors_lines_are_over() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("projectlife", "lines")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "demo", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let settings = Settings::default();
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &settings,
+            running_subcenters: &[],
+        };
+        let reading = || UsageReading { percent: 10 };
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        // U-1 hands its result in; U-2 is working; U-3 waits for an answer.
+        for unit in ["U-1", "U-2", "U-3"] {
+            for to in [UnitStatus::InList, UnitStatus::Running] {
+                record_move(&mut core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            start_line(&mut core, "demo", &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
+            if unit == "U-1" {
+                let signal = Signal::HandedIn {
+                    session: "S-1".into(),
+                    unit: unit.into(),
+                    commit: "c1".into(),
+                };
+                step(&mut core, &ctx, &mut StandIn(None), reading(), signal).map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        record_move(&mut core, "U-3", UnitStatus::WaitsAnswer, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+
+        archive_project(&mut core, &mut RunList::default(), "demo", who(Role::Owner))?;
+        return_project(&mut core, "demo", who(Role::Owner))?;
+
+        let events = core.events_after(0);
+        assert!(open_run(events, "U-1").is_some());
+        let lines: Vec<_> = active_now(events).into_iter().map(|a| a.unit).collect();
+        assert_eq!(lines, [Some("U-1".to_string())]);
+        let finished = events
+            .iter()
+            .map(Recorded::event)
+            .filter(|e| e.kind == kind::RUN_FINISHED);
+        let finished: Vec<_> = finished
+            .map(|e| (e.unit.as_deref(), e.project.as_str(), e.outcome))
+            .collect();
+        let ended = |unit| (Some(unit), "demo", Some(RunOutcome::NoResult));
+        assert_eq!(finished, [ended("U-2"), ended("U-3")]);
+        let state = State::from_events(events);
+        for unit in ["U-1", "U-2", "U-3"] {
+            assert_eq!(state.status(unit), Some(UnitStatus::Running), "{unit}");
+        }
+        for unit in ["U-2", "U-3"] {
+            let signal = Signal::Rework { unit: unit.into() };
+            let done = step(&mut core, &ctx, &mut StandIn(None), reading(), signal).map_err(|e| format!("{e:?}"))?;
+            assert!(matches!(done.as_slice(), [StepOutcome::Started { .. }]), "{done:?}");
+        }
         Ok(())
     }
 }
