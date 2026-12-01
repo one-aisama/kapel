@@ -10353,7 +10353,7 @@ what = """R-077, center decision E: build folders and project cargo homes are cl
 id = "U-864"
 item = "P-005"
 title = "Store cleaning: build folders unused for the set time are removed"
-deps = ["U-863"]
+deps = ["U-1045"]
 files = ["crates/kapel-runs/src/cleanup.rs"]
 size = 90
 check = "cargo test -p kapel-runs"
@@ -12173,7 +12173,7 @@ deps = []
 files = ["crates/kapel/src/stop.rs"]
 size = 30
 check = "cargo test -p kapel"
-what = """R-116, R-133. On Windows, in a full run, stop::tests::a_core_gone_without_a_reply_is_stopped failed once: 'kapel stop: the core did not answer: Os { code: 10060, kind: TimedOut }'. Six runs of the stop tests alone on Windows passed. Likely cause (to be proven): against() calls stop_within with SHORT (200 ms) as the reply wait for every case; in the RemoveAndClose case the stand-in must accept two connections, read them, remove the socket and key files and only then close, and under load that can take more than 200 ms; Windows reports the expired read timeout as error 10060, and the socket may not be removed yet, so stop answers 1. The product waits 30 s and is right (it also checks gone() after a failed request): do not change stop() or stop_within. PROVE FIRST: with a temporary sleep of 400 ms in the stand-in before it removes the socket, show that the test fails with that message, on Linux (cargo test) and on Windows (../workSystem/tools/build/wincheck.sh (the path is relative to the main repository folder) test -p kapel --lib stop, run inside your worktree; exit 78 means busy, run again later). FIX: only the cases that assert that the wait expires (Hold, and the ack with the socket left) need the short wait; the cases whose result does not depend on the wait expiring (RemoveAndClose, the reply cases) use the longer PATIENCE wait. Do not weaken any assertion. Then show the test passes with the temporary sleep still in place, remove the sleep, and run the Windows stop tests three more times. Say the observed outputs in your final report."""
+what = """R-116, R-133. On Windows, in a full run, stop::tests::a_core_gone_without_a_reply_is_stopped failed once: 'kapel stop: the core did not answer: Os { code: 10060, kind: TimedOut }'. Six runs of the stop tests alone on Windows passed. Likely cause (to be proven): against() calls stop_within with SHORT (200 ms) as the reply wait for every case; in the RemoveAndClose case the stand-in must accept two connections, read them, remove the socket and key files and only then close, and under load that can take more than 200 ms; Windows reports the expired read timeout as error 10060, and the socket may not be removed yet, so stop answers 1. The product waits 30 s and is right (it also checks gone() after a failed request): do not change stop() or stop_within. PROVE FIRST: with a temporary sleep of 400 ms in the stand-in before it removes the socket, show that the test fails with that message, on Linux (cargo test) and on Windows (wincheck.sh (the Windows check helper of the build; the center gives its path) test -p kapel --lib stop, run inside your worktree; exit 78 means busy, run again later). FIX: only the cases that assert that the wait expires (Hold, and the ack with the socket left) need the short wait; the cases whose result does not depend on the wait expiring (RemoveAndClose, the reply cases) use the longer PATIENCE wait. Do not weaken any assertion. Then show the test passes with the temporary sleep still in place, remove the sleep, and run the Windows stop tests three more times. Say the observed outputs in your final report."""
 
 # ---------- cut of U-1001 by the center: over the size limit (173 added lines). U-1001 dropped; its draft is on unit/U-1001.
 
@@ -12250,3 +12250,91 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/reviews.rs", "crates/k
 size = 85
 check = "cargo test -p kapel"
 what = """R-135, R-084, R-053, R-058. Today only the project's [[gate]] steps and the unit's check run. Use kapel_wire::systemchecks::system_checks for both the unit gate and the merge gate. gatejob.rs: new `pub fn with_system_checks(steps: Vec<Step>, unit_check: &str, checks: Result<Vec<SystemCheck>, SystemChecksError>) -> Vec<Step>` (or an equivalent small shape that keeps gate_steps as it is): each system check becomes a step named "system check <id>", run = its script, heavy true, timeout = the longest timeout of the project's gate steps or CHECK_TIMEOUT_SECS; order: project steps, system checks, then the unit check last. An Err must never give a green gate: it becomes one step named "system checks" with timeout_secs 0 (kapel_runs does not run it, so there is no result), placed first, and the error is printed to stderr. feed.rs: the helper steps(parts, unit) also takes the journal events and the unit's checks for parts.project.name; the merge passes core.events_after(0). reviews.rs: the spawn callback of Reviews::advance gets the events too (FnMut(&[Recorded], &str, &str) or equivalent) because feed cannot borrow the core inside it; adjust its tests. Keep the edits in feed.rs and reviews.rs minimal (other work edits feed.rs too: rebase on conflict). Tests in gatejob.rs: order and mapping of the steps; no checks leaves the steps as before; an error gives the no-result step and the gate of such steps is not green (linux, with spawn_gate or run_gate)."""
+
+# ---------- cut of U-863 by the center: over the size limit (160 lines, limit 150). U-863 dropped; its draft is on unit/U-863.
+
+[[unit]]
+id = "U-1044"
+item = "P-005"
+title = "Store cleaning: stores that no live project names are removed"
+deps = ["U-861"]
+files = ["crates/kapel-runs/src/cleanup.rs", "crates/kapel-runs/src/store.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision E: build folders and project cargo homes are cleaned by the program. New module cleanup (module header line): Cleaned (removed paths; failures as path and error text) and clean_stores(data_home, live) where data_home is the absolute data folder (a relative or empty one removes nothing) and live holds the keys of all registered and not archived projects; an io error only when data_home/kapel/projects cannot be listed, a missing one means nothing to do. A candidate is only a direct entry that is a real directory (symlink_metadata, never a symlink) whose name ends with a dash and 16 lowercase hex digits. A candidate that is not the store root of a live key has its whole root removed while try_lock_for_removal() is held; when the lock is not had, the store is kept; one failed removal is reported and the others go on. store.rs may get a crate-visible constructor of a store from an existing root. Tests in this part: a gone store is removed and a live one kept; a symlink entry, a plain file and foreign folder names are left and the link target untouched. The draft also handles the run list: leave the running parameter and the other tests to the next part. Draft: the dropped unit's code is on branch unit/U-863 (`git show unit/U-863:crates/kapel-runs/src/cleanup.rs`); take only this part."""
+
+[[unit]]
+id = "U-1045"
+item = "P-005"
+title = "Store cleaning keeps the stores of started runs"
+deps = ["U-1044"]
+files = ["crates/kapel-runs/src/cleanup.rs"]
+size = 65
+check = "cargo test -p kapel-runs"
+what = """R-077: clean_stores never removes a folder in use by a running gate. Add the third parameter running (the RunList; its field running is visible in the crate): the store of the project of any started run in the list (store root from Run.project) is kept like a live one; waiting runs do not protect. Update the existing tests and add: a store of a project with a started run is kept while one with only a waiting run is removed; a store whose lock is held (lock_in_use) is kept with no failure; a symlink inside a removed build folder does not lose its target. Draft: the dropped unit's code is on branch unit/U-863 (`git show unit/U-863:crates/kapel-runs/src/cleanup.rs`); take only this part."""
+
+# ---------- cut of U-880 by the center: over the size limit (196 added lines). U-880 dropped; its draft is on unit/U-880.
+
+[[unit]]
+id = "U-1046"
+item = "P-026"
+title = "restart recovery drops the sessions of the previous process"
+deps = ["U-879"]
+files = ["crates/kapel/src/recover.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-010, R-099. After a core restart no session of the previous process is alive. New module recover.rs: recover(core, project, plan) -> Result<(), CoreError>, called once at start, all-or-nothing in core.batch. In this part it does one thing: every session of the project in kapel_sessions::Registry whose state is not terminal gets a program event session_dropped with data {reason: "the core restarted"}, who.session = its number, who.role = its role. A session that was created but never started keeps no state after the drop (the registry records an anomaly), so a session that already has a session_dropped event is skipped: recover twice records nothing new. Keep a small program_event helper for the next part. Tests on a real journal in a temp folder: a working, a never-started, a finished and another project's session; recover twice. The journal logic only: the feed calls it in a later unit."""
+
+[[unit]]
+id = "U-1047"
+item = "P-026"
+title = "restart recovery finds the running units to give out again"
+deps = ["U-1046"]
+files = ["crates/kapel/src/recover.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-015, R-099. Rule: a unit left running with nobody on it is GIVEN OUT AGAIN (a new executor in the same unit folder, which keeps the committed work); old sessions are not resumed. In recover(), inside the same batch, after the session drops: each plan unit whose status is Running and that either has a run_queued of this project with no run_finished of that run, or has no run_queued of any project at all (a crash between give-out and line start), gets: that open run finished with no result (kapel_wire::runevents::record_run_finished, device from its run_started if any), its active line ended (kapel_wire::active::record_active_ended, only if active_now lists the line with that run id), and a program event unit_orphaned with the unit and data {reason: "the core restarted"}. A Running unit whose last run is finished (waiting for the center) is left alone. New pub fn to_give_out(events, project, plan) -> Vec<String>: in plan order the units that are Running and have a unit_orphaned event of the project with no run_queued of that unit after it (so it survives a second restart and a refused start); recover uses it so that a second call does not orphan a never-queued unit again. Tests: an open started run, a queued-not-started run, a never-queued running unit, a finished run left alone, a unit of another project left alone, recover twice (also after reopening the journal) records nothing new, to_give_out empties after a later run_queued."""
+
+# ---------- units added by a sub-center for item P-034: SC-77: the owner may author a copy and an archive of a system (center decision)
+
+[[unit]]
+id = "U-1048"
+item = "P-034"
+title = "the owner may author a copy and an archive of a system"
+deps = ["U-1041"]
+files = ["crates/kapel-system/src/record.rs", "crates/kapel-system/src/archive.rs", "crates/kapel-system/src/copy.rs", "crates/kapel-system/src/replay.rs"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-136, R-011, R-088. Center decision: the owner may be the author of system_copied and system_archived (Copy and To archive are the owner's actions on a system page); create and change stay session-only. record.rs: new pub type LifeAuthor(Who) (derive Debug, Clone, PartialEq) for the author of a copy or an archive: From<&Author>, From<&LifeAuthor> (so that callers can pass a reference to either), LifeAuthor::new(who) -> Result<LifeAuthor, AuthorError> which accepts role Owner (no session needed) and otherwise follows Author::new, and who(). Author and Author::new stay as they are. archive.rs SystemStore::archive and copy.rs SystemStore::copy_system take `author: impl Into<LifeAuthor>`, so every existing caller that passes &Author compiles unchanged. copy_system must keep ALL checks of create_with (a switched-off security element still needs the owner's word through the actor, whoever the author is) and its record and stored revision carry the owner as who (revision session empty); share the body with create_with through a private or pub(crate) helper instead of copying it, and create_with keeps taking &Author (edit store.rs only if the helper cannot live elsewhere; then say so). replay.rs: system_copied and system_archived are read with LifeAuthor::new; system_created and system_changed still with Author::new, so an owner there is refused as before. Tests: the owner copies and archives, the events have role owner and no session, and the replay of them gives the same store; the replay still refuses a created and a changed event by the owner; an owner copy of a system with a switched-off security element without the owner's word is refused; the program is refused as author of a copy and an archive."""
+
+[[unit]]
+id = "U-1049"
+item = "P-034"
+title = "live copy and archive of a system by the owner"
+deps = ["U-1048"]
+files = ["crates/kapel-wire/src/systemlife.rs", "crates/kapel-wire/src/systemword.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-136, R-088. The owner's Copy and To archive of a system must go through kapel-wire (center decision: the owner may author them; kapel_system::record::LifeAuthor). systemlife.rs archive_system takes `author: impl Into<LifeAuthor>` (existing callers unchanged) and keeps every refusal, the units at work included. systemword.rs: new `pub fn copy_system_by(core, project: &str, actor: &Actor, author: &LifeAuthor, source: &str, new_name: &str) -> Result<(), LiveError>` with the same owner-word check and journal-trust check as copy_system (record_checked may take project, actor and name instead of Asked if that avoids a copy of it; create_system and change_system keep taking Asked with a session Author). copy_system delegates to it. Tests on a real journal: the owner copies and then archives the copy, both events have role owner, systems_from_journal accepts the journal; an owner copy of a system with a switched-off security guard is refused without the cited word and passes with a real one."""
+
+# ---------- units added by a sub-center for item P-034: SC-77: the running program stops what an archive closed and records the first environment
+
+[[unit]]
+id = "U-1050"
+item = "P-034"
+title = "the run stops what a project archive closed"
+deps = ["U-1043"]
+files = ["crates/kapel/src/ownerstops.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-134. kapel_wire::projectlife::archive_project only journals: its caller must stop the processes of Archived::closed_sessions and drop Archived::left_queue from the in-memory merge queue. New module crates/kapel/src/ownerstops.rs (pub): `#[derive(Clone, Default)] pub struct OwnerStops` around Arc<Mutex<..>> with close_sessions(&self, numbers: &[String]), left_queue(&self, units: &[String]) and take(&self) -> the pending numbers and units (empties them). The owner-action side of the core will write into it; the feed reads it. feed.rs: LocalFeed holds one, `pub fn stops(&self) -> OwnerStops` gives a clone; at the START of signals(), before the host events are read, it takes the pending ones: every number is remembered as stopped and host.close(number) is called; every unit is removed from the held set (so after the project's return the feed merges it again). For a stopped session no Result line ends a turn (no hand-in, no nudge, no review answer; its lines are still journaled). Its Closed event: an executor is only marked finished (no session_dropped event, no NoHandIn: the archive already ended its line); a reviewer goes the normal dropped way, so a review that waits for it ends and the unit goes to the center. Keep the edits in feed.rs minimal (other work edits it: rebase on conflict); put what you can into ownerstops.rs. Tests (unix) with a real Host and a stand-in session (crate::sessiontask::tests::launching with sh): after close_sessions the executor's session closes and signals() gives no HandedIn and no NoHandIn and records no session_dropped or executor_nudged; a held unit named by left_queue is no longer held; take empties. No real agent session and no model call."""
+
+[[unit]]
+id = "U-1051"
+item = "P-034"
+title = "serve records the first connected environment"
+deps = []
+files = ["crates/kapel/src/serve.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-138. kapel_wire::envlife::record_first_connections records the start state (the connectable harnesses without a history are connected, by the program); nothing in the program calls it, so the owner's disconnect always answers NotConnected. In crates/kapel/src/serve.rs build_driver calls it once on the opened core; an error stops the build of the driver with a named message. Test: extend the existing test of build_driver: after two builds the journal holds exactly one environment connect record per connectable harness. Keep the edit small (other work edits serve.rs: rebase on conflict)."""
