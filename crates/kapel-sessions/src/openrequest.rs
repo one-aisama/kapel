@@ -1,6 +1,6 @@
 //! Open requests of sessions, left unanswered by their rule, and the owner's answer to one (R-139, R-006).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use kapel_claude::Incoming;
 use kapel_claude::session::{Answer, Session, SessionError};
@@ -108,6 +108,12 @@ pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<Answer, Repl
     }
 }
 
+/// Whether some item comes twice.
+fn repeats<'a>(items: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut seen = BTreeSet::new();
+    !items.into_iter().all(|item| seen.insert(item))
+}
+
 /// The native answer of one text to the only question of the array `questions`.
 fn answered(questions: &Value, text: &str) -> Result<Answer, ReplyError> {
     let texts: Option<Vec<&str>> = questions
@@ -115,6 +121,7 @@ fn answered(questions: &Value, text: &str) -> Result<Answer, ReplyError> {
         .and_then(|all| all.iter().map(|q| q["question"].as_str()).collect());
     match texts.as_deref() {
         None | Some([]) => Err(ReplyError::BadQuestion),
+        Some(all) if repeats(all.iter().copied()) => Err(ReplyError::BadQuestion),
         Some([question]) => Ok(Answer::AllowWith(
             json!({"questions": questions, "answers": {*question: text}}),
         )),
@@ -129,6 +136,9 @@ fn answered_each(questions: &Value, answers: &BTreeMap<String, Vec<String>>) -> 
         .as_array()
         .filter(|all| !all.is_empty())
         .ok_or(ReplyError::BadQuestion)?;
+    if repeats(all.iter().filter_map(|q| q["question"].as_str())) {
+        return Err(ReplyError::BadQuestion);
+    }
     if answers.values().flatten().any(|value| value.trim().is_empty()) {
         return Err(ReplyError::EmptyText);
     }
@@ -136,6 +146,9 @@ fn answered_each(questions: &Value, answers: &BTreeMap<String, Vec<String>>) -> 
     for question in all {
         let text = question["question"].as_str().ok_or(ReplyError::BadQuestion)?;
         let values = answers.get(text).ok_or(ReplyError::AnswersDoNotFit)?;
+        if repeats(values.iter().map(String::as_str)) {
+            return Err(ReplyError::AnswersDoNotFit);
+        }
         let value = match (question["multiSelect"] == true, values.as_slice()) {
             (true, [_, ..]) => json!(values),
             (false, [one]) => json!(one),
@@ -208,7 +221,7 @@ mod tests {
         for (tool, reply, expected) in cases {
             assert_eq!(answer_for(&ask("q", tool), &reply), expected, "{tool} {reply:?}");
         }
-        for reply in [OwnerReply::Allow, deny, text("yes")] {
+        for reply in [OwnerReply::Allow, deny, text("yes"), answers(&[("a?", &["x"])])] {
             let got = answer_for(&Incoming::Other(Value::Null), &reply);
             assert_eq!(got, Err(ReplyError::NoOpenRequest), "{reply:?}");
         }
@@ -231,7 +244,8 @@ mod tests {
         let one = json!({"question":"a?"});
         let bad = || Err(ReplyError::BadQuestion);
         let cases = [
-            (json!([one, one]), Err(ReplyError::SeveralQuestions)),
+            (json!([one, {"question":"b?"}]), Err(ReplyError::SeveralQuestions)),
+            (json!([one, one]), bad()),
             (json!([]), bad()),
             (json!("a?"), bad()),
             (json!([{"header":"h"}]), bad()),
@@ -293,14 +307,16 @@ mod tests {
             (answers(&[("a?", &[]), ("b?", one)]), &unfit),
             (answers(&[("a?", &["x", "y"]), ("b?", one)]), &unfit),
             (answers(&[("a?", one), ("b?", &[])]), &unfit),
+            (answers(&[("a?", one), ("b?", &["x", "x"])]), &unfit),
             (answers(&[("a?", &[" "]), ("b?", one)]), &ReplyError::EmptyText),
             (answers(&[("a?", one), ("b?", &["x", "\n"])]), &ReplyError::EmptyText),
         ];
         for (reply, expected) in cases {
             assert_eq!(answer_for(&asked, &reply).as_ref(), Err(expected), "{reply:?}");
         }
-        for questions in [json!([]), json!([{"header": "h"}])] {
-            let got = answer_for(&asking(&questions), &answers(&[]));
+        let twice = json!([{"question": "a?"}, {"question": "a?"}]);
+        for questions in [json!([]), json!([{"header": "h"}]), twice] {
+            let got = answer_for(&asking(&questions), &answers(&[("a?", one)]));
             assert_eq!(got, Err(ReplyError::BadQuestion), "{questions}");
         }
         let got = answer_for(&ask("p", "Bash"), &answers(&[("a?", one)]));
