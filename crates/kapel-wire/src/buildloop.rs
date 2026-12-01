@@ -1,7 +1,6 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
-use crate::active::{ActiveKind, record_active_ended};
-use crate::gated::gated;
+use crate::gated::{end_run, gated, no_hand_in};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
@@ -9,7 +8,7 @@ use crate::handin::accept_hand_in;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready};
-use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
+use crate::runevents::{record_codemap_built, record_merge_finished};
 use crate::status::{MoveRecordError, record_move};
 use crate::subcenterstart::start_subcenter_step;
 use crate::systemgate::SystemLogError;
@@ -21,7 +20,7 @@ use kapel_gate::review::Verdict;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
-use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_runs::run::RunId;
 use std::collections::HashMap;
@@ -63,6 +62,10 @@ pub enum Signal {
         session: String,
         unit: String,
         commit: String,
+    },
+    /// The executor's turn of a unit ended with no commit handed in (R-015).
+    NoHandIn {
+        unit: String,
     },
     /// The center decided that a running unit with no open run gets another run.
     Rework {
@@ -152,7 +155,7 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked` and `Gated` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated` and `NoHandIn` need one, `Rework` none.
     NotRunning(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
@@ -247,6 +250,7 @@ pub fn step(
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
+        Signal::NoHandIn { unit } => outcomes.push(core.batch(|core| no_hand_in(core, ctx.project, unit))?),
         Signal::Rework { unit } => {
             let events = core.events_after(0);
             if !is_running(events, &unit) || open_run(events, &unit).is_some() {
@@ -282,7 +286,7 @@ pub fn step(
     Ok(outcomes)
 }
 
-fn is_running(events: &[Recorded], unit: &str) -> bool {
+pub(crate) fn is_running(events: &[Recorded], unit: &str) -> bool {
     State::from_events(events).status(unit) == Some(UnitStatus::Running)
 }
 
@@ -299,34 +303,13 @@ fn worked(
     verdict: &Verdict,
     tip: &Fingerprint,
 ) -> Result<StepOutcome, LoopError> {
-    end_run_at_gate(core, project, &unit, mark.outcome())?;
+    end_run(core, project, &unit, mark.outcome(), UnitStatus::AtGate)?;
     let settled = settle_at_gate(core, &unit, mark, verdict, tip)?;
     Ok(if settled == UnitStatus::InMergeQueue {
         StepOutcome::Queued { unit }
     } else {
         StepOutcome::NeedsCenter { unit }
     })
-}
-
-/// Finishes the open run of a running unit with this outcome, ends its line and moves it to the gate.
-pub(crate) fn end_run_at_gate(
-    core: &mut Core,
-    project: &str,
-    unit: &str,
-    outcome: RunOutcome,
-) -> Result<(), LoopError> {
-    let events = core.events_after(0);
-    let Some((run, device)) = open_run(events, unit).filter(|_| is_running(events, unit)) else {
-        return Err(LoopError::NotRunning(unit.to_string()));
-    };
-    record_run_finished(core, project, run, unit, Some(&device), outcome)?;
-    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
-    let proof = MoveProof {
-        merged: false,
-        full_run_green: false,
-    };
-    record_move(core, unit, UnitStatus::AtGate, Role::Program, &proof)?;
-    Ok(())
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
