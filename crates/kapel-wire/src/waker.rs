@@ -1,7 +1,8 @@
 //! Wiring of the wake decision for a waiting session to the journal (R-091).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
+use kapel_journal::KAPEL_WIDE;
 use kapel_metrics::settings::Settings;
 use kapel_model::Role;
 use kapel_sessions::{WaitDecision, WaitInput, decide_wait};
@@ -37,7 +38,7 @@ pub fn decide_for_session(
         WaitDecision::EndAndStartFresh => "end_and_start_fresh",
     };
     let data = json!({"session": session, "decision": name, "idle_secs": idle_secs});
-    core.record(draft("wake_decision", Role::Program, None, data))?;
+    core.record(draft_in(KAPEL_WIDE, "wake_decision", Role::Program, None, data))?;
     Ok(decision)
 }
 
@@ -74,6 +75,8 @@ mod tests {
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 3500, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::WakeNow);
         assert_eq!(count(&core), 1);
+        let project = core.events_after(0).last().map(|r| r.event().project.as_str());
+        assert_eq!(project, Some(KAPEL_WIDE));
         Ok(())
     }
 
