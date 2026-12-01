@@ -30,10 +30,15 @@ from bmboot import codemap, gate, journal, merge, plan, store  # noqa: E402
 
 
 def main(a):
-    if not a:
+    if not a or any(x in ("-h", "--help", "help") for x in a):
         print(__doc__)
         return 2
     cmd, rest = a[0], a[1:]
+    # A unit argument is a unit id: an option-like word is never taken as a unit (2026-12-01 `bm gate --help` ran a
+    # real gate and journaled a red gate for a unit named "--help").
+    if cmd in ("start", "gate", "verdict", "merge") and (not rest or rest[0].startswith("-")):
+        print(f"bm {cmd}: the first argument must be a unit id")
+        return 2
     if cmd == "journal":
         ev = journal.append(rest[0], **dict(x.split("=", 1) for x in rest[1:]))
         print(ev["id"])
