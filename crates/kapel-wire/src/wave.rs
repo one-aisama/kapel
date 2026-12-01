@@ -1,8 +1,8 @@
 //! Wave progress recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use kapel_plan::{WaveEvent, WaveEventKind};
 use serde_json::json;
@@ -13,7 +13,7 @@ pub fn wave_event(ev: WaveEvent) -> Event {
         WaveEventKind::Started => "wave_started",
         WaveEventKind::Ended => "wave_ended",
     };
-    draft(kind, Role::Center, None, json!({"wave": ev.wave}))
+    draft_in(KAPEL_WIDE, kind, Role::Center, None, json!({"wave": ev.wave}))
 }
 
 /// Appends the wave event to the journal through the core.
@@ -55,6 +55,7 @@ mod tests {
         let e = wave_event(ev(WaveEventKind::Ended, 3));
         assert_eq!((e.kind.as_str(), e.who.role), ("wave_ended", Role::Center));
         assert_eq!(e.data, Some(json!({"wave": 3})));
+        assert_eq!(e.project, KAPEL_WIDE);
     }
 
     #[test]

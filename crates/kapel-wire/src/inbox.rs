@@ -1,8 +1,8 @@
 //! Inbox items and their answers recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use kapel_word::{Answer, Inbox, InboxError, InboxItem, Question, Route, raise_now};
 use serde_json::{Value, json};
@@ -18,7 +18,8 @@ pub fn item_added_event(item: &InboxItem) -> Event {
         "options": item.options,
         "recommended": item.recommended,
     });
-    draft("inbox_item_added", Role::Program, item.waits_unit.as_deref(), data)
+    let unit = item.waits_unit.as_deref();
+    draft_in(&item.project, "inbox_item_added", Role::Program, unit, data)
 }
 
 /// The event for an answered item: the whole word is kept as in the word event, so the text is verbatim.
@@ -29,7 +30,7 @@ pub fn answered_event(a: &Answer) -> Event {
         "word": serde_json::to_value(&a.word).unwrap_or(Value::Null),
         "unit_to_release": a.unit_to_release,
     });
-    draft("inbox_item_answered", Role::Owner, None, data)
+    draft_in(KAPEL_WIDE, "inbox_item_answered", Role::Owner, None, data)
 }
 
 /// Appends the new item to the journal.
@@ -151,6 +152,9 @@ mod tests {
                 .count(),
             3
         );
+        let added = core.events_after(0).iter().map(Recorded::event);
+        let mut added = added.filter(|e| e.kind == "inbox_item_added");
+        assert!(added.all(|e| e.project == "p1"));
         Ok(())
     }
 
@@ -184,6 +188,9 @@ mod tests {
         );
         assert_eq!(got[0].1["unit_to_release"].as_str(), Some("U-9"));
         assert_eq!(got[0].1["word"]["text"].as_str(), Some(text.as_str()));
+        assert_eq!(answered_event(&a).project, KAPEL_WIDE);
+        let last = core.events_after(0).last().map(|r| r.event().project.as_str());
+        assert_eq!(last, Some(KAPEL_WIDE));
         Ok(())
     }
 
