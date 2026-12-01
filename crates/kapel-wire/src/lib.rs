@@ -14,6 +14,7 @@ pub mod inbox;
 pub mod linecount;
 pub mod linestart;
 pub mod merge;
+pub mod mergeadmit;
 pub mod mergeapply;
 pub mod pick;
 pub mod plan;
