@@ -15,6 +15,7 @@ fn init_and_result() {
         session_id: "c5d8984c".into(),
         model: "claude-haiku-5-5".into(),
         capabilities: caps,
+        version: String::new(),
     };
     assert_eq!(sample(0), init);
     let ok = Incoming::Result {
@@ -31,6 +32,14 @@ fn init_and_result() {
         text: String::new(),
     };
     assert_eq!(sample(5), bad);
+}
+
+#[test]
+fn init_carries_the_claude_code_version_when_present() {
+    let line = json!({"type": "system", "subtype": "init", "claude_code_version": "1.2.3"}).to_string();
+    assert!(matches!(parse_line(&line), Ok(Incoming::Init { version, .. }) if version == "1.2.3"));
+    let line = json!({"type": "system", "subtype": "init"}).to_string();
+    assert!(matches!(parse_line(&line), Ok(Incoming::Init { version, .. }) if version.is_empty()));
 }
 
 #[test]

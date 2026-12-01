@@ -46,10 +46,14 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             session_id,
             model,
             capabilities,
+            version,
         } => {
             let mut data = json!({"model": model, "capabilities": capabilities});
             if let (false, Some(o)) = (session_id.is_empty(), data.as_object_mut()) {
                 o.insert("harness_session".into(), json!(session_id));
+            }
+            if let (false, Some(o)) = (version.is_empty(), data.as_object_mut()) {
+                o.insert("version".into(), json!(version));
             }
             vec![ev("session_init", data)]
         }
@@ -199,6 +203,17 @@ pub(crate) mod tests {
         assert_eq!(evs[0].data["harness_session"], "h-1");
         assert_eq!(evs[0].data["session"], "S-1");
         assert!(evs[1..].iter().all(|e| e.data.get("harness_session").is_none()));
+    }
+
+    #[test]
+    fn init_carries_the_version_only_when_present() {
+        let evs = kinds(&[
+            json!({"type": "system", "subtype": "init", "claude_code_version": "1.2.3"}),
+            json!({"type": "system", "subtype": "init"}),
+        ]);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].data["version"], "1.2.3");
+        assert_eq!(evs[1].data.get("version"), None);
     }
 
     fn req(sub: &str, input: Value) -> Value {
