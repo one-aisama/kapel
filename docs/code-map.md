@@ -271,6 +271,7 @@
 | `crates/kapel-tui/src/source.rs` | The data source of the pages: all area traits in one, and the offline source (R-125). |
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
+| `crates/kapel-tui/src/tree.rs` | The sessions of a project as a tree (R-126). |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
 | `crates/kapel-wire/src/buildloop.rs` | Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091). |
@@ -320,6 +321,7 @@
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
 | `crates/kapel-wire/src/subcenterstart.rs` | The loop's start of a sub-center: its scope is checked against the journalled ones and recorded (R-016). |
+| `crates/kapel-wire/src/systemchecks.rs` | The checks of the system a unit works under, for the gate to run (R-135, R-084, R-053). |
 | `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058). |
 | `crates/kapel-wire/src/systemlife.rs` | Live archive of a system and the history of its life, both from the journal (R-136, R-099). |
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
