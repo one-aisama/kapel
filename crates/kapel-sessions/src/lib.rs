@@ -32,7 +32,7 @@ pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };
 pub use guarded::decide_guarded;
-pub use hardguard::{answer_hook, guard_hooks, session_rule};
+pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
 pub use launchargs::{BashBoundary, launch_args};
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};

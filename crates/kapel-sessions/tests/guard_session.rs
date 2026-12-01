@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use kapel_claude::session::{Answer, Session};
 use kapel_claude::{Incoming, outgoing, parse_line};
-use kapel_sessions::{Asker, Effect, PermRule, answer_hook, guard_hooks, session_rule};
+use kapel_sessions::{Asker, BashBoundary, Effect, PermRule, answer_hook, guard_hooks, session_rule};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
@@ -39,7 +39,8 @@ async fn the_process_receives(tool: &str, tool_input: Value, roots: &[PathBuf], 
         effect: Effect::Allow,
         class: None,
     }];
-    let rule = session_rule(allow_all, Asker::Executor, Some(roots.to_vec()));
+    let roots = Some(roots.to_vec());
+    let rule = session_rule(allow_all, Asker::Executor, roots, BashBoundary::Lexical);
     let program = fake_hooked()?;
     let program = program.to_str().ok_or("path is not UTF-8")?;
     let args = [hook_input.to_string()];
@@ -72,7 +73,7 @@ async fn a_use_outside_the_roots_is_denied_at_the_process() -> R {
         ("Bash", json!({ "command": command })),
     ] {
         let hook_input = json!({"hook_event_name":"PreToolUse","tool_name":tool,"tool_input":input});
-        let Answer::HookDeny(reason) = answer_hook(&hook_input, &roots) else {
+        let Answer::HookDeny(reason) = answer_hook(&hook_input, &roots, BashBoundary::Lexical) else {
             return Err(format!("{tool} is not denied").into());
         };
         the_process_receives(tool, input, &roots, &outgoing::hook_deny("q2", &reason)).await?;
