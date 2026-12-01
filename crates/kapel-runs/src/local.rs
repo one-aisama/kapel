@@ -26,6 +26,9 @@ const PREPARE_TIMEOUT_SECS: u64 = 600;
 /// How much of the end of a failed prepare's output is handed back.
 const PREPARE_OUTPUT_BYTES: u64 = 64 * 1024;
 
+/// What cargo 1.98 says when `--locked` forbids a change that the lock file needs.
+const LOCK_REFUSAL: &str = "because --locked was passed";
+
 /// The run limiter of this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -101,7 +104,8 @@ pub struct GateRun {
 
 /// [`run_gate_in`], with the output of a failed prepare. With a project store, failures in a
 /// row on the same manifest and lock are counted; from [`failures::RED_AFTER`] on, the first
-/// step gets the prepare's exit code, although it did not start (R-077).
+/// step gets the prepare's exit code, although it did not start (R-077). It gets it at once
+/// when that output shows that the lock file needs a change that cargo was told not to make.
 pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> GateRun {
     let mut run = GateRun {
         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
@@ -230,10 +234,14 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
             Some(0) => {}
             None => return Err(Unprepared::default()),
             Some(code) => {
-                let count = counter
-                    .as_ref()
-                    .and_then(|(file, fingerprint)| failures::record_failure(file, fingerprint).ok());
-                let red = count.filter(|count| *count >= failures::RED_AFTER).map(|_| code);
+                // No later try can pass with such a lock, so there is nothing to count.
+                let refused = output.as_ref().is_some_and(|text| text.contains(LOCK_REFUSAL));
+                let repeated = || {
+                    let (file, fingerprint) = counter.as_ref()?;
+                    let count = failures::record_failure(file, fingerprint).ok()?;
+                    Some(count >= failures::RED_AFTER)
+                };
+                let red = (refused || repeated() == Some(true)).then_some(code);
                 return Err(Unprepared { red, output });
             }
         }
@@ -877,6 +885,35 @@ mod tests {
             assert!(!name.to_string_lossy().starts_with("prepare.log"), "{name:?}");
         }
         assert!(store.root().join("prepare.failures").is_file());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lock_that_needs_a_change_is_red_at_once() -> std::io::Result<()> {
+        let unit = Folder::new("locked")?;
+        let homes = Folder::new("homes-locked")?;
+        let sandbox = with_homes(&homes)?;
+        library(&unit.0, "sample", "")?;
+        std::fs::create_dir(unit.0.join("dependency"))?;
+        library(&unit.0.join("dependency"), "dependency", "")?;
+        let gate = || run_gate_report(&unit.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let lock = unit.0.join("Cargo.lock");
+        // Without a lock one is made in the folder.
+        assert_eq!(gate().gate.steps[0].exit, Some(0));
+        let committed = std::fs::read(&lock)?;
+        // A lock that fits stays as it is.
+        assert_eq!(gate().gate.steps[0].exit, Some(0));
+        assert_eq!(std::fs::read(&lock)?, committed);
+        let manifest = unit.0.join("Cargo.toml");
+        let mut text = std::fs::read_to_string(&manifest)?;
+        text.push_str("[dependencies]\ndependency = { path = \"dependency\" }\n");
+        std::fs::write(&manifest, text)?;
+        let run = gate();
+        assert_eq!(run.gate.steps[0].exit, Some(101));
+        let output = run.prepare_output.unwrap_or_default();
+        assert!(output.contains(LOCK_REFUSAL), "{output}");
+        assert_eq!(std::fs::read(&lock)?, committed);
         Ok(())
     }
 

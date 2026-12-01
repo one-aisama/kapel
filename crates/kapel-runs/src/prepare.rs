@@ -72,6 +72,9 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
         .args(["-k", "5", &timeout_secs.to_string()])
         .args(["cargo", "fetch", "--manifest-path"])
         .arg(&manifest)
+        // A lock that is here before the prepare is the committed one, as a gate checks a
+        // fresh clone: cargo must not change it.
+        .args(folder.join("Cargo.lock").exists().then_some("--locked"))
         // Cargo and rustup read config files of the current folder, and those can name
         // programs to run: it must never be the project.
         .current_dir("/")
