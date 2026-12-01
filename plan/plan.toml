@@ -12555,7 +12555,7 @@ what = """R-010, R-099. New end-to-end test crates/kapel/tests/restart.rs (Linux
 id = "U-1071"
 item = "P-035"
 title = "kapel-wire: what follows the center's answer"
-deps = ["U-870", "U-871", "U-872", "U-1059"]
+deps = ["U-1086", "U-871", "U-872", "U-1059"]
 files = ["crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -12696,3 +12696,25 @@ files = ["crates/kapel-tui/src/sample/work.rs", "crates/kapel-tui/src/sample/ses
 size = 90
 check = "cargo test -p kapel-tui"
 what = """In the sample WorkSource: send appends the user message and a canned agent reply at once; answer closes the open question and makes the session active. Tests: send adds two messages; answering twice is Refusal::Already; a wrong option is Invalid. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Msg and convo, src/app.rs send). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-870 by the center: over the size limit (164 added lines). U-870 dropped; its draft is on unit/U-870.
+
+[[unit]]
+id = "U-1085"
+item = "P-035"
+title = "kapel-wire: the center withdraws a unit; an owner-view item is refused"
+deps = ["U-1059"]
+files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New module centerwithdraw.rs (R-045, R-047, R-044). `pub fn apply_center_withdraw(core: &mut Core, project: &str, session: &str, plan: &PlanFile, case: &Case, reason: &str) -> Result<(), crate::centerapply::ApplyError>`. If the unit's plan item has view true, it is Refused with a reason that says only the owner's word allows it and to answer with ask and withdraw_item true (the next unit lets an owner's word through). In one core.batch: crate::centerapply::record_decision with {outcome: withdraw, reason} (before the move, so a stuck unit gets its analysis), then crate::withdraw::apply_withdraw with an empty run list and an empty queue (kapel_runs::list::RunList and kapel_merge::queue::Queue::new("")), facts built from the journal status (kapel_plan::WithdrawFacts; leave the queue when the status is InMergeQueue; no runs), who Role::Center; then crate::plan::record_plan_change(core, "removed", unit, &[item id], Role::Center). A refusal of the plan rules or an illegal move maps to Refused, other errors to Failed. Tests: a stuck technical unit is Dropped with the decision, stuck_analysis, unit_withdrawn and plan_change events; a view item is refused and nothing is recorded. Keep tests compact (shared helpers); the limit of 150 added lines counts tests too."""
+
+[[unit]]
+id = "U-1086"
+item = "P-035"
+title = "kapel-wire: the owner's word lets the center withdraw an owner-view item"
+deps = ["U-1085"]
+files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """In centerwithdraw.rs a unit of a plan item with view true is allowed when the journal holds an owner word that passes kapel_word::authorize(ProtectedAction::WithdrawOwnerViewItem, &Subject{project, target: item id}, Some(word)); the words are crate::word::words_from_events plus the `word` object in the data of each inbox_item_answered event (serde into kapel_word::OwnerWord); without one it stays Refused as now (R-045). Tests: with an owner word of verdict yes (as an owner_word event, and as the word inside an inbox_item_answered event) it passes; a word of verdict no or for another item is refused and nothing is recorded. Keep tests compact (shared helpers); the limit of 150 added lines counts tests too."""
