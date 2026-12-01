@@ -87,3 +87,4 @@ The base version of the requirements is the tag `requirements-v1`.
 - Element text: an empty or whitespace-only text is refused at creation, at a change and at package validation alike.
 - R-088 amended: a hook that can block or check work gets a class like a guard and the same protection; otherwise a security guard could be switched off through a hook without the owner's word.
 - Replay of system changes (U-444, U-445): removing a security element (renaming its id counts) needs the owner's word in the event; a change of kind or topic is refused even with the owner's word; an added element must pass creation and be switched on; an event without the owner's word is the center's, and an empty or malformed one is refused.
+- Blank element text (U-469): blank means empty after trimming Unicode white space (a non-breaking space counts); a non-blank text is stored untrimmed; at package validation the order per element is duplicate id, class rule, blank text.
