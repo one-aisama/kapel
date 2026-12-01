@@ -13239,3 +13239,65 @@ files = ["crates/kapel/tests/weakening.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-054. New end-to-end test crates/kapel/tests/weakening.rs (Linux, same shape and stand-in claude as tests/local_run.rs, short helpers, every wait has a deadline). The repository starts with a Rust file holding two tests; the stand-in executor deletes one of them in its commit. The stand-in reviewer answers pass to the ordinary task; for the task that contains the separate-review heading it answers pass in the first test case and fail in the second. Case 1: the unit reaches Done, the journal has weakening_review_started, a weakening_review accepted=true by a reviewer, three distinct session numbers. Case 2: the unit does not reach Done, main does not move, the journal has weakening_review accepted=false and the code_check of the weakened tests step is red. If the product cannot pass a case, fix the wiring in the smallest way and say what was broken."""
+
+# ---------- units added by a sub-center for item P-008: SC-80: safety wiring: the full run after a merge is a real run with snapshots, red path and rollback
+
+[[unit]]
+id = "U-1135"
+item = "P-008"
+title = "kapel-wire: snapshots and results of full runs in the journal"
+deps = ["U-1093"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-078, R-049, R-079, R-099. New module kapel-wire/src/fullrun.rs, journal only, no processes. Program events: snapshot_taken {number, head, units}, snapshot_green {number, head, units, reused}, snapshot_red {number, head, units}, full_run_no_result {number, head, units}; commit = head. Writers for each (numbers continue from the journal), and a fold over the events giving: merged, the effective merges in order as (unit, merge commit, old commit), taken from the main_move_started events (data units/old/new, written by admit_and_move) that are not followed by a main_move_failed of the same new commit; awaiting, those whose unit's status is Merged now and that no snapshot_red names as unresolved; last_green_head (head of the latest snapshot_green); since_green, the merges after the one that ends at last_green_head (all merges when none); open_red, the latest snapshot_red that has no later unit_rolled_back event with the same data.snapshot number. Use kapel_merge::snapshot::Tracker (its pub fields) for the one-run-at-a-time rule: a function that, from the fold, takes ONE snapshot holding all awaiting units with head = the newest awaiting merge, or nothing when there is none or a red is open. Tests on a real journal: three merges make one snapshot with all three; a failed move is no merge; green updates last_green_head and since_green; a red is open until unit_rolled_back of its number."""
+
+[[unit]]
+id = "U-1136"
+item = "P-008"
+title = "kapel: the full run of a snapshot as a real run with reuse of the same input"
+deps = ["U-1135"]
+files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-078, R-055. New module crates/kapel/src/fullrunjob.rs, not yet hooked in. (1) full_steps(project, plan, units merged into the tree, events): the project's gate steps (gatejob::gate_steps(project, "")), then the system checks of the merged units (kapel_wire::systemchecks::system_checks, one step per check id, same shape as gatejob::with_system_checks; unknown checks stay the never-run step, so the run is not green) and then the plan check of EVERY unit merged into the tree (one step 'unit check <id>' per distinct non-blank command, heavy, the longest timeout or 600): a later merge that breaks an earlier unit's check is what this run finds. (2) Reuse (R-055: the same input is not run twice): the merge gate records (next unit) a program event merge_checked with commit = the merge commit and data {env_version, steps: [command strings that ran green]}; reused(events, head, env_version, steps) is true only when such an event for exactly this commit and env version holds every command of steps, none of them blank. Provide the writer of merge_checked too. (3) spawn_full_run(repo, folder, head, steps, limiter, project) -> JoinHandle<GateRun>: a fresh clone of exactly head (kapel_wire::unitclone::create_unit_folder with a name its check_names accepts), run with run_gate_report in the same sandbox as the merge gate (make mergejob::merge_sandbox pub(crate); no sandbox means Gate::planned, never green), clone removed afterwards. Tests: the steps of two merged units; reuse true only for superset and same commit and env version; a thread run on a small repository is green, red, and no result for an unknown head."""
+
+[[unit]]
+id = "U-1137"
+item = "P-008"
+title = "kapel: the local run does the real full run in place of the constant green"
+deps = ["U-1136"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/local_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-041, R-078. Remove the constant Signal::FullRun {green: true} from mergejob.rs settle; when the merge gate was green and admit_and_move succeeded, record merge_checked (fullrunjob writer) with the green step commands first or right after (a failed write only means no reuse). New module crates/kapel/src/fullrunner.rs: struct FullRunner with advance(core, parts...) -> Vec<Signal>, called by LocalFeed::signals (small edit of feed.rs): when no full run is going and the fold of kapel_wire::fullrun gives a snapshot (units in status Merged only, so it starts the turn after the loop recorded Merged; after a restart the same fold finds them again) it records snapshot_taken, then either reuses (snapshot_green reused=true) or starts spawn_full_run; when the thread ends: green -> snapshot_green (reused=false) and one Signal::FullRun {unit, green: true} per unit of the snapshot; red -> snapshot_red and no FullRun signal (the red path is a later unit); no result -> full_run_no_result and that snapshot is tried again only after a further merge or a restart. A signal is given only after its event is written. While a run is going merges accumulate and the next snapshot takes them all. If crates/kapel/src/resume.rs exists on main and gives Signal::FullRun for merged units after a restart, remove that part and its tests there (the runner covers it). Update the mergejob tests (settle gives only Merged). tests/local_run.rs must stay green and additionally assert snapshot_taken and snapshot_green before the unit is Done."""
+
+[[unit]]
+id = "U-1138"
+item = "P-008"
+title = "kapel: the guilty merge of a red snapshot is found by bisection"
+deps = ["U-1137"]
+files = ["crates/kapel/src/redbisect.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079. New module crates/kapel/src/redbisect.rs, not yet hooked in: spawn_bisect(inputs) -> JoinHandle<result> that calls kapel_merge::bisect::find_guilty over the merges since the last green snapshot up to the red head (unit + merge commit, from kapel_wire::fullrun's since_green). The probe of a prefix runs the real full run (fullrunjob::spawn_full_run joined) on the merge commit of the LAST merge of the prefix, with full_steps for the units merged into that tree only (units merged after it must not add their checks). Probe verdict: Green, Red, NoResult from the gate outcome. All step lists are computed before the thread starts (it gets no core). Tests on a real small repository with three merge commits where the second removes a file that the first unit's check needs: the second is found; a repeat that is green gives NotReproducible; a step that gives no result gives Inconclusive."""
+
+[[unit]]
+id = "U-1139"
+item = "P-008"
+title = "kapel: the guilty merge is reverted through the merge gate and the unit loses Done"
+deps = ["U-1138"]
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079, R-041. New module crates/kapel/src/rollbackjob.rs, not yet hooked in. (1) In a thread: from a fresh clone of the main tip make branch unit/<unit>-rollback with git revert --no-edit -m 1 <guilty merge commit> (Kapel identity, hooks off, no signing), fetch the branch into the repository, then merge it with mergejob::spawn_merge's own steps (MergeAsk unit '<unit>-rollback'), with full_steps for the merged units WITHOUT the guilty one. (2) settle_rollback on the core's thread: only a green gate moves main, through kapel_wire::mergerun::admit_and_move (so the journal gate applies) with a queue holding kapel_merge::bisect::rollback_entry-style entry whose change is the revert commit; main_move_started for the rollback names no plan unit that would count as a merged unit (check the fold of kapel_wire::fullrun ignores '<unit>-rollback' ids because they never have status Merged). After the move: record_move(unit, RolledBack, Role::Program) from Merged or Done (this removes Done), then program events unit_rolled_back {unit, snapshot: number, revert: commit} and fix_unit_needed {unit, fix: the fix_unit_id of kapel_merge::bisect::plan_rollback with '<unit>-fix', was_done}. A conflict, a red or missing result records rollback_failed {unit, snapshot, reason} and moves nothing. MainMoved is a retry. Tests on a real repository: the green revert moves main, the file is back and the unit is rolled_back (from merged and from done); a red revert leaves main and the status; a closed journal gate leaves main."""
+
+[[unit]]
+id = "U-1140"
+item = "P-008"
+title = "kapel: a red full run stops the merge queue and rolls the guilty unit back"
+deps = ["U-1139"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/red_full_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079, R-041, R-078. Hook the red path into fullrunner.rs: while kapel_wire::fullrun's fold has an open red, LocalFeed starts no new unit merge (small check in feed.rs merges(); a merge already running is settled as before) and no new snapshot; the runner runs redbisect for it, records snapshot_bisected {snapshot, unit, commit, probes}, then rollbackjob, then the queue goes on. A restart finds the open red in the journal and does the same again. NotReproducible, Inconclusive or rollback_failed record their event, print one line to stderr for the center and leave the queue stopped (not retried in a loop; after a restart tried once). End-to-end test crates/kapel/tests/red_full_run.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): U-1 adds b.txt (check test -f b.txt); U-2 depends on U-1, its executor removes b.txt and adds c.txt (check test -f c.txt), so its own merge gate is green and the full run is red. Expect: U-1 done; snapshot_red; snapshot_bisected naming U-2; main has b.txt again and no c.txt; U-2 ends rolled_back and was never done; unit_rolled_back and fix_unit_needed are journaled."""
