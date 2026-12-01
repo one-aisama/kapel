@@ -7961,3 +7961,25 @@ files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/launchar
 size = 5
 check = "cargo test -p kapel-sessions"
 what = """Review note of U-635 (R-057, R-051). No code outside kapel-sessions uses BashBoundary since the public functions take the device OS. Remove it from the lib.rs export and make it as private as the compiler allows (pub(crate)). No behaviour change."""
+
+# ---------- units added by a sub-center for item P-026: SC-48: working folder of a restricted session (R-057)
+
+[[unit]]
+id = "U-652"
+item = "P-026"
+title = "A sub-center start whose working folder contains a write root is refused"
+deps = []
+files = ["crates/kapel-sessions/src/folderrule.rs", "crates/kapel-sessions/src/startsub.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057; see docs/requirements-decisions.md, 'Working folder of a restricted session', and docs/claude-code-stream.md (deny-write covers added directories nested below it). The rule: the working folder of a restricted session is either a write root or inside one, or a separate folder that contains no write root. New module crates/kapel-sessions/src/folderrule.rs: pub struct RootInFolder { pub folder: PathBuf, pub root: PathBuf } (thiserror, a readable message naming both: the working folder holds the write root, give the session a folder of its own) and pub fn check_folder_on(os: Os, folder: &Path, roots: &[PathBuf]) -> Result<(), RootInFolder>. Ok when check_write_on(os, folder, roots) is Ok (the folder is a root or inside one, even if another root lies below it); otherwise Err for the first root that check_write_on(os, root, [folder]) accepts; otherwise Ok. In startsub.rs, after the relative-root check, refuse with a new StartError variant RootInFolder(RootInFolder) (transparent, in start.rs) and the usual session_start_rejected event. start_subcenter keeps its signature (another crate calls it) and has no device OS, so it applies the check by the Linux rules and by the Windows rules and refuses when either refuses (a path is absolute for only one of the two forms, UNC-like double slash aside, where refusing is safe). start_executor and start_reviewer need no new code: the only write root of an executor is its folder and a reviewer has none; do not add unreachable branches. Tests: in folderrule.rs: folder equal to a root, inside a root, a root nested below a folder that is itself a root (Ok), separate folder (Ok), sibling name prefix (Ok), a root below the folder refused for Linux, macOS and Windows (other letter case refused on Windows only), a `..` in a root that lands below the folder refused, empty roots Ok. In startsub.rs: a start whose folder is the parent of a worktree root is refused with that error and its event, for a host path and for a Windows-form path pair that is absolute on the host or, if the relative-root check would refuse it first on this host, cover the Windows form only in folderrule.rs. Declare the module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions. Do not change other crates."""
+
+[[unit]]
+id = "U-653"
+item = "P-026"
+title = "A launch whose working folder contains a write root is refused and gives no arguments"
+deps = ["U-652"]
+files = ["crates/kapel-sessions/src/launchargs.rs", "crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/tests/sandbox_launch.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. Started has public fields and can be built without a start check, so the launch itself must hold the rule of folderrule.rs. launch_args(os, folder, write_roots) becomes -> Result<Vec<String>, RootInFolder>: with Some(roots) it first calls check_folder_on(os, folder, roots), on every OS, Windows included; None is unrestricted and never refused. restricted_launch, Started::launch and SubcenterStart::launch become -> Result<Launch, RootInFolder>, so a refusal gives no arguments, no hooks and no rule and nothing can be launched. No caller outside this crate exists (check). Adapt the existing tests in launchargs.rs, hardguard.rs and tests/sandbox_launch.rs. New tests: launch_args refuses a root below the folder for Linux, macOS and Windows with a readable reason naming both paths; a Started whose folder holds a write root (build it by changing write_roots of a good start) gives Err from launch; with the fake harness of tests/sandbox_launch.rs, such a launch is refused and no process is started (the refusal comes before Session::start). Do not change start signatures or other crates."""
