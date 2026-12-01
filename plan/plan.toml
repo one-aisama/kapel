@@ -6022,3 +6022,35 @@ files = ["crates/kapel-system/src/hookrules.rs"]
 size = 40
 check = "cargo test -p kapel-system"
 what = """R-088: hookrules::check_hooks also checks every added hook (an id not in `was`): kapel_env::class::create_element(id, ElementKind::Guard, topic, Some(class), body) gives Rule::Create on error; an added hook must be enabled, else Rule::AddedDisabled. The draft of the loop and its test is on branch unit/U-473 (`git show unit/U-473:crates/kapel-system/src/hookrules.rs`); take only the added-hooks loop and its test."""
+
+# ---------- units added by a sub-center for item P-019: SC-29: rules core of a new project from the template, with its limit
+
+[[unit]]
+id = "U-479"
+item = "P-019"
+title = "kapel-project: the rules core of a new project and its limit"
+deps = []
+files = ["crates/kapel-project/src/lib.rs", "crates/kapel-project/src/rulescore.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Serves R-095 (template side), R-109 (principles become the rules core) and R-085 (core limit); read their full texts in docs/requirements.md. New module rulescore in kapel-project (declare in lib.rs, rebuild the code map); add dependency kapel-metrics by path (use only its public Settings). Reuse kapel_env::coderules::CodeRules and kapel_env::rulescore::{check_core, CoreCheck}; do not copy their logic. struct RulesCore (private field text: String; serde not needed): fn build(principles: &[String], code_rules: &CodeRules) -> RulesCore. It takes only code_rules.for_new_project(), so a project-only rule can never enter. Text, deterministic: first the non-blank principles in the given order, then the general code rules rendered with kapel_env::codeprompt::prompt_section (nothing added when it returns None); the two parts are separated by one blank line when both exist; principle and rule texts are verbatim; principles are separated from each other by a line break; no headings of its own. fn text(&self) -> &str. fn check(&self, settings: &Settings) -> CoreCheck: the whole text against the setting rules_core_limit read from settings.get; never write the number 200 in code or tests outside what Settings gives (if get returns None, which cannot happen for this built-in name, use limit 0 so it fails closed; no unwrap). Tests use short stand-in rules and principles (do not write real rule texts): general rules and principles are in the core; project-only rule ids and texts are absent; exact text for a small sample; no code rules gives only principles; a core exactly at a limit set through Settings::change is green and one line above is red; multi-line texts count every physical line."""
+
+[[unit]]
+id = "U-480"
+item = "P-019"
+title = "kapel-project: the principles step is refused when the rules core is over its limit"
+deps = ["U-479"]
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/sample.rs", "crates/kapel-project/src/steplog.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Serves R-095, R-109, R-085 (read their full texts). The Principles step is where the principles become the rules core, so its evidence must carry what builds the core. Change Evidence::Principles to a struct variant {principles: &[String], code_rules: &CodeRules, settings: &Settings} (CodeRules from kapel_env::coderules, Settings from kapel_metrics; Evidence stays Copy and Debug). The existing check stays: at least one non-blank principle, else StepError::CheckFailed(Principles) as now. Add StepError::CoreOverLimit(CoreCheck): advance returns it (carrying the core's lines and the limit: that is the reason) when the core from rulescore::RulesCore::build(..).check(settings) is red; progress is unchanged. passes() for Principles is false for a red core too. steplog::record already passes StepError through RecordStepError::Step. Update the sample project (sample.rs) with a small stand-in code rules set (one general, one project-only, placeholder texts) and Settings::default(), and update the existing tests. New tests on the sample project: over the limit (lower the limit with Settings::change) the step is refused with CoreOverLimit and the exact lines and limit, nothing advances, record returns it and no event is produced; at the limit it passes; a long project-only rule does not count toward the limit; the same core passes after the limit is raised."""
+
+[[unit]]
+id = "U-481"
+item = "P-019"
+title = "kapel-project: the journal keeps the rules core of the new project"
+deps = ["U-480"]
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """Serves the R-095 check: create a new project from the template; the rules core has the general code rules and no project-only ones. In steplog::record, the event of the Principles step keeps the core text in data next to step (key core, as the base version step keeps baseline), built by rulescore::RulesCore::build from the evidence. Add pub fn rules_core(project: &str, events: &[Recorded]) -> Option<String>: the core kept by the Principles step event that progress() counts (same fold rules as baseline: after registration, a repeated or out-of-order event changes nothing; a counted event without a string core gives None). Extend the existing fold (replay) instead of writing a second one; keep it readable, for example by returning a small struct instead of a tuple. Test on the sample project with a real kapel_journal::Journal in a temp folder the way the existing tests do: register a new project, record the steps through Principles, read back; rules_core has the principles and the general stand-in rule text and not the project-only id or text; None before the Principles step and for another project."""
