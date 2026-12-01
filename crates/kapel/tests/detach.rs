@@ -3,6 +3,8 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// The temp folder and the cores started in it; both go away also after a failed assert.
 struct Guard {
@@ -24,6 +26,20 @@ impl Drop for Guard {
 }
 
 impl Guard {
+    /// A guard of an empty temp folder.
+    fn new(name: &str) -> std::io::Result<Self> {
+        let dir = std::env::temp_dir().join(format!("{name}{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir)?;
+        Ok(Guard { dir, cores: Vec::new() })
+    }
+
+    /// Notes the core that this output of `kapel start` names.
+    fn note(&mut self, text: &str) {
+        let pid = text.trim().strip_prefix("kapel core started, pid ");
+        self.cores.extend(pid.and_then(|p| p.parse::<u32>().ok()));
+    }
+
     /// Runs `kapel` with its output in a file (a pipe could be held open by the core); notes a started core.
     fn run(&mut self, args: &[&str], paths: &[(&str, &Path)]) -> std::io::Result<(Option<i32>, String)> {
         let file = self.dir.join("out.txt");
@@ -35,18 +51,14 @@ impl Guard {
         }
         let status = command.stdout(out.try_clone()?).stderr(out).status()?;
         let text = std::fs::read_to_string(file)?;
-        let pid = text.trim().strip_prefix("kapel core started, pid ");
-        self.cores.extend(pid.and_then(|p| p.parse::<u32>().ok()));
+        self.note(&text);
         Ok((status.code(), text))
     }
 }
 
 #[test]
 fn start_leaves_a_core_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("kd-{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir)?;
-    let mut guard = Guard { dir, cores: Vec::new() };
+    let mut guard = Guard::new("kd-")?;
     let (journal, socket) = (guard.dir.join("j/j.jsonl"), guard.dir.join("r/s"));
     let paths = [("--journal", journal.as_path()), ("--socket", socket.as_path())];
 
@@ -93,5 +105,35 @@ fn start_leaves_a_core_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
         .position(|e| e["kind"] == "owner_command" && e["data"]["command"] == "stop");
     let end = events.iter().rposition(|e| e["kind"] == "core_stopped");
     assert!(command.is_some() && end > command, "{events:?}");
+    Ok(())
+}
+
+#[test]
+fn start_through_pipes_returns_while_the_core_runs() -> Result<(), Box<dyn std::error::Error>> {
+    let mut guard = Guard::new("kd pipe ")?;
+    let (journal, socket) = (guard.dir.join("j j/j.jsonl"), guard.dir.join("r r/s"));
+    let mut start = Command::new(env!("CARGO_BIN_EXE_kapel"));
+    start.arg("start").arg("--journal").arg(&journal);
+    start.arg("--socket").arg(&socket);
+    let (send, receive) = mpsc::channel();
+    // `output` reads both pipes to their end, which never comes while the core holds one.
+    std::thread::spawn(move || send.send(start.output()));
+    let paths = [("--socket", socket.as_path())];
+    let Ok(output) = receive.recv_timeout(Duration::from_secs(30)) else {
+        let stopped = guard.run(&["stop"], &paths)?;
+        return Err(format!("`kapel start` did not return through pipes; stop: {stopped:?}").into());
+    };
+    let output = output?;
+    let text = String::from_utf8(output.stdout)?;
+    guard.note(&text);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        (output.status.code(), guard.cores.len()),
+        (Some(0), 1),
+        "{text}{errors}"
+    );
+    let stopped = guard.run(&["stop"], &paths)?;
+    assert_eq!(stopped, (Some(0), "kapel core stopped\n".to_string()));
+    guard.cores.clear();
     Ok(())
 }
