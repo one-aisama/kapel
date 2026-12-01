@@ -240,6 +240,7 @@
 | `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058). |
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
+| `crates/kapel-wire/src/unitclone.rs` | The unit folder of an agent: a local clone on the unit branch (R-015, R-077). |
 | `crates/kapel-wire/src/unitdiff.rs` | The real diff of a unit, read from git (R-052, R-054). |
 | `crates/kapel-wire/src/usageguard.rs` | Wiring of the usage threshold decision to give-out and the journal (R-039). |
 | `crates/kapel-wire/src/violation.rs` | Violations of text rules recorded in the journal (R-087). |

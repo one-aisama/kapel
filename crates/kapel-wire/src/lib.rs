@@ -41,6 +41,7 @@ pub mod systemgate;
 pub mod systemword;
 #[cfg(test)]
 mod testdir;
+pub mod unitclone;
 pub mod unitdiff;
 pub mod usageguard;
 pub mod violation;
