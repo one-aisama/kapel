@@ -26,6 +26,8 @@ pub struct Journal {
     /// Fingerprint of the last complete line (`GENESIS` for an empty journal).
     prev: String,
     secrets: Secrets,
+    /// Encoded events of the open batch, not yet written; `None` when no batch is open.
+    staged: Option<Vec<serde_json::Value>>,
 }
 
 fn now_ms() -> u64 {
@@ -104,10 +106,12 @@ impl Journal {
             last_ms: 0,
             prev,
             secrets,
+            staged: None,
         })
     }
 
     /// Stamps the event (UTC ms, never decreasing), appends one line, flushes to disk.
+    /// While a batch is open the event is only kept in memory until `commit_batch`.
     pub fn append(&mut self, event: Event) -> Result<Recorded, JournalError> {
         let at_ms = now_ms().max(self.last_ms);
         let event = if self.secrets.is_empty() {
@@ -118,16 +122,73 @@ impl Journal {
             serde_json::from_value(v)?
         };
         let recorded = Recorded::stamp(event, at_ms);
-        let json = chain::attach(serde_json::to_value(&recorded)?, &self.prev);
-        let mut line = serde_json::to_string(&json)?;
-        let next_prev = chain::fingerprint(line.as_bytes());
-        line.push('\n');
-        self.file.write_all(line.as_bytes())?;
+        let encoded = serde_json::to_value(&recorded)?;
+        match &mut self.staged {
+            Some(staged) => staged.push(encoded),
+            None => self.write_lines(vec![encoded])?,
+        }
+        self.last_ms = at_ms;
+        Ok(recorded)
+    }
+
+    /// Opens a batch; a batch left open earlier is discarded.
+    pub fn begin_batch(&mut self) {
+        self.staged = Some(Vec::new());
+    }
+
+    /// Writes the open batch all-or-nothing and closes it, whether the write succeeds or not.
+    pub fn commit_batch(&mut self) -> Result<(), JournalError> {
+        match self.staged.take() {
+            Some(staged) => self.write_lines(staged),
+            None => Ok(()),
+        }
+    }
+
+    /// Discards the open batch; the file and the chain head stay as they were.
+    pub fn rollback_batch(&mut self) {
+        self.staged = None;
+    }
+
+    /// Appends the events as one batch; if any of them cannot be encoded, nothing is written.
+    pub fn append_batch(&mut self, events: Vec<Event>) -> Result<Vec<Recorded>, JournalError> {
+        self.begin_batch();
+        let staged: Result<Vec<_>, _> = events.into_iter().map(|e| self.append(e)).collect();
+        match staged {
+            Ok(recorded) => {
+                self.commit_batch()?;
+                Ok(recorded)
+            }
+            Err(error) => {
+                self.rollback_batch();
+                Err(error)
+            }
+        }
+    }
+
+    /// Chains the events into lines ("more" on all but the last), writes them at once, flushes
+    /// to disk, and only then moves the chain head.
+    fn write_lines(&mut self, events: Vec<serde_json::Value>) -> Result<(), JournalError> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let count = events.len();
+        let mut prev = self.prev.clone();
+        let mut lines = String::new();
+        for (i, event) in events.into_iter().enumerate() {
+            let mut json = chain::attach(event, &prev);
+            if i + 1 < count {
+                json["more"] = true.into();
+            }
+            let line = serde_json::to_string(&json)?;
+            prev = chain::fingerprint(line.as_bytes());
+            lines.push_str(&line);
+            lines.push('\n');
+        }
+        self.file.write_all(lines.as_bytes())?;
         self.file.flush()?;
         self.file.sync_data()?;
-        self.last_ms = at_ms;
-        self.prev = next_prev;
-        Ok(recorded)
+        self.prev = prev;
+        Ok(())
     }
 }
 
@@ -237,6 +298,57 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         drop(Journal::open(&path).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn staged_events_are_written_only_by_commit_and_the_chain_verifies() {
+        let dir = tmp("batch");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(ev(1)).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        j.begin_batch();
+        j.append(ev(2)).unwrap();
+        j.append(ev(3)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        j.commit_batch().unwrap();
+        let seqs = || -> Vec<u64> {
+            let out = crate::read::read_all(&path).unwrap();
+            out.events.iter().map(|r| r.event().seq).collect()
+        };
+        assert_eq!(seqs(), [1, 2, 3]);
+        j.append(ev(4)).unwrap();
+        assert_eq!(seqs(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn rollback_leaves_the_file_bytes_unchanged() {
+        let dir = tmp("rollback");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(ev(1)).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        j.begin_batch();
+        j.append(ev(2)).unwrap();
+        j.rollback_batch();
+        j.commit_batch().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        j.append(ev(3)).unwrap();
+        assert_eq!(crate::read::read_all(&path).unwrap().events.len(), 2);
+    }
+
+    #[test]
+    fn committed_batch_cut_before_its_last_line_reads_as_none_of_it() {
+        let dir = tmp("cut");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        assert_eq!(j.append_batch(vec![ev(1), ev(2), ev(3)]).unwrap().len(), 3);
+        drop(j);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let kept: String = text.split_inclusive('\n').take(2).collect();
+        std::fs::write(&path, kept).unwrap();
+        let out = crate::read::read_all(&path).unwrap();
+        assert!(out.events.is_empty() && out.torn_tail);
     }
 
     #[test]
