@@ -1,4 +1,4 @@
-//! An executor's task is a given-out unit (in the plan and running), and its hand-in of a result (R-015).
+//! An executor's task is a given-out unit, in the plan and running; the hand-in of its result is checked (R-015).
 
 use crate::record::SessionRecord;
 use crate::stream::{NewEvent, new_event};
