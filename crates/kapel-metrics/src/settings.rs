@@ -432,6 +432,24 @@ mod tests {
         assert!(serde_json::from_str::<ListChange>(&extra).is_err());
     }
 
+    #[test]
+    fn empty_and_blank_are_refused_on_a_list_never_set() {
+        let name = "required_systems";
+        let mut s = Settings::default();
+        let before = s.clone();
+        let refused = [
+            (list(&[]), SettingsError::EmptyList(name.into())),
+            (list(&["linux", " "]), SettingsError::BlankItem(name.into())),
+        ];
+        for (new, error) in refused {
+            assert_eq!(s.change_list(name, &new, "a", "b", 1), Err(error));
+            assert_eq!(s, before);
+            assert_eq!(s.get_list(name), None);
+            assert!(s.history().is_empty());
+            assert!(s.list_history().is_empty());
+        }
+    }
+
     fn two_list_changes() -> Settings {
         let mut s = changed();
         let (one, two) = (list(&["linux"]), list(&["linux", "windows"]));
