@@ -279,6 +279,7 @@
 | `crates/kapel-wire/src/waker.rs` | Wiring of the wake decision for a waiting session to the journal (R-091). |
 | `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
 | `crates/kapel-wire/src/withdraw.rs` | Withdraws a unit: cancels its runs, leaves the merge queue, records the branch close and the move to Dropped (R-047, R-044, R-099). |
+| `crates/kapel-wire/src/withdrawnruns.rs` | Waiting runs pinned to a withdrawn device are released again after a run ends (R-137, R-099). |
 | `crates/kapel-wire/src/word.rs` | Owner words recorded in the journal. |
 | `crates/kapel-wire/src/workway.rs` | Ways of work recorded in the journal (R-013). |
 | `crates/kapel-word/src/authority.rs` | Who may record the owner's word and which protected actions it authorizes (R-021). |
