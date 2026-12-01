@@ -8073,3 +8073,25 @@ files = ["crates/kapel-sessions/src/folderrule.rs"]
 size = 40
 check = "cargo test -p kapel-sessions"
 what = """docs/requirements-decisions.md, 'Working folder rule' (R-057): macOS paths are compared ignoring letter case, because its usual disks ignore case, and this may only ADD refusals. So change only the refusing direction of check_folder_on (does the working folder hold a write root): for Os::Macos compare folder and root ignoring ASCII letter case (for example by lowercasing both copies in the `seen` step; the error still reports folder and root as written). The first, passing step (the folder is a root or inside one) and the write guard check_write_on stay exact on macOS: ignoring case there would permit more. Linux stays exact, Windows unchanged. Tests: on macOS folder /p with root /P/wt is refused, also with `..` in the root; on Linux it passes; a macOS folder equal to or inside a root as written still passes. The old expectation that macOS passes /P/wt changes by this decision; keep the Linux case of that test as it is."""
+
+# ---------- units added by a sub-center for item P-019: SC-51: end-to-end run, group D
+
+[[unit]]
+id = "U-662"
+item = "P-019"
+title = "Project run settings: types and reading of .kapel/project.toml"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """New module localproject.rs (R-013, R-106, R-133): pure parsing of the TEXT of .kapel/project.toml (no file reading). Public types: LocalProject { name, plan, requirements, main_branch, units_folder: String; code_map: Option<String>; required_systems: Vec<String>; env_version: String; gate: Vec<GateStep> (key `gate`, written [[gate]], may be absent = empty); roles: Roles } ; GateStep { name: String, run: String, heavy: bool (default false), timeout: u64 (seconds) }; Roles { executor: RoleSetting, reviewer: RoleSetting }; RoleSetting { model: String, effort: kapel_sessions::Effort }. serde with deny_unknown_fields on every struct, so a misspelled key is an error; `pub fn parse_project(text: &str) -> Result<LocalProject, ProjectFileError>` (error type with a Display that carries the toml message). Add dependencies toml = "0.8" and kapel-sessions (path; check that there is no cycle) to kapel-project. Tests: one full example is read field by field; an unknown key, a missing role and an unknown effort word are errors. Do not add value checks here (the next unit does them)."""
+
+[[unit]]
+id = "U-663"
+item = "P-019"
+title = "Project run settings: refused values"
+deps = ["U-662"]
+files = ["crates/kapel-project/src/localproject.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """In localproject.rs, parse_project also refuses bad values after parsing, with an error naming the field: blank (empty or whitespace) name, plan, requirements, main_branch, units_folder, code_map (when given), env_version, role model, gate step name or run; main_branch starting with '-'; plan, requirements and code_map must be relative paths inside the project (no leading '/' or '\\', no drive prefix, no '..' component, checked on both separators so the answer is the same on Linux and Windows); required_systems empty; two gate steps with the same name; a gate timeout of 0. units_folder may be absolute or point outside the project. Table-style tests, one case per refusal."""
