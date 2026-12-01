@@ -49,8 +49,8 @@ impl SystemStore {
 
 /// Puts the owner's word, if that is who asked, into the event data.
 pub(crate) fn record_owner_word(event: &mut SystemEvent, actor: &Actor) {
-    if let (Actor::OwnerWord { reference }, Some(data)) = (actor, event.data.as_object_mut()) {
-        data.insert("owner_word".into(), json!(reference));
+    if let (Actor::OwnerWord(word), Some(data)) = (actor, event.data.as_object_mut()) {
+        data.insert("owner_word".into(), json!(word.reference()));
     }
 }
 
