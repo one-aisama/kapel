@@ -8,6 +8,7 @@ pub mod feed;
 pub mod gatejob;
 pub mod harness;
 pub mod host;
+pub mod localconfig;
 pub mod mergejob;
 mod reviewjournal;
 pub mod reviews;
