@@ -1,15 +1,49 @@
-//! Build loop: a gate result of one system is answered together with the review verdict (R-050, R-133, R-058).
+//! Build loop: how a run ends: a gate result with the review verdict, or no hand-in (R-050, R-133, R-058, R-015).
 
-use crate::buildloop::{LoopError, StepOutcome, end_run_at_gate};
+use crate::active::{ActiveKind, record_active_ended};
+use crate::buildloop::{LoopError, StepOutcome, is_running};
 use crate::gatepath::{GateInput, settle_unit_gate};
+use crate::linestart::open_run;
 use crate::pick::LoopContext;
+use crate::runevents::record_run_finished;
+use crate::status::record_move;
 use crate::systemgate::{CommitSettled, record_system_mark, system_store};
 use kapel_core::core::Core;
 use kapel_device::card::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::Gate;
-use kapel_model::UnitStatus;
+use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_plan::MoveProof;
+
+/// Finishes the open run of a running unit with this outcome, ends its line and moves the unit to `to`.
+pub(crate) fn end_run(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    outcome: RunOutcome,
+    to: UnitStatus,
+) -> Result<(), LoopError> {
+    let events = core.events_after(0);
+    let Some((run, device)) = open_run(events, unit).filter(|_| is_running(events, unit)) else {
+        return Err(LoopError::NotRunning(unit.to_string()));
+    };
+    record_run_finished(core, project, run, unit, Some(&device), outcome)?;
+    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    record_move(core, unit, to, Role::Program, &proof)?;
+    Ok(())
+}
+
+/// Ends the run of a unit whose executor handed nothing in: the run has no result and the unit is stuck, which goes
+/// to the center. The caller batches the step (R-099).
+pub(crate) fn no_hand_in(core: &mut Core, project: &str, unit: String) -> Result<StepOutcome, LoopError> {
+    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::Stuck)?;
+    Ok(StepOutcome::NeedsCenter { unit })
+}
 
 /// Ends the run of a running unit with the gate of `system`, records that system's mark and settles the unit by the
 /// journalled marks over the required systems. A unit left waiting for a further system goes to the center: its run
@@ -23,7 +57,7 @@ pub(crate) fn gated(
     verdict: &Verdict,
 ) -> Result<StepOutcome, LoopError> {
     let mark = GateMark::from_gate(gate, Fingerprint::of(input.commit, input.env_version));
-    end_run_at_gate(core, ctx.project, input.unit, mark.outcome())?;
+    end_run(core, ctx.project, input.unit, mark.outcome(), UnitStatus::AtGate)?;
     let mut store = system_store(core.events_after(0))?;
     record_system_mark(core, &mut store, input.unit, system, mark)?;
     let settled = settle_unit_gate(core, input, &store, ctx.settings, verdict)?;
@@ -37,6 +71,7 @@ pub(crate) fn gated(
 
 #[cfg(test)]
 mod tests {
+    use crate::active::active_now;
     use crate::buildloop::tests::{PLAN, StandIn};
     use crate::buildloop::{LoopError, Signal, StepOutcome, step};
     use crate::gatepath::GatePathError;
@@ -125,6 +160,27 @@ mod tests {
             gate: Gate { steps: vec![passed] },
             verdict: reviewed(tip, true)?,
         })
+    }
+
+    #[test]
+    fn no_hand_in_leaves_the_unit_stuck_and_is_answered_once() -> Result<(), Box<dyn Error>> {
+        let mut run = GatedLoop::new("no-hand-in", Settings::default())?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let signal = Signal::NoHandIn { unit: "U-1".into() };
+        let done = run.send(signal.clone()).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
+        let events = run.core.events_after(0);
+        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Stuck));
+        let finished = events.iter().map(|r| r.event()).filter(|e| e.kind == "run_finished");
+        let finished: Vec<_> = finished.map(|e| (e.outcome, e.device.as_deref())).collect();
+        assert_eq!(finished, [(Some(RunOutcome::NoResult), Some("dev-a"))]);
+        assert!(open_run(events, "U-1").is_none());
+        assert!(active_now(events).is_empty());
+        let recorded = events.len();
+        let again = run.send(signal);
+        assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
+        assert_eq!(run.core.events_after(0).len(), recorded);
+        Ok(())
     }
 
     #[test]
