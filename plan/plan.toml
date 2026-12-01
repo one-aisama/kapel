@@ -6385,3 +6385,25 @@ files = ["crates/kapel-code/src/ruleskeeper.rs"]
 size = 20
 check = "cargo test -p kapel-code"
 what = """R-094, R-051 (review note on U-462). Missing test in ruleskeeper.rs: with an accepted rule kept, offering a different rule under the same name that also fails admit (no mechanical check) returns only the refusals of admit, without NameTaken, and the old rule stays. No product code change unless the test shows a defect."""
+
+# ---------- units added by a sub-center for item P-019: SC-31: a stored rules core is checked again when the rules or the limit change (R-085)
+
+[[unit]]
+id = "U-512"
+item = "P-019"
+title = "kapel-project: the journal keeps the principles of the rules core"
+deps = []
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """R-085, docs/requirements-decisions.md (rules core): a stored rules core is checked again when the rules or the limit change. The core text alone cannot be rebuilt with changed rules, so the journal must also keep what the core was built from. In module steplog: the Principles step event written by record() keeps in data, next to "step" and "core", the key "principles": the given list of principles, verbatim and in order. Add pub fn principles(project: &str, events: &[Recorded]) -> Option<Vec<String>>, read from the same counted Principles event as rules_core (a repeated or out-of-order step event changes nothing); None when that event has no "principles" key or it is not an array of strings only (a mixed array gives None, no partial list). Tests, through a real journal like the existing ones: the recorded event gives back the principles as given (including one with a blank line inside and the order of two principles); None before the step; a repeated later event does not replace them; None for a counted event without the key and for one with a non-string item. Extend or reuse the existing test helpers; change nothing else."""
+
+[[unit]]
+id = "U-513"
+item = "P-019"
+title = "kapel-project: check a stored rules core again"
+deps = ["U-512"]
+files = ["crates/kapel-project/src/corecheck.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-085 is an ongoing check, not only the Principles step (docs/requirements-decisions.md: a stored rules core is checked again when the rules or the limit change). New module corecheck (module line in lib.rs, docs/code-map.md rebuilt). pub fn recheck_core(project: &str, events: &[Recorded], code_rules: &kapel_env::coderules::CodeRules, settings: &kapel_metrics::Settings) -> Result<Option<kapel_env::rulescore::CoreCheck>, NoStoredPrinciples>: Ok(None) when the journal keeps no passed Principles step for the project (neither steplog::rules_core nor steplog::principles; check steplog::progress is still before or at Principles); otherwise the core is rebuilt with RulesCore::build from the principles the journal keeps (steplog::principles) and the CURRENT code rules, and checked with RulesCore::check against the CURRENT settings: Ok(Some(check)), where check.is_red() is true when over the limit and the check holds the line count and the limit. pub struct NoStoredPrinciples (unit struct, derive Debug, Clone, Copy, PartialEq, Eq): the Principles step is passed but its event keeps no readable principles, so the core cannot be rebuilt; it must not look green (fail closed). Decide 'Principles step is passed' from steplog::progress: its next() is neither Description nor Principles (None means all steps done, so passed). The function only reads: no event is written. Tests, with events built by record() and a real journal (sample::Sample): unchanged rules and limit give green with the same count as the stored core; lowering the limit below the count gives red with exact lines and limit, equal is green; a longer general rule makes it red with the new count although the limit is unchanged; a longer project-only rule changes nothing; Ok(None) before the Principles step and for another project; Err for a passed Principles event without principles."""
