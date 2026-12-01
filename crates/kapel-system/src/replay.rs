@@ -4,6 +4,7 @@ use kapel_env::change::Actor;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::hookrules::check_hooks;
 use crate::record::{Author, AuthorError};
 use crate::replayguard::{Breach, recheck};
 use crate::store::{Revision, StoreError, SystemStore};
@@ -33,6 +34,8 @@ pub enum Fault {
     Version,
     /// A guard or check changed against the class rules.
     Guard(Breach),
+    /// A hook changed against the class rules.
+    Hook(Breach),
 }
 
 /// Builds the store from the system events, in the given order; other kinds are skipped.
@@ -90,7 +93,9 @@ fn changed(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(),
     if entry.system.version().0.checked_add(1) != Some(became.version().0) {
         return Err(Fault::Version);
     }
-    recheck(&entry.system.package, &became.package, &actor(data)?).map_err(Fault::Guard)?;
+    let actor = actor(data)?;
+    recheck(&entry.system.package, &became.package, &actor).map_err(Fault::Guard)?;
+    check_hooks(&entry.system.hooks, &became.hooks, &actor).map_err(Fault::Hook)?;
     entry.history.push(Revision {
         system: became.clone(),
         // `Author::new` guarantees a session.
@@ -103,9 +108,12 @@ fn changed(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::{ActionKind, Hook, Moment, Part};
     use crate::edit::Edit;
+    use crate::replayguard::Rule;
     use crate::store::tests::{author, system};
-    use kapel_env::change::Change;
+    use kapel_env::change::{Change, ChangeError};
+    use kapel_env::class::{Class, CreateError, Topic};
     use kapel_journal::Event;
     use serde_json::json;
 
@@ -149,5 +157,108 @@ mod tests {
         let mut anonymous = events;
         anonymous[2].who.session = None;
         refused(&anonymous, 3, Fault::Author(AuthorError::NoSession));
+    }
+
+    fn hook(id: &str, class: Class) -> Hook {
+        Hook {
+            part: Part {
+                id: id.into(),
+                description: "d".into(),
+                location: "l".into(),
+                body: "b".into(),
+            },
+            moment: Moment::AfterAction,
+            action: ActionKind::ChangeFile,
+            enabled: true,
+            class,
+            topic: Topic::Other,
+        }
+    }
+
+    /// The owner switches off the security hook, then the center rewrites the quality one.
+    fn hooked() -> (SystemStore, Vec<Event>) {
+        let mut web = system("web");
+        web.hooks = vec![hook("scan", Class::Security), hook("style", Class::Quality)];
+        let mut store = SystemStore::default();
+        let create = store.create(web.clone(), &author("s7")).unwrap();
+        let mut drafts = vec![create];
+        let (mut off, mut style) = (web.hooks[0].clone(), web.hooks[1].clone());
+        off.enabled = false;
+        style.part.body = "other".into();
+        let owner = Actor::owner_word("J-7").unwrap();
+        for (hook, actor) in [(off, owner), (style, Actor::Center)] {
+            let edit = Edit::PutHook(hook);
+            let change = store.change("web", &edit, &actor, "why", &author("s9"));
+            drafts.push(change.unwrap());
+        }
+        let events = (1..).zip(drafts).map(|(seq, draft)| draft.into_event(seq, "demo"));
+        let events = events.collect();
+        (store, events)
+    }
+
+    /// The first change with `became` rebuilt from `was` by `alter`, with or without the word.
+    fn forged(word: bool, alter: impl FnOnce(&mut Vec<Hook>)) -> Result<SystemStore, ReplayError> {
+        let mut events = hooked().1;
+        events.truncate(2);
+        let data = events[1].data.as_mut().unwrap();
+        let mut became: System = serde_json::from_value(data["was"].clone()).unwrap();
+        alter(&mut became.hooks);
+        became.package.version.0 += 1;
+        data["became"] = serde_json::to_value(became).unwrap();
+        if !word {
+            data.as_object_mut().unwrap().remove("owner_word");
+        }
+        replay(&events)
+    }
+
+    fn broken_hook(element: &str, rule: Rule) -> Result<SystemStore, ReplayError> {
+        let element = element.into();
+        let fault = Fault::Hook(Breach { element, rule });
+        Err(ReplayError { seq: 2, fault })
+    }
+
+    #[test]
+    fn live_hook_changes_replay_to_an_equal_store() {
+        let (store, events) = hooked();
+        assert_eq!(replay(&events), Ok(store));
+    }
+
+    #[test]
+    fn forged_security_hook_changes_need_the_word() {
+        type Alter = fn(&mut Vec<Hook>);
+        let alters: [Alter; 4] = [
+            |all| all[0].enabled = false,
+            |all| all[0].part.body = "looser".into(),
+            |all| all[0].class = Class::Quality,
+            |all| drop(all.remove(0)),
+        ];
+        let no_word = Rule::Refused(ChangeError::OwnerWordRequired);
+        for (row, alter) in alters.into_iter().enumerate() {
+            let result = forged(false, alter);
+            assert_eq!(result, broken_hook("scan", no_word.clone()), "row {row}");
+        }
+        assert!(forged(true, |all| drop(all.remove(0))).is_ok());
+    }
+
+    #[test]
+    fn forged_hook_shapes_are_refused_even_with_the_word() {
+        let topic = forged(true, |all| all[0].topic = Topic::Secrets);
+        assert_eq!(topic, broken_hook("scan", Rule::Reshaped));
+        let disabled = forged(true, |all| {
+            let mut extra = hook("extra", Class::Quality);
+            extra.enabled = false;
+            all.push(extra);
+        });
+        assert_eq!(disabled, broken_hook("extra", Rule::AddedDisabled));
+        let forcing = forged(true, |all| {
+            let mut extra = hook("extra", Class::Quality);
+            extra.topic = Topic::Secrets;
+            all.push(extra);
+        });
+        let fault = Fault::Invalid(SystemError::Hook {
+            id: "extra".into(),
+            error: CreateError::SecurityTopicNotQuality,
+        });
+        assert_eq!(forcing, Err(ReplayError { seq: 2, fault }));
     }
 }
