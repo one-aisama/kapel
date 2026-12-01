@@ -8491,3 +8491,15 @@ files = ["crates/kapel-wire/src/reviewfacts.rs"]
 size = 15
 check = "cargo test -p kapel-wire"
 what = """Review note on U-669, tests of reviewfacts.rs only: the test helper passes accepted=false everywhere, so a hard-coded false would not be caught; make one passing case use accepted=true and assert verdict.accepted()."""
+
+# ---------- units added by a sub-center for item P-022: SC-51: notes of the reviews, end-to-end run group D
+
+[[unit]]
+id = "U-699"
+item = "P-022"
+title = "Unit folder: a failed checkout leaves no half-made folder"
+deps = ["U-692"]
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """Review note on U-671, in create_unit_folder of unitclone.rs: when the clone or the checkout fails after the run created `folder` (for example an unknown base), remove the folder before returning the git error, so a retry does not get FolderExists; a folder that existed before is never removed. A failed removal does not replace the git error. Extend the unknown-base test: the folder is gone and a second call with a good base succeeds."""
