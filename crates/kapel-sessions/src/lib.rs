@@ -1,4 +1,4 @@
-//! Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-095).
+//! Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-057, R-095).
 
 pub mod assigned;
 pub mod bashguard;
@@ -6,6 +6,7 @@ pub mod capcheck;
 pub mod decision;
 pub mod guarded;
 pub mod hardguard;
+pub mod launchargs;
 pub mod outside;
 pub mod params;
 pub mod record;
@@ -32,6 +33,7 @@ pub use decision::{
 };
 pub use guarded::decide_guarded;
 pub use hardguard::{answer_hook, guard_hooks, session_rule};
+pub use launchargs::{BashBoundary, launch_args};
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
