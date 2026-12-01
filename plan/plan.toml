@@ -7020,7 +7020,7 @@ what = """Serves R-010, R-091. In crates/kapel/src/drive.rs add pub const TURN: 
 id = "U-565"
 item = "P-026"
 title = "kapel start runs the core as its own detached process"
-deps = ["U-564"]
+deps = ["U-592"]
 files = ["crates/kapel/src/detach.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/detach.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -7285,3 +7285,35 @@ files = ["crates/kapel-project/src/corecheck.rs"]
 size = 100
 check = "cargo test -p kapel-project"
 what = """Serves R-085 and R-095 (see the note 'Default code rules of a new project' in docs/requirements-decisions.md: a re-check uses the same choice as the Principles step, without relying on its caller). In crates/kapel-project/src/corecheck.rs recheck_core takes own_rules: Option<crate::rulessource::OwnRules> and reads steplog::rules_source. Journaled BuiltIn (also old events without the field): the core is rebuilt with the built-in set whatever the caller passes. Journaled Own { name }: the caller must pass the own set of that name, whose current content is used (R-085); nothing passed is the new error RecheckError::OwnRulesNotGiven, a set of another name is RecheckError::OtherOwnRules; never fall back to the built-in set. A kept source that cannot be read is RecheckError::UnreadableRulesSource. RecheckError stays Copy. The order of the earlier answers stays: Ok(None) while the step is not passed, then the principles error, then the source. Update the doc comments and the existing tests; events in existing tests that are written by hand without rules_source now mean the built-in set, so adjust their expectations. A small test helper that wraps a rule set into OwnRules under the name used by sample.rs keeps the edits short (if it needs the name from sample.rs and sample.rs has no readable constant, take the name from the evidence of the sample or record under a name made in the test; change only corecheck.rs). New tests: a step recorded with None and re-checked with a longer own set passed gives the same result as with nothing passed; a step recorded with an own set re-checked with nothing or with another name gives the two errors; an old-form event (principles, no rules_source) re-checked with a set passed uses the built-in set; a broken rules_source gives UnreadableRulesSource."""
+
+# ---------- cut of U-564 by the center: over the size limit (216 added lines). U-564 dropped; its draft is on unit/U-564.
+
+[[unit]]
+id = "U-590"
+item = "P-026"
+title = "The serving command runs the driver on a schedule"
+deps = ["U-582"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/main.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Serves R-010, R-091. In crates/kapel/src/drive.rs add pub const TURN (2 seconds), pub fn serve_loop(core, socket, stop, every, driver: Option<Driver>) -> io::Result<()> (with a driver: kapel_core::server::serve_ticking, each tick calls Driver::turn and prints every Err and every StartFailed, Refused and NeedsCenter outcome to stderr, one line each; without: serve) and the private report function. In main.rs serve_core takes the Option<Driver> and uses serve_loop with TURN; main passes None with a short comment (the product has no session launcher yet); existing tests pass None. One short unit test in drive.rs, reusing its stand-ins: serve_loop in a thread with a short period and no client ever connected; after a short bounded wait set stop, join, reopen the journal and see U-1 Running (wait until the journal file shows it, with a time limit; stop the server also when the wait fails). The integration test crates/kapel/tests/unattended.rs of the draft is NOT part of this unit. Draft: the dropped unit's code is on branch unit/U-564 (`git show unit/U-564:<path>`); take only this part."""
+
+[[unit]]
+id = "U-591"
+item = "P-026"
+title = "Integration test: a unit starts under the serving loop with no client"
+deps = ["U-590"]
+files = ["crates/kapel/tests/unattended.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel"
+what = """Serves R-010. New integration test crates/kapel/tests/unattended.rs, from the draft, first half only: PLAN, SESSION, the stand-in executor, a Feed that gives a reading of 10, no signals, and sets a shared `running` flag when the core shows U-1 Running; the Server guard that stops and joins the serving thread and removes the temp folder on drop; wait_for; client_sees. Test: serve_loop in a thread with a 20 ms period; wait for the socket and for `running` while no client has connected; then client_sees returns Running. No Worked signal, no finish_work flag (the next unit adds them). At most 140 added code lines. Add dev-dependencies only as needed. No real sessions. Draft: the dropped unit's code is on branch unit/U-564 (`git show unit/U-564:<path>`); take only this part."""
+
+[[unit]]
+id = "U-592"
+item = "P-026"
+title = "R-010's check: a unit advances after the last client left"
+deps = ["U-591"]
+files = ["crates/kapel/tests/unattended.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel"
+what = """Serves R-010. Extend crates/kapel/tests/unattended.rs to the whole draft: the feed reports Signal::Worked (worked(): green gate mark, accepting verdict) once U-1 runs, but only after the test sets finish_work; the test connects a client, reads Running, the client disconnects; only then set the flag; with no client connected wait for the unit to advance; then a new client sees U-1 in the merge queue; after stopping, the journal has run_finished and the move to in_merge_queue after the seq at which the work was reported. Add dev-dependencies (kapel-gate, kapel-model) as needed. No real sessions. Draft: the dropped unit's code is on branch unit/U-564 (`git show unit/U-564:<path>`); take only this part."""
