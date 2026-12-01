@@ -225,6 +225,41 @@ mod tests {
     }
 
     #[test]
+    fn live_hook_append_and_removal_replay_to_an_equal_store() {
+        let (mut store, mut events) = hooked();
+        let append = Edit::PutHook(hook("extra", Class::Quality));
+        let remove = Edit::RemoveHook { id: "style".into() };
+        for (seq, edit) in (4..).zip([append, remove]) {
+            let change = store.change("web", &edit, &Actor::Center, "why", &author("s9"));
+            events.push(change.unwrap().into_event(seq, "demo"));
+        }
+        assert_eq!(replay(&events), Ok(store));
+    }
+
+    #[test]
+    fn forged_hook_order_is_refused_with_and_without_the_word() {
+        for word in [false, true] {
+            let swapped = forged(word, |all| all.swap(0, 1));
+            assert_eq!(swapped, broken_hook("style", Rule::Reordered));
+            let inserted = forged(word, |all| all.insert(1, hook("extra", Class::Quality)));
+            assert_eq!(inserted, broken_hook("extra", Rule::Reordered));
+        }
+    }
+
+    #[test]
+    fn forged_in_place_append_and_quality_removal_pass() {
+        type Alter = fn(&mut Vec<Hook>);
+        let alters: [Alter; 3] = [
+            |all| all[1].part.body = "newer".into(),
+            |all| all.push(hook("extra", Class::Quality)),
+            |all| drop(all.remove(1)),
+        ];
+        for (row, alter) in alters.into_iter().enumerate() {
+            assert!(forged(false, alter).is_ok(), "row {row}");
+        }
+    }
+
+    #[test]
     fn forged_security_hook_changes_need_the_word() {
         type Alter = fn(&mut Vec<Hook>);
         let alters: [Alter; 4] = [

@@ -5,7 +5,8 @@ use crate::replayguard::{Breach, Rule};
 use kapel_env::change::{Actor, Change, ChangeError, apply_change};
 use kapel_env::class::{Class, Element, ElementKind, create_element};
 
-/// Checks every hook of `was` against its namesake in `became`, and every added hook as a live addition.
+/// Checks every hook of `was` against its namesake in `became`, every added hook as a live addition,
+/// and then the order of `became`.
 pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Result<(), Breach> {
     for old in was {
         let breach = |rule| Breach {
@@ -62,7 +63,21 @@ pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Resul
             return Err(breach(Rule::AddedDisabled));
         }
     }
-    Ok(())
+    check_order(was, became)
+}
+
+/// Live edits never reorder: `became` starts with the kept hooks in their old order.
+fn check_order(was: &[Hook], became: &[Hook]) -> Result<(), Breach> {
+    let kept = was
+        .iter()
+        .filter(|old| became.iter().any(|new| new.part.id == old.part.id));
+    match became.iter().zip(kept).find(|(new, old)| new.part.id != old.part.id) {
+        Some((new, _)) => Err(Breach {
+            element: new.part.id.clone(),
+            rule: Rule::Reordered,
+        }),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

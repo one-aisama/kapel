@@ -21,6 +21,8 @@ pub enum Rule {
     Create(CreateError),
     /// A new element must be switched on.
     AddedDisabled,
+    /// A hook stands where no live change puts it: kept ones keep their order, added ones follow them.
+    Reordered,
 }
 
 /// Checks every element of `was` against its namesake in `became`, and every added element as a live addition.
