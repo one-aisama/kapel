@@ -13084,3 +13084,102 @@ files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "docs/co
 size = 80
 check = "cargo test -p kapel"
 what = """R-096, R-117. The live guard of a session is its rule closure (hard write guard). In crates/kapel/src/sessiontask.rs wrap the rule so that a panic is caught (std::panic::catch_unwind with AssertUnwindSafe): the request is then denied (Answer::HookDeny for a hook callback, a deny for a permission request), never allowed and never left unanswered, and the session task emits a new Seen::GuardCrashed(why). feed.rs records it with kapel_wire::guardcrash::guard_crashed_without_package(core, project, `write guard`, why) (small edit; the built-in guard has no package version to return to). Tests in sessiontask.rs: a panicking rule gives a deny answer and the crash event."""
+
+# Item added by a sub-center for the center: SC-84: wire project registration, template steps and the skeleton step into the real program
+[[item]]
+id = "P-045"
+title = "The program registers projects and records the new-project template steps"
+parent = ["R-108", "R-109", "R-110"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-045: SC-84: wire project registration, template steps and the skeleton step into the real program
+
+[[unit]]
+id = "U-1121"
+item = "P-045"
+title = "kapel serve registers an unregistered project folder"
+deps = []
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-108. New module crates/kapel/src/wire_register.rs. `pub fn default_package() -> Result<Package, String>`: version 1, one element per rule of kapel_env::generalrules::general_code_rules() (id = rule id, text = rule text, kind Check, class Quality, topic Other, enabled), no docs (this is the default environment package of a project that has chosen no system). `pub fn register_event(events, name, kind: ProjectKind, who) -> Result<Option<(Registration, Event)>, String>`: None when kapel_project::registry::registry(events) already has the name, else register_next + registration_event. In crates/kapel/src/serve.rs build_driver, before the first record of connections, register file.name as ProjectKind::Existing by the program when it is not registered (the served folder already has a repository, a plan and requirements) and append it with core.record; a new project is registered before it is served, so its kind is kept. Make the hook in serve.rs a few lines. Tests: default_package validates; building the driver twice on a sample folder journals exactly one project_registered of kind existing with a card and package version 1; a project registered as new before keeps its one registration. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1122"
+item = "P-045"
+title = "Template step evidence read from the project folder: description, principles, requirements, plan"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-023, R-025. New module crates/kapel/src/wire_steps.rs (add kapel-word as a dependency only if needed). The evidence files of the new-project template are in .kapel/template/ of the project folder. `pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step) -> Result<Event, String>`: loads the project with crate::projectfiles::load_project, builds the Evidence for the step and returns kapel_project::steplog::record(file.name, ...) with its refusal formatted into the error. Steps here: Description: description.toml parsed into kapel_project::description::Description; Principles: principles.toml with key principles (list of strings), code_rules None, settings from kapel_wire::settingslog::settings_from_events; Requirements: form_check is the real kapel_reqs::form::check of the requirements text (exit 0 green, else red, findings in the error); Plan: items = number of plan items. Every other step returns an error that says it is not supported yet (later units add them). Tests on a temp folder and events with a new project registration: the four checks in order of the template where reachable (Description, Principles, Requirements record and journal in order), a skipped step is refused, an incomplete description and a bad requirements document are refused, a missing file names the path. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1123"
+item = "P-045"
+title = "Template step evidence: view confirmation, stack, structure"
+deps = ["U-1122"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-023, R-029, R-030. In crates/kapel/src/wire_steps.rs add the steps ViewConfirmation (.kapel/template/retelling.toml into kapel_project::retelling::Retelling), Stack (stack.toml into kapel_project::stack::StackRecord) and Structure (structure.toml into kapel_project::structure::Structure; the baseline of the evidence is kapel_project::steplog::baseline of the journal, refused with a clear error when the journal has none; the diagrams must carry that baseline in the file). The owner words come only from the journal (kapel_wire::word::words_from_events), never from a file of the project folder: the agent writes that folder. kapel-word is added as a dependency of crates/kapel only if the code names its types. Tests: view confirmation is refused without the owner's word and passes with a recorded yes on the retelling target; stack the same with a stack word; structure refused on a wrong or missing baseline. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1124"
+item = "P-045"
+title = "Skeleton step: build, linter and tests run in the gate sandbox"
+deps = ["U-1123"]
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-110, R-109, R-058, R-077. New module crates/kapel/src/wire_skeleton.rs. `pub fn run_skeleton(files: &ProjectFiles, limiter: &Limiter) -> Result<Skeleton, String>`: reads .kapel/template/skeleton.toml (keys build, linter, tests: command strings; timeout seconds), takes the tip commit of the main branch (git rev-parse), and for each part runs one gate on a fresh clone of that commit with crate::gatejob::spawn_gate (one kapel_runs::local::Step, heavy, so that a red part does not hide the outcome of the next ones), joins the thread and sets PartRun {command, outcome from the exit code with kapel_gate::steps::outcome_of}. A blank command stays a missing part. The result is read from exit codes only. In crates/kapel/src/wire_steps.rs the step Skeleton calls run_skeleton with the limiter of the local config (kapel_runs::local::parse_limiter of crate::localconfig::local_config_text; the limiter is a parameter of record_step so that tests pass the default) and passes Evidence::Skeleton; a not ready skeleton lists its problems in the error. Linux only tests, like gatejob's: three green commands give a ready skeleton on a temp git repository; a red linter is reported red while tests still ran; a blank command is missing. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1125"
+item = "P-045"
+title = "Project review of the requirements by a reviewer with no tools"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-028, R-109, R-057. New module crates/kapel/src/wire_basereview.rs: the check 'the project review passed' of the Base version step. `pub fn review_requirements(claude: &str, folder: &Path, model: &str, effort: Effort, requirements: &str, timeout: Duration) -> Result<(bool, String), String>`: starts one fresh claude process with kapel_claude::session::Session (or process::Process) using crate::claudeargs::claude_args of a reviewer SessionRecord (build it with SessionRecord::new, role Reviewer, device local) plus the extra words --tools and an empty string, so the session has no tool at all and cannot write; sends one user message with the whole requirements text that asks for a first line 'VERDICT: pass' or 'VERDICT: fail' and the reasons; waits for the result line within the timeout; reads the verdict only with kapel_gate::reviewtask::parse_verdict. No readable verdict, a refused permission request, an exit or a timeout is an error, never a pass. Any permission request is denied. The function needs its own tokio runtime (see how crate::host does it). Tests with a stand-in claude shell script (like crates/kapel/tests/local_run.rs), Linux only: pass, fail, unreadable answer, a silent script hits the timeout, and the script sees the --tools word followed by an empty argument. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1126"
+item = "P-045"
+title = "Base version step: form check and project review make the first baseline"
+deps = ["U-1124", "U-1125"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-028, R-109. In crates/kapel/src/wire_steps.rs add the step BaseVersion: first the real kapel_reqs::form::check must be green, then crate::wire_basereview::review_requirements with the reviewer role of .kapel/project.toml (model and effort) and the claude program (a parameter of record_step, next to the limiter; group both in `pub struct StepEnv {pub claude: String, pub limiter: Limiter, pub review_timeout: Duration}`). Evidence::BaseVersion {number: 1 (the template makes the first baseline), review_passed: the reviewer's verdict}; the reviewer is not started when the step is not the next one of kapel_project::steplog::progress. A failed verdict puts the reviewer's reasons in the error. Add to the data of the returned event the key requirements_sha256 (hex SHA-256 of the reviewed text; add sha2 as a dependency) and review (the reasons). Tests with a stand-in claude: pass records baseline 1 readable by steplog::baseline, fail records nothing, out of order starts no reviewer. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1127"
+item = "P-045"
+title = "Program commands register and step on the journal of a stopped core"
+deps = ["U-1121", "U-1126"]
+files = ["crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-108, R-109, R-110. New module crates/kapel/src/wire_projectcli.rs: `pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String>` and `pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env: &StepEnv) -> Result<String, String>`. Both refuse while a core answers on the socket (kapel_core::channel::UnixStream::connect succeeds; the journal has one writer), open kapel_core::core::Core on the journal (creating its folder), and before returning, success or refusal, record kapel_core::failures::core_stopped_cleanly() so that the open does not look like a crash. register uses crate::wire_register::register_event with the project name of load_project and the owner as author (a repeat is an error) and returns the card as text: number, name, kind, package version. step parses the step name (the snake_case names of Step), uses crate::wire_steps::record_step with the program as author, records the event and returns the step done and the next step. Tests: register new then a repeat is refused; an unknown step name; a refused step journals only the open and the stop; a running core (a bound socket) is refused and the journal is untouched. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1128"
+item = "P-045"
+title = "kapel register and kapel step in the command line"
+deps = ["U-1127"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-108, R-109, R-110. In crates/kapel/src/main.rs add the commands `register --project <dir> --kind new|existing [--journal <path>] [--socket <path>]` and `step <step> --project <dir> [--journal <path>] [--socket <path>]` (extend USAGE and parse; keep the edit of main.rs small, put any helper in crates/kapel/src/wire_projectcli.rs). StepEnv: claude is 'claude', the limiter from the local config (kapel_runs::local::parse_limiter of crate::localconfig::local_config_text), review timeout 10 minutes. Success prints the returned text and exits 0; an error prints it to stderr and exits 1; both commands are refused on Windows only if the step needs the sandbox (step skeleton). Tests: parse of both commands and their usage errors. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1129"
+item = "P-045"
+title = "End to end: a new project passes the template and then gets its first unit"
+deps = ["U-1128"]
+files = ["crates/kapel/tests/project_steps.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-108, R-109, R-110. New test crates/kapel/tests/project_steps.rs (Linux only), in the manner of crates/kapel/tests/local_run.rs with a stand-in claude that also answers the requirements review with VERDICT: pass. Make a temp project repository with .kapel/project.toml, a plan with one unit, a requirements document that passes the form check, and the files of .kapel/template/. register new with crate wire_projectcli (library functions, or the built kapel binary where the step needs no stand-in claude); build_driver and one turn gives no unit and reports AwaitingSkeleton; then record the steps in template order up to skeleton, checking that skipping one is refused; the owner words for view confirmation and stack are put in the journal with kapel_wire::word::record_word (the program has no command that records the owner's word; the test says so in a comment); after the skeleton step a new driver gives the unit out. The journal holds the project_step_done events in template order and one project_registered. No production code change; a defect found is reported, not hidden. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
