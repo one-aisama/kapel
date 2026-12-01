@@ -6184,7 +6184,7 @@ what = """Serves R-010 (closing the Kapel interface does not stop running sessio
 id = "U-493"
 item = "P-026"
 title = "A client that gives up before it is accepted does not stop the core"
-deps = ["U-492"]
+deps = ["U-506"]
 files = ["crates/kapel-core/src/server.rs"]
 size = 35
 check = "cargo test -p kapel-core"
@@ -6299,3 +6299,35 @@ files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/linestart.rs", 
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-051, review notes of U-348, U-400 and U-431. Test code only. (1) crates/kapel-wire/src/pick.rs: a plan with two independent ready units where the first is refused for an ordinary reason (not the usage threshold; for example a parent requirement missing from known_requirements, give it a different parent item) and the second is given out: Picked.unit is the second and refused names the first. (2) crates/kapel-wire/src/linestart.rs: the successful start test also checks that the run_started event carries the device dev-a. (3) crates/kapel-wire/src/run.rs: sweep_and_return failing on the first write (a device_vanished event; force it with a draft event whose seq is u64::MAX - n given to core.append, as the existing tests do) leaves the device in the pool and all runs started; the existing failure tests also check that no run has excluded devices. Change no product code unless a test shows a defect (then name it in the summary)."""
+
+# ---------- cut of U-492 by the center: over size: 181 lines. U-492 dropped; its draft is on unit/U-492.
+
+[[unit]]
+id = "U-504"
+item = "P-026"
+title = "Test harness: a client that goes before hello stops nothing"
+deps = ["U-489"]
+files = ["crates/kapel-core/tests/interface_closed.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """Serves R-010 (closing the Kapel interface, a client of the core, does not stop it). Integration test file crates/kapel-core/tests/interface_closed.rs, public API only; every wait has a timeout; works on Windows (kapel_core::channel for sockets). Only the harness the first case needs (temp folder guard, Live, start with two running units, units, still_serving, finish with the single last core_stopped record) and the test a_client_dropped_before_hello_stops_nothing. No unused helpers."""
+
+[[unit]]
+id = "U-505"
+item = "P-026"
+title = "A client dropped without goodbye or mid-line stops nothing"
+deps = ["U-504"]
+files = ["crates/kapel-core/tests/interface_closed.rs"]
+size = 55
+check = "cargo test -p kapel-core"
+what = """Serves R-010 (closing the Kapel interface, a client of the core, does not stop it). Integration test file crates/kapel-core/tests/interface_closed.rs, public API only; every wait has a timeout; works on Windows (kapel_core::channel for sockets). Add the client, reply and event_seq helpers and the two tests: a subscriber dropped without goodbye; a client dropped in the middle of a line."""
+
+[[unit]]
+id = "U-506"
+item = "P-026"
+title = "A dead subscriber blocks nothing and a later client misses no event"
+deps = ["U-505"]
+files = ["crates/kapel-core/tests/interface_closed.rs"]
+size = 55
+check = "cargo test -p kapel-core"
+what = """Serves R-010 (closing the Kapel interface, a client of the core, does not stop it). Integration test file crates/kapel-core/tests/interface_closed.rs, public API only; every wait has a timeout; works on Windows (kapel_core::channel for sockets). Add the command helper and the two tests: a dead subscriber with unread events does not block the core; a later client gets every event recorded while no client was there, in order and without gaps."""
