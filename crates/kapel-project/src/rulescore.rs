@@ -2,6 +2,7 @@
 
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
+use kapel_env::generalrules::{GeneralRulesError, general_code_rules};
 use kapel_env::rulescore::{CoreCheck, check_core};
 use kapel_metrics::Settings;
 
@@ -25,6 +26,15 @@ impl RulesCore {
         let parts: Vec<String> = own.into_iter().chain(general).collect();
         RulesCore {
             text: parts.join("\n\n"),
+        }
+    }
+
+    /// The core of a new project of the template: built with the caller's set of code rules, or
+    /// without one with the built-in general rules, whose load error is returned (R-095).
+    pub fn for_template(principles: &[String], own_rules: Option<&CodeRules>) -> Result<RulesCore, GeneralRulesError> {
+        match own_rules {
+            Some(set) => Ok(RulesCore::build(principles, set)),
+            None => general_code_rules().map(|built_in| RulesCore::build(principles, &built_in)),
         }
     }
 
@@ -121,5 +131,60 @@ mod tests {
         let core = set.map(|set| RulesCore::build(&principles(&["p\nq"]), &set));
         let lines = core.map(|core| core.check(&Settings::default()).lines);
         assert_eq!(lines, Ok(9));
+    }
+
+    #[test]
+    fn template_without_own_rules_takes_every_built_in_rule() {
+        let given = principles(&["quality", "checks"]);
+        let core = RulesCore::for_template(&given, None);
+        let built_in = general_code_rules();
+        let expected = built_in.clone().map(|set| RulesCore::build(&given, &set));
+        assert_eq!(core, expected);
+        let text = core.map(|core| core.text().to_string()).unwrap_or_default();
+        let set = built_in.ok();
+        let held = set.as_ref().map(CodeRules::rules).unwrap_or_default();
+        assert!(!held.is_empty());
+        for rule in held {
+            assert!(text.contains(&rule.id), "{}", rule.id);
+            assert!(text.contains(&rule.text), "{}", rule.id);
+        }
+    }
+
+    #[test]
+    fn sample_new_project_of_the_template_is_green() {
+        let given = principles(&["quality", "small units", "checks first", "no secrets", "English"]);
+        let core = RulesCore::for_template(&given, None);
+        let check = core.map(|core| core.check(&Settings::default()));
+        assert_eq!(check.as_ref().map(|check| check.limit), Ok(200));
+        assert_eq!(check.map(|check| check.is_red()), Ok(false));
+    }
+
+    #[test]
+    fn template_leaves_the_limit_minus_the_rules_section_to_principles() {
+        let settings = Settings::default();
+        let section = general_code_rules().ok().and_then(|set| prompt_section(&set));
+        let section_lines = section.map_or(0, |section| section.lines().count());
+        assert!(section_lines > 0);
+        let limit = RulesCore::for_template(&[], None).map(|core| core.check(&settings).limit);
+        let limit = limit.unwrap_or(0);
+        // One blank line parts the principles from the section.
+        let room = limit.saturating_sub(section_lines + 1);
+        assert!(room > 0);
+        for (count, red) in [(room, false), (room + 1, true)] {
+            let core = RulesCore::for_template(&vec!["principle".to_string(); count], None);
+            let check = core.map(|core| core.check(&settings));
+            let lines = section_lines + 1 + count;
+            assert_eq!(check, Ok(CoreCheck { lines, limit }));
+            assert_eq!(check.map(|check| check.is_red()), Ok(red));
+        }
+    }
+
+    #[test]
+    fn template_with_own_rules_takes_no_built_in_rule() {
+        let set = rules(&[("mine", General, "my rule"), ("own-b", ProjectOnly, "only here")]);
+        let core = set.map(|set| RulesCore::for_template(&principles(&["quality"]), Some(&set)));
+        let text = core.map(|core| core.map(|core| core.text().to_string()));
+        let expected = "quality\n\n## Code rules of the project\n\n### mine\nmy rule";
+        assert_eq!(text, Ok(Ok(expected.to_string())));
     }
 }
