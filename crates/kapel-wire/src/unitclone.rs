@@ -287,6 +287,34 @@ mod tests {
     }
 
     #[test]
+    fn existing_folder_and_its_file_are_kept_after_the_refusal() -> Outcome {
+        let repo = repository("clone-kept")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "kept")?;
+        let folder = work.join("U-1");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("keep.txt"), "mine\n")?;
+        let refused = create_unit_folder(&repo, &folder, "U-1", &base);
+        assert!(matches!(refused, Err(CloneError::FolderExists)));
+        assert_eq!(fs::read_to_string(folder.join("keep.txt"))?, "mine\n");
+        Ok(())
+    }
+
+    #[test]
+    fn failing_clone_leaves_no_folder() -> Outcome {
+        let work = TestDir::new("unitclone", "no-repository")?;
+        // An empty folder, not a repository: the clone itself fails, before any checkout.
+        let repo = work.join("plain");
+        fs::create_dir(&repo)?;
+        let folder = work.join("U-1");
+        let failed = create_unit_folder(&repo, &folder, "U-1", "HEAD");
+        assert!(matches!(failed, Err(CloneError::Git { args, .. }) if args.starts_with("clone ")));
+        assert!(!folder.exists());
+        Ok(())
+    }
+
+    #[test]
     fn unknown_base_is_a_git_error() -> Outcome {
         let repo = repository("clone-unknown")?;
         fs::write(repo.join("lib.rs"), "start\n")?;
