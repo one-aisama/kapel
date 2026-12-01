@@ -45,8 +45,7 @@ pub fn system_of_unit(project: &str, unit: &str, events: &[Recorded]) -> Option<
         .filter(|event| event.kind == GIVEN_OUT && event.who.role == Role::Program)
         .filter(|event| event.project == project && event.unit.as_deref() == Some(unit))
         .filter_map(|event| event.data.as_ref()?.get("system").and_then(Value::as_str))
-        .filter(|name| !name.trim().is_empty())
-        .next_back()
+        .rfind(|name| !name.trim().is_empty())
         .map(str::to_string)
 }
 
