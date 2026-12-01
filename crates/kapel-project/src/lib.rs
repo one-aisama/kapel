@@ -5,6 +5,7 @@ pub mod archiveeffects;
 pub mod card;
 pub mod corecheck;
 pub mod description;
+pub mod folders;
 pub mod localproject;
 pub mod projectsystem;
 pub mod registry;
