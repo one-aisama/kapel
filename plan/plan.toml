@@ -10529,3 +10529,35 @@ files = ["crates/kapel/src/recover.rs", "crates/kapel/src/lib.rs", "docs/code-ma
 size = 100
 check = "cargo test -p kapel"
 what = """R-010, R-099, R-015. After a core restart no session of the previous process is alive, but its units stay 'running' with nobody on them. New module recover.rs (journal logic only; the feed calls it in a later unit). Rule: such a unit is GIVEN OUT AGAIN (a new executor in the same unit folder, which keeps the committed work); the old sessions are not resumed. (1) recover(core, project, plan) -> Result<(), CoreError>, called once at start, in one core.batch: every session of the project in kapel_sessions::Registry whose state is not terminal gets a program event session_dropped with data {reason: "the core restarted"}, who.session = its number and who.role = its role; then each plan unit whose status is Running and that either has a run_queued of this project with no run_finished of that run, or has no run_queued of any project at all (a crash between give-out and line start), gets: that open run finished with no result (kapel_wire::runevents::record_run_finished, device from its run_started if any), its active line ended (kapel_wire::active::record_active_ended, only if active_now lists the line with that run id), and a program event unit_orphaned with the unit and data {reason}. A Running unit whose last run is finished (waiting for the center) is left alone. (2) to_give_out(events, project, plan) -> Vec<String>: in plan order the units that are Running and have a unit_orphaned event of the project with no run_queued of that unit after it (so it survives a second restart and a refused start). Tests on a real journal in a temp folder: an open started run, a queued-not-started run, a never-queued running unit, a finished run left alone, a unit of another project left alone, recover twice records nothing new, to_give_out empties after a later run_queued. Cut nothing from the rule; if kapel_wire items needed are not public, say so instead of changing kapel-wire."""
+
+# ---------- units added by a sub-center for item P-035: open point of the end-to-end run: nobody acts as the center (SC-70)
+
+[[unit]]
+id = "U-881"
+item = "P-035"
+title = "kapel-sessions: the start of a center session"
+deps = []
+files = ["crates/kapel-sessions/src/startcenter.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/workrules.rs", "crates/kapel-sessions/src/hardguard.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """New module startcenter.rs (R-014, R-006, R-005). `pub fn start_center(req: WorkerRequest, project: &str, unit: &str, prompt: String) -> Result<Started, Box<Refused>>`: the checks of crate::start::admit with Role::Center, then Started with the given prompt and no write roots (the center session of the product only reads and decides; the program carries its decision out). Export it from lib.rs. In workrules.rs add `pub fn center_rules() -> Vec<PermRule>`: Read, Glob, Grep allowed and the network tools denied, nothing else (no Bash, no file writing tool); export it too. In hardguard.rs Started::launch takes the asker from the record's role: Role::Center gives Asker::Center, every other role stays Asker::Executor (R-006: a center's question goes to the owner, an executor's to the center). Tests: a center request starts with empty write roots and the given prompt; a non-center record is refused; center_rules allows exactly Read, Glob, Grep; a launched center rule denies a Write inside the folder."""
+
+[[unit]]
+id = "U-882"
+item = "P-035"
+title = "kapel-project: the center role has its own model setting"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs"]
+size = 40
+check = "cargo test -p kapel-project"
+what = """R-013, R-106: in localproject.rs the Roles struct gets `#[serde(default)] pub center: Option<RoleSetting>` ([roles.center] with model and effort in .kapel/project.toml; without it the program starts no center session). It is checked the same way as the executor and reviewer settings are (look at how a blank model of those is refused and do the same for a present center setting, with the field named after the center role). Fix every struct literal of Roles in the workspace. Tests: a file without roles.center gives None; with it, the model and effort are read; a blank center model is refused like the other roles'."""
+
+[[unit]]
+id = "U-883"
+item = "P-035"
+title = "kapel-wire: the center's rework note reaches the executor's prompt"
+deps = ["U-869"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/sessionexec.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-043, R-091. In centerapply.rs add `pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<String>`: the data.note of the latest event of this project and unit with kind center_decision, if that event's data.outcome is `rework`; any later center_decision of another outcome gives None. In sessionexec.rs, in the Executor::admit of SessionExecutor, after start_executor passed: if rework_note gives a note, append to started.prompt two newlines, the heading line `## From the center`, a newline and the note. Tests: in centerapply.rs for rework_note (none, latest note wins, another project or unit ignored, a later cut hides it); in sessionexec.rs one test with its existing stand-in harness that the launched prompt ends with the note when the journal holds a rework decision and has no such heading otherwise."""
