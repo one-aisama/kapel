@@ -9791,3 +9791,15 @@ files = ["crates/kapel-sessions/src/launchargs.rs"]
 size = 8
 check = "cargo test -p kapel-sessions"
 what = """R-051 note, test only. In launchargs.rs the test windows_and_unrestricted_carry_none loops over a hand-written list of all systems ([Os::Linux, Os::Macos, Os::Windows]): loop over kapel_device::card::Os::ALL instead, so a new system is covered by itself. Change nothing else; the other lists in this file name only some systems or carry data per system and stay."""
+
+# ---------- units added by a sub-center for item P-020: SC-68 replay of releases requires the owner's yes (R-042, R-021)
+
+[[unit]]
+id = "U-813"
+item = "P-020"
+title = "kapel-wire: replay of releases requires the owner's yes before version_released"
+deps = []
+files = ["crates/kapel-wire/src/release.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-042, R-021. In crates/kapel-wire/src/release.rs replay_releases applies a version_released record without looking for the owner's word. Make it require what kapel_reqs::ready::ready() requires before the release position: for each version_released of the project, the latest owner's word on that version among the events standing before that record in journal order (kapel_reqs::releaselog::latest_version_word over the slice before it; word events have an empty project, so the slice must not be filtered by project) has the verdict yes. Otherwise it is a violation: a new ReplayError variant carrying the seq of the record, and the channels stay unchanged. An unreadable record is still reported as Unreadable; a version_declined record is replayed as now. Positions decide, never times. Tests: a version_released with no word before it is the violation; also when the only yes stands after it; also when the latest word before it says no or has no verdict; also when the yes is for another project or version; channels unchanged in each case; the existing replay tests stay green."""
