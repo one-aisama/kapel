@@ -21,14 +21,21 @@ fn init_and_result() {
         subtype: "success".into(),
         is_error: false,
         session_id: "c5d8984c".into(),
+        text: "DONE".into(),
     };
     assert_eq!(sample(1), ok);
     let bad = Incoming::Result {
         subtype: "error_during_execution".into(),
         is_error: true,
         session_id: "c5d8984c".into(),
+        text: String::new(),
     };
     assert_eq!(sample(5), bad);
+}
+
+#[test]
+fn result_text_keeps_its_lines() {
+    assert!(matches!(sample(12), Incoming::Result { text, .. } if text == "Verdict: pass\n\nNo findings."));
 }
 
 #[test]

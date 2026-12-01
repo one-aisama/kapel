@@ -14,6 +14,8 @@ pub enum Incoming {
         subtype: String,
         is_error: bool,
         session_id: String,
+        /// Final text of the turn; empty when the line has none (error results).
+        text: String,
     },
     CanUseTool {
         request_id: String,
@@ -68,6 +70,7 @@ pub fn parse_line(line: &str) -> Result<Incoming, ParseError> {
                 subtype: sub.into(),
                 is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
                 session_id: s(&v, "session_id"),
+                text: s(&v, "result"),
             },
             ("control_request", _, "can_use_tool") => Incoming::CanUseTool {
                 request_id: s(&v, "request_id"),
