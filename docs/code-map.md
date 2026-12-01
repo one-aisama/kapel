@@ -219,7 +219,7 @@
 | `crates/kapel-system/src/lib.rs` | Kapel system: the harness-neutral parts a system consists of. |
 | `crates/kapel-system/src/lifehistory.rs` | The history of one system's life read from the journal: creation, changes, copies, archive (R-136, R-084). |
 | `crates/kapel-system/src/record.rs` | Author and journal record of a system change: a session writes systems, not Kapel (R-011, R-012). |
-| `crates/kapel-system/src/replay.rs` | The store rebuilt from its journal events, refusing any broken one (R-012, R-099). |
+| `crates/kapel-system/src/replay.rs` | The store rebuilt from its journal events, refusing any broken one (R-012, R-099, R-136). |
 | `crates/kapel-system/src/replayguard.rs` | The guard class rules checked again on a replayed system change (R-088). |
 | `crates/kapel-system/src/store.rs` | The system store: saves several systems by name, with every version and its writing session (R-011, R-012). |
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
