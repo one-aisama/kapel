@@ -8399,3 +8399,25 @@ files = ["crates/kapel-device/src/card.rs"]
 size = 40
 check = "cargo test -p kapel-device"
 what = """R-061. card.rs: add `impl Os { pub const ALL: [Os; 3] = [..]; }` with Linux, Windows, Macos in declaration order, with a doc comment, so callers stop listing the variants by hand. Test: ALL has no repeats and, for every entry, parse_devices of a card with that system's word gives that Os back; the test maps each Os to its word with an exhaustive match without a wildcard arm, so a new variant does not compile until it is handled, and the match also gives the variant's index in ALL, which the test checks. Do not touch other crates (their hand-made lists are updated later)."""
+
+# ---------- cut of U-672 by the center: SC-51: the draft was 176 lines, over the limit. U-672 dropped; its draft is on unit/U-672.
+
+[[unit]]
+id = "U-691"
+item = "P-022"
+title = "Unit folder: the tip of the unit branch is read and fetched from outside"
+deps = ["U-671"]
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """First half of reading the hand-in (R-058, R-077), in unitclone.rs. SECURITY: the unit folder is writable by an agent, so NO git command of the product code may run with the folder as its repository (no `git -C <folder>`); all run on the main repository `repo`, with environment GIT_NO_LAZY_FETCH=1. `enum HandInRead { Commit(String), NoCommit, Dirty, WrongBranch }` (add only the variants this part returns is NOT required: keep all four) and `pub fn fetch_unit_tip(repo, folder, unit, base) -> Result<HandInRead, CloneError>`, which returns Commit(tip) when the checks pass (the clean-tree check is the next unit; say so in the doc comment). Names checked as in create_unit_folder (shared check_names); folder made absolute; base resolved to a commit hash in repo; `ls-remote --symref <folder> HEAD` must give the exact line pair `ref: refs/heads/unit/<unit>\tHEAD` and the tip (else WrongBranch); tip == base -> NoCommit; `fetch -q --no-tags --no-recurse-submodules <folder> +refs/heads/unit/<unit>:refs/heads/unit/<unit>`; the fetched ref must equal the tip and base must be its ancestor (`merge-base --is-ancestor`, exit 1 is no, other codes are errors), else WrongBranch. Tests with real git: no commit then commit (repo gets refs/heads/unit/U-1, repo HEAD unchanged); another branch checked out and a history without base give WrongBranch. Keep tests compact."""
+
+[[unit]]
+id = "U-692"
+item = "P-022"
+title = "Unit folder: reading the hand-in checks that the tree is clean, without the clone's git config"
+deps = ["U-691"]
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """Second half (R-058, R-077): `pub fn read_hand_in(repo, folder, unit, base) -> Result<HandInRead, CloneError>`: fetch_unit_tip (make it private now), and for Commit(tip) check the tree: git dir = `git -C repo rev-parse --absolute-git-dir`; run `git --git-dir <git dir> --work-tree <folder>` with current dir = folder, GIT_INDEX_FILE = a fresh index file inside the git dir (name with process id and a counter; removed by a drop guard, also on error) and GIT_NO_LAZY_FETCH=1: `read-tree <tip>`, `update-index -q --refresh`, `diff-files --quiet --ignore-submodules=all` (exit 1 = Dirty), `ls-files --others --exclude-standard` (any output = Dirty). No git runs with the folder as its repository. Tests: a modified and an untracked file give Dirty; clean commit gives Commit and neither repo's index nor the folder's index changes and no temp index is left; (cfg(unix)) a core.fsmonitor command in the clone's config that would create a marker file is not executed."""
