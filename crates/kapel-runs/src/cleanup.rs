@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::list::RunList;
 use crate::store::ProjectStore;
 
 /// What one cleaning removed, and what it failed to remove with the error text.
@@ -16,16 +17,18 @@ pub struct Cleaned {
 }
 
 /// `live` are the keys of all registered and not archived projects. The store of any other
-/// project is removed, unless somebody holds its lock. A relative `data_home` removes
-/// nothing. An error means the projects folder cannot be listed.
-pub fn clean_stores(data_home: &Path, live: &[String]) -> io::Result<Cleaned> {
+/// project is removed, unless a run of it is started or somebody holds its lock. A relative
+/// `data_home` removes nothing. An error means the projects folder cannot be listed.
+pub fn clean_stores(data_home: &Path, live: &[String], running: &RunList) -> io::Result<Cleaned> {
     let mut cleaned = Cleaned::default();
     // Without this a relative path would give no live root, so every store would look gone.
     if !data_home.is_absolute() {
         return Ok(cleaned);
     }
+    let started = running.running.values().map(|(run, _)| &run.project.0);
     let kept: BTreeSet<PathBuf> = live
         .iter()
+        .chain(started)
         .filter_map(|key| ProjectStore::new(data_home, OsStr::new(key)))
         .map(|store| store.root().to_path_buf())
         .collect();
@@ -67,6 +70,8 @@ fn is_store_name(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::list::Run;
+    use crate::run::{ProjectId, Requirements, RunId, RunKind};
 
     struct Temp(PathBuf);
 
@@ -94,11 +99,59 @@ mod tests {
     fn a_gone_store_is_removed_and_a_live_one_kept() -> io::Result<()> {
         let temp = Temp::new("gone");
         let (gone, live) = (temp.made("gone")?, temp.made("live")?);
-        let cleaned = clean_stores(&temp.0, &["live".to_owned()])?;
+        let cleaned = clean_stores(&temp.0, &["live".to_owned()], &RunList::default())?;
         assert_eq!(cleaned.removed, [gone.root()]);
         assert!(cleaned.failed.is_empty());
         assert!(!gone.root().exists());
         assert!(live.build().is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_started_run_keeps_its_store_and_a_waiting_one_does_not() -> io::Result<()> {
+        let temp = Temp::new("running");
+        let (started, waiting) = (temp.made("started")?, temp.made("waiting")?);
+        let mut list = RunList::default();
+        for (id, project) in [(1, "started"), (2, "waiting")] {
+            list.enqueue(Run {
+                id: RunId(id),
+                project: ProjectId(project.to_owned()),
+                kind: RunKind::Short,
+                requirements: Requirements::default(),
+                enqueued_at: id,
+            });
+        }
+        assert!(list.start(RunId(1), "d1").is_ok());
+        let cleaned = clean_stores(&temp.0, &[], &list)?;
+        assert_eq!(cleaned.removed, [waiting.root()]);
+        assert!(cleaned.failed.is_empty());
+        assert!(started.build().is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_locked_store_is_kept() -> io::Result<()> {
+        let temp = Temp::new("locked");
+        let store = temp.made("gone")?;
+        let _held = store.lock_in_use()?;
+        let cleaned = clean_stores(&temp.0, &[], &RunList::default())?;
+        assert!(cleaned.removed.is_empty() && cleaned.failed.is_empty());
+        assert!(store.build().is_dir());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_inside_a_removed_build_keeps_its_target() -> io::Result<()> {
+        let temp = Temp::new("inside");
+        let target = temp.0.join("target");
+        fs::create_dir_all(&target)?;
+        fs::write(target.join("kept"), "kept")?;
+        let store = temp.made("gone")?;
+        std::os::unix::fs::symlink(&target, store.build().join("out"))?;
+        let cleaned = clean_stores(&temp.0, &[], &RunList::default())?;
+        assert_eq!(cleaned.removed, [store.root()]);
+        assert!(target.join("kept").is_file());
         Ok(())
     }
 
@@ -118,7 +171,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link)?;
         let file = projects.join("file-0123456789abcdef");
         fs::write(&file, "kept")?;
-        let cleaned = clean_stores(&temp.0, &[])?;
+        let cleaned = clean_stores(&temp.0, &[], &RunList::default())?;
         assert!(cleaned.removed.is_empty() && cleaned.failed.is_empty());
         assert!(foreign.iter().all(|name| projects.join(name).is_dir()));
         assert!(link.is_symlink() && file.is_file());
