@@ -5912,3 +5912,25 @@ files = ["crates/kapel-metrics/src/settings.rs"]
 size = 20
 check = "cargo test -p kapel-metrics"
 what = """R-106. Tests only, in the tests module of crates/kapel-metrics/src/settings.rs, no product code change. English only. A ListChange with a name not in LIST_SETTINGS and a NON-empty `was` given to replay_lists is refused with UnknownName, not with ListWasMismatch (the existing unknown-name test uses an empty `was`, which change_list would refuse anyway). Reuse the existing helpers of the module."""
+
+# ---------- units added by a sub-center for item P-009: empty or whitespace-only element text refused everywhere (center decision, SC-26)
+
+[[unit]]
+id = "U-469"
+item = "P-009"
+title = "kapel-env: blank element text refused at creation and change"
+deps = []
+files = ["crates/kapel-env/src/class.rs", "crates/kapel-env/src/change.rs"]
+size = 45
+check = "cargo test -p kapel-env"
+what = """Center decision (docs/requirements-decisions.md, 'Element text'): an empty or whitespace-only element text is refused alike at creation, at a change and at package validation. This unit covers creation and change. In class.rs add a public pure function is_blank_text(text: &str) -> bool (true when text.trim() is empty), with a one-line doc comment, and use it in create_element, which keeps returning CreateError::EmptyText. In change.rs apply_change uses the same function for Change::Edit and Change::Weaken and keeps returning ChangeError::EmptyText; the refusal precedence is unchanged (TopicForcesSecurity, OwnerWordRequired, EmptyText). A non-blank text is stored exactly as given, without trimming. Public API only grows: nothing is renamed or removed. Tests: empty, spaces only, and mixed tab/newline/non-breaking-space text are refused by both functions; a text with surrounding whitespace is accepted and stored unchanged."""
+
+[[unit]]
+id = "U-470"
+item = "P-009"
+title = "kapel-env: package validation refuses blank element text"
+deps = ["U-469"]
+files = ["crates/kapel-env/src/package.rs"]
+size = 45
+check = "cargo test -p kapel-env"
+what = """Center decision (docs/requirements-decisions.md, 'Element text'). In package.rs add the variant PackageError::EmptyText(String) carrying the element id, and make Package::validate return it for an element whose text is blank by crate::class::is_blank_text (the same function that create_element and apply_change use). Order of the per-element checks: duplicate id, class rule, then blank text. Nothing is renamed or removed. Tests: an empty and a whitespace-only element text fail validate with the element id, also when the blank element is not the first one; plan_install of such a package returns InstallError::Invalid(PackageError::EmptyText(..)); one test shows that a text refused by create_element is refused by validate too and an accepted one (with surrounding whitespace) passes both."""
