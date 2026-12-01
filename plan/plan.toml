@@ -9411,3 +9411,15 @@ files = ["crates/kapel/src/usage.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """R-039. In crates/kapel/src/usage.rs fn rejected: keep, with the latest status per limit kind, its data["resets_at"].as_u64() (seconds since the epoch; absent when the stream gave none), and count a rejection only when kapel_claude::limit::rejection_in_force(status, resets_at, now_secs) holds, where now_secs is the current time in SECONDS since the epoch (the journal's at_ms is milliseconds, do not mix them). A rejected status blocks whatever the overage; an unknown reset time keeps the rejection. The public signature of usage_reading stays; keep the time read in one place so that it can be tested. kapel-claude is already a dependency of the kapel crate. Tests: a rejection with a reset time in the past no longer gives 100 (the assumed percent applies); one with a reset time far in the future gives 100; one without resets_at gives 100. Existing tests stay as strong."""
+
+# ---------- units added by a sub-center for item P-027: SC-66 reset time in the rate limit journal event (asked by the center)
+
+[[unit]]
+id = "U-778"
+item = "P-027"
+title = "kapel-sessions: the reset time in the rate limit journal event"
+deps = []
+files = ["crates/kapel-sessions/src/stream.rs"]
+size = 45
+check = "cargo test -p kapel-sessions"
+what = """R-039 (docs/requirements-decisions.md: the reset time of a rate limit is read from the stream so a rejection clears at the reset). In stream.rs map_incoming, the data of the rate_limit journal event also carries "resets_at" taken from Turn::RateLimit resets_at (Option<u64>, seconds since the Unix epoch): Some(t) puts the number t under that key, None leaves the key out (no null). kind and status stay as they are. Test with a rate_limit_event stream line whose rate_limit_info has resetsAt (the event data holds the same number) and one without it (the data has no resets_at key)."""
