@@ -11,30 +11,15 @@ const KIND: &str = "setting_changed";
 const LIST_KIND: &str = "list_setting_changed";
 
 /// Why a setting change was not made or the settings were not rebuilt.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum SettingsLogError {
-    Settings(SettingsError),
-    Core(CoreError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Core(#[from] CoreError),
     /// The data of a change cannot be written, or the data of a record does not parse.
-    Data(serde_json::Error),
-}
-
-impl From<SettingsError> for SettingsLogError {
-    fn from(e: SettingsError) -> Self {
-        Self::Settings(e)
-    }
-}
-
-impl From<CoreError> for SettingsLogError {
-    fn from(e: CoreError) -> Self {
-        Self::Core(e)
-    }
-}
-
-impl From<serde_json::Error> for SettingsLogError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Data(e)
-    }
+    #[error("bad data of a setting change: {0}")]
+    Data(#[from] serde_json::Error),
 }
 
 fn append(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), CoreError> {
@@ -127,7 +112,7 @@ mod tests {
         drop(core);
         let core = Core::open(&dir.join("j.jsonl"))?;
         let back = settings_from_events(core.events_after(0), "p");
-        assert_eq!(back.map_err(|e| format!("{e:?}"))?, s);
+        assert_eq!(back?, s);
         assert_eq!((s.history().len(), s.list_history().len()), (2, 2));
         Ok(())
     }
