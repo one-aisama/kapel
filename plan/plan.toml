@@ -13207,3 +13207,35 @@ files = ["crates/kapel/src/wire_devices.rs", "crates/kapel/src/lib.rs", "crates/
 size = 70
 check = "cargo test -p kapel"
 what = """R-098: new module wire_devices.rs: pub fn local_device_added(core) -> Result<bool, CoreError> records kapel_wire::device::device_event("device_added", the id local used by devcheck, data {os: the local system name from localos}) only when the journal has no device_added of that id after its last device_retired; returns whether it recorded. serve::build_driver calls it (its failure is an error of build_driver through the existing named helper). No device_confirmed is recorded here: a confirmation is the owner's (R-062) and is not invented by the program. Events of ssh devices belong to other units. Keep the edit of serve.rs to a few lines. Test in the module on a real journal: two calls record one event; extend tests/local_run.rs with one assertion that the journal has one device_added of the device local."""
+
+# ---------- units added by a sub-center for item P-018: SC-80: safety wiring: the separate review of weakened tests gets its caller
+
+[[unit]]
+id = "U-1132"
+item = "P-018"
+title = "kapel-wire: the loop starts a separate review of weakened tests"
+deps = []
+files = ["crates/kapel-wire/src/weakreview.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-054, R-057. codegate::record_weakening_review has no caller, so a change flagged as weakening tests can never pass. This unit starts the separate reviewer. Add to the Executor trait (kapel-wire/src/linestart.rs) fn weakening_review(&mut self, unit, findings: &[String], events) -> Option<Result<SessionRecord, Rejected>> with default None, and implement it in SessionExecutor (sessionexec.rs) like start_review (fresh reviewer, same checks, same journaled rejection), with this section appended to the reviewer prompt after the ordinary task: a heading saying this is the separate review of weakened tests, one line per finding, the question whether each weakening is justified by the unit and its parent requirements, and that the first line of the answer is exactly VERDICT: pass or VERDICT: fail. Add Signal::WeakeningReview { unit, commit, findings: Vec<String> } to buildloop.rs; keep the step's code in a new module kapel-wire/src/weakreview.rs: it refuses an archived project, calls the executor, on success records the session as created (as handin.rs does) and then a program event weakening_review_started with unit, commit and data {"session": number, "commit": commit}, outcome ReviewStarted; on a rejection (or None) records the rejection event if any and gives ReviewRejected. Tests: the prompt carries the findings; a started review records both events; a rejected one records session_start_rejected."""
+
+[[unit]]
+id = "U-1133"
+item = "P-018"
+title = "kapel: a commit that weakens tests waits for its separate review"
+deps = ["U-1132"]
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-054. Wire the separate review into the local run. In the pending review flow (crates/kapel/src/reviews.rs; put the new logic in a new module crates/kapel/src/wire_weakening.rs and keep the edit of reviews.rs small): when the gate result and the ordinary verdict of a commit are both there and the ordinary verdict accepted it, read the unit's change (kapel_wire::unitdiff::read_unit_change(repo, base, commit)) and codegate::find_weakenings; when tests are weakened and the journal has no weakening_review for this unit and tip (Fingerprint::of(commit, env_version)), do not give Gated yet: give Signal::WeakeningReview once with one text line per weakening. The session number of that second reviewer is read from the weakening_review_started event; its answer (and only its answer: reviews.rs answer() must tell the two reviewers apart by number) is turned into a gate Verdict with kapel_wire::reviewfacts::unit_verdict and recorded with kapel_wire::codegate::record_weakening_review; then Gated is given with the ordinary verdict, and the gate path opens the weakened tests step only for an accepted review. An unreadable answer, a dropped second reviewer or a rejected start ends the review like the ordinary ones do (never a pass). A diff that cannot be read keeps today's behavior (Gated; the gate path refuses it). Unit tests on a real journal with a small repository for: waits and asks once; accepted answer records the review and gives Gated; the ordinary reviewer's number cannot answer for the second one."""
+
+[[unit]]
+id = "U-1134"
+item = "P-018"
+title = "kapel: end-to-end test of the weakening review"
+deps = ["U-1133"]
+files = ["crates/kapel/tests/weakening.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-054. New end-to-end test crates/kapel/tests/weakening.rs (Linux, same shape and stand-in claude as tests/local_run.rs, short helpers, every wait has a deadline). The repository starts with a Rust file holding two tests; the stand-in executor deletes one of them in its commit. The stand-in reviewer answers pass to the ordinary task; for the task that contains the separate-review heading it answers pass in the first test case and fail in the second. Case 1: the unit reaches Done, the journal has weakening_review_started, a weakening_review accepted=true by a reviewer, three distinct session numbers. Case 2: the unit does not reach Done, main does not move, the journal has weakening_review accepted=false and the code_check of the weakened tests step is red. If the product cannot pass a case, fix the wiring in the smallest way and say what was broken."""
