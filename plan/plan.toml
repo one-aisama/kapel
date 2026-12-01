@@ -11723,3 +11723,25 @@ files = ["crates/kapel-wire/src/envsessions.rs", "crates/kapel-wire/src/envjourn
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-138, R-140. Today envsessions::open_sessions and envjournal::role_uses put every session and project role on claude_code. Change: an open session's environment is the harness of the connection its record names (Connections::from_events); with no connection or an unknown name it stays claude_code (journals before R-140). role_uses: for a project with connections, one RoleUse per role and per distinct harness of the project's connections, in listed order; with none, claude_code as now. Update the doc comments. Tests: a session on a connection of another harness holds that harness and not claude_code; a project listing two harnesses holds both; the old tests stay. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- cut of U-849 by the center: over size: 204 lines. U-849 dropped; its draft is on unit/U-849.
+
+[[unit]]
+id = "U-996"
+item = "P-034"
+title = "kapel-wire tests: R-136 end to end"
+deps = ["U-837", "U-859", "U-847"]
+files = ["crates/kapel-wire/src/lifecycle_system_tests.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-136, test only. New cfg(test) module lifecycle_system_tests.rs (add it to lib.rs, rebuild the code map) with the shared setup and only the R-136 test of the draft: archive a system used by one project is refused and the answer names the project; after the switch it is done; a copy has the same parts and names its origin; the history lists the change, the copy and the archive. Put into the shared setup only what this test uses, and keep it small. Draft: the dropped unit's code is on branch unit/U-849 (git show unit/U-849:crates/kapel-wire/src/lifecycle_system_tests.rs); take only this part. Count the added .rs lines before running the gate: the limit is 150. Do not weaken a check."""
+
+[[unit]]
+id = "U-997"
+item = "P-034"
+title = "kapel-wire tests: R-135 end to end"
+deps = ["U-996"]
+files = ["crates/kapel-wire/src/lifecycle_system_tests.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-135, test only. In lifecycle_system_tests.rs add the R-135 test of the draft: one unit at work, switch the project's system: system_of_unit keeps the old one for it, the next give-out has the new one, the journal has the switch; extend the shared setup only as far as this test needs. Draft: the dropped unit's code is on branch unit/U-849 (git show unit/U-849:crates/kapel-wire/src/lifecycle_system_tests.rs); take only this part. Count the added .rs lines before running the gate: the limit is 150. Do not weaken a check."""
