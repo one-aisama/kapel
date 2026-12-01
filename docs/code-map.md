@@ -28,6 +28,7 @@
 | `crates/kapel-core/src/failures.rs` | Records of the core's own failures: start, clean stop, guard crash, stuck-unit analysis (R-116, R-117, R-119). |
 | `crates/kapel-core/src/handler.rs` | Request handler: turns one client request into responses, without any transport. |
 | `crates/kapel-core/src/lib.rs` | Kapel core: the client protocol and, later, the core loop that serves it. |
+| `crates/kapel-core/src/pages.rs` | The Pages hook of the core: who answers the page queries and owner actions of a client (R-010, R-125). |
 | `crates/kapel-core/src/protocol.rs` | Client protocol of the core: request and response messages. |
 | `crates/kapel-core/src/server.rs` | Local socket server of the core and a sync client helper, on Linux and Windows. |
 | `crates/kapel-device/src/card.rs` | Device card (R-061) and `parse_devices` for the text of devices.toml. |
