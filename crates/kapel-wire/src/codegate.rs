@@ -231,9 +231,25 @@ mod tests {
     }
 
     #[test]
+    fn red_mark_without_failed_steps_stays_red() -> Outcome {
+        let tip = Fingerprint::of("abc", "1");
+        let shape = json!({"fingerprint": tip.as_str(), "outcome": RunOutcome::Red, "failed_steps": []});
+        let empty: GateMark = serde_json::from_value(shape)?;
+        let green = [StepResult {
+            name: TESTS_STEP.to_string(),
+            exit: Some(0),
+        }];
+        let red = with_code_steps(&empty, &green);
+        assert_eq!((red.outcome(), red.fingerprint()), (RunOutcome::Red, &tip));
+        assert_eq!(red.failed_steps(), ["systems"]);
+        Ok(())
+    }
+
+    #[test]
     fn only_the_latest_weakening_review_of_the_unit_and_tip_counts() -> Outcome {
         let dir = TestDir::new("codegate", "review")?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
         let (old, tip) = (Fingerprint::of("abc", "1"), Fingerprint::of("abd", "1"));
         let facts = ReviewerFacts {
             reviewer_session: "r".into(),
@@ -246,6 +262,9 @@ mod tests {
             Verdict::record(&facts, fp.clone(), accepted, "text").map_err(|e| format!("{e:?}"))
         };
         crate::gateresult::record_review(&mut core, "U-1", &verdict(&tip, true)?, &tip)?;
+        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        let forged = json!({"fingerprint": tip.as_str(), "accepted": true});
+        core.record(draft(REVIEW_KIND, Role::Program, Some("U-1"), forged))?;
         assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
         let before = core.events_after(0).len();
         assert!(!record_weakening_review(&mut core, "U-1", &verdict(&old, true)?, &tip)?);
@@ -262,6 +281,11 @@ mod tests {
             &tip
         )?);
         assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        drop(core);
+        let core = Core::open(&path)?;
+        let events = core.events_after(0).iter().rev().map(|r| r.event());
+        let last = events.filter(|e| e.kind == REVIEW_KIND).find_map(|e| e.data.as_ref());
+        assert_eq!(last.map(|data| &data["text"]), Some(&json!("text")));
         Ok(())
     }
 }
