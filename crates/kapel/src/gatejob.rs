@@ -6,7 +6,8 @@ use std::thread::JoinHandle;
 
 use kapel_gate::steps::Gate;
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::{Limiter, Step, run_gate};
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::sandbox::Sandbox;
 use kapel_wire::unitclone::create_unit_folder;
 
 /// Time limit of the unit check when the project declares no gate step.
@@ -38,7 +39,8 @@ pub fn gate_steps(project: &LocalProject, unit_check: &str) -> Vec<Step> {
 
 /// Runs the gate on a fresh clone of exactly `commit` under `units`, and removes the clone.
 /// Never in the agent's folder: the reviewer works there at the same time, and its ignored
-/// files must not count. A clone that cannot be made gives no result.
+/// files must not count. A clone that cannot be made gives no result. `project` picks the
+/// project store of the gate (R-077).
 pub fn spawn_gate(
     repo: PathBuf,
     units: PathBuf,
@@ -46,19 +48,27 @@ pub fn spawn_gate(
     commit: String,
     steps: Vec<Step>,
     limiter: Limiter,
-) -> JoinHandle<Gate> {
+    project: String,
+) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = units.join(format!("gate-{unit}-{}-{number}", std::process::id()));
         if let Err(error) = create_unit_folder(&repo, &folder, &unit, &commit) {
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
-            return Gate::planned(steps.iter().map(|step| step.name.as_str()));
+            return GateRun {
+                gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+                prepare_output: None,
+            };
         }
-        let gate = run_gate(&folder, &steps, &limiter);
+        let sandbox = Sandbox {
+            project: Some(project),
+            ..Sandbox::default()
+        };
+        let run = run_gate_report(&folder, &steps, &limiter, &sandbox);
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));
-        gate
+        run
     })
 }
 
@@ -164,7 +174,9 @@ mod tests {
             let steps = vec![step("has a", "test -f a.txt", false, 30)];
             let (repo, units) = (self.0.join("repo"), self.0.join("units"));
             let limiter = Limiter::default();
-            spawn_gate(repo, units, "U-1".to_owned(), commit.to_owned(), steps, limiter).join()
+            let (unit, project) = ("U-1".to_owned(), "demo".to_owned());
+            let thread = spawn_gate(repo, units, unit, commit.to_owned(), steps, limiter, project);
+            thread.join().map(|run| run.gate)
         }
     }
 

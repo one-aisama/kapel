@@ -199,7 +199,8 @@ impl Feed for LocalFeed {
         signals.extend(self.reviews.advance(core, &ctx, &mut |unit, commit| {
             let (repo, units) = (parts.repo.clone(), parts.units.clone());
             let (steps, limiter) = (steps(parts, unit), parts.limiter.clone());
-            spawn_gate(repo, units, unit.to_owned(), commit.to_owned(), steps, limiter)
+            let (unit, commit) = (unit.to_owned(), commit.to_owned());
+            spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
         signals
