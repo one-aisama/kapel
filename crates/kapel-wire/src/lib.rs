@@ -21,6 +21,7 @@ pub mod linestart;
 pub mod merge;
 pub mod mergeadmit;
 pub mod mergeapply;
+pub mod mergerun;
 #[cfg(test)]
 pub mod mergetestmap;
 pub mod pick;
