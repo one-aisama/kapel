@@ -56,18 +56,21 @@ fn view_records(document: &str) -> impl Iterator<Item = (u16, String)> {
     })
 }
 
-/// A yes of kind View on this project whose target is the record with its current text.
-fn confirms(word: &OwnerWord, project: &str, target: &str) -> bool {
-    word.kind == WordKind::View
-        && word.verdict == Some(Verdict::Yes)
-        && word.subject.project == project
-        && word.subject.target == target
+/// Whether the latest View word of this project on this target says yes; `words` are
+/// in journal order. Words of another kind, project or target are skipped.
+fn confirmed(words: &[OwnerWord], project: &str, target: &str) -> bool {
+    words
+        .iter()
+        .rev()
+        .find(|word| word.kind == WordKind::View && word.subject.project == project && word.subject.target == target)
+        .is_some_and(|word| word.verdict == Some(Verdict::Yes))
 }
 
-/// The View records that wait for the owner's confirmation, in document order.
+/// The View records that wait for the owner's confirmation, in document order;
+/// `words` are in journal order, and the latest View word on a record decides.
 pub fn waiting(document: &str, project: &str, words: &[OwnerWord]) -> Vec<u16> {
     view_records(document)
-        .filter(|(_, target)| !words.iter().any(|word| confirms(word, project, target)))
+        .filter(|(_, target)| !confirmed(words, project, target))
         .map(|(number, _)| number)
         .collect()
 }
@@ -204,6 +207,30 @@ mod tests {
             yes_for(4),
         ];
         assert_eq!(waiting(DOCUMENT, "p", &words), [3, 1]);
+    }
+
+    #[test]
+    fn the_latest_view_word_on_a_record_decides() {
+        let seen = current(3);
+        let no = || word(WordKind::View, Some(Verdict::No), "p", &seen);
+        let unsaid = word(WordKind::View, None, "p", &seen);
+        assert_eq!(waiting(DOCUMENT, "p", &[yes_for(3), no()]), [3, 1]);
+        assert_eq!(waiting(DOCUMENT, "p", &[no(), yes_for(3)]), [1]);
+        assert_eq!(waiting(DOCUMENT, "p", &[yes_for(3), unsaid]), [3, 1]);
+    }
+
+    #[test]
+    fn a_later_unrelated_no_changes_nothing() {
+        let no = Some(Verdict::No);
+        let seen = current(3);
+        let unrelated = [
+            word(WordKind::Version, no, "p", &seen),
+            word(WordKind::View, no, "other", &seen),
+            word(WordKind::View, no, "p", &current(4)),
+        ];
+        for later in unrelated {
+            assert_eq!(waiting(DOCUMENT, "p", &[yes_for(3), later]), [1]);
+        }
     }
 
     #[test]
