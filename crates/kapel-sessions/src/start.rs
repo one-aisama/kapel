@@ -147,10 +147,16 @@ pub fn start_executor(
     }
 }
 
-/// The starting prompt of an executor: its unit, then the code rules of the project, if any.
+/// How an executor hands in: the program reads the unit folder at the end of its turn (R-015, R-058).
+const HAND_IN: &str = "## Hand-in\n\n\
+Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
+do not create or switch branches. Leave the working tree clean, then end the turn. \
+The program reads the commit itself, so you do not need to report a hash.";
+
+/// The starting prompt of an executor: its unit, how to hand in, then the code rules of the project, if any.
 fn prompt(unit: &Unit, rules: &CodeRules) -> String {
     let mut text = format!(
-        "Unit {}: {}\n{}\nFiles: {}\nCheck: {}",
+        "Unit {}: {}\n{}\nFiles: {}\nCheck: {}\n\n{HAND_IN}",
         unit.id,
         unit.title,
         unit.what,
@@ -223,7 +229,10 @@ unit = [
   { id = "U-001", item = "P-001", title = "One", files = ["a.rs", "b.rs"], size = 10, check = "run it", what = "do one" },
 ]
 "#;
-    const TASK: &str = "Unit U-001: One\ndo one\nFiles: a.rs, b.rs\nCheck: run it";
+    const TASK: &str = "Unit U-001: One\ndo one\nFiles: a.rs, b.rs\nCheck: run it\n\n## Hand-in\n\n\
+Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
+do not create or switch branches. Leave the working tree clean, then end the turn. \
+The program reads the commit itself, so you do not need to report a hash.";
 
     fn rules(ids: &[&str]) -> CodeRules {
         let rule = |id: &&str| CodeRule {
