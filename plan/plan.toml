@@ -8139,3 +8139,15 @@ files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/Cargo.toml", "Carg
 size = 100
 check = "cargo test -p kapel-runs"
 what = """In local.rs (R-053, R-058): `Step { name: String, run: String, heavy: bool, timeout_secs: u64 }` and `run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> kapel_gate::steps::Gate`. Start from Gate::planned over the step names and fill exits in order; stop after the first step whose exit is not Some(0) (the later ones stay None). Command of a step, in `folder`: `timeout -k 5 <secs> bash -c <run>`; a heavy step is `<limiter.prefix...> timeout -k 5 <secs> bash -c <run>` with limiter.env added to its environment (a light step gets neither). stdin, stdout and stderr are Stdio::null (no pipe that a left-over child could hold open). exit None (no result, never red): the command cannot be started, it ends without a code (signal), code 124 or 137 (timeout), or - heavy step with a non-empty prefix only - limiter.busy_code. Any other code is Some(code). A timeout_secs of 0 gives None without running (for `timeout` 0 means no limit). On a non-unix system run_gate returns the planned gate with every exit None (it must not run Windows timeout.exe, whose failure would read as red); put the real-run tests under #[cfg(unix)] and keep the crate building and clippy-clean on Windows. Add dependency kapel-gate (path). Tests in a temp folder with a drop guard that removes it: green two steps in the given folder; red stops and leaves the rest None; a sleep over a 1 s timeout is None; a heavy step goes through a fake prefix (for example `env` with a variable from limiter.env that the step checks) and busy code from a fake limiter script gives None while the same code of a light step is red."""
+
+# ---------- units added by a sub-center for item P-026: end-to-end run of kapel serve, group L
+
+[[unit]]
+id = "U-668"
+item = "P-026"
+title = "kapel-wire: an executor that ended without handing in leaves its unit stuck (Signal::NoHandIn)"
+deps = ["U-665"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/gated.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-015, R-091. New Signal::NoHandIn { unit: String }: the executor's turn ended with no commit. The unit must be running with an open run, else LoopError::NotRunning and nothing recorded. In one core.batch: the open run finishes with RunOutcome::NoResult on its device, the active line ends, the unit moves to Stuck by the program; the outcome is StepOutcome::NeedsCenter. Reuse what the Worked and Gated steps already do to end a run (one shared helper rather than a third copy); the logic may live in gated.rs to keep buildloop.rs small. Test: Next, then NoHandIn gives NeedsCenter, status Stuck, run finished with no result, no active line; a second NoHandIn is NotRunning and records nothing."""
