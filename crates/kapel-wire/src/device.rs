@@ -318,6 +318,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_leaves_a_withdrawn_device_withdrawn() -> R {
+        let (_dir, mut core, mut pool) = live("fail-reconnect")?;
+        let cards = parse_devices(&card("a")).map_err(|e| e.to_string())?;
+        let a = id("a")?;
+        pool.retire(&a).map_err(|e| format!("{e:?}"))?;
+        // No seq follows the maximum, so the one record of the reconnection fails.
+        let mut last = draft("note", Role::Program, None, json!({}));
+        last.seq = u64::MAX;
+        core.append(last)?;
+        let before = core.events_after(0).len();
+        let result = reconnect_device(&mut core, &mut pool, cards[0].clone(), 2000);
+        assert!(matches!(result, Err(ReconnectError::Core(CoreError::SeqExhausted))));
+        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(pool.state(&a), Some(PoolState::Retired));
+        Ok(())
+    }
+
+    #[test]
     fn reconnecting_an_unknown_or_in_pool_device_writes_nothing() -> R {
         let (_dir, mut core, mut pool) = live("reconnect-refused")?;
         let cards = parse_devices(&format!("{}{}", card("a"), card("z"))).map_err(|e| e.to_string())?;
