@@ -8051,3 +8051,25 @@ files = ["crates/kapel-sessions/src/workrules.rs", "crates/kapel-sessions/src/li
 size = 80
 check = "cargo test -p kapel-sessions"
 what = """R-006, R-057, R-088: without rules `decide` answers no to every tool of a worker. New module workrules.rs with `executor_rules() -> Vec<PermRule>` and `reviewer_rules() -> Vec<PermRule>`, exported from lib.rs. Executor allows exactly Read, Glob, Grep, Write, Edit, MultiEdit, Bash (writes and Bash stay behind the write guard hook and the sandbox, which these rules do not replace); reviewer allows exactly Read, Glob, Grep, Bash. Both deny the network tools WebFetch and WebSearch with class Security (denied until the owner's word). Any other tool stays without a rule. Tests through `decide` and `decide_guarded`: each allowed tool is allowed, the network tools are denied, an unlisted tool gives DenyNoRule, the reviewer has no rule for Write, Edit, MultiEdit, NotebookEdit, and under write roots a Write outside them is still denied by the guard for the executor and a Write is denied for a reviewer with empty write roots."""
+
+# ---------- units added by a sub-center for item P-026: SC-50: end-to-end run, group S
+
+[[unit]]
+id = "U-660"
+item = "P-026"
+title = "The executor prompt says how to hand in the result"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """R-015, R-058: the executor hands in by the program reading its unit folder at the end of its turn; there is no hand-in command or tool call, and today the prompt never says to commit. The starting prompt of an executor (fn prompt in start.rs) gets a hand-in section after the Check line and before the code rules section: work in the current folder, when the unit's check passes commit all the work on the current branch (do not create or switch branches), leave the working tree clean, then end the turn; the program reads the commit itself, so no report of a hash is needed. Update the exact-prompt tests so they still compare the whole prompt."""
+
+[[unit]]
+id = "U-661"
+item = "P-026"
+title = "The folder rule ignores letter case on macOS when it looks for a write root in the folder"
+deps = []
+files = ["crates/kapel-sessions/src/folderrule.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """docs/requirements-decisions.md, 'Working folder rule' (R-057): macOS paths are compared ignoring letter case, because its usual disks ignore case, and this may only ADD refusals. So change only the refusing direction of check_folder_on (does the working folder hold a write root): for Os::Macos compare folder and root ignoring ASCII letter case (for example by lowercasing both copies in the `seen` step; the error still reports folder and root as written). The first, passing step (the folder is a root or inside one) and the write guard check_write_on stay exact on macOS: ignoring case there would permit more. Linux stays exact, Windows unchanged. Tests: on macOS folder /p with root /P/wt is refused, also with `..` in the root; on Linux it passes; a macOS folder equal to or inside a root as written still passes. The old expectation that macOS passes /P/wt changes by this decision; keep the Linux case of that test as it is."""
