@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::archive::ArchiveError;
 use crate::copy::CopyError;
 use crate::hookrules::check_hooks;
 use crate::record::{Author, AuthorError};
@@ -43,6 +44,9 @@ pub enum Fault {
     /// The content differs from what copying the origin under this name gives.
     CopyContent,
     Copy(CopyError),
+    Archive(ArchiveError),
+    /// A change of a system after its archive (R-136).
+    Archived,
 }
 
 /// Builds the store from the system events, in the given order; other kinds are skipped.
@@ -53,6 +57,7 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>) ->
             "system_created" => created,
             "system_changed" => changed,
             "system_copied" => copied,
+            "system_archived" => archived,
             _ => continue,
         };
         let broken = |fault| ReplayError { seq: event.seq, fault };
@@ -114,11 +119,22 @@ fn copied(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), 
     Ok(())
 }
 
+/// The store archives with no users: whether a project used the system is checked live,
+/// not on replay.
+fn archived(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
+    let name: String = field(data, "system")?;
+    store.archive(&name, &[], author).map_err(Fault::Archive)?;
+    Ok(())
+}
+
 fn changed(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
     let name: String = field(data, "system")?;
     let (was, became): (System, System) = (field(data, "was")?, field(data, "became")?);
     let entry = store.entries.get_mut(&name);
     let entry = entry.ok_or_else(|| Fault::UnknownName(name.clone()))?;
+    if entry.archived {
+        return Err(Fault::Archived);
+    }
     if was != entry.system {
         return Err(Fault::WasMismatch);
     }
@@ -479,5 +495,57 @@ mod tests {
         let no_word = forged_copy(|data| drop(data.remove("owner_word")));
         let required = CopyError::Refused(StoreError::OwnerWordRequired("secrets".into()));
         assert_eq!(no_word, refused_copy(Fault::Copy(required)));
+    }
+
+    /// The events of `built` with "web" archived by event 4.
+    fn archived_web() -> (SystemStore, Vec<Event>) {
+        let (mut store, mut events) = built();
+        let draft = store.archive("web", &[], &author("s10")).unwrap();
+        events.push(draft.into_event(4, "demo"));
+        (store, events)
+    }
+
+    #[test]
+    fn a_live_archive_replays_to_an_equal_store() {
+        let (store, events) = archived_web();
+        let replayed = replay(&events).unwrap();
+        assert!(replayed.get("web").unwrap().is_archived());
+        assert_eq!(replayed, store);
+    }
+
+    #[test]
+    fn broken_archive_events_are_refused_with_their_seq() {
+        let forged = |alter: fn(&mut Value)| {
+            let mut events = archived_web().1;
+            alter(events[3].data.as_mut().unwrap());
+            replay(&events)
+        };
+        let refused = |fault| Err(ReplayError { seq: 4, fault });
+        let missing = forged(|data| *data = json!({}));
+        assert_eq!(missing, refused(Fault::Data("system")));
+        let unknown = forged(|data| data["system"] = json!("none"));
+        let fault = Fault::Archive(ArchiveError::UnknownName("none".into()));
+        assert_eq!(unknown, refused(fault));
+    }
+
+    #[test]
+    fn a_second_archive_is_refused() {
+        let mut events = archived_web().1;
+        let mut again = events[3].clone();
+        again.seq = 5;
+        events.push(again);
+        let fault = Fault::Archive(ArchiveError::AlreadyArchived("web".into()));
+        assert_eq!(replay(&events), Err(ReplayError { seq: 5, fault }));
+    }
+
+    #[test]
+    fn a_change_after_the_archive_is_refused() {
+        let mut events = archived_web().1;
+        // The archive moves before the last change, which is valid without it.
+        let mut late = events.remove(2);
+        late.seq = 5;
+        events.push(late);
+        let fault = Fault::Archived;
+        assert_eq!(replay(&events), Err(ReplayError { seq: 5, fault }));
     }
 }
