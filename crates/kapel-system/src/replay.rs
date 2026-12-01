@@ -302,6 +302,21 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_security_start_leaves_a_filled_store_unchanged() {
+        let mut store = SystemStore::default();
+        store.create(system("docs"), &author("s7")).unwrap();
+        let before = store.get("docs").cloned();
+        for (guard_off, hook_off, id) in [(true, false, "secrets"), (false, true, "scan")] {
+            let web = starting_off(Class::Security, guard_off, hook_off);
+            let refused = store.create(web, &author("s8"));
+            assert_eq!(refused, Err(StoreError::OwnerWordRequired(id.into())));
+            assert_eq!(store.names(), ["docs"]);
+            // An entry holds both the content and the history.
+            assert_eq!(store.get("docs"), before.as_ref());
+        }
+    }
+
+    #[test]
     fn the_word_starts_security_switched_off_and_replay_needs_it() {
         let mut store = SystemStore::default();
         let web = starting_off(Class::Security, true, true);
