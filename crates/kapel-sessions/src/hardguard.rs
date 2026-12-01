@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::{HookSpec, is_pre_tool_use};
 use kapel_claude::session::{Answer, Rule};
+use kapel_device::card::Os;
 use serde_json::Value;
 
 use crate::decision::{Asker, PermRequest, PermRule, to_answer};
 use crate::guarded::{decide_guarded, objection};
-use crate::launchargs::BashBoundary;
+use crate::launchargs::{BashBoundary, launch_args};
 use crate::start::Started;
 use crate::startsub::SubcenterStart;
 
@@ -24,7 +25,7 @@ pub fn guard_hooks() -> Vec<HookSpec> {
 
 /// The answer to the input of a hook callback: a hook deny for a guard objection or a missing
 /// tool name, otherwise continue. Never a hook allow, so the permission rules still apply.
-pub fn answer_hook(input: &Value, roots: &[PathBuf]) -> Answer {
+pub fn answer_hook(input: &Value, roots: &[PathBuf], boundary: BashBoundary) -> Answer {
     if !is_pre_tool_use(input) {
         return Answer::Continue;
     }
@@ -32,7 +33,7 @@ pub fn answer_hook(input: &Value, roots: &[PathBuf]) -> Answer {
         return Answer::HookDeny("write guard: hook input has no string tool_name".into());
     };
     let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
-    match objection(tool, tool_input, roots, BashBoundary::Lexical) {
+    match objection(tool, tool_input, roots, boundary) {
         Some(why) => Answer::HookDeny(why),
         None => Answer::Continue,
     }
@@ -40,7 +41,12 @@ pub fn answer_hook(input: &Value, roots: &[PathBuf]) -> Answer {
 
 /// The rule of a session: permission requests go through the guarded decision, hook callbacks
 /// through the guard. `write_roots` is `None` for an unrestricted session.
-pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<PathBuf>>) -> Rule {
+pub fn session_rule(
+    rules: Vec<PermRule>,
+    asker: Asker,
+    write_roots: Option<Vec<PathBuf>>,
+    boundary: BashBoundary,
+) -> Rule {
     Box::new(move |incoming| match incoming {
         Incoming::CanUseTool { tool_name, input, .. } => {
             let req = PermRequest {
@@ -49,40 +55,49 @@ pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<
                 asker,
             };
             let roots = write_roots.as_deref();
-            to_answer(&decide_guarded(&rules, &req, roots, BashBoundary::Lexical))
+            to_answer(&decide_guarded(&rules, &req, roots, boundary))
         }
         Incoming::HookCallback { input, .. } => Some(match &write_roots {
-            Some(roots) => answer_hook(input, roots),
+            Some(roots) => answer_hook(input, roots, boundary),
             None => Answer::Continue,
         }),
         _ => None,
     })
 }
 
-/// What a caller passes to the Claude session of a worker; a worker is always restricted, also
-/// one with no write root.
-impl Started {
+/// What a caller passes to the Claude session it launches; all of it comes from one device OS.
+pub struct Launch {
+    /// The launch arguments.
+    pub args: Vec<String>,
     /// The hooks to register.
-    pub fn hooks(&self) -> Vec<HookSpec> {
-        guard_hooks()
-    }
-
+    pub hooks: Vec<HookSpec>,
     /// The rule of the session.
-    pub fn rule(&self, rules: Vec<PermRule>) -> Rule {
-        session_rule(rules, Asker::Executor, Some(self.write_roots.clone()))
+    pub rule: Rule,
+}
+
+/// A restricted launch: the OS gives one boundary for both the arguments and the rule.
+fn restricted_launch(os: Os, rules: Vec<PermRule>, asker: Asker, write_roots: &[PathBuf]) -> Launch {
+    let boundary = BashBoundary::of(os);
+    Launch {
+        args: launch_args(boundary, Some(write_roots)),
+        hooks: guard_hooks(),
+        rule: session_rule(rules, asker, Some(write_roots.to_vec()), boundary),
     }
 }
 
-/// What a caller passes to the Claude session of a sub-center; it is always restricted.
-impl SubcenterStart {
-    /// The hooks to register.
-    pub fn hooks(&self) -> Vec<HookSpec> {
-        guard_hooks()
+/// A worker is always restricted, also one with no write root.
+impl Started {
+    /// The launch of the session on a device of this OS.
+    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Launch {
+        restricted_launch(os, rules, Asker::Executor, &self.write_roots)
     }
+}
 
-    /// The rule of the session.
-    pub fn rule(&self, rules: Vec<PermRule>) -> Rule {
-        session_rule(rules, Asker::Center, Some(self.write_roots.clone()))
+/// A sub-center is always restricted.
+impl SubcenterStart {
+    /// The launch of the session on a device of this OS.
+    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Launch {
+        restricted_launch(os, rules, Asker::Center, &self.write_roots)
     }
 }
 
@@ -156,7 +171,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     }
 
     fn assert_denied(input: &Value, why: &str) {
-        let got = answer_hook(input, &roots());
+        let got = answer_hook(input, &roots(), BashBoundary::Lexical);
         assert!(
             matches!(&got, Answer::HookDeny(m) if m.starts_with("write guard: ") && m.contains(why)),
             "{input}: {got:?}"
@@ -179,17 +194,19 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             assert_denied(&hook(tool, &input), "path is outside the worktrees");
         }
         for (tool, input) in uses(&repo("wt/a.rs")) {
-            assert_eq!(answer_hook(&hook(tool, &input), &roots()), Answer::Continue, "{tool}");
+            let got = answer_hook(&hook(tool, &input), &roots(), BashBoundary::Lexical);
+            assert_eq!(got, Answer::Continue, "{tool}");
         }
     }
 
     #[test]
     fn a_read_and_another_event_continue() {
         let outside = json!({ "file_path": repo("a.rs") });
-        assert_eq!(answer_hook(&hook("Read", &outside), &roots()), Answer::Continue);
+        let answer = |input: &Value| answer_hook(input, &roots(), BashBoundary::Lexical);
+        assert_eq!(answer(&hook("Read", &outside)), Answer::Continue);
         let mut other = hook("Write", &outside);
         other["hook_event_name"] = json!("PostToolUse");
-        assert_eq!(answer_hook(&other, &roots()), Answer::Continue);
+        assert_eq!(answer(&other), Answer::Continue);
     }
 
     #[test]
@@ -209,7 +226,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
                 effect,
                 class,
             };
-            session_rule(vec![all], Asker::Executor, write_roots)
+            session_rule(vec![all], Asker::Executor, write_roots, BashBoundary::Lexical)
         };
         let ask = |tool: &str, input: &Value| Incoming::CanUseTool {
             request_id: "q".into(),
@@ -250,10 +267,14 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         }];
         let got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
         assert!(got.write_roots.is_empty());
-        assert_eq!(got.hooks(), guard_hooks());
-        let mut rule = got.rule(allow_all());
+        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
+        assert_eq!(args, launch_args(BashBoundary::Sandbox, Some(&[])));
+        assert_eq!(args.first().map(String::as_str), Some("--settings"));
+        assert!(!args.iter().any(|a| a.starts_with("--add-dir")), "{args:?}");
+        assert_eq!(hooks, guard_hooks());
         let path = std::env::temp_dir().join("wt").join("a.rs");
-        let [(tool, input), ..] = uses(&path);
+        let [(tool, input), .., (bash, command)] = uses(&path);
+        assert_eq!(rule(&callback(hook(bash, &command))), Some(Answer::Continue));
         let answer = rule(&callback(hook(tool, &input)));
         assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
         let ask = Incoming::CanUseTool {
@@ -263,6 +284,12 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         };
         let answer = rule(&ask);
         assert!(matches!(answer, Some(Answer::Deny(_))), "{answer:?}");
+
+        let mut windows = got.launch(Os::Windows, allow_all());
+        assert!(windows.args.is_empty(), "{:?}", windows.args);
+        assert_eq!(windows.hooks, guard_hooks());
+        let answer = (windows.rule)(&callback(hook(bash, &command)));
+        assert!(matches!(answer, Some(Answer::HookDeny(_))), "{answer:?}");
     }
 
     #[test]
@@ -270,8 +297,15 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
         let code_rules = CodeRules::new(Vec::new()).expect("valid rules");
         let got = start_executor(request(), "p", "U-001", &plan(), &statuses, &code_rules, None).expect("started");
-        assert_eq!(got.hooks(), guard_hooks());
-        let mut rule = got.rule(allow_all());
+        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
+        assert_eq!(hooks, guard_hooks());
+        assert!(!got.write_roots.is_empty());
+        let added: Vec<String> = got
+            .write_roots
+            .iter()
+            .map(|r| format!("--add-dir={}", r.display()))
+            .collect();
+        assert_eq!(args[2..], added);
         let temp = std::env::temp_dir();
         let [(tool, inside), ..] = uses(&temp.join("wt").join("a.rs"));
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
@@ -296,8 +330,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         };
         let roots = vec![root.clone()];
         let got = start_subcenter(req.session, req.system, "S-1".into(), "p", roots, &[], scope, 2).expect("started");
-        assert_eq!(got.hooks(), guard_hooks());
-        let mut rule = got.rule(allow_all());
+        let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all());
+        assert_eq!(hooks, guard_hooks());
+        assert_eq!(args[2..], [format!("--add-dir={}", root.display())]);
         let [(tool, inside), ..] = uses(&root.join("a.rs"));
         assert_eq!(rule(&callback(hook(tool, &inside))), Some(Answer::Continue));
         let [(tool, in_folder), ..] = uses(&session_folder.join("a.rs"));
