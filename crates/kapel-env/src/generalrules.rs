@@ -39,7 +39,7 @@ mod tests {
         assert_eq!(count, Ok(40));
         let all_general = |s: &CodeRules| s.rules().iter().all(|r| r.scope == RuleScope::General);
         assert!(loaded.as_ref().is_ok_and(all_general));
-        assert_eq!(loaded.as_ref().map(CodeRules::for_new_project), loaded.clone().as_ref());
+        assert!(loaded.is_ok_and(|s| s.for_new_project() == s));
     }
 
     #[test]
