@@ -10997,7 +10997,7 @@ what = """Module draw/window.rs: Frame {cx0, cx1} with label start and state edg
 id = "U-924"
 item = "P-038"
 title = "TUI table rows with the state column at the right edge"
-deps = ["U-923"]
+deps = ["U-1066"]
 files = ["crates/kapel-tui/src/draw/table.rs", "crates/kapel-tui/src/draw/mod.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -12482,3 +12482,25 @@ files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs",
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In centerfacts.rs, case_prompt gets the section `## What the journal says` between the `Code:` line and `## Answer`: one line `<kind> <data as compact JSON>` for each of the last 20 events, in journal order, that name the unit (event.unit or data.unit is the unit id) and whose kind is one of gate_result, system_gate_result, review_verdict, merge_failed, merge_blocked, review_failed, executor_gave_up, session_start_rejected, session_dropped, result_refused, center_decision, inbox_item_answered (for inbox_item_answered match data.unit_to_release); events of another project are left out except kinds gate_result, system_gate_result, review_verdict and inbox_item_answered, which are journaled under a fixed project name; a line longer than 2000 characters is cut at a character boundary. Tests: another unit's and another project's events are absent, only the last 20 are kept, a long multi-byte line is cut safely. Keep tests compact (one fixture, shared helpers); the limit of 150 added lines counts tests too."""
+
+# ---------- cut of U-923 by the center: over the size limit: 196 lines. U-923 dropped; its draft is on unit/U-923.
+
+[[unit]]
+id = "U-1065"
+item = "P-038"
+title = "TUI window rectangle and frame"
+deps = ["U-922"]
+files = ["crates/kapel-tui/src/draw/window.rs", "crates/kapel-tui/src/draw/hit.rs", "crates/kapel-tui/src/draw/mod.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/window.rs: Frame {cx0, cx1} with label start, state edge and content width, window_band(screen), window_rect(screen, small) depending only on terminal size and class (one width about 62 percent, centred), frame(buf, rect, title, hits) with title left and a close mark right. draw/hit.rs: enum Hit (Menu, HomeRow(usize), Place, Notices, Prev, Next, Row(usize), Tab(usize), Close, Slash(usize), Answer(usize, char)). Tests with a ratatui Buffer: same rectangle regardless of content, centred, never outside the screen at 60x20 and 200x60. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1066"
+item = "P-038"
+title = "TUI simple window rows and answer keys"
+deps = ["U-1065"]
+files = ["crates/kapel-tui/src/draw/window.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In draw/window.rs: simple_row drawing of Blank, Head (with a rule to the right edge), Text and Keys rows, and draw_keys returning the rect and key character of each answer. Tests with a ratatui Buffer. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
