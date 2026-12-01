@@ -7795,3 +7795,25 @@ files = ["crates/kapel-sessions/src/writeguard.rs", "crates/kapel-sessions/src/b
 size = 40
 check = "cargo test -p kapel-sessions"
 what = """R-057; docs/requirements-decisions.md 'Sandboxed sessions'. Remove the host-bound public wrappers check_write and check_command (writeguard.rs, bashguard.rs, lib.rs exports) now that no production code calls them; where the existing tests use them, a test-only helper with the same name inside the test module keeps the diff small. No cfg!(windows) is left in non-test code of writeguard.rs and bashguard.rs."""
+
+# ---------- units added by a sub-center for item P-006: SC-47: the device card lists what a device needs to run sessions (R-057, R-061)
+
+[[unit]]
+id = "U-637"
+item = "P-006"
+title = "kapel-device: a session fits only a device whose card lists the programs sessions need"
+deps = []
+files = ["crates/kapel-device/src/card.rs", "crates/kapel-device/src/fit.rs"]
+size = 80
+check = "cargo test -p kapel-device"
+what = """R-057, R-061; docs/requirements-decisions.md 'Sandboxed sessions' and docs/claude-code-stream.md 'Bash sandbox': the device card lists the programs a device needs to run sessions; on Linux bubblewrap and socat. In card.rs add `pub fn session_programs(os: Os) -> &'static [&'static str]`: Linux -> ["bwrap", "socat"] (the card's program keys are command names, because the probe runs the command; bwrap is the command of bubblewrap, say so in a doc comment), Windows and Macos -> empty. In fit.rs add `pub fn fit_session(pool, loads, need)`: like fit, and in addition a device is kept only when its card lists every one of session_programs(card.os); the refusal is NoFit::NoDeviceWithProgram, at the same stage as the need's programs (share one private function with fit; fit's behaviour does not change). Tests: a Linux device without socat or without bwrap is refused for a session while fit still returns it; a Linux device with both is returned; a Windows device needs neither; with two Linux devices only the complete one is returned."""
+
+[[unit]]
+id = "U-638"
+item = "P-006"
+title = "kapel-device: the probe reads the socat version from socat -V"
+deps = []
+files = ["crates/kapel-device/src/probe.rs"]
+size = 40
+check = "cargo test -p kapel-device"
+what = """R-057, R-062. The probe plan asks every program with `<name> --version` and keeps the first line. socat documents -V (print version and feature information), not --version, and its output carries a line starting 'socat version <number>' that is not necessarily the first. In probe.rs, for the program name socat on a POSIX plan (Linux), the command takes the first line of `socat -V` output that starts with 'socat version' (still guarded by command -v; same key program:socat). Other programs and the Windows plan are unchanged. Tests: the Linux step for socat uses -V and the version line filter and not --version; bwrap keeps --version; a parsed line 'socat version 1.8.0.0 on ...' confirms a card that says 1.8.0.0 (confirm.rs test or in probe.rs through confirm). Do not run socat in tests."""
