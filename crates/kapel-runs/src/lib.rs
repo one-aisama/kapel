@@ -12,3 +12,4 @@ pub mod prepare;
 pub mod run;
 pub mod sandbox;
 pub mod slotwait;
+pub mod unpin;
