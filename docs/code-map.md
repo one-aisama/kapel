@@ -157,6 +157,7 @@
 | `crates/kapel-runs/src/slotwait.rs` | A wait for a run slot is a list entry with a threshold (R-072). |
 | `crates/kapel-sessions/src/capcheck.rs` | Start check of a session: pinned version and required capabilities per device (R-008). |
 | `crates/kapel-sessions/src/decision.rs` | Permission decision by rules and question routing (R-006). |
+| `crates/kapel-sessions/src/guarded.rs` | Write guard applied to a session's permission requests (R-016). |
 | `crates/kapel-sessions/src/lib.rs` | Kapel sessions: session parameter types and the session record (R-004, R-013). |
 | `crates/kapel-sessions/src/params.rs` | Session parameters: effort, permissions, role variant, system reference (R-013). |
 | `crates/kapel-sessions/src/record.rs` | Session record: parameters, creation and resume by number (R-004, R-013). |
