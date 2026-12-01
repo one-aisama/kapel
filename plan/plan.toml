@@ -11097,7 +11097,7 @@ what = """src/data/card.rs (R-127): WorkState {Active, Waiting, Removed, Postpon
 id = "U-934"
 item = "P-038"
 title = "TUI project card data: state, information and settings"
-deps = ["U-933"]
+deps = ["U-1159"]
 files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/sample/cardinfo.rs", "crates/kapel-tui/src/sample/mod.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -13492,3 +13492,25 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-109, R-025. In crates/kapel/src/wire_steps.rs add the steps Requirements (form_check is the real kapel_reqs::form::check of the requirements text: exit 0 green, else red, the findings go in the error) and Plan (items = number of plan items of the loaded plan). Tests: both pass on a sample project walked through the earlier steps (the steps between them are journaled by the test with step_event); a requirements document with a finding is refused with the finding in the error; an empty plan is refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers (150 added lines at most counting tests)."""
+
+# ---------- cut of U-933 by the center: over the size limit: 189 lines. U-933 dropped; its draft is on unit/U-933.
+
+[[unit]]
+id = "U-1158"
+item = "P-038"
+title = "TUI project structure data types and trait"
+deps = ["U-932"]
+files = ["crates/kapel-tui/src/data/card.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """src/data/card.rs (R-127): WorkState {Active, Waiting, Removed, Postponed, New}; Work {id, title, state, note: Option<String>}; Section {title, sections: Vec<Section>, works: Vec<Work>} (parts and sub-parts never change); PartState {Active, Waiting, Empty} derived from the live works of a section and its sub-sections; Structure {parts, done: Vec<(date, name)>}; CardSource: structure(project) -> Structure, set_work_state(project, work id, WorkState), set_owner_word(project, work id, text), add_remark(project, work id, text) (a new work in the same section), each -> Result<(), Refusal> (empty structure and Unavailable by default). Test: derived state ignores removed and postponed works. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Part, Sub, Work; src/pages/projects.rs derived). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1159"
+item = "P-038"
+title = "TUI sample project structure and work actions"
+deps = ["U-1158"]
+files = ["crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/sample/card.rs: the template's structure trees of shop-bot, crm-sync and kapel in English with the journal of finished works, implementing the structure methods of CardSource, including set_work_state, set_owner_word and add_remark. Tests: a remark lands in the same section; a state change shows in the structure. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Part, Sub, Work; src/pages/projects.rs derived). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
