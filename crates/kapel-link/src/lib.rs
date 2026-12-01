@@ -2,12 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod action;
 pub mod other;
 pub mod page;
 pub mod projects;
 pub mod query;
 pub mod work;
 
+pub use action::{Action, NewProject, Reply};
 pub use other::{
     Ask, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind, ProjectSettings,
     SettingRow, SystemRow,
@@ -40,4 +42,10 @@ pub enum LinkError {
     Refused { reason: String },
     Unavailable { reason: String },
     Transport { reason: String },
+}
+
+/// The data the TUI reads and the owner actions it takes (R-120, R-125).
+pub trait Link {
+    fn page(&mut self, q: &Query) -> Result<Page, LinkError>;
+    fn act(&mut self, a: &Action) -> Result<Done, LinkError>;
 }
