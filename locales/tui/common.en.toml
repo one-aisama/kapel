@@ -1,0 +1,10 @@
+# TUI texts of the area `common` (English).
+state_approval = "approval"
+state_active = "active"
+state_waiting = "waiting"
+state_done = "finished"
+job_active = "active"
+job_queued = "queued"
+job_done = "done"
+job_failed = "failed"
+too_small = "The window is too small"

@@ -1,0 +1,10 @@
+# TUI texts of the area `common` (Russian).
+state_approval = "согласование"
+state_active = "активна"
+state_waiting = "в ожидании"
+state_done = "завершена"
+job_active = "активно"
+job_queued = "в очереди"
+job_done = "готово"
+job_failed = "ошибка"
+too_small = "Окно слишком маленькое"
