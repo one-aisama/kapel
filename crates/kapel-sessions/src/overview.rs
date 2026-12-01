@@ -4,9 +4,10 @@ use kapel_journal::Recorded;
 use kapel_model::Role;
 use serde_json::Value;
 
+use crate::outside::{OutsideSession, SeenSession, outside_sessions};
 use crate::registry::{Entry, Registry};
 use crate::state::SessionState;
-use crate::stategroup::{Group, group_of};
+use crate::stategroup::{ALL, Group, group_of};
 
 /// One session of Kapel as the overview shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,24 @@ pub fn session_rows(registry: &Registry, events: &[Recorded], now_ms: u64) -> Ve
         .into_iter()
         .map(|entry| row(entry, events, now_ms))
         .collect()
+}
+
+/// Kapel's sessions by state group, and apart from them the sessions from outside (R-009).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overview {
+    /// All four groups in display order, empty ones too.
+    pub groups: Vec<(Group, Vec<SessionRow>)>,
+    pub outside: Vec<OutsideSession>,
+}
+
+/// The rows of `session_rows` split by group; the outside sessions are in no group.
+pub fn sessions_by_state(registry: &Registry, events: &[Recorded], seen: &[SeenSession], now_ms: u64) -> Overview {
+    let rows = session_rows(registry, events, now_ms);
+    let of = |group| rows.iter().filter(|r| r.group == group).cloned().collect();
+    Overview {
+        groups: ALL.into_iter().map(|group| (group, of(group))).collect(),
+        outside: outside_sessions(registry, seen),
+    }
 }
 
 fn row(entry: &Entry, events: &[Recorded], now_ms: u64) -> SessionRow {
@@ -94,7 +113,12 @@ mod tests {
 
     /// Append the events, each with its unit, to a temp journal; their times differ.
     fn journal(items: Vec<(NewEvent, Option<&str>)>) -> Vec<Recorded> {
-        let path = std::env::temp_dir().join(format!("kapel-overview-{}.jsonl", std::process::id()));
+        let file = format!(
+            "kapel-overview-{}-{:?}.jsonl",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        let path = std::env::temp_dir().join(file);
         drop(std::fs::remove_file(&path));
         let mut journal = Journal::open(&path).unwrap();
         let events = items
@@ -154,5 +178,77 @@ mod tests {
         let early = session_rows(&registry, &events, 0);
         assert_eq!(early.iter().map(|r| r.age_ms).collect::<Vec<_>>(), [0, 0]);
         assert!(session_rows(&Registry::default(), &[], now).is_empty());
+    }
+
+    /// The groups with the session numbers in each.
+    fn numbers(overview: &Overview) -> Vec<(Group, Vec<&str>)> {
+        let groups = overview.groups.iter();
+        groups
+            .map(|(group, rows)| (*group, rows.iter().map(|r| r.number.as_str()).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn sessions_are_grouped_by_state_in_display_order() {
+        let [done, idle, busy, asks, also] = ["1", "2", "3", "4", "5"].map(|n| record(n, Role::Executor));
+        let step = |r: &SessionRecord, kind: &str| (event(r, kind, json!({"tool": "Bash"})), None);
+        let events = journal(vec![
+            (created_event(&done, "p"), None),
+            step(&done, "session_init"),
+            step(&done, "session_result"),
+            (created_event(&idle, "p"), None),
+            (created_event(&busy, "p"), None),
+            step(&busy, "session_init"),
+            (created_event(&asks, "p"), None),
+            step(&asks, "session_init"),
+            step(&asks, "permission_request"),
+            (created_event(&also, "p"), None),
+            step(&also, "session_init"),
+        ]);
+        let registry = Registry::from_events(&events);
+        let now = events[10].at_ms() + 1000;
+        let overview = sessions_by_state(&registry, &events, &[], now);
+        let expected = [
+            (Group::NeedsOwner, vec!["4"]),
+            (Group::Working, vec!["3", "5"]),
+            (Group::Waiting, vec!["2"]),
+            (Group::Finished, vec!["1"]),
+        ];
+        assert_eq!(numbers(&overview), expected);
+        let rows = session_rows(&registry, &events, now);
+        for (group, grouped) in &overview.groups {
+            assert!(grouped.iter().eq(rows.iter().filter(|r| r.group == *group)));
+        }
+        assert!(overview.outside.is_empty());
+    }
+
+    #[test]
+    fn outside_sessions_are_apart_and_an_empty_journal_has_empty_groups() {
+        let own = record("1", Role::Executor);
+        let events = journal(vec![
+            (created_event(&own, "p"), None),
+            (event(&own, "session_init", json!({"harness_session": "h-own"})), None),
+        ]);
+        let registry = Registry::from_events(&events);
+        let seen = ["h-own", "h-far"].map(|id| SeenSession {
+            session_id: Some(id.into()),
+            cwd: "f".into(),
+            kind: "interactive".into(),
+            started_at: 1,
+            pid: Some(10),
+            name: None,
+            state: None,
+            status: None,
+        });
+        let overview = sessions_by_state(&registry, &events, &seen, 0);
+        assert_eq!(overview.outside, outside_sessions(&registry, &seen));
+        let ids: Vec<Option<&str>> = overview.outside.iter().map(|s| s.harness_id.as_deref()).collect();
+        assert_eq!(ids, [Some("h-far")]);
+        let mut expected = ALL.map(|group| (group, Vec::new()));
+        expected[1].1.push("1");
+        assert_eq!(numbers(&overview), expected);
+        let empty = sessions_by_state(&Registry::default(), &journal(vec![]), &[], 0);
+        assert_eq!(empty.groups, ALL.map(|group| (group, Vec::new())));
+        assert!(empty.outside.is_empty());
     }
 }
