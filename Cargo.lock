@@ -270,10 +270,12 @@ dependencies = [
  "kapel-journal",
  "kapel-metrics",
  "kapel-model",
+ "kapel-sessions",
  "kapel-word",
  "serde",
  "serde_json",
  "sha2",
+ "toml",
 ]
 
 [[package]]

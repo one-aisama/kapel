@@ -3,6 +3,7 @@
 pub mod card;
 pub mod corecheck;
 pub mod description;
+pub mod localproject;
 pub mod registry;
 pub mod retelling;
 pub mod rulescore;
