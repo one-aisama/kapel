@@ -2,6 +2,7 @@
 
 pub mod hit;
 pub mod rows;
+pub mod table;
 pub mod view;
 pub mod widgets;
 pub mod window;
