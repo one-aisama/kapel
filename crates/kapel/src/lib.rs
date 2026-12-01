@@ -9,6 +9,7 @@ pub mod harness;
 pub mod host;
 pub mod mergejob;
 mod reviewjournal;
+pub mod reviews;
 pub mod sessiontask;
 pub mod stop;
 pub mod turns;
