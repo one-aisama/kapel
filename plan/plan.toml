@@ -9246,7 +9246,7 @@ what = """R-138. New module envlink.rs in kapel-system. Journal event kinds as c
 id = "U-764"
 item = "P-031"
 title = "connect and disconnect of an environment written to the journal"
-deps = ["U-763"]
+deps = ["U-804"]
 files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/envlife.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -9681,3 +9681,25 @@ files = ["crates/kapel-wire/src/unitdiff.rs"]
 size = 45
 check = "cargo test -p kapel-wire"
 what = """R-052, R-054, R-051. Review note: rust_source in crates/kapel-wire/src/unitdiff.rs still reads the `git show` output of touched .rs files lossily, so invalid bytes in unchanged lines are silently replaced before the weakened-test check. Make a touched .rs file that is not valid UTF-8 on either side an error of its own UnitDiffError variant naming the revision and path (Display included; check that no exhaustive match on UnitDiffError elsewhere in kapel-wire breaks). Public signatures stay. Test in a temp repository: a .rs file with invalid bytes in an unchanged line far from the changed line (so the diff itself is UTF-8) gives that error."""
+
+# ---------- cut of U-763 by the center: over size: about 180 added lines against 150. U-763 dropped; its draft is on unit/U-763.
+
+[[unit]]
+id = "U-803"
+item = "P-031"
+title = "connected environments with history, folded from the journal"
+deps = ["U-762"]
+files = ["crates/kapel-system/src/lib.rs", "crates/kapel-system/src/envlink.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-138. Module envlink.rs in kapel-system from the draft: the two event kind constants, LinkKind, link_event, LinkEntry, Environments with from_events, is_connected, connected and history_of, the module line in lib.rs, the code map. One test, reconnect_keeps_history_and_skips_what_changes_nothing with its helper (the helper must not use unwrap outside what the lints allow in tests; follow the draft if the gate accepts it). Leave LinkError, can_connect, can_disconnect and the test refusals to the next unit."""
+
+[[unit]]
+id = "U-804"
+item = "P-031"
+title = "refusals of connect and disconnect of an environment"
+deps = ["U-803"]
+files = ["crates/kapel-system/src/envlink.rs"]
+size = 65
+check = "cargo test -p kapel-system"
+what = """R-138. Add to envlink.rs from the draft: LinkError (Blank, AlreadyConnected, NotConnected, InUse carrying envuse::InUse) with Display and Error, Environments::can_connect and can_disconnect (open holds only open sessions; a disconnect uses envuse::check_disconnect), and the test refusals."""
