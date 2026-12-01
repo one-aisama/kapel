@@ -1,0 +1,148 @@
+//! The stored rules core checked again against the current rules and limit (R-085).
+
+use crate::rulescore::RulesCore;
+use crate::steplog::{principles, progress};
+use crate::template::Step;
+use kapel_env::coderules::CodeRules;
+use kapel_env::rulescore::CoreCheck;
+use kapel_journal::Recorded;
+use kapel_metrics::Settings;
+
+/// The Principles step is passed but its event keeps no readable principles, so the core cannot be rebuilt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoStoredPrinciples;
+
+/// Rebuilds the core from the journaled principles and the current code rules and checks it against
+/// the current settings; `None` while the Principles step is not passed. Only reads.
+pub fn recheck_core(
+    project: &str,
+    events: &[Recorded],
+    code_rules: &CodeRules,
+    settings: &Settings,
+) -> Result<Option<CoreCheck>, NoStoredPrinciples> {
+    if matches!(
+        progress(project, events).next(),
+        Some(Step::Description | Step::Principles)
+    ) {
+        return Ok(None);
+    }
+    let kept = principles(project, events).ok_or(NoStoredPrinciples)?;
+    Ok(Some(RulesCore::build(&kept, code_rules).check(settings)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::card::{ProjectKind, register};
+    use crate::registry::registration_event;
+    use crate::sample::Sample;
+    use crate::steplog::{record, rules_core, step_event};
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::coderules::{CodeRule, RuleScope};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::{Event, Journal, Who, read_all};
+    use kapel_model::Role;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    fn who() -> Who {
+        Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    /// Registers the new project "p", writes the events through a journal and reads all back.
+    fn journaled(name: &str, events: Vec<Event>) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        let default = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "p", ProjectKind::New, &default).map_err(|e| format!("{e:?}"))?;
+        let dir = std::env::temp_dir().join(format!("kapel-project-recheck-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("journal.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut journal = Journal::open(&path)?;
+        for event in std::iter::once(registration_event(&reg, who())?).chain(events) {
+            journal.append(event)?;
+        }
+        let read = read_all(&path)?.events;
+        std::fs::remove_dir_all(&dir)?;
+        Ok(read)
+    }
+
+    /// The sample's code rules with another text for the rules of one scope.
+    fn with_text(sample: &Sample, scope: RuleScope, text: &str) -> Result<CodeRules, Box<dyn std::error::Error>> {
+        let changed = |rule: &CodeRule| match rule.scope == scope {
+            true => CodeRule {
+                text: text.into(),
+                ..rule.clone()
+            },
+            false => rule.clone(),
+        };
+        let rules = sample.code_rules.rules().iter().map(changed).collect();
+        Ok(CodeRules::new(rules).map_err(|e| format!("{e:?}"))?)
+    }
+
+    #[test]
+    fn the_stored_core_follows_the_current_rules_and_limit() -> Outcome {
+        let mut sample = Sample::sound();
+        let mut written = Vec::new();
+        for evidence in sample.evidence().iter().take(2) {
+            let events = journaled("steps", written.clone())?;
+            let early = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+            assert_eq!(early, Ok(None));
+            written.push(record("p", &events, who(), evidence).map_err(|e| format!("{e:?}"))?);
+        }
+        let events = journaled("passed", written)?;
+        let other = recheck_core("q", &events, &sample.code_rules, &sample.settings);
+        assert_eq!(other, Ok(None));
+        let lines = rules_core("p", &events).ok_or("no rules core")?.lines().count();
+        let unchanged = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+        assert_eq!(unchanged, Ok(Some(CoreCheck { lines, limit: 200 })));
+        assert_eq!(unchanged.map(|check| check.map(|c| c.is_red())), Ok(Some(false)));
+
+        for (limit, red) in [(lines - 1, true), (lines, false)] {
+            let value = u64::try_from(limit)?;
+            let changed = sample.settings.change("rules_core_limit", value, "center", "test", 1);
+            assert_eq!(changed, Ok(()));
+            let check = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+            assert_eq!(check, Ok(Some(CoreCheck { lines, limit })));
+            assert_eq!(check.map(|check| check.map(|c| c.is_red())), Ok(Some(red)));
+        }
+
+        let general = with_text(&sample, RuleScope::General, "one\ntwo\nthree")?;
+        let longer = recheck_core("p", &events, &general, &sample.settings);
+        let expected = CoreCheck {
+            lines: lines + 2,
+            limit: lines,
+        };
+        assert_eq!(longer, Ok(Some(expected)));
+        assert!(expected.is_red());
+        let own = with_text(&sample, RuleScope::ProjectOnly, "one\ntwo\nthree")?;
+        let same = recheck_core("p", &events, &own, &sample.settings);
+        assert_eq!(same, Ok(Some(CoreCheck { lines, limit: lines })));
+        Ok(())
+    }
+
+    #[test]
+    fn a_passed_step_without_principles_is_an_error() -> Outcome {
+        let sample = Sample::sound();
+        let done = [Step::Description, Step::Principles].map(|step| step_event("p", step, who()));
+        let events = journaled("unkept", done.to_vec())?;
+        let check = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+        assert_eq!(check, Err(NoStoredPrinciples));
+        Ok(())
+    }
+}
