@@ -25,21 +25,27 @@ async fn next(session: &mut Session) -> R<Incoming> {
     Ok(timeout(LIMIT, session.next()).await?.ok_or("closed")??)
 }
 
-/// A session whose harness asks to use this tool, with its request held for `S-1` and left unanswered.
-async fn asking(tool: &str) -> R<(Session, OpenRequests, Incoming)> {
+/// A session of the harness with these arguments, with its request held for `S-1` and left unanswered.
+async fn held(args: &[&str]) -> R<(Session, OpenRequests, Incoming)> {
     let program = fake_asking()?;
     let program = program.to_str().ok_or("path is not UTF-8")?;
-    let args = [tool.to_string()];
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
     let rule = Box::new(|_: &Incoming| None);
     let mut session = timeout(LIMIT, Session::start(program, &args, &[], &[], rule)).await??;
     assert!(matches!(next(&mut session).await?, Incoming::Init { .. }));
     let asked = next(&mut session).await?;
+    let mut open = OpenRequests::default();
+    assert!(open.hold("S-1", &asked));
+    Ok((session, open, asked))
+}
+
+/// A held session whose harness asks to use this tool and stays, past the echo of initialize.
+async fn asking(tool: &str) -> R<(Session, OpenRequests, Incoming)> {
+    let (mut session, open, asked) = held(&[tool]).await?;
     let Incoming::Other(initialize) = next(&mut session).await? else {
         return Err("no echo of initialize".into());
     };
     assert_eq!(initialize["request"]["subtype"], "initialize");
-    let mut open = OpenRequests::default();
-    assert!(open.hold("S-1", &asked));
     Ok((session, open, asked))
 }
 
@@ -76,6 +82,19 @@ async fn allow_reaches_the_process_and_closes_the_request() -> R {
     assert!(no_open_request(second));
 
     timeout(LIMIT, session.close()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_send_keeps_the_request_open() -> R {
+    let (mut session, mut open, asked) = held(&["Bash", "exit"]).await?;
+    // None: the process is gone.
+    assert!(timeout(LIMIT, session.next()).await?.is_none());
+
+    let reply = OwnerReply::Allow;
+    let failed = timeout(LIMIT, answer_open(&mut open, "S-1", &reply, &mut session)).await?;
+    assert!(matches!(failed, Err(OpenAnswerError::Session(_))), "{failed:?}");
+    assert_eq!(open.oldest("S-1"), Some(&asked));
     Ok(())
 }
 
