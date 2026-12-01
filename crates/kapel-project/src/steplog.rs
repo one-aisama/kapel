@@ -374,6 +374,8 @@ mod tests {
         };
         assert!(evidence.passes());
         let event = record("p", &events, who(), &evidence).map_err(|e| format!("{e:?}"))?;
+        let source = event.data.as_ref().and_then(|data| data.get("rules_source"));
+        assert_eq!(source, Some(&serde_json::json!({ "set": "built_in" })));
         let events = journaled("built-in-core-kept", [written.clone(), vec![event]].concat())?;
         assert_eq!(rules_core("p", &events).as_deref(), Some(expected.text()));
 
