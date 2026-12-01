@@ -298,6 +298,7 @@ dependencies = [
 name = "kapel-runs"
 version = "0.1.0"
 dependencies = [
+ "kapel-gate",
  "kapel-model",
  "serde",
  "serde_json",
