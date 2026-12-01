@@ -266,6 +266,40 @@ mod tests {
         Ok(())
     }
 
+    const STOP: &str = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
+
+    #[test]
+    fn refused_stop_like_command_does_not_request_a_stop() -> R {
+        let (mut core, _dir) = core_with_units("refusedstop")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let wrong = "{\"type\":\"command\",\"command\":\"Stop\",\"args\":{}}";
+        assert_eq!(code(&respond_line(&mut core, &mut s, wrong))?, "unknown_command");
+        assert!(!s.stop_requested);
+        Ok(())
+    }
+
+    #[test]
+    fn unrecorded_stop_does_not_request_a_stop() -> R {
+        let (mut core, _dir) = failing_core("failstop")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        assert_eq!(code(&respond_line(&mut core, &mut s, STOP))?, "journal_unwritable");
+        assert!(!s.stop_requested);
+        Ok(())
+    }
+
+    #[test]
+    fn recorded_stop_requests_a_stop() -> R {
+        let (mut core, _dir) = core_with_units("okstop")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let out = respond_line(&mut core, &mut s, STOP);
+        assert_eq!(out, vec![encode_line(&Response::Ack { seq: 3 })?]);
+        assert!(s.stop_requested);
+        Ok(())
+    }
+
     fn seqs(out: &[Response]) -> Vec<u64> {
         out.iter()
             .filter_map(|r| {
