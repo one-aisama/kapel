@@ -63,6 +63,9 @@ pub enum ReplayError {
     Unreadable { seq: u64 },
     #[error("release event {seq} was refused: {cause:?}")]
     Refused { seq: u64, cause: VersionError },
+    /// The owner's latest word on the version before the release record is not a yes.
+    #[error("release event {seq} has no yes of the owner before it")]
+    NoOwnerYes { seq: u64 },
 }
 
 /// The owner's word on the version that no release record of it has used yet.
@@ -141,9 +144,11 @@ fn recorded_word(approved: bool, data: Option<&Value>) -> Option<Word> {
 
 /// Applies one project's recorded answers in journal order to channels that already hold the
 /// published fast versions; the channels change only if all of them apply.
+/// A release needs the owner's latest word on its version before it to say yes (R-042, R-021).
 pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorded]) -> Result<(), ReplayError> {
     let mut next = channels.clone();
-    for e in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+    let records = events.iter().map(Recorded::event).enumerate();
+    for (at, e) in records.filter(|(_, e)| e.project == project) {
         let approved = match e.kind.as_str() {
             RELEASED => true,
             DECLINED => false,
@@ -151,6 +156,14 @@ pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorde
         };
         let seq = e.seq;
         let word = recorded_word(approved, e.data.as_ref()).ok_or(ReplayError::Unreadable { seq })?;
+        if approved {
+            // Words name no project on their event, so the whole journal before the record is read.
+            let before = events.get(..at).unwrap_or_default();
+            let said = latest_version_word(before, project, word.version);
+            if said.and_then(|w| w.verdict) != Some(Verdict::Yes) {
+                return Err(ReplayError::NoOwnerYes { seq });
+            }
+        }
         next.release(Some(&word), &word.version)
             .map_err(|cause| ReplayError::Refused { seq, cause })?;
     }
@@ -353,6 +366,49 @@ mod tests {
             let mut back = published.clone();
             assert_eq!(replay_releases(&mut back, "p", core.events_after(0)), Err(want));
             assert_eq!(back, published);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_record_without_a_yes_before_it_is_a_violation() -> R {
+        const YES: Option<Verdict> = Some(Verdict::Yes);
+        const NO: Option<Verdict> = Some(Verdict::No);
+        // The words before the bad record and after it: project, whether on the next patch, verdict.
+        type Words = &'static [(&'static str, bool, Option<Verdict>)];
+        let cases: [(Words, Words); 6] = [
+            (&[], &[]),
+            (&[], &[("p", false, YES)]),
+            (&[("p", false, YES), ("p", false, NO)], &[]),
+            (&[("p", false, YES), ("p", false, None)], &[]),
+            (&[("q", false, YES)], &[]),
+            (&[("p", true, YES)], &[]),
+        ];
+        for (i, (before, after)) in cases.into_iter().enumerate() {
+            let (_dir, mut core, mut channels, good) = setup(&format!("no-yes-{i}"))?;
+            let v = channels.publish_green(2).map_err(|e| format!("{e:?}"))?;
+            let published = channels.clone();
+            say(&mut core, "p", good, "yes", YES, None)?;
+            let released = release_version(&mut core, "p", &mut channels, &good);
+            assert!(released.is_ok(), "{released:?}");
+            let tell = |core: &mut Core, words: Words| -> R {
+                for &(project, next_patch, verdict) in words {
+                    let patch = v.patch + u32::from(next_patch);
+                    let reason = (verdict == NO).then_some("broken");
+                    say(core, project, Version { patch, ..v }, "word", verdict, reason)?;
+                }
+                Ok(())
+            };
+            tell(&mut core, before)?;
+            let data = json!({"project": "p", "version": v.to_string()});
+            let mut bad = draft(RELEASED, Role::Program, None, data);
+            bad.project = "p".to_string();
+            let seq = core.record(bad)?.event().seq;
+            tell(&mut core, after)?;
+            let mut back = published.clone();
+            let outcome = replay_releases(&mut back, "p", core.events_after(0));
+            assert_eq!(outcome, Err(ReplayError::NoOwnerYes { seq }), "case {i}");
+            assert_eq!(back, published, "case {i}");
         }
         Ok(())
     }

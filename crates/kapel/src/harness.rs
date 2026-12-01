@@ -152,8 +152,11 @@ roles.reviewer = { model = "model-b", effort = "high" }
 
     const PLAN: &str = r#"
 wave = 1
+item = [{ id = "P-001", title = "Item", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what = "do one" }]
 "#;
+
+    const REQUIREMENTS: &str = "### R-001 First\n- What: one\n";
 
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
@@ -174,7 +177,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             units: dir.0.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?,
-            requirements: String::new(),
+            requirements: REQUIREMENTS.into(),
             claude: claude.into(),
             host: Arc::new(Host::new()?),
         };
@@ -212,7 +215,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
 
     #[cfg(unix)]
     #[test]
-    fn an_executor_launch_makes_the_unit_folder_and_runs_claude_in_it() -> Outcome {
+    fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
         use std::process::Command;
         use std::time::{Duration, Instant};
         let dir = temp("launch");
@@ -244,20 +247,57 @@ cat > /dev/null
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
-        let seen = dir.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(seen)?;
+        let seen_file = dir.0.join("claude.seen");
+        let wait_seen = || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !seen_file.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::fs::read_to_string(&seen_file)
+        };
+        let seen = wait_seen()?;
         let lines: Vec<&str> = seen.lines().collect();
         let folder = dir.0.join("units").join("U-1");
-        assert_eq!(lines.first().map(PathBuf::from), Some(folder));
+        assert_eq!(lines.first().map(PathBuf::from).as_ref(), Some(&folder));
         assert!(lines.windows(2).any(|pair| pair == ["--model", "model-a"]), "{seen}");
         for flag in ["--setting-sources=", "--settings"] {
             assert!(lines.contains(&flag), "{flag}: {seen}");
         }
-        assert!(harness.base("U-1").is_some());
+        let base = harness.base("U-1").ok_or("no base")?;
+        std::fs::remove_file(&seen_file)?;
+        let request = harness.request(Role::Reviewer, "U-1")?;
+        let parents = harness.parents("U-1");
+        let plan = &harness.parts.plan;
+        let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, &base, &base)
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let seen = wait_seen()?;
+        let lines: Vec<&str> = seen.lines().collect();
+        assert_eq!(lines.first().map(PathBuf::from), Some(folder));
+        assert!(lines.windows(2).any(|pair| pair == ["--model", "model-b"]), "{seen}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unasked_number_and_a_reviewer_without_a_unit_folder_are_refused() -> Outcome {
+        let dir = temp("refused");
+        let mut harness = harness(&dir, "claude")?;
+        let parents = harness.parents("U-1");
+        let asked = harness.request(Role::Reviewer, "U-1")?;
+        let mut unasked = asked.clone();
+        unasked.number = "99".into();
+        let folder = dir.0.join("units").join("U-1");
+        for (request, error) in [
+            (unasked, "session 99 was not asked for".to_string()),
+            (asked, format!("there is no unit folder {}", folder.display())),
+        ] {
+            let plan = &harness.parts.plan;
+            let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, "b0", "c1")
+                .map_err(|refused| refused.error)?;
+            assert_eq!(harness.launch(&started), Err(error));
+        }
+        assert!(!folder.exists());
         Ok(())
     }
 }

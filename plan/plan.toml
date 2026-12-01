@@ -9815,3 +9815,149 @@ files = ["crates/kapel-gate/src/required.rs"]
 size = 5
 check = "cargo test -p kapel-gate"
 what = """R-133. In crates/kapel-gate/src/required.rs the test system_name_matches_what_deserializes lists all systems by hand. Iterate over kapel_device::card::Os::ALL instead, so a new system is covered without editing the test. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-005: SC-67: main is red on Windows, the default data folder of the gate host (center)
+
+[[unit]]
+id = "U-815"
+item = "P-005"
+title = "kapel-runs: the host data folder is built per OS (main is red on Windows)"
+deps = []
+files = ["crates/kapel-runs/src/host.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """R-077. Main is red on Windows: host::tests::variables_are_read_with_defaults_in_home fails (left HOME joined with a Windows separator and .local/share, right /d), because Host::from_vars builds data_home by Unix rules everywhere and /d is not absolute on Windows. Fix the PRODUCT code so that data_home is built per OS: on Unix, XDG_DATA_HOME if absolute, else HOME joined with .local then share as separate components, empty without HOME (as today); on Windows (cfg!(windows)), LOCALAPPDATA if set and absolute (the same folder the program uses for its own data on Windows, see windows_paths in crates/kapel/src/main.rs, read only), else empty; XDG_DATA_HOME and HOME give no data folder there. The test must expect the right value per OS and check both the set-and-absolute and the set-but-relative case with a path that IS absolute on that OS (for Windows one with a drive letter). Do not weaken or skip any existing assertion on either OS. Besides the Linux gate, verify on Windows from the unit worktree: the Windows check tool named in the center note, with the arguments test -p kapel-runs host (it must pass; exit 78 means the laptop is busy, run it again later) and report its result in the summary."""
+
+# ---------- units added by a sub-center for item P-026: SC-58: non-blocking review notes on the local run (R-051)
+
+[[unit]]
+id = "U-816"
+item = "P-026"
+title = "kapel unit folders: a half-made unit folder is removed again"
+deps = []
+files = ["crates/kapel/src/unitdirs.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-015, R-077. In crates/kapel/src/unitdirs.rs ensure_unit_folder: when something fails AFTER create_unit_folder made the folder in this call (a git config call or writing the base file), remove that folder (a failed removal is ignored) and return the first error, so that the next call can make it afresh instead of failing for ever on a folder without a base. A folder that existed before the call is never touched. Also the git config calls capture their output (output(), not status()) and put git's stderr into the error. Tests: make the base file write fail (a directory at the place of <units>/<unit>.base) and check that the unit folder is gone and the call is Err; after removing that directory a second call succeeds; after a successful call the clone's local config has user.name 'Kapel executor'. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+[[unit]]
+id = "U-817"
+item = "P-026"
+title = "kapel device check: a probe that hangs does not block the start"
+deps = []
+files = ["crates/kapel/src/devcheck.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-057, R-083. In crates/kapel/src/devcheck.rs every probed program gets a time limit (30 seconds in the product, a parameter of the private function so a test can pass a short one): a program still running at the limit is killed and waited for, and counts as not present. Use std only (try_wait in a short sleep loop; read the output after exit, or from a thread so that a large output cannot block the child). Test (cfg(unix)): a stand-in that sleeps longer than a limit of a few hundred milliseconds is refused and named, and the check returns in a few seconds. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+[[unit]]
+id = "U-818"
+item = "P-026"
+title = "kapel merge job: tests of the conflict and held paths"
+deps = []
+files = ["crates/kapel/src/mergejob.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-041, R-076, R-077. Tests only, in crates/kapel/src/mergejob.rs: through spawn_merge and settle on a real temp repository (cfg(target_os = "linux"), reuse the existing helpers): a conflict gives Signals with MergeFailed for the unit and main has not moved; a unit branch that moved after the change was queued gives Held with main unmoved; a gate step with timeout 0 (no result) gives Held. Also make the test 'a folder that already exists is kept' bite: use as the existing folder a real git worktree of the repository (git worktree add --detach), as the kapel-wire merge run test does, so that it would fail if the early return before the removal were dropped. No change of product code unless one of these tests shows a defect. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+[[unit]]
+id = "U-819"
+item = "P-026"
+title = "kapel harness: tests of the reviewer launch and the refused launches"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-057. Tests only, in crates/kapel/src/harness.rs (cfg(unix), reuse the existing helpers and the stand-in script): a launch for a session number the harness never asked for is Err naming the number; a reviewer launch without a unit folder is Err naming the folder and makes no folder; after an executor launch made the folder, a reviewer launch (Started from kapel_sessions::start_reviewer with the harness's request, parents and base) runs the stand-in in that folder with the reviewer's model. If the test needs parent requirement texts, give the test plan an item with parent R-001 and the harness a requirements text with that block. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+# ---------- units added by a sub-center for item P-029: SC-66 flaky failed-send test from U-810 reddens other gates (asked by the center)
+
+[[unit]]
+id = "U-820"
+item = "P-029"
+title = "kapel-sessions: the failed-send test is deterministic"
+deps = []
+files = ["crates/kapel-sessions/tests/open_answer.rs", "crates/kapel-sessions/tests/open_answer_failed.rs", "crates/kapel-sessions/examples/fake_asking.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-139, urgent: the test a_failed_send_keeps_the_request_open in tests/open_answer.rs is flaky on main (it failed 1 of 6 repeat runs of that file) and turns other units' gates red. First reproduce it by repeating the file's tests and find the real cause. Two candidates to check, neither proven: (a) Session::next() giving None only shows that the stand-in's stdout and stderr are closed, while the kernel releases the descriptors of an exiting process one by one, so the read end of its stdin may still be open and the send succeeds; (b) tests of the same binary run in parallel, and a child that another test thread is just spawning may hold a copy of the pipe's read end until it execs. Make the test deterministic without weakening it: it must still require OpenAnswerError::Session from answer_open and the same request still the oldest open one; no retries, no sleeps as the guarantee, no loop that accepts a successful send. Expected way (the same as mode "closed" of crates/kapel-claude/examples/fake_claude.rs, which uses the filedescriptor crate as a dev-dependency, same version): in its exit/closed mode the stand-in reads the initialize line, closes its own stdin explicitly, only then prints the can_use_tool request and stays alive for a bounded time (it must not outlive the test for long: the test closes the session at its end), so when the parent has received the request the read end is already closed; and the test moves into its own file tests/open_answer_failed.rs as the only test of that binary, so no other test thread spawns a process at the same time. It must also work when the tests run on Windows (no unix-only calls, no unsafe). Prove it: after the fix run the new test file at least 100 times and tests/open_answer.rs at least 50 times in a row, all green, and say in the summary the cause you confirmed (or that you could not reproduce it) and the counts."""
+
+# ---------- units added by a sub-center for item P-028: SC-65 non-blocking review notes on R-137 (R-051)
+
+[[unit]]
+id = "U-821"
+item = "P-028"
+title = "device pool test name tells that only reconnect leaves retired"
+deps = []
+files = ["crates/kapel-device/src/pool.rs"]
+size = 5
+check = "cargo test -p kapel-device"
+what = """R-137, R-051. Review note on U-743: the test retired_is_final_and_cannot_be_re_added no longer says what holds since Pool::reconnect exists. Rename it to retired_refuses_every_move_and_cannot_be_re_added. Change nothing else."""
+
+[[unit]]
+id = "U-822"
+item = "P-028"
+title = "test: a device without free cores waits as busy"
+deps = []
+files = ["crates/kapel-device/src/waitreason.rs"]
+size = 25
+check = "cargo test -p kapel-device"
+what = """Test only (R-137, R-051). Review note on U-744: only the memory path to Busy is tested. Add a test: a confirmed device admitting the project whose cores are all busy (Load busy_cores equal to the card's cores) makes fit fail with NotEnoughFreeCores, and wait_reason gives Busy."""
+
+[[unit]]
+id = "U-823"
+item = "P-028"
+title = "test: a failed journal write leaves a withdrawn device withdrawn"
+deps = []
+files = ["crates/kapel-wire/src/device.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """Test only (R-137, R-099, R-051). Review note on U-747: add a test that when the journal write of reconnect_device fails (the seq trick the other tests of device.rs use: append an event with seq u64::MAX - 1, then see that the next record fails; adjust the offset to the trick), the result is the journal error and the pool state of the device stays Retired."""
+
+# ---------- units added by a sub-center for item P-033: SC-64 review note on U-774: give-out through waiting for a place
+
+[[unit]]
+id = "U-824"
+item = "P-033"
+title = "kapel-project: a give-out that waited for a place counts for the unit's system"
+deps = []
+files = ["crates/kapel-project/src/systemuse.rs", "docs/code-map.md"]
+size = 40
+check = "cargo test -p kapel-project"
+what = """R-135, review note on U-774. The move table (kapel-plan moves.rs) also allows in_list, then waits_slot, then running; system_of_unit does not count that path as a give-out, so such a unit gets None or the system of an earlier give-out. Count as the latest give-out a move to running that comes from in_list directly or through waits_slot entered from in_list (the system is the one before the move to running). A unit that goes to waits_slot from another state is not newly given out. Test the path through waits_slot after a switch."""
+
+# ---------- units added by a sub-center for item P-031: SC-65 non-blocking review notes on R-138 (R-051)
+
+[[unit]]
+id = "U-825"
+item = "P-031"
+title = "tests: the text of a link refusal and the order of its checks"
+deps = []
+files = ["crates/kapel-system/src/envlink.rs"]
+size = 35
+check = "cargo test -p kapel-system"
+what = """Test only (R-138, R-051). Review notes on U-804: add a test that (1) the Display text of LinkError::InUse returned by can_disconnect for a role of project p names the environment, the project and the role (assert on the returned error's text), and the texts of Blank, AlreadyConnected and NotConnected name the environment where they carry one; (2) a not connected environment that a role still uses gives NotConnected, not InUse."""
+
+# ---------- units added by a sub-center for item P-032: SC-64 review notes on U-782: payload and waiting sessions
+
+[[unit]]
+id = "U-826"
+item = "P-032"
+title = "kapel-project tests: archive closing events carry their cause, waiting sessions are closed"
+deps = []
+files = ["crates/kapel-project/src/archiveeffects.rs", "docs/code-map.md"]
+size = 50
+check = "cargo test -p kapel-project"
+what = """Test only (R-134, review notes on U-782). In the tests of archiveeffects.rs check that every closing event's data reason is project_archived and names its session and device, and that a session waiting for a permission is closed too: after appending the closing events the registry shows it dropped with no anomaly. No existing check is removed or weakened."""
+
+# ---------- units added by a sub-center for item P-030: SC-64 review note on U-757: comments of the system replay
+
+[[unit]]
+id = "U-827"
+item = "P-030"
+title = "kapel-system: replay comments match the life cycle"
+deps = []
+files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 10
+check = "cargo test -p kapel-system"
+what = """Comments only (review notes on U-757 and U-760). The module line of replay.rs cites R-012 and R-099; add R-136 and rebuild docs/code-map.md. The doc comment of the test helper copied_by_word says web is at version 2; check the version it really has there and correct the comment. No code or test change."""

@@ -141,6 +141,7 @@
 | `crates/kapel-project/src/stepcheck.rs` | Each template step is passed only by its check (R-109). |
 | `crates/kapel-project/src/steplog.rs` | Template steps kept in the journal: the step event, progress and recording (R-109). |
 | `crates/kapel-project/src/structure.rs` | The two structure diagrams of a project, tied to a requirements baseline (R-030). |
+| `crates/kapel-project/src/systemuse.rs` | The system a unit works under, and the projects that use a system (R-135, R-136). |
 | `crates/kapel-project/src/template.rs` | The new-project template as ordered steps (R-109). |
 | `crates/kapel-reqs/src/assignment.rs` | The assignment of the project review by a fresh read-only agent before the baseline version (R-027). |
 | `crates/kapel-reqs/src/baseline.rs` | Baseline versions of the requirements, their history of what and why, and the version fields (R-028). |
@@ -232,6 +233,7 @@
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/devicewithdraw.rs` | The owner's withdrawal of a device is journaled and applied (R-137, R-099, R-124). |
 | `crates/kapel-wire/src/diffcheck.rs` | The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099). |
+| `crates/kapel-wire/src/envlife.rs` | Connect and disconnect of an environment, written to the journal (R-138, R-099). |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
 | `crates/kapel-wire/src/freshtree.rs` | The checked tree on disk, with its code map rebuilt by kapel-code (R-076). |
 | `crates/kapel-wire/src/gated.rs` | Build loop: how a run ends: a gate result with the review verdict, or no hand-in (R-050, R-133, R-058, R-015). |

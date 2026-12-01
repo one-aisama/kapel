@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn retired_is_final_and_cannot_be_re_added() {
+    fn retired_refuses_every_move_and_cannot_be_re_added() {
         let mut pool = Pool::new();
         pooled(&mut pool, "dev-a");
         assert_eq!(pool.retire(&id("dev-a")), Ok(()));

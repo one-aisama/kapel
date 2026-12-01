@@ -1,6 +1,6 @@
 //! Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077).
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -16,16 +16,43 @@ pub enum Prepare {
 impl Prepare {
     /// Runs the step for `folder` outside the sandbox, with network. `None` is no result.
     pub fn run(self, folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
-        if !cfg!(target_os = "linux") || !folder.is_absolute() || timeout_secs == 0 {
+        self.start(folder, host, timeout_secs, None)
+    }
+
+    /// Like `run`, and cargo's output goes to the file `log`; a link there starts nothing.
+    pub fn run_logged(self, folder: &Path, host: &Host, timeout_secs: u64, log: &Path) -> Option<i32> {
+        self.start(folder, host, timeout_secs, Some(log))
+    }
+
+    fn start(self, folder: &Path, host: &Host, secs: u64, log: Option<&Path>) -> Option<i32> {
+        if !cfg!(target_os = "linux") || !folder.is_absolute() || secs == 0 {
             return None;
         }
+        let log = match log {
+            Some(path) => Some(new_log(path)?),
+            None => None,
+        };
         match self {
-            Self::CargoFetch => cargo_fetch(folder, host, timeout_secs),
+            Self::CargoFetch => cargo_fetch(folder, host, secs, log),
         }
     }
 }
 
-fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
+/// An empty file at `log`. The old one is removed and `create_new` never follows a link, so
+/// nothing is written to wherever a link put there in between would lead.
+fn new_log(log: &Path) -> Option<File> {
+    if log.is_symlink() {
+        return None;
+    }
+    if let Err(error) = fs::remove_file(log)
+        && error.kind() != ErrorKind::NotFound
+    {
+        return None;
+    }
+    File::create_new(log).ok()
+}
+
+fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>) -> Option<i32> {
     let manifest = folder.join("Cargo.toml");
     // Cargo writes through a link at the lock file or at `target`, to wherever it leads.
     let linked = |name| folder.join(name).is_symlink();
@@ -61,6 +88,11 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(log) = log {
+        // One handle for both streams and never a pipe: a left-over child could hold it open.
+        command.env("CARGO_TERM_COLOR", "never");
+        command.stdout(log.try_clone().ok()?).stderr(log);
+    }
     if let Some(lang) = &host.lang {
         command.env("LANG", lang);
     }
@@ -88,14 +120,14 @@ mod tests {
             Ok(root)
         }
 
-        fn fetch(&self) -> std::io::Result<Option<i32>> {
+        fn host(&self) -> std::io::Result<Host> {
             let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output()?;
             let sysroot = String::from_utf8_lossy(&sysroot.stdout);
             let mut path = Path::new(sysroot.trim()).join("bin").into_os_string();
             let caller = Host::from_env();
             path.push(":");
             path.push(&caller.path);
-            let host = Host {
+            Ok(Host {
                 path,
                 lang: None,
                 home: self.0.clone(),
@@ -103,8 +135,15 @@ mod tests {
                 rustup_home: caller.rustup_home,
                 data_home: self.0.join("data"),
                 file_git: false,
-            };
-            Ok(Prepare::CargoFetch.run(&self.0.join("unit"), &host, 60))
+            })
+        }
+
+        fn fetch(&self) -> std::io::Result<Option<i32>> {
+            Ok(Prepare::CargoFetch.run(&self.0.join("unit"), &self.host()?, 60))
+        }
+
+        fn fetch_logged(&self, log: &Path) -> std::io::Result<Option<i32>> {
+            Ok(Prepare::CargoFetch.run_logged(&self.0.join("unit"), &self.host()?, 60, log))
         }
     }
 
@@ -200,6 +239,46 @@ mod tests {
         assert_eq!(fs::read_dir(&target)?.count(), 0);
         // Nothing started: cargo would have written a lock file.
         assert!(!unit.join("Cargo.lock").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn broken_manifest_leaves_cargo_error_in_the_log() -> std::io::Result<()> {
+        let temp = Temp::new("broken")?;
+        fs::write(temp.0.join("unit/Cargo.toml"), "[package\n")?;
+        let log = temp.0.join("log.txt");
+        assert!(matches!(temp.fetch_logged(&log)?, Some(code) if code != 0));
+        let text = fs::read_to_string(&log)?;
+        assert!(text.contains("error") && text.contains("Cargo.toml"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn good_package_leaves_a_log() -> std::io::Result<()> {
+        let temp = Temp::new("logged")?;
+        fs::write(temp.0.join("unit/Cargo.toml"), MANIFEST)?;
+        fs::write(temp.0.join("unit/src/lib.rs"), "")?;
+        let log = temp.0.join("log.txt");
+        fs::write(&log, "text of an earlier run")?;
+        assert_eq!(temp.fetch_logged(&log)?, Some(0));
+        assert!(!fs::read_to_string(&log)?.contains("earlier run"));
+        Ok(())
+    }
+
+    #[test]
+    fn linked_log_is_refused() -> std::io::Result<()> {
+        let temp = Temp::new("linked-log")?;
+        fs::write(temp.0.join("unit/Cargo.toml"), MANIFEST)?;
+        fs::write(temp.0.join("unit/src/lib.rs"), "")?;
+        let target = temp.0.join("outside.txt");
+        fs::write(&target, "known text")?;
+        let log = temp.0.join("log.txt");
+        symlink(&target, &log)?;
+        assert_eq!(temp.fetch_logged(&log)?, None);
+        assert_eq!(fs::read_to_string(&target)?, "known text");
+        // Nothing started: cargo would have written a lock file.
+        assert!(!temp.0.join("unit/Cargo.lock").exists());
         Ok(())
     }
 }

@@ -321,6 +321,7 @@ dependencies = [
 name = "kapel-sessions"
 version = "0.1.0"
 dependencies = [
+ "filedescriptor",
  "kapel-claude",
  "kapel-device",
  "kapel-env",
