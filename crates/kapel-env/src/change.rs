@@ -7,17 +7,41 @@ use crate::class::{Class, Element, is_blank_text};
 pub enum Actor {
     Center,
     /// The owner's word with its journal reference.
-    OwnerWord {
-        reference: String,
-    },
+    OwnerWord(OwnerRef),
+}
+
+/// The checked journal reference of an owner's word; only [`Actor::owner_word`] makes one.
+///
+/// Code outside the crate cannot build it from a string:
+///
+/// ```compile_fail
+/// use kapel_env::change::{Actor, OwnerRef};
+/// let actor = Actor::OwnerWord(OwnerRef(String::new()));
+/// ```
+///
+/// ```compile_fail
+/// use kapel_env::change::OwnerRef;
+/// let word = OwnerRef::from(String::new());
+/// ```
+///
+/// ```compile_fail
+/// use kapel_env::change::OwnerRef;
+/// let word = OwnerRef::default();
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerRef(String);
+
+impl OwnerRef {
+    /// The journal reference, unchanged.
+    pub fn reference(&self) -> &str {
+        &self.0
+    }
 }
 
 impl Actor {
     /// Builds the owner's word; a blank journal reference is refused.
     pub fn owner_word(reference: &str) -> Option<Actor> {
-        (!is_blank_text(reference)).then(|| Actor::OwnerWord {
-            reference: reference.into(),
-        })
+        (!is_blank_text(reference)).then(|| Actor::OwnerWord(OwnerRef(reference.into())))
     }
 }
 
@@ -47,7 +71,7 @@ pub fn apply_change(element: &Element, change: Change, actor: &Actor) -> Result<
     if change == Change::SetClass(Class::Quality) && element.topic.forces_security() {
         return Err(ChangeError::TopicForcesSecurity);
     }
-    let by_owner = matches!(actor, Actor::OwnerWord { .. });
+    let by_owner = matches!(actor, Actor::OwnerWord(_));
     let free = by_owner
         || element.class == Class::Quality
         || matches!(change, Change::SwitchOn | Change::SetClass(Class::Security));
@@ -174,10 +198,10 @@ mod tests {
     #[test]
     fn surrounding_whitespace_in_reference_is_stored_unchanged() {
         let reference = " \tJ-7\u{a0}\n";
-        let expected = Actor::OwnerWord {
-            reference: reference.into(),
+        let Some(Actor::OwnerWord(word)) = Actor::owner_word(reference) else {
+            unreachable!()
         };
-        assert_eq!(Actor::owner_word(reference), Some(expected));
+        assert_eq!(word.reference(), reference);
     }
 
     #[test]

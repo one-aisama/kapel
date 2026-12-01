@@ -43,6 +43,7 @@
 | `crates/kapel-env/src/counter.rs` | A counter that cannot exist without the action recorded for its threshold (R-090). |
 | `crates/kapel-env/src/countersignal.rs` | A reached threshold runs the recorded action and signals the center; the owner only per R-018 (R-090). |
 | `crates/kapel-env/src/devicecheck.rs` | Version check of a device before work is given out (R-083). |
+| `crates/kapel-env/src/generalrules.rs` | The built-in general code rules of the new-project template (R-095). |
 | `crates/kapel-env/src/helpcount.rs` | The "did not help" count of a check and the verdict on whether it must be fixed. |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
 | `crates/kapel-env/src/package.rs` | Package manifest of environment elements and docs, with validation. |
@@ -161,6 +162,7 @@
 | `crates/kapel-sessions/src/decision.rs` | Permission decision by rules and question routing (R-006). |
 | `crates/kapel-sessions/src/guarded.rs` | Write guard applied to a session's permission requests (R-016). |
 | `crates/kapel-sessions/src/lib.rs` | Kapel sessions: session parameter types and the session record (R-004, R-013). |
+| `crates/kapel-sessions/src/outside.rs` | Sessions started outside Kapel: listed apart and never taken over (R-009). |
 | `crates/kapel-sessions/src/params.rs` | Session parameters: effort, permissions, role variant, system reference (R-013). |
 | `crates/kapel-sessions/src/record.rs` | Session record: parameters, creation and resume by number (R-004, R-013). |
 | `crates/kapel-sessions/src/registry.rs` | Session registry folded from journal events: creation and listing, state survives a restart (R-003, R-004). |
@@ -170,6 +172,7 @@
 | `crates/kapel-sessions/src/start.rs` | Worker start request: record, role and input checks with a journalled refusal (R-095, R-015, R-005, R-016). |
 | `crates/kapel-sessions/src/startreview.rs` | Reviewer start: the review task is the starting prompt (R-005, R-057). |
 | `crates/kapel-sessions/src/startset.rs` | Session start set: a session receives the project's system and nothing else (R-005). |
+| `crates/kapel-sessions/src/startsub.rs` | Sub-center start: a guarded session started by the center's session, with absolute write roots (R-016). |
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
 | `crates/kapel-sessions/src/wake.rs` | Decision for a waiting session: wake before the cache expires, or end and start fresh (R-091). |
@@ -194,6 +197,7 @@
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
 | `crates/kapel-wire/src/buildloop.rs` | Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091). |
+| `crates/kapel-wire/src/buildloop_faults.rs` | Tests: a journal write that fails part way through a build loop step starts nothing further (R-091, R-099). |
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/diffcheck.rs` | The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099). |
@@ -208,16 +212,19 @@
 | `crates/kapel-wire/src/merge.rs` | Merge outcomes recorded in the journal. |
 | `crates/kapel-wire/src/mergeadmit.rs` | Admission to the main branch goes through the fresh map check, and a map refusal is recorded (R-076). |
 | `crates/kapel-wire/src/mergeapply.rs` | A merge outcome moves the merged units to Merged and the failed one to RolledBack (R-041, R-075, R-099). |
+| `crates/kapel-wire/src/mergetestmap.rs` | Test fake of a checked tree whose code map is fresh, shared by the merge tests (R-076). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
+| `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal (R-013). |
 | `crates/kapel-wire/src/run.rs` | Wiring of run records to the journal. |
 | `crates/kapel-wire/src/runevents.rs` | Run, merge and code map events that the metrics read (R-091). |
 | `crates/kapel-wire/src/session.rs` | Wiring of the session list to the journal. |
+| `crates/kapel-wire/src/settingslog.rs` | Setting changes, lists included, are journaled and replayed (R-106). |
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
-| `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, and each system's gate mark in the journal (R-133, R-055, R-106). |
+| `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058). |
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-wire/src/usageguard.rs` | Wiring of the usage threshold decision to give-out and the journal (R-039). |

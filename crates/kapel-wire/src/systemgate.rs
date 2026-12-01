@@ -1,14 +1,17 @@
-//! Required systems of the gate from the project setting, and each system's gate mark in the journal (R-133, R-055, R-106).
+//! Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058).
 
 use crate::base::draft;
+use crate::gateresult::{record_gate_result, settle_at_gate};
+use crate::status::MoveRecordError;
 use kapel_core::core::{Core, CoreError};
 use kapel_device::card::Os;
-use kapel_gate::mark::GateMark;
+use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::required::{RequiredError, RequiredSystems, system_name};
 use kapel_gate::results::Recorded;
+use kapel_gate::review::Verdict;
 use kapel_gate::systemstore::OsResultStore;
 use kapel_metrics::settings::Settings;
-use kapel_model::Role;
+use kapel_model::{Role, RunOutcome, UnitStatus};
 use serde_json::json;
 
 /// The journal kind of the gate mark of one system.
@@ -99,15 +102,86 @@ pub fn system_store(events: &[kapel_journal::Recorded]) -> Result<OsResultStore,
     Ok(store)
 }
 
+/// What the one mark of a commit did to the unit at the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitSettled {
+    /// A required system has no result yet, so the unit stays at the gate.
+    Waiting,
+    /// The unit left the gate for this status.
+    Settled(UnitStatus),
+}
+
+/// Settles the unit by the mark of its commit; no result is not red, so it only records the gate result.
+pub fn settle_commit(
+    core: &mut Core,
+    unit: &str,
+    mark: &GateMark,
+    verdict: &Verdict,
+    tip: &Fingerprint,
+) -> Result<CommitSettled, MoveRecordError> {
+    if mark.outcome() == RunOutcome::NoResult {
+        record_gate_result(core, unit, mark, tip)?;
+        return Ok(CommitSettled::Waiting);
+    }
+    settle_at_gate(core, unit, mark, verdict, tip).map(CommitSettled::Settled)
+}
+
+/// Why a unit was not settled over the required systems.
+#[derive(Debug)]
+pub enum SystemSettleError {
+    Required(RequiredSettingError),
+    Move(MoveRecordError),
+}
+
+impl std::fmt::Display for SystemSettleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Required(error) => write!(f, "{error}"),
+            Self::Move(error) => write!(f, "cannot record the settle: {error:?}"),
+        }
+    }
+}
+
+impl std::error::Error for SystemSettleError {}
+
+impl From<RequiredSettingError> for SystemSettleError {
+    fn from(e: RequiredSettingError) -> Self {
+        Self::Required(e)
+    }
+}
+
+impl From<MoveRecordError> for SystemSettleError {
+    fn from(e: MoveRecordError) -> Self {
+        Self::Move(e)
+    }
+}
+
+/// Settles the unit by the store's one mark of `tip` over the systems the settings require.
+pub fn settle_on_systems(
+    core: &mut Core,
+    unit: &str,
+    store: &OsResultStore,
+    settings: &Settings,
+    verdict: &Verdict,
+    tip: &Fingerprint,
+) -> Result<CommitSettled, SystemSettleError> {
+    let required = required_systems(settings)?;
+    let mark = store.gate_mark(tip, &required);
+    Ok(settle_commit(core, unit, &mark, verdict, tip)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use Os::{Linux, Windows};
-    use kapel_gate::mark::Fingerprint;
+    use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
+    use kapel_journal::State;
     use kapel_metrics::settings::SettingsError;
-    use kapel_model::RunOutcome;
+    use kapel_plan::MoveProof;
+    use serde_json::Value;
     use std::error::Error;
 
     fn fp() -> Fingerprint {
@@ -122,8 +196,8 @@ mod tests {
         GateMark::from_gate(&Gate { steps }, fp())
     }
 
-    /// Records the runs through a real journal, reopens it and gives both gate marks: live, rebuilt.
-    fn replayed(name: &str, runs: &[(Os, i32)]) -> Result<(GateMark, GateMark), Box<dyn Error>> {
+    /// Records the runs through a real journal, reopens it and gives both stores: live, rebuilt.
+    fn replayed(name: &str, runs: &[(Os, i32)]) -> Result<(OsResultStore, OsResultStore), Box<dyn Error>> {
         let dir = TestDir::new("systemgate", name)?;
         let path = dir.join("journal.jsonl");
         let mut core = Core::open(&path)?;
@@ -133,13 +207,14 @@ mod tests {
         }
         drop(core);
         let rebuilt = system_store(Core::open(&path)?.events_after(0))?;
-        let required = RequiredSystems::new(vec![Linux, Windows])?;
-        Ok((live.gate_mark(&fp(), &required), rebuilt.gate_mark(&fp(), &required)))
+        Ok((live, rebuilt))
     }
 
     #[test]
     fn rebuilt_store_gives_the_same_gate_mark() -> Result<(), Box<dyn Error>> {
         let (live, rebuilt) = replayed("same", &[(Linux, 0), (Windows, 1)])?;
+        let required = RequiredSystems::new(vec![Linux, Windows])?;
+        let (live, rebuilt) = (live.gate_mark(&fp(), &required), rebuilt.gate_mark(&fp(), &required));
         assert_eq!(rebuilt.failed_steps(), ["windows: test"]);
         assert_eq!(rebuilt, live);
         Ok(())
@@ -147,8 +222,11 @@ mod tests {
 
     #[test]
     fn green_then_red_stays_red_after_replay() -> Result<(), Box<dyn Error>> {
-        let (_, rebuilt) = replayed("flaky", &[(Linux, 0), (Windows, 0), (Windows, 1)])?;
-        assert_eq!(rebuilt.outcome(), RunOutcome::Red);
+        let (live, rebuilt) = replayed("flaky", &[(Linux, 0), (Windows, 0), (Windows, 1)])?;
+        let required = RequiredSystems::new(vec![Linux, Windows])?;
+        assert_eq!(rebuilt.gate_mark(&fp(), &required).outcome(), RunOutcome::Red);
+        assert_eq!(rebuilt.flaky(Windows), [fp()]);
+        assert_eq!(rebuilt.flaky(Windows), live.flaky(Windows));
         Ok(())
     }
 
@@ -210,5 +288,90 @@ mod tests {
         let error = RequiredSettingError::Invalid(RequiredError::Duplicate(Os::Linux));
         assert_eq!(read(&["linux", "windows", "linux"])?, Err(error));
         Ok(())
+    }
+
+    /// Settles U-1, moved to AtGate on a real journal, with an accepted verdict over these runs;
+    /// gives the answer, the unit's status and the data of the last gate result.
+    fn settled(name: &str, runs: &[(Os, i32)]) -> Result<(CommitSettled, Option<UnitStatus>, Value), Box<dyn Error>> {
+        let dir = TestDir::new("systemgate", name)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
+            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let mut store = OsResultStore::default();
+        for &(system, exit) in runs {
+            store.record(system, mark(exit));
+        }
+        let mut settings = Settings::default();
+        let words = [Linux, Windows].map(|os| system_name(os).to_string());
+        settings.change_list("required_systems", &words, "owner", "start", 1)?;
+        let to = settle_on_systems(&mut core, "U-1", &store, &settings, &accepted()?, &fp())
+            .map_err(|e| format!("{e:?}"))?;
+        let status = State::from_events(core.events_after(0)).status("U-1");
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let gate = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.clone());
+        Ok((to, status, gate.ok_or("no gate_result")?))
+    }
+
+    fn accepted() -> Result<Verdict, Box<dyn Error>> {
+        let facts = ReviewerFacts {
+            reviewer_session: "r".into(),
+            executor_session: "e".into(),
+            reviewer_started_at: 2,
+            commit_at: 1,
+            history_items: 0,
+        };
+        Ok(Verdict::record(&facts, fp(), true, "text").map_err(|e| format!("{e:?}"))?)
+    }
+
+    #[test]
+    fn windows_red_sends_the_unit_to_rework_and_names_windows() -> Result<(), Box<dyn Error>> {
+        let (to, status, gate) = settled("settle-red", &[(Linux, 0), (Windows, 1)])?;
+        assert_eq!(to, CommitSettled::Settled(UnitStatus::Running));
+        assert_eq!(status, Some(UnitStatus::Running));
+        assert_eq!(gate["failed_steps"], json!(["windows: test"]));
+        Ok(())
+    }
+
+    #[test]
+    fn both_green_gives_the_merge_queue() -> Result<(), Box<dyn Error>> {
+        let (to, status, _) = settled("settle-green", &[(Linux, 0), (Windows, 0)])?;
+        assert_eq!(to, CommitSettled::Settled(UnitStatus::InMergeQueue));
+        assert_eq!(status, Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
+    fn windows_missing_waits_at_the_gate() -> Result<(), Box<dyn Error>> {
+        let (to, status, gate) = settled("settle-wait", &[(Linux, 0)])?;
+        assert_eq!(to, CommitSettled::Waiting);
+        assert_eq!(status, Some(UnitStatus::AtGate));
+        assert_eq!(gate["outcome"], json!(RunOutcome::NoResult));
+        Ok(())
+    }
+
+    #[test]
+    fn unset_required_systems_is_an_error_and_records_nothing() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("systemgate", "settle-unset")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let (store, settings) = (OsResultStore::default(), Settings::default());
+        let before = core.events_after(0).len();
+        let result = settle_on_systems(&mut core, "U-1", &store, &settings, &accepted()?, &fp());
+        assert!(matches!(
+            result,
+            Err(SystemSettleError::Required(RequiredSettingError::NotSet))
+        ));
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn unset_setting_error_shows_the_setting_text() {
+        let error: Box<dyn Error> = Box::new(SystemSettleError::from(RequiredSettingError::NotSet));
+        assert_eq!(error.to_string(), RequiredSettingError::NotSet.to_string());
     }
 }

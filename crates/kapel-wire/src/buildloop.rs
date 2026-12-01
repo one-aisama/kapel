@@ -310,7 +310,7 @@ fn start(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
@@ -337,7 +337,7 @@ mod tests {
     "#;
 
     /// Fails with the given reason; without one it starts an executor session.
-    struct StandIn(Option<&'static str>);
+    pub(crate) struct StandIn(pub(crate) Option<&'static str>);
 
     impl Executor for StandIn {
         fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {

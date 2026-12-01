@@ -3,6 +3,8 @@
 pub mod active;
 mod base;
 pub mod buildloop;
+#[cfg(test)]
+mod buildloop_faults;
 pub mod counter;
 pub mod device;
 pub mod diffcheck;
@@ -16,13 +18,17 @@ pub mod linestart;
 pub mod merge;
 pub mod mergeadmit;
 pub mod mergeapply;
+#[cfg(test)]
+pub mod mergetestmap;
 pub mod pick;
 pub mod plan;
 pub mod reconcile;
+pub mod release;
 pub mod rolemodel;
 pub mod run;
 pub mod runevents;
 pub mod session;
+pub mod settingslog;
 pub mod status;
 pub mod subcenter;
 pub mod systemgate;

@@ -43,12 +43,15 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
     let ev = |kind: &str, data: Value| new_event(rec, project, kind, data);
     match incoming {
         Incoming::Init {
-            model, capabilities, ..
+            session_id,
+            model,
+            capabilities,
         } => {
-            vec![ev(
-                "session_init",
-                json!({"model": model, "capabilities": capabilities}),
-            )]
+            let mut data = json!({"model": model, "capabilities": capabilities});
+            if let (false, Some(o)) = (session_id.is_empty(), data.as_object_mut()) {
+                o.insert("harness_session".into(), json!(session_id));
+            }
+            vec![ev("session_init", data)]
         }
         Incoming::Result { subtype, is_error, .. } => {
             vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))]
@@ -175,6 +178,18 @@ pub(crate) mod tests {
         assert_eq!(evs[1].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
+    }
+
+    #[test]
+    fn init_carries_the_harness_session_id_only_when_present() {
+        let evs = kinds(&[
+            json!({"type": "system", "subtype": "init", "session_id": "h-1", "model": "m"}),
+            json!({"type": "system", "subtype": "init", "session_id": "", "model": "m"}),
+            json!({"type": "system", "subtype": "init", "model": "m"}),
+        ]);
+        assert_eq!(evs[0].data["harness_session"], "h-1");
+        assert_eq!(evs[0].data["session"], "S-1");
+        assert!(evs[1..].iter().all(|e| e.data.get("harness_session").is_none()));
     }
 
     fn req(sub: &str, input: Value) -> Value {
