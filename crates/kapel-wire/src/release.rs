@@ -30,16 +30,13 @@ impl From<CoreError> for ReleaseError {
 }
 
 /// Why the releases were not rebuilt from the journal; `seq` is the event at fault.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReplayError {
     /// A field of the event is missing or bad.
-    Unreadable {
-        seq: u64,
-    },
-    Refused {
-        seq: u64,
-        cause: VersionError,
-    },
+    #[error("release event {seq} has a missing or bad field")]
+    Unreadable { seq: u64 },
+    #[error("release event {seq} was refused: {cause:?}")]
+    Refused { seq: u64, cause: VersionError },
 }
 
 /// Applies the owner's word to a copy of the channels and appends `version_released` or
@@ -243,6 +240,22 @@ mod tests {
         let yes = word(v, true, None);
         let outcome = release_version(&mut core, "p", &mut channels, Some(&yes), &v);
         assert!(matches!(outcome, Err(ReleaseError::Core(_))));
+        assert_eq!(channels, before);
+        assert_eq!(core.events_after(0).len(), events);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_of_a_decline_adds_no_correction() -> R {
+        let (_dir, mut core, mut channels, v) = setup("fail-decline")?;
+        let mut last = draft("note", Role::Program, None, json!({}));
+        last.seq = u64::MAX;
+        core.append(last)?;
+        let (before, events) = (channels.clone(), core.events_after(0).len());
+        let no = word(v, false, Some("broken"));
+        let outcome = release_version(&mut core, "p", &mut channels, Some(&no), &v);
+        assert!(matches!(outcome, Err(ReleaseError::Core(_))));
+        assert!(channels.corrections.is_empty());
         assert_eq!(channels, before);
         assert_eq!(core.events_after(0).len(), events);
         Ok(())
