@@ -9283,3 +9283,15 @@ files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/reviewjournal.rs", "do
 size = 100
 check = "cargo test -p kapel"
 what = """R-050, R-057, R-058. In reviews.rs add Reviews::advance and Pending::step from the draft; step uses reviewjournal::accepted_hand_in (Ok(false) means wait) instead of the draft's own journal checks, then the gate thread, then unit_verdict and Signal::Gated. Remove the dead_code allows that are no longer needed. Tests: the draft's pass test (no spawn before the hand-in is journalled; gate plus pass gives Gated with that commit and base) and the draft's rejected-reviewer-start test. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150. No real agent session and no model call in any test; do not add other tests."""
+
+# ---------- units added by a sub-center for item P-018: SC-62 a non-UTF-8 unit diff is an error (R-052)
+
+[[unit]]
+id = "U-768"
+item = "P-018"
+title = "kapel-wire: a unit diff that is not UTF-8 is an error"
+deps = []
+files = ["crates/kapel-wire/src/unitdiff.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-052, R-056. unitdiff.rs reads the diff lossily (String::from_utf8_lossy in the git runner) and calls parse_diff. Make read_unit_diff pass the raw bytes of `git diff` to kapel_code::diff::parse_diff_bytes, so a diff that is not valid UTF-8 is UnitDiffError::Diff, never a silently changed diff. Split the private git runner so it returns bytes; the other uses (merge-base, show, test helpers) may keep a text form. Public signatures stay. Test in a temp repository: a committed file with the bytes 0xff 0xfe in a text line gives the Diff error naming `diff is not valid UTF-8`."""
