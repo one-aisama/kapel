@@ -8716,7 +8716,7 @@ Tests (cfg(unix)): with all stand-ins succeeding the check passes; a failing cla
 id = "U-718"
 item = "P-026"
 title = "kapel serve: the build driver of a project folder"
-deps = ["U-716", "U-717"]
+deps = ["U-785", "U-717"]
 files = ["crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -9467,3 +9467,35 @@ files = ["crates/kapel-project/src/archiveeffects.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-project"
 what = """R-134. In archiveeffects.rs add closing_events(project, events) -> Vec<NewEvent> and its test from the draft: empty unless the project is archived; otherwise one event per session of the project whose registry state is not terminal (session_dropped for a started one, session_start_rejected for one with no state yet), written as the program for that session, so that after appending them the registry shows no open session of the project and no anomaly. Keep the test compact: reuse the helpers the first part put in the test module and cover two projects with working, not started and finished sessions. Draft: the dropped unit's code is on branch unit/U-770 (git show unit/U-770:crates/kapel-project/src/archiveeffects.rs); take only this part. Count the added .rs lines before running the gate."""
+
+# ---------- cut of U-716 by the center: SC-58: 284 lines, over the size limit. U-716 dropped; its draft is on unit/U-716.
+
+[[unit]]
+id = "U-783"
+item = "P-026"
+title = "kapel feed: LocalFeed reads usage and the main tip and journals the session lines"
+deps = ["U-767", "U-713"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-007, R-039. New module feed.rs from the draft: FeedParts, LocalFeed (only the field parts for now) and new, impl crate::drive::Feed with reading, base_tip, and signals that writes for each drained host event of kind Seen::Line every map_incoming event with the unit set (the private fn write records it) and returns an empty list. Nothing about session ends, reviews or merges: later units add them. Keep the draft's one test (idle feed: no signal, main's tip, the assumed percent). Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150, keep it under without packing code. No real agent session and no model call in any test; no tests beyond the ones named."""
+
+[[unit]]
+id = "U-784"
+item = "P-026"
+title = "kapel feed: the end of a session turns into hand-in and review signals"
+deps = ["U-783"]
+files = ["crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-057, R-058. In feed.rs add from the draft: the fields reviews, nudged, finished; turn_ended (called for a Result line of a session not finished), dropped (Seen::Closed of a session not finished), note, program_event, context, steps, and in signals the call reviews.advance with gatejob::spawn_gate. NOT the merge part. If the added lines would exceed the limit, note it and stop with a draft. No new tests (the end-to-end test of a later unit covers the flow). Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150, keep it under without packing code. No real agent session and no model call in any test; no tests beyond the ones named."""
+
+[[unit]]
+id = "U-785"
+item = "P-026"
+title = "kapel feed: queued units are merged one at a time"
+deps = ["U-784"]
+files = ["crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-041, R-049, R-076. In feed.rs add from the draft: the fields merge and held, fn merges (settle a finished merge thread; start the next one only when none was running at the start of the call; Retry is printed, Held records merge_blocked and the unit is not picked again), fn handed_in, and the call in signals after reviews.advance. No new tests (the end-to-end test of a later unit covers the flow). Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150, keep it under without packing code. No real agent session and no model call in any test; no tests beyond the ones named."""
