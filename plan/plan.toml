@@ -8510,8 +8510,30 @@ what = """Review note on U-671, in create_unit_folder of unitclone.rs: when the 
 id = "U-700"
 item = "P-015"
 title = "Merge run: move_main refuses bad names and reports other update failures as git errors"
-deps = ["U-694"]
+deps = ["U-702"]
 files = ["crates/kapel-wire/src/mergerun.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """Review notes on U-675, in move_main of mergerun.rs: refuse main_branch, old and new that are empty or start with '-' (BadName, as prepare_merge does). When update-ref fails, return MainMoved only if refs/heads/<main_branch> no longer resolves to old; if it still is at old (for example a leftover lock file), return the Git error with its stderr. Tests: bad names are refused with main unchanged; a leftover refs/heads/main.lock gives a Git error; the stale-old test still gives MainMoved."""
+
+# ---------- cut of U-694 by the center: SC-51: the draft was 166 lines, over the limit. U-694 dropped; its draft is on unit/U-694.
+
+[[unit]]
+id = "U-701"
+item = "P-015"
+title = "Merge run: the checked merge is settled by the gate result"
+deps = ["U-693"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """First half (R-041, R-077), in mergerun.rs: MergeJob, MergeOutcome, the ChangeMoved error, the private fail helper and `pub fn check_merge(core, queue, job: &MergeJob, prepared: Prepared, gate: impl FnOnce(&Path) -> Gate) -> Result<MergeOutcome, MergeRunError>` as in the draft (unit branch and after a clean merge <new>^2 must equal job.change; conflict -> queue.fail; MapTree read before the gate; red -> fail; no result -> queue unchanged; green -> admit_and_move). It does not call prepare_merge and removes no folder (the next unit wraps it). Tests: call prepare_merge then check_merge, with the draft's `queued` helper (the existing `merged` helper built on it): green admits and moves main; red gives Failed and no result keeps the queue, main unchanged in both (one table test). No other tests here."""
+
+[[unit]]
+id = "U-702"
+item = "P-015"
+title = "Merge run: run_merge prepares the merge folder and removes it on every path"
+deps = ["U-701"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 65
+check = "cargo test -p kapel-wire"
+what = """Second half (R-041, R-077): `pub fn run_merge(core, queue, job, gate)` as in the draft: prepare_merge (BadName / FolderExists returned without removing anything), check_merge (make it private now), then remove_merge_folder on every path, a failed removal not hiding the outcome; doc comment: merged / merge_failed events are the caller's. Tests: green sees the merged files, moves main and removes the folder; a conflict gives Failed with main unchanged and no folder; a branch not at the change gives ChangeMoved with queue and main unchanged and no folder; an existing merge folder is refused and kept."""
