@@ -7,7 +7,7 @@ use kapel_env::counter::{Counter, Reached};
 use kapel_env::countersignal::{ActionRunner, on_reached};
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// Offers the rule to a fresh keeper with one finding per violation.
 struct Offer {
@@ -51,10 +51,10 @@ pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Opt
         return Ok(());
     }
     let id = format!("violations:{rule_id}");
-    let Ok(mut counter) = Counter::new(&id, 2, Some("offer to the rules keeper")) else {
-        return Ok(());
-    };
-    let reached = found.iter().filter_map(|_| counter.record()).last();
+    let counter = Counter::new(&id, 2, Some("offer to the rules keeper"));
+    let reached = counter
+        .ok()
+        .and_then(|mut c| found.iter().filter_map(|_| c.record()).last());
     let Some(reached) = reached else { return Ok(()) };
     let signaled = events
         .iter()
@@ -92,14 +92,13 @@ pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Opt
 
 /// The rules the keeper accepted for the project with their checks, in journal order.
 pub fn accepted_checks(events: &[Recorded], project: &str) -> Vec<(String, String)> {
-    let field = |d: &Value, key: &str| d[key].as_str().map(str::to_string);
     let accepted = events
         .iter()
         .map(Recorded::event)
         .filter(|e| e.kind == "rules_keeper_accepted" && e.project == project);
     accepted
         .filter_map(|e| e.data.as_ref())
-        .filter_map(|d| Some((field(d, "rule")?, field(d, "check")?)))
+        .filter_map(|d| Some((d["rule"].as_str()?.to_string(), d["check"].as_str()?.to_string())))
         .collect()
 }
 
