@@ -11067,7 +11067,7 @@ what = """src/data/work.rs: Message {User(text), Agent(text), Tool{name, arg, re
 id = "U-931"
 item = "P-038"
 title = "TUI notifications data: everything that waits for the owner"
-deps = ["U-930"]
+deps = ["U-1084"]
 files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/sample/notices.rs"]
 size = 90
 check = "cargo test -p kapel-tui"
@@ -12674,3 +12674,25 @@ files = ["crates/kapel/src/cleaning.rs", "crates/kapel/src/lib.rs", "crates/kape
 size = 100
 check = "cargo test -p kapel"
 what = """R-077 (center decision E: the program cleans build folders and project cargo homes). Nothing calls kapel_runs::cleanup::clean_stores. New module cleaning.rs: a Cleaner made with a data home; its tick(core events, served project, settings, now) runs clean_stores at once the first time and then at most once an hour, with live keys = the served project unless it is archived in the journal, plus every registered not archived project of the journal (kapel_project::registry::registry and kapel_project::archive::archived); these keys equal the Sandbox.project names the unit and merge gates use, so a store of a gate with no name counts as gone. The run list is empty (kapel_runs::list::RunList::default(); the local run keeps none, a running gate holds the store lock). unused days = the setting unused_build_days (kapel_metrics settings; default 7). A listing error and each failed removal are printed to stderr; nothing else happens. IMPORTANT for safety: cleaning is OPT-IN. Only serve::local_driver (the real serve --project path) turns it on, with kapel_runs::sandbox::Sandbox::default().host.data_home; Driver::new and build_driver, which tests use, never clean, so no test can ever remove a store of the real user data folder. Driver gets a method that switches it on and calls the tick at the start of turn (also when the usage cannot be read). Tests only with a temporary data home: a store of an unknown project is removed, the served project's store stays, an archived served project's store is removed, a second tick within the hour does nothing, and one after an hour cleans again."""
+
+# ---------- cut of U-930 by the center: over the size limit: 176 lines. U-930 dropped; its draft is on unit/U-930.
+
+[[unit]]
+id = "U-1083"
+item = "P-038"
+title = "TUI conversation data and the sample conversation"
+deps = ["U-929"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/sample/work.rs", "crates/kapel-tui/src/sample/sessions.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/data/work.rs: Message {User(text), Agent(text), Tool{name, arg, result}, Diff{file, lines}, Question{text, options, answered: Option<usize>}, Note(text)}; Background {jobs, queued, merges}; WorkSource with all its methods and defaults: conversation(session id) -> Vec<Message>, background() -> Background, send(id, text) -> Result<(), Refusal>, answer(id, option index from 0) -> Result<(), Refusal>, session_command(id, command, args) -> Result<(), Refusal> (empty or Unavailable). src/sample/work.rs: the template's sample conversation in English, returned by conversation(); peek of the sample shows the last agent answer. Test: the sample conversation of the shop-bot central session ends with its open question. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Msg and convo, src/app.rs send). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1084"
+item = "P-038"
+title = "TUI sample actions of the work area: send and answer"
+deps = ["U-1083"]
+files = ["crates/kapel-tui/src/sample/work.rs", "crates/kapel-tui/src/sample/sessions.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In the sample WorkSource: send appends the user message and a canned agent reply at once; answer closes the open question and makes the session active. Tests: send adds two messages; answering twice is Refusal::Already; a wrong option is Invalid. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Msg and convo, src/app.rs send). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
