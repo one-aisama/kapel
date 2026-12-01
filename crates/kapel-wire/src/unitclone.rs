@@ -1,8 +1,9 @@
 //! The unit folder of an agent: a local clone on the unit branch (R-015, R-077).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Why the unit folder could not be made; a failing git is never ignored.
 #[derive(Debug, thiserror::Error)]
@@ -56,11 +57,56 @@ pub enum HandInRead {
     WrongBranch,
 }
 
-/// Reads the tip of the unit branch in `folder` and fetches it into `repo` (R-058, R-077).
+/// Reads what `folder` hands in (R-058, R-077): the tip of the unit branch, fetched into `repo`.
+/// `Commit` also says that the files of `folder` are that commit, apart from ignored ones.
 /// An agent can write `folder`, so its git config is untrusted: no git runs with it as its repository.
-/// The clean-tree check is the next unit: until then `Dirty` is never returned,
-/// and `Commit` says nothing about uncommitted files.
-pub fn fetch_unit_tip(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<HandInRead, CloneError> {
+pub fn read_hand_in(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<HandInRead, CloneError> {
+    let read = fetch_unit_tip(repo, folder, unit, base)?;
+    match &read {
+        HandInRead::Commit(tip) if !is_clean(repo, folder, tip)? => Ok(HandInRead::Dirty),
+        _ => Ok(read),
+    }
+}
+
+/// A scratch index file, removed on drop.
+struct TempIndex(PathBuf);
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        // The file may not exist when git failed before writing it.
+        drop(std::fs::remove_file(&self.0));
+    }
+}
+
+/// Compares the files of `folder` with `tip`, with the git directory and config of `repo`.
+fn is_clean(repo: &Path, folder: &Path, tip: &str) -> Result<bool, CloneError> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut ask = Command::new("git");
+    ask.arg("-C").arg(repo).args(["rev-parse", "--absolute-git-dir"]);
+    let git_dir = PathBuf::from(run(&mut ask)?.trim_end_matches(['\r', '\n']));
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let index = TempIndex(git_dir.join(format!("kapel-index-{}-{number}", std::process::id())));
+    // Absolute: git runs inside the folder, where a relative path would point elsewhere.
+    let folder = std::path::absolute(folder)?;
+    let on_folder = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("--git-dir").arg(&git_dir).arg("--work-tree").arg(&folder);
+        git.args(args).current_dir(&folder);
+        git.env("GIT_INDEX_FILE", &index.0).env("GIT_NO_LAZY_FETCH", "1");
+        git
+    };
+    run(&mut on_folder(&["read-tree", tip]))?;
+    // A fresh index has no file times: the refresh compares the contents.
+    run(&mut on_folder(&["update-index", "-q", "--refresh"]))?;
+    // `diff-files --quiet` exits with 0 when nothing differs.
+    if !is_yes(&mut on_folder(&["diff-files", "--quiet", "--ignore-submodules=all"]))? {
+        return Ok(false);
+    }
+    let others = run(&mut on_folder(&["ls-files", "--others", "--exclude-standard"]))?;
+    Ok(others.is_empty())
+}
+
+fn fetch_unit_tip(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<HandInRead, CloneError> {
     check_names(unit, base)?;
     // Absolute: `-C` must not move it, and git must not take a colon in it for a remote host.
     let folder = std::path::absolute(folder)?;
@@ -252,6 +298,66 @@ mod tests {
         assert_eq!(found, HandInRead::Commit(tip.clone()));
         assert_eq!(read(&repo, &["rev-parse", "refs/heads/unit/U-1"])?, tip);
         assert_eq!(read(&repo, &["rev-parse", "HEAD"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn modified_or_untracked_file_is_dirty() -> Outcome {
+        let repo = repository("hand-in-dirty")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "hand-in-dirty")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        commit(&folder)?;
+        fs::write(folder.join("unit.rs"), "edit\n")?;
+        assert_eq!(read_hand_in(&repo, &folder, "U-1", &base)?, HandInRead::Dirty);
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        fs::write(folder.join("new.rs"), "new\n")?;
+        assert_eq!(read_hand_in(&repo, &folder, "U-1", &base)?, HandInRead::Dirty);
+        Ok(())
+    }
+
+    #[test]
+    fn clean_commit_is_handed_in_and_no_index_changes() -> Outcome {
+        let repo = repository("hand-in-clean")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "hand-in-clean")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        let tip = commit(&folder)?;
+        let indexes = [repo.join(".git/index"), folder.join(".git/index")];
+        let before = [fs::read(&indexes[0])?, fs::read(&indexes[1])?];
+        assert_eq!(read_hand_in(&repo, &folder, "U-1", &base)?, HandInRead::Commit(tip));
+        assert_eq!([fs::read(&indexes[0])?, fs::read(&indexes[1])?], before);
+        for entry in fs::read_dir(repo.join(".git"))? {
+            assert!(!entry?.file_name().to_string_lossy().starts_with("kapel-index-"));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fsmonitor_command_of_the_clone_is_not_executed() -> Outcome {
+        let repo = repository("hand-in-fsmonitor")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "hand-in-fsmonitor")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        let tip = commit(&folder)?;
+        let marker = work.join("marker");
+        let command = format!("touch '{}' #", marker.display());
+        read(&folder, &["config", "core.fsmonitor", &command])?;
+        assert_eq!(read_hand_in(&repo, &folder, "U-1", &base)?, HandInRead::Commit(tip));
+        assert!(!marker.exists());
+        // The command is live: a git run on the clone itself executes it.
+        read(&folder, &["status", "--porcelain"])?;
+        assert!(marker.exists());
         Ok(())
     }
 
