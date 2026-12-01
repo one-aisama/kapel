@@ -87,10 +87,14 @@ async fn allow_reaches_the_process_and_closes_the_request() -> R {
 
 #[tokio::test]
 async fn a_text_answers_a_question_at_the_process() -> R {
-    let (mut session, mut open, _) = asking(QUESTION_TOOL).await?;
-    let text = OwnerReply::Text("blue".into());
+    let (mut session, mut open, asked) = asking(QUESTION_TOOL).await?;
+    let Incoming::CanUseTool { input, .. } = asked else {
+        return Err("no question".into());
+    };
+    let text = OwnerReply::Text("Blue".into());
     answer(&mut open, "S-1", &text, &mut session).await?;
-    let want = outgoing::deny_tool("q1", "The owner's answer to your question: blue");
+    let answers = json!({"Which colour do you prefer?": "Blue"});
+    let want = outgoing::allow_tool("q1", &json!({"questions": input["questions"], "answers": answers}));
     assert_eq!(next(&mut session).await?, parse_line(&want)?);
     assert_eq!(open.oldest("S-1"), None);
 
