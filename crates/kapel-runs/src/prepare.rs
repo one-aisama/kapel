@@ -27,8 +27,10 @@ impl Prepare {
 
 fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
     let manifest = folder.join("Cargo.toml");
-    // Cargo writes the lock file through a link, to wherever it leads.
-    if manifest.is_symlink() || folder.join("Cargo.lock").is_symlink() {
+    // Cargo writes the lock file and its rustc info cache in `target` through a link,
+    // to wherever it leads.
+    let linked = |name| folder.join(name).is_symlink();
+    if ["Cargo.toml", "Cargo.lock", "target"].into_iter().any(linked) {
         return None;
     }
     if let Err(error) = fs::symlink_metadata(&manifest) {
@@ -156,6 +158,22 @@ mod tests {
             assert_eq!(temp.fetch()?, None, "{name}");
             assert_eq!(fs::read_to_string(&target)?, MANIFEST);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn linked_target_is_refused() -> std::io::Result<()> {
+        let temp = Temp::new("linked-target")?;
+        let unit = temp.0.join("unit");
+        fs::write(unit.join("Cargo.toml"), MANIFEST)?;
+        fs::write(unit.join("src/lib.rs"), "")?;
+        let target = temp.0.join("elsewhere");
+        fs::create_dir(&target)?;
+        symlink(&target, unit.join("target"))?;
+        assert_eq!(temp.fetch()?, None);
+        assert_eq!(fs::read_dir(&target)?.count(), 0);
+        // Nothing started: cargo would have written a lock file.
+        assert!(!unit.join("Cargo.lock").exists());
         Ok(())
     }
 }
