@@ -6561,3 +6561,35 @@ files = ["crates/kapel-wire/src/violation.rs", "crates/kapel-wire/src/lib.rs", "
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-087. New module violation.rs in kapel-wire: record_violation(core, project, &kapel_env::violation::Violation) appends one event built from Violation::event (kind rule_violated, its data unchanged) with the given project; the envelope role follows who found it (Review -> Reviewer, CenterAnalysis -> Center, Owner -> Owner); the empty device and absent package version of the EnvEvent stay unset in the envelope. Add kapel-env to kapel-wire's dependencies. Tests on a real journal in a TestDir: after recording and reopening the journal, the event carries rule, place, who and found_by, and kapel_metrics::rules::violated_rules returns the rule."""
+
+# ---------- units added by a sub-center for item P-024: SC-33: the gate of a commit over the required systems is wired to the settings and the journal (R-133)
+
+[[unit]]
+id = "U-528"
+item = "P-024"
+title = "kapel-wire: the required systems of the gate come from the project setting"
+deps = []
+files = ["crates/kapel-wire/src/systemgate.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-133, R-106. New module systemgate.rs: `required_systems(settings: &kapel_metrics::settings::Settings) -> Result<RequiredSystems, RequiredSettingError>` reads `settings.get_list("required_systems")` and builds kapel_gate::required::RequiredSystems. The words are exactly those of kapel_gate::required::system_name (linux, windows, macos); do not write a second table of names: parse each word by comparing it with system_name of every kapel_device::card::Os variant. `RequiredSettingError { NotSet, UnknownSystem(String), Invalid(RequiredError) }` with Display. There is no default: an unset list is NotSet. Tests with a real Settings and change_list: linux+windows in that order; unset is NotSet; 'beos' and 'Linux' are UnknownSystem naming the word; a repeated system is Invalid(Duplicate). New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+[[unit]]
+id = "U-529"
+item = "P-024"
+title = "kapel-wire: the gate mark of each system is kept in the journal and in the per-system store"
+deps = ["U-528"]
+files = ["crates/kapel-wire/src/systemgate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-133, R-055. In crates/kapel-wire/src/systemgate.rs: `record_system_mark(core: &mut Core, store: &mut kapel_gate::systemstore::OsResultStore, unit: &str, system: Os, mark: GateMark) -> Result<Recorded, CoreError>` (Recorded is kapel_gate::results::Recorded, what store.record returned). It first records a `system_gate_result` event (crate::base::draft, Role::Program, the unit) with data {"system": system_name(system), "mark": the serde JSON of the GateMark}, then calls store.record; if the journal write fails the store is not changed. `system_store(events: &[kapel_journal::Recorded]) -> Result<OsResultStore, SystemLogError>` rebuilds the store after a restart by replaying all system_gate_result events of Role::Program in order; an event with a missing or unreadable system or mark is an error carrying its seq (never skipped: a lost red would turn into green). Reuse the system-word parsing of required_systems. serde_json is already a dependency. Tests on a real journal: record linux green and windows red, reopen the Core, the rebuilt store gives the same gate_mark; green then red for one system and fingerprint stays red after replay; a malformed system_gate_result event is an error. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+[[unit]]
+id = "U-530"
+item = "P-024"
+title = "kapel-wire: a unit is settled by the one mark of its commit over all required systems"
+deps = ["U-529"]
+files = ["crates/kapel-wire/src/systemgate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-133, R-050, R-058. In crates/kapel-wire/src/systemgate.rs: `CommitSettled { Waiting, Settled(UnitStatus) }` and `settle_commit(core, unit: &str, mark: &GateMark, verdict: &kapel_gate::review::Verdict, tip: &Fingerprint) -> Result<CommitSettled, MoveRecordError>`: when the mark's outcome is NoResult (a required system has no result yet: no result is not red) it records only the gate result with crate::gateresult::record_gate_result and returns Waiting, the unit stays at the gate; otherwise it is crate::gateresult::settle_at_gate. The mark passed in is OsResultStore::gate_mark(tip, required), so also add `settle_on_systems(core, unit, store: &OsResultStore, settings: &Settings, verdict, tip) -> Result<CommitSettled, SystemSettleError>` with `SystemSettleError { Required(RequiredSettingError), Move(MoveRecordError) }`, which takes required_systems from the settings and calls settle_commit with the store's gate_mark; an unset list changes nothing. Tests on a real journal, unit moved to AtGate with status::record_move: linux green + windows red with an accepted verdict gives Running and the journaled gate_result has failed_steps ["windows: test"]; both green gives InMergeQueue; windows missing gives Waiting, the unit stays AtGate and the gate_result outcome is no result; no required_systems setting is an error and nothing is recorded. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
