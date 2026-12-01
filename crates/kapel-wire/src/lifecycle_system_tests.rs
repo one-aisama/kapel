@@ -128,6 +128,12 @@ fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
 
     switch_project_system(&mut core, "shop", who(Role::Owner), "docs")?;
     assert_eq!(of(&core, "U-1").as_deref(), Some("web"));
+    let author = author()?;
+    let before = std::fs::read(dir.join("j.jsonl"))?;
+    let got = archive_system(&mut core, "kapel", "web", &author);
+    let at_work = ArchiveError::UnitsAtWork(vec!["shop/U-1".into()]);
+    assert!(matches!(&got, Err(LiveError::Archive(e)) if *e == at_work), "{got:?}");
+    assert_eq!(std::fs::read(dir.join("j.jsonl"))?, before);
     let next = send(&mut core, Signal::Next)?;
     assert!(
         matches!(next.as_slice(), [StepOutcome::Started { unit, .. }] if unit == "U-2"),
@@ -147,6 +153,7 @@ fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
         green: true,
     };
     send(&mut core, full)?;
+    archive_system(&mut core, "kapel", "web", &author).map_err(|e| format!("{e:?}"))?;
     let reopened = Core::open(&dir.join("j.jsonl"))?;
     let status = State::from_events(reopened.events_after(0)).status("U-1");
     assert_eq!(status, Some(UnitStatus::Done));
