@@ -10368,3 +10368,92 @@ files = ["crates/kapel-metrics/src/settings.rs"]
 size = 10
 check = "cargo test -p kapel-metrics"
 what = """R-106, R-077: add the number setting unused_build_days with default 7 to DEFAULTS (comment: days a project build folder may stay unused before the program removes it; placeholder, refinable by metrics). Update the tests that list the defaults. Nothing else."""
+
+# Item added by a sub-center for the center: open point of the end-to-end run: nobody acts as the center (SC-70)
+[[item]]
+id = "P-035"
+title = "A center session answers the units that wait for the center"
+parent = ["R-014", "R-091", "R-043", "R-045", "R-019", "R-119"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-035: open point of the end-to-end run: nobody acts as the center (SC-70)
+
+[[unit]]
+id = "U-866"
+item = "P-035"
+title = "kapel-wire: what the center session answers"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New pure module centeranswer.rs (R-043, R-045, R-019). The final text of a center session is its decision. `pub struct Part { pub title: String, pub what: String, pub files: Vec<String>, pub size: u32, pub check: String }` and `pub enum Decision { Rework { note: String }, Cut { reason: String, parts: Vec<Part> }, Withdraw { reason: String }, Ask { question: String, options: Vec<String>, recommended: usize, withdraw_item: bool } }`, both Debug, Clone, PartialEq, Eq; Part also serde Serialize and Deserialize with deny_unknown_fields. `pub fn parse_decision(text: &str) -> Result<Decision, String>`: the first line (trailing whitespace ignored) must be exactly `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw` or `DECISION: ask`; the rest, trimmed, must be one JSON object with exactly the fields of that variant (serde structs with deny_unknown_fields; withdraw_item may be left out and is then false; for ask with withdraw_item true, options and recommended may be left out and are then empty and 0). Refused with a plain reason: any other first line, bad JSON, a blank note, reason or question; for cut fewer than 2 parts, or a part with a blank title, what or check, no files, a blank file, or size 0; for ask with withdraw_item false, options not 2 or 3 non-blank texts, or recommended outside them. `pub fn check_cut(parts: &[Part], target: u32) -> Result<(), String>` refuses a part whose size is above the cut target (R-035). `pub const ANSWER_FORMAT: &str`: the text that tells the center this format, with one example JSON line per decision. Tests: each decision parses; each refusal; check_cut at and above the target."""
+
+[[unit]]
+id = "U-867"
+item = "P-035"
+title = "kapel-wire: the units that wait for the center, from the journal"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New pure module centercase.rs (R-014, R-091, R-119). `pub enum CaseKind { Stuck, RunFailed, MergeBlocked, Answered, RolledBack }` with `pub fn name(self) -> &'static str` (stuck, run_failed, merge_blocked, answered, rolled_back) and `pub struct Case { pub unit: String, pub kind: CaseKind, pub seq: u64 }` where seq is the journal seq of the event that made the case. `pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case>`: at most one per plan unit, in plan order. A case is handled, and not returned again, when the journal has an event of this project with kind `center_decision` or `center_gave_up`, the same unit and `cause == Some(case.seq)`. Rules per unit, first that applies: (1) if the latest center_decision of the unit with data.outcome `ask` exists: with no later `inbox_item_answered` event whose data.unit_to_release is the unit there is no case at all; with one, and the unit not Done, Merged or Dropped, and no center_decision of the unit after that answer, the case is Answered with the seq of that answer (if handled by center_gave_up: none). Once a later center_decision of the unit exists, the rules below apply again. (2) status Stuck: Stuck, seq of the latest status event of the unit. (3) status RolledBack: RolledBack, same seq. (4) status Running or AtGate with no open run (crate::linestart::open_run) and at least one run_finished event (kapel_metrics::kind::RUN_FINISHED) of the unit: RunFailed, seq is the larger of the latest status event and the latest run_finished of the unit. (5) status InMergeQueue with a `merge_blocked` event of this project and unit later than the latest status event: MergeBlocked with its seq. Status events are those with kind kapel_journal::state::STATUS_KIND; read statuses with kapel_journal::State and do not filter status events by project. Tests build a real journal in crate::testdir::TestDir with hand-made events and record_move or Core::record: each kind, the handled case, the open ask, the answered ask, a unit with an open run gives none."""
+
+[[unit]]
+id = "U-868"
+item = "P-035"
+title = "kapel-wire: the task of a center session"
+deps = ["U-866", "U-867"]
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New pure module centerfacts.rs (R-091: the center is called in a fresh session with a short context). `pub fn case_prompt(events: &[Recorded], project: &str, plan: &PlanFile, case: &crate::centercase::Case, parents: &[kapel_gate::reviewtask::ParentText], folder: &str) -> String`. The text, in this order: (a) a fixed preamble: you are the center of this project's build; one unit waits for you; you only read and decide, the program carries the decision out; decide rework (the executor works again with your note), cut (split into 2 or more smaller parts, the old unit is dropped), withdraw (the unit is not needed; for an item that carries the owner's view only after the owner's word), or ask (the owner, only about how the product is built, money, risk to data or security, or release of a version; set withdraw_item true to ask to withdraw the item of this unit); (b) `Case: <kind name>`; (c) the unit: id, title, what, files, size, check, plus the cut target plan.settings.cut_target_lines; its plan item id and title and whether the item carries the owner's view (Item.view); each parent as `Parent <id>: <text>`; (d) `Code: <folder>`; (e) `## What the journal says`: one line `<kind> <data as compact JSON>` for each of the last 20 events, in journal order, that name the unit (event.unit or data.unit is the unit id) and whose kind is one of gate_result, system_gate_result, review_verdict, merge_failed, merge_blocked, review_failed, executor_gave_up, session_start_rejected, session_dropped, result_refused, center_decision, inbox_item_answered (for inbox_item_answered match data.unit_to_release); events of another project are left out except kinds gate_result, system_gate_result, review_verdict and inbox_item_answered, which are journaled under a fixed project name; a line longer than 2000 characters is cut at a character boundary; (f) `## Answer` and crate::centeranswer::ANSWER_FORMAT. Tests: the parts are present, another unit's events are absent, only the last 20 are kept, a long multi-byte line is cut safely."""
+
+[[unit]]
+id = "U-869"
+item = "P-035"
+title = "kapel-wire: the center's rework is carried out and journaled"
+deps = ["U-867"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New module centerapply.rs (R-043, R-048, R-119, R-099). `pub enum ApplyError { Refused(String), Failed(String) }` (Debug, PartialEq, Eq): Refused = the rules do not allow the decision and nothing was recorded; Failed = a journal or move error. `pub(crate) fn record_decision(core: &mut Core, project: &str, session: &str, case: &Case, data: serde_json::Value) -> Result<(), ApplyError>`: records event `center_decision` (project, who role Center with session Some(session), unit = case.unit, cause = Some(case.seq), data = the given object plus `case`: case.kind.name()); then, if the unit's status is Stuck, records kapel_core::failures::stuck_analysis(unit, text, Some(case.seq)) with project set to the given one, text = the first of data.note, data.reason, data.question that is a string. `pub fn apply_rework(core, project, session, case, note: &str) -> Result<Vec<Signal>, ApplyError>` (Signal is crate::buildloop::Signal), all in one core.batch: refused when the journal already holds CounterSettings::default().threshold center_decision events of this project and unit with data.outcome `rework` (the reason says to cut finer, withdraw or ask, R-048); records the decision {outcome: rework, note}; then by status: Stuck or RolledBack: move to InList (crate::status::record_move as Role::Program, proof all false), no signal (the loop gives it out again); AtGate, InMergeQueue or WaitsAnswer: move to Running and return [Signal::Rework{unit}]; Running: [Signal::Rework{unit}]; any other status: Refused (the batch records nothing). Also `pub fn give_up(core, project, session, case, reason: &str) -> Result<(), CoreError>`: records `center_gave_up` (who Program with the session, unit, cause = case.seq, data {reason}). Tests on a real journal: each source status, the limit refuses the next rework and records nothing, stuck_analysis only for a stuck unit, after give_up and after a rework centercase::open_cases no longer returns that case."""
+
+[[unit]]
+id = "U-870"
+item = "P-035"
+title = "kapel-wire: the center withdraws a unit, an owner-view item only by the owner's word"
+deps = ["U-869"]
+files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New module centerwithdraw.rs (R-045, R-047, R-044). `pub fn apply_center_withdraw(core: &mut Core, project: &str, session: &str, plan: &PlanFile, case: &Case, reason: &str) -> Result<(), crate::centerapply::ApplyError>`. If the unit's plan item has view true, the journal must hold an owner word that passes kapel_word::authorize(ProtectedAction::WithdrawOwnerViewItem, &Subject{project, target: item id}, Some(word)); the words are crate::word::words_from_events plus the `word` object in the data of each inbox_item_answered event (serde into kapel_word::OwnerWord); without one it is Refused with a reason that says only the owner's word allows it and to answer with ask and withdraw_item true. In one core.batch: crate::centerapply::record_decision with {outcome: withdraw, reason} (before the move, so a stuck unit gets its analysis), then crate::withdraw::apply_withdraw with an empty run list and an empty queue (kapel_runs::list::RunList and kapel_merge::queue::Queue::new("")), facts built from the journal status (see kapel_plan::WithdrawFacts; leave the queue when the status is InMergeQueue; no runs), who Role::Center; then crate::plan::record_plan_change(core, "removed", unit, &[item id], Role::Center). A refusal of the plan rules or an illegal move maps to Refused, other errors to Failed. Tests: a stuck technical unit is Dropped with the decision, stuck_analysis, unit_withdrawn and plan_change events; a view item without a word is refused and nothing is recorded; with an owner word of verdict yes (as owner_word event, and as the word inside an inbox_item_answered event) it passes; a word of verdict no or for another item is refused."""
+
+[[unit]]
+id = "U-871"
+item = "P-035"
+title = "kapel-wire: the center asks the owner"
+deps = ["U-869"]
+files = ["crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New module centerask.rs (R-018, R-019, R-017). `pub fn apply_ask(core: &mut Core, project: &str, session: &str, plan: &PlanFile, case: &Case, question: &str, options: &[String], recommended: usize, withdraw_item: bool) -> Result<(), crate::centerapply::ApplyError>` (a reasoned allow for too_many_arguments is fine). The inbox item id is `center-<case.seq>`. With withdraw_item false: kapel_word::InboxItem::question(id, project, question, unit, options, recommended, Some(unit)); with true: InboxItem::plan_item(id, project, question, the unit's item id, PlanChange::Withdraw) with its waits_unit set to the unit afterwards. An inbox error is Refused with its Debug text. In one core.batch: crate::centerapply::record_decision with {outcome: ask, question, options, recommended, withdraw_item, item_id}, then crate::inbox::record_item, then, only when the unit's status is Running, record_move to WaitsAnswer as Role::Program (any other status stays as it is). Tests on a real journal: a running unit waits for the answer and the item is in crate::inbox::waiting_from_events with the unit; a stuck unit stays stuck and has stuck_analysis; the plan item question has kind plan item change; bad options are refused with nothing recorded; centercase::open_cases gives no case while the item is open and an Answered case after an inbox_item_answered event that releases the unit."""
+
+[[unit]]
+id = "U-872"
+item = "P-035"
+title = "kapel-wire: the center cuts a unit finer"
+deps = ["U-866", "U-869"]
+files = ["crates/kapel-wire/src/centercutapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New module centercutapply.rs (R-035, R-043, R-048, R-031). `pub fn apply_cut(core: &mut Core, project: &str, session: &str, plan: &PlanFile, case: &Case, reason: &str, parts: &[crate::centeranswer::Part]) -> Result<(), crate::centerapply::ApplyError>`. Part ids are `<unit>-1`, `<unit>-2`, ... Refused: crate::centeranswer::check_cut with plan.settings.cut_target_lines fails; a part id is already a plan unit id or has a status in the journal; the unit is itself the result of CounterSettings::default().cuts_before_stuck cuts in a row (count them by walking the center_decision events with outcome cut of this project: the one whose data.ids contains the unit, then the one whose data.ids contains that event's unit, and so on); the reason of that refusal says to ask the owner or withdraw. In one core.batch: crate::centerapply::record_decision with {outcome: cut, reason, ids, parts (serialized)}, then move the unit to Dropped as Role::Center (record_move; Stuck, RolledBack, Running, AtGate, InMergeQueue and WaitsAnswer may all be dropped), then crate::plan::record_plan_change: `removed` for the old unit and `added` for each part id, parent [the unit's item id], Role::Center. Tests on a real journal: a stuck unit is cut into two, its status is Dropped, the events are there; a part above the target is refused with nothing recorded; the third cut in a line is refused."""
+
+[[unit]]
+id = "U-873"
+item = "P-035"
+title = "kapel-wire: the plan with the center's cuts applied"
+deps = ["U-866"]
+files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """New pure module centerplan.rs (R-031: the plan is a view from the journal). `pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile`: for each event of this project with kind center_decision and data.outcome `cut`, in journal order: data.ids is a list of strings and data.parts a list of objects {title, what, files, size, check} (serde of crate::centeranswer::Part), same length; the event's unit is the cut one. If that unit is in the plan (else skip, also when the lists do not fit): replace it, at its place, by the parts as units of the same item (other Unit fields default: cut CutKind::Chained for all but the first, contract None, size_limit None); the first part gets the old unit's deps, each next one depends on the part before it; in every other unit a dependency on the old id becomes a dependency on the last part id. Applying it to its own result changes nothing, and a later cut of a part works on the result of the earlier one. Tests: no events leaves the plan equal; one cut with a dependent unit; a cut of a part; another project's event is ignored; applying twice."""
