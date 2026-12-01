@@ -1,6 +1,7 @@
 //! Stand-in for claude in tests: prints an init line, echoes each input line, and after the first one asks a hook.
 
 // Argument 1: the JSON of the hook input sent in the hook_callback request (q2).
+// Argument 2, optional: `--report-args`; a line after init then lists every argument after it.
 
 use std::io::{self, BufRead, Write};
 
@@ -20,6 +21,11 @@ fn main() -> io::Result<()> {
     emit(&format!(
         r#"{{"type":"system","subtype":"init","session_id":"{pid}","model":"fake","capabilities":[]}}"#
     ))?;
+    let mut rest = std::env::args().skip(2);
+    if rest.next().as_deref() == Some("--report-args") {
+        let args: Vec<String> = rest.collect();
+        emit(&serde_json::json!({"type":"fake_args","args":args}).to_string())?;
+    }
     for (number, line) in io::stdin().lock().lines().enumerate() {
         emit(&line?)?;
         if number == 0 {
