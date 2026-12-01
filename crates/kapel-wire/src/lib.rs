@@ -73,6 +73,7 @@ pub mod unitclone;
 pub mod unitdiff;
 pub mod unpinreplay;
 pub mod usageguard;
+pub mod versions;
 pub mod violation;
 pub mod waker;
 pub mod wave;
