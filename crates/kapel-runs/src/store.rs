@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The folders of one project: its own cargo home and its one build folder.
+/// The folders of one project: its cargo home and build folders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectStore {
     root: PathBuf,
@@ -45,10 +45,16 @@ impl ProjectStore {
         self.root.join("build")
     }
 
+    /// The merge gate's own build folder, which the unit gates never write.
+    pub fn merge_build(&self) -> PathBuf {
+        self.root.join("merge-build")
+    }
+
     /// Makes the missing folders; refuses, before making any, when one of them is a symlink.
     pub fn create(&self) -> io::Result<()> {
         let cargo = self.cargo_home();
-        let leaves = [cargo.join("registry"), cargo.join("git"), self.build()];
+        let (build, merge) = (self.build(), self.merge_build());
+        let leaves = [cargo.join("registry"), cargo.join("git"), build, merge];
         let parents = [self.root.clone(), cargo];
         if let Some(link) = parents.iter().chain(&leaves).find(|folder| folder.is_symlink()) {
             let message = format!("a project store folder is a symlink: {}", link.display());
@@ -123,7 +129,17 @@ mod tests {
         store.create()?;
         assert!(store.cargo_home().join("registry").is_dir());
         assert!(store.cargo_home().join("git").is_dir());
+        assert!(store.merge_build().is_dir());
         assert_eq!(fs::read_to_string(kept)?, "built");
+        Ok(())
+    }
+
+    #[test]
+    fn the_merge_build_is_apart_from_the_build() -> io::Result<()> {
+        let store = Temp::new("apart").store()?;
+        let (build, merge) = (store.build(), store.merge_build());
+        assert!(!build.starts_with(&merge));
+        assert!(!merge.starts_with(&build));
         Ok(())
     }
 
@@ -136,6 +152,19 @@ mod tests {
         std::os::unix::fs::symlink(&temp.0, store.build())?;
         assert!(store.create().is_err());
         assert!(!store.cargo_home().exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_at_merge_build_is_refused() -> io::Result<()> {
+        let temp = Temp::new("merge-link");
+        let store = temp.store()?;
+        fs::create_dir_all(store.root())?;
+        std::os::unix::fs::symlink(&temp.0, store.merge_build())?;
+        assert!(store.create().is_err());
+        assert!(!store.cargo_home().exists());
+        assert!(!store.build().exists());
         Ok(())
     }
 }
