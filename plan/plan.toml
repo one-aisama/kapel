@@ -8614,7 +8614,7 @@ Test with a stand-in `sh -c <script>` as program (reads stdin lines; on a line c
 id = "U-709"
 item = "P-026"
 title = "kapel harness: unit folders of the local run and their base"
-deps = ["U-708"]
+deps = ["U-722"]
 files = ["crates/kapel/src/unitdirs.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -8639,7 +8639,7 @@ Add a test for request (fields per role, numbers count up from next_number, a Ce
 id = "U-711"
 item = "P-026"
 title = "kapel: the gate of a handed-in commit runs in a thread"
-deps = ["U-708"]
+deps = ["U-722"]
 files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
@@ -8705,7 +8705,7 @@ Keep feed.rs small: session bookkeeping is two HashSets (nudged, finished). The 
 id = "U-717"
 item = "P-026"
 title = "kapel: the local device check before the build loop starts"
-deps = ["U-708"]
+deps = ["U-722"]
 files = ["crates/kapel/src/devcheck.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
@@ -8742,3 +8742,25 @@ files = ["crates/kapel/tests/local_run.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-091, R-015, R-057, R-058, R-077. New integration test crates/kapel/tests/local_run.rs, #![cfg(target_os = "linux")]. Setup in a temp folder: a git repository on branch main with .kapel/project.toml (name sample, plan plan.toml, requirements reqs.md, main_branch main, units_folder a folder beside the repository, required_systems ["linux"], env_version "1", one gate step `test -f a.txt` with timeout 60, both roles model m1 effort low, no code_map), reqs.md with requirement R-001, plan.toml with item P-1 (parent R-001, wave 1) and unit U-1 (files ["b.txt"], size 10, check `test -f b.txt`), a.txt committed. The stand-in claude is an executable sh script outside the repository: it reads stdin lines; for a line containing "type":"user": when the line contains VERDICT it prints a system/init line and a result line (subtype success, is_error false, a session id) whose "result" is "VERDICT: pass\nfine"; otherwise it writes b.txt in its working folder, runs git add -A and git commit -qm work, and prints an init and a result line. It ignores other lines. Take a Core on a temp journal, build the driver with kapel::serve::build_driver(&mut core, ServeOptions { project, config_text: "usage_assumed_percent = 10", claude: script path }) and call driver.turn(&mut core) in a loop with 50 ms sleeps until the journal shows unit U-1 done or 60 s pass (print the journal kinds on failure). Assert: U-1 is Done; the journal has in order session_created (executor), result_handed_in, session_created (reviewer) with a higher number, a review verdict record and a merged record; main of the repository has a commit whose subject is "Merge U-1" and has b.txt. If the product code has a defect that stops this flow, fix it in the smallest way (the fix is part of this unit) and say what it was in the summary. End-to-end run on one local Linux device (docs/requirements-decisions.md 'End-to-end run'). Tests that start processes (sh, git) are #[cfg(unix)]; test temp folders are removed by a drop guard. No real agent session and no model call in any test."""
+
+# ---------- cut of U-708 by the center: SC-58: 201 lines, over the size limit. U-708 dropped; its draft is on unit/U-708.
+
+[[unit]]
+id = "U-721"
+item = "P-026"
+title = "kapel: the task of one hosted session"
+deps = []
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-010. Add to crates/kapel/Cargo.toml all the dependencies the draft lists. New module sessiontask.rs holds from the draft's host.rs: the types Tag, Launching, Seen, HostEvent, the type Reply, the enum Command (made pub or pub(crate) as needed), and the async fns start and run (`pub(crate) async fn run`). Keep the comment about commands only between turns. Tests (cfg(all(test, unix))) drive run() on a current-thread tokio runtime built in the test, with the draft's stand-in script: the reply is Ok, then Init and Result with text 'done' arrive for the tag's number; a Send command gives a second Result; a Close command gives Closed(None); a program that does not exist gives an Err reply and no event. Keep the test helper `launching(program)` pub(crate) in the test module, a later unit's test uses it. Do not create host.rs. End-to-end run on one local Linux device. Tests that start processes are #[cfg(unix)]. No real agent session and no model call in any test."""
+
+[[unit]]
+id = "U-722"
+item = "P-026"
+title = "kapel: the session host thread"
+deps = ["U-721"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-005, R-010. New module host.rs takes the rest of the draft's host.rs: Order, Host (new, launch, send, close, drain) and serve, using the types and run() of sessiontask.rs; host.rs re-exports Tag, Launching, Seen and HostEvent with `pub use`. The build loop is synchronous under the core lock and the session is async, so one thread owns a current-thread runtime and every session (say so in the module or a doc comment). Test (cfg(unix)): the draft's flow through Host with the pub(crate) helper `launching` of sessiontask's tests: launch Ok, events polled with a deadline of 10 s give Init and Result, send gives a second Result, close gives Closed(None), a program that does not exist gives Err; Host is Send + Sync. End-to-end run on one local Linux device. Tests that start processes are #[cfg(unix)]. No real agent session and no model call in any test."""
