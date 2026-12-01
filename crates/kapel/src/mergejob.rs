@@ -206,7 +206,7 @@ mod tests {
         }
 
         /// Merges `U-1` in the folder `merge` with one step that needs both sides of the merge.
-        fn merge(&self) -> Result<Ran, Box<dyn Error>> {
+        fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
             let ask = MergeAsk {
                 repo: self.0.join("repo"),
                 folder: self.0.join("merge"),
@@ -219,7 +219,7 @@ mod tests {
                 name: "both".to_owned(),
                 run: "test -f unit.rs && test -f shared".to_owned(),
                 heavy: false,
-                timeout_secs: 30,
+                timeout_secs,
             };
             let thread = spawn_merge(ask, vec![step], Limiter::default());
             thread.join().map_err(|_| "the merge thread panicked".into())
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn a_green_merge_moves_main_and_counts_as_the_full_run() -> Outcome {
         let temp = Temp::forked("settle-green", "unit.rs")?;
-        let ran = temp.merge()?;
+        let ran = temp.merge(30)?;
         let Ok(Checked::Merged { new, .. }) = &ran.result else {
             return Err("expected a merge".into());
         };
@@ -275,7 +275,7 @@ mod tests {
         // The step of the merge needs `unit.rs`, which this unit does not add.
         let temp = Temp::forked("settle-red", "other.rs")?;
         let main = temp.git(&["rev-parse", "main"])?;
-        let settled = temp.settle(temp.merge()?)?;
+        let settled = temp.settle(temp.merge(30)?)?;
         let Settled::Signals(signals) = settled else {
             return Err("expected signals".into());
         };
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn main_moved_after_the_check_is_a_retry() -> Outcome {
         let temp = Temp::forked("settle-moved", "unit.rs")?;
-        let ran = temp.merge()?;
+        let ran = temp.merge(30)?;
         temp.commit("later")?;
         let main = temp.git(&["rev-parse", "main"])?;
         assert!(matches!(temp.settle(ran)?, Settled::Retry(_)));
@@ -299,10 +299,51 @@ mod tests {
     }
 
     #[test]
+    fn a_conflict_fails_the_unit_and_main_stays() -> Outcome {
+        let temp = Temp::forked("settle-conflict", "shared")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let settled = temp.settle(temp.merge(30)?)?;
+        let Settled::Signals(signals) = settled else {
+            return Err("expected signals".into());
+        };
+        let [Signal::MergeFailed(failed)] = signals.as_slice() else {
+            return Err("expected MergeFailed".into());
+        };
+        assert_eq!(failed.removed.unit, "U-1");
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_branch_moved_after_the_queueing_is_held() -> Outcome {
+        let temp = Temp::forked("settle-branch", "unit.rs")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let ran = temp.merge(30)?;
+        temp.git(&["branch", "-f", "unit/U-1", "main"])?;
+        let settled = temp.settle(ran)?;
+        let why = "the unit branch is not at the queued change";
+        assert!(matches!(settled, Settled::Held(held) if held == why));
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_with_no_result_is_held_and_main_stays() -> Outcome {
+        let temp = Temp::forked("settle-no-result", "unit.rs")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        // A step with a zero limit is not run and gives no result.
+        let settled = temp.settle(temp.merge(0)?)?;
+        let why = "the merge gate gave no result";
+        assert!(matches!(settled, Settled::Held(held) if held == why));
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
     fn a_clean_merge_is_checked_and_main_stays() -> Outcome {
         let temp = Temp::forked("clean", "unit.rs")?;
         let main = temp.git(&["rev-parse", "main"])?;
-        let Checked::Merged { old, new, gate, .. } = temp.merge()?.result? else {
+        let Checked::Merged { old, new, gate, .. } = temp.merge(30)?.result? else {
             return Err("expected a merge".into());
         };
         assert_eq!(old, main);
@@ -317,7 +358,7 @@ mod tests {
     fn a_conflicting_branch_is_a_conflict() -> Outcome {
         let temp = Temp::forked("conflict", "shared")?;
         let main = temp.git(&["rev-parse", "main"])?;
-        let result = temp.merge()?.result?;
+        let result = temp.merge(30)?.result?;
         assert!(matches!(result, Checked::Conflict { old } if old == main));
         assert!(!temp.0.join("merge").exists());
         Ok(())
@@ -326,9 +367,10 @@ mod tests {
     #[test]
     fn a_folder_that_exists_is_an_error_and_is_kept() -> Outcome {
         let temp = Temp::forked("taken", "unit.rs")?;
-        fs::create_dir(temp.0.join("merge"))?;
+        // A real worktree: removing it would succeed, so only the early return keeps it.
+        temp.git(&["worktree", "add", "-q", "--detach", "../merge"])?;
         fs::write(temp.0.join("merge/kept"), "")?;
-        assert!(temp.merge()?.result.is_err());
+        assert!(temp.merge(30)?.result.is_err());
         assert!(temp.0.join("merge/kept").exists());
         Ok(())
     }
