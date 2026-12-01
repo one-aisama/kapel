@@ -129,6 +129,20 @@ mod tests {
                 journal.append(event.into_event(0))?;
             }
         }
+        // In p, on another device: waiting for a permission.
+        let waiting = SessionRecord {
+            device: "dev-b".into(),
+            ..session("7")
+        };
+        journal.append(created_event(&waiting, "p").into_event(0))?;
+        for kind in ["session_init", "permission_request"] {
+            let mut event = created_event(&waiting, "p");
+            event.kind = kind.into();
+            journal.append(event.into_event(0))?;
+        }
+        let before = Registry::from_events(&read_all(&path)?.events);
+        let state = before.get("7").and_then(|e| e.state);
+        assert_eq!(state, Some(SessionState::WaitingPermission));
         let queued = [run(1, "p"), run(2, "q"), run(3, "p"), run(4, "q")];
         assert!(closing_events("p", &read_all(&path)?.events).is_empty());
 
@@ -147,8 +161,13 @@ mod tests {
         let want = [
             (Some("1"), Role::Program, "session_dropped"),
             (Some("2"), Role::Program, "session_start_rejected"),
+            (Some("7"), Role::Program, "session_dropped"),
         ];
         assert_eq!(shape, want);
+        let data: Vec<_> = closing.iter().map(|e| e.data.clone()).collect();
+        let want = [("1", "dev-a"), ("2", "dev-a"), ("7", "dev-b")]
+            .map(|(number, device)| json!({"reason": "project_archived", "session": number, "device": device}));
+        assert_eq!(data, want);
         for event in closing {
             journal.append(event.into_event(0))?;
         }
@@ -164,6 +183,7 @@ mod tests {
             Some(Working),
             None,
             Some(Finished),
+            Some(Dropped),
         ];
         assert_eq!(states, want);
         assert!(closing_events("p", &events).is_empty());
