@@ -9,7 +9,7 @@
 //! - `subscribe {from_seq}`: stream journal events after `from_seq` (only new ones when absent)
 //!   as `event` messages.
 //! - `command {command, args}`: command envelope, recorded as an owner action; answered by
-//!   `ack {seq}` or by `error`.
+//!   `ack {seq}` or by `error`. The command `stop` ends the core after its ack.
 //!
 //! Responses (core to client): `hello {version, core}`, `state {units, journal_fault?}`,
 //! `event {seq, at_ms, kind, unit}`, `ack {seq}`, `error {code, message}`.
