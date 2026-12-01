@@ -158,4 +158,72 @@ mod tests {
         assert_eq!(check_map(&root.0, &root.map())?, MapState::Stale);
         Ok(())
     }
+
+    fn paths(root: &TestRoot) -> io::Result<Vec<String>> {
+        Ok(collect_sources(&root.0)?.into_iter().map(|file| file.path).collect())
+    }
+
+    #[test]
+    fn nested_sources_are_sorted_across_crates_without_other_files() -> io::Result<()> {
+        let root = TestRoot::new("nested", "//! Demo.\n")?;
+        for file in [
+            "demo/src/b/deep/mod.rs",
+            "demo/src/a.rs",
+            "demo/src/b/notes.md",
+            "demo/src/rs",
+            "demo/src/a.rs.bak",
+            "demo-x/src/lib.rs",
+            "alpha/src/lib.rs",
+            "zeta/src/lib.rs",
+        ] {
+            let path = root.0.join("crates").join(file);
+            fs::create_dir_all(path.with_file_name(""))?;
+            fs::write(path, "//! Demo.\n")?;
+        }
+        let expected = [
+            "crates/alpha/src/lib.rs",
+            "crates/demo-x/src/lib.rs",
+            "crates/demo/src/a.rs",
+            "crates/demo/src/b/deep/mod.rs",
+            "crates/demo/src/lib.rs",
+            "crates/zeta/src/lib.rs",
+        ];
+        assert_eq!(paths(&root)?, expected);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symbolic_links_are_not_followed() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = TestRoot::new("links", "//! Demo.\n")?;
+        let outside = root.0.join("outside");
+        fs::create_dir_all(&outside)?;
+        fs::write(outside.join("out.rs"), "//! Out.\n")?;
+        let src = root.0.join("crates/demo/src");
+        symlink(outside.join("out.rs"), src.join("file.rs"))?;
+        symlink(&outside, src.join("folder"))?;
+        let linked = root.0.join("crates/linked");
+        fs::create_dir_all(&linked)?;
+        symlink(&outside, linked.join("src"))?;
+        assert_eq!(paths(&root)?, ["crates/demo/src/lib.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn lone_cr_in_the_map_is_stale() -> io::Result<()> {
+        let root = TestRoot::new("lonecr", "//! Demo.\n")?;
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        let built = fs::read_to_string(root.map())?;
+        let crlf = built.replace('\n', "\r\n");
+        for edited in [
+            built.replacen("Demo.", "De\rmo.", 1),
+            format!("{built}\r"),
+            crlf.replacen("\r\n", "\r\r\n", 1),
+        ] {
+            fs::write(root.map(), &edited)?;
+            assert_eq!(check_map(&root.0, &root.map())?, MapState::Stale, "{edited:?}");
+        }
+        Ok(())
+    }
 }
