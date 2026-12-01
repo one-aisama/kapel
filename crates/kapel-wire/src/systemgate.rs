@@ -51,7 +51,7 @@ pub fn required_systems(settings: &Settings) -> Result<RequiredSystems, Required
 
 /// The system whose config word is exactly this one.
 fn parse(word: &str) -> Result<Os, RequiredSettingError> {
-    [Os::Linux, Os::Windows, Os::Macos]
+    Os::ALL
         .into_iter()
         .find(|os| system_name(*os) == word)
         .ok_or_else(|| RequiredSettingError::UnknownSystem(word.to_string()))
