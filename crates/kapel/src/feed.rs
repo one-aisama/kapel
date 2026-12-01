@@ -1,19 +1,28 @@
-//! The feed of a local run: session lines become journal events, with the usage and the tip of main (R-007, R-039).
+//! The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use kapel_claude::Incoming;
 use kapel_core::core::Core;
-use kapel_journal::Event;
+use kapel_device::card::Os;
+use kapel_journal::{Event, Who};
+use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::Limiter;
+use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::map_incoming;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::unitclone::read_hand_in;
+use serde_json::{Value, json};
 
 use crate::drive::Feed;
-use crate::host::{Host, HostEvent, Seen};
-use crate::unitdirs::main_tip;
+use crate::gatejob::{gate_steps, spawn_gate};
+use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::reviews::{ReviewCtx, Reviews};
+use crate::turns::{TurnEnd, executor_turn};
+use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
 
 /// What the feed of one project is made from.
@@ -30,11 +39,74 @@ pub struct FeedParts {
 /// The feed of a run on this device.
 pub struct LocalFeed {
     parts: FeedParts,
+    reviews: Reviews,
+    /// Numbers of the sessions nudged, and of those whose end is handled.
+    nudged: HashSet<String>,
+    finished: HashSet<String>,
 }
 
 impl LocalFeed {
     pub fn new(parts: FeedParts) -> Self {
-        Self { parts }
+        Self {
+            parts,
+            reviews: Reviews::default(),
+            nudged: HashSet::new(),
+            finished: HashSet::new(),
+        }
+    }
+
+    /// The end of a turn of a session that is not finished yet.
+    fn turn_ended(&mut self, core: &mut Core, tag: &Tag, is_error: bool, text: &str, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
+        if tag.record.role == Role::Reviewer {
+            let (ctx, text) = (context(&self.parts), (!is_error).then_some(text));
+            signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
+        } else {
+            let parts = &self.parts;
+            let base = base_of(&parts.units, unit);
+            let read = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
+            let read = read.and_then(|base| {
+                let folder = parts.units.join(unit);
+                read_hand_in(&parts.repo, &folder, unit, base).map_err(|error| error.to_string())
+            });
+            match executor_turn(read, self.nudged.contains(number)) {
+                TurnEnd::HandIn(commit) => {
+                    self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
+                    let (session, unit) = (number.clone(), unit.clone());
+                    signals.push(Signal::HandedIn { session, unit, commit });
+                }
+                TurnEnd::Nudge(message) => {
+                    parts.host.send(number, &message);
+                    self.nudged.insert(number.clone());
+                    return;
+                }
+                TurnEnd::GiveUp(reason) => {
+                    self.note(core, "executor_gave_up", unit, json!({"reason": reason}));
+                    signals.push(Signal::NoHandIn { unit: unit.clone() });
+                }
+            }
+        }
+        self.parts.host.close(number);
+        self.finished.insert(number.clone());
+    }
+
+    /// A session that ended before its turn did.
+    fn dropped(&mut self, core: &mut Core, tag: &Tag, why: Option<String>, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
+        let mut event = program_event(&self.parts, "session_dropped", unit, json!({"reason": why}));
+        (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
+        write(core, event);
+        self.finished.insert(number.clone());
+        if tag.record.role != Role::Reviewer {
+            signals.push(Signal::NoHandIn { unit: unit.clone() });
+        } else if self.reviews.waits_for_review(unit) {
+            let ctx = context(&self.parts);
+            signals.extend(self.reviews.answer(core, &ctx, unit, number, None));
+        }
+    }
+
+    fn note(&self, core: &mut Core, kind: &str, unit: &str, data: Value) {
+        write(core, program_event(&self.parts, kind, unit, data));
     }
 }
 
@@ -44,20 +116,80 @@ impl Feed for LocalFeed {
     }
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
+        let mut signals = Vec::new();
         for HostEvent { tag, seen } in self.parts.host.drain() {
-            if let Seen::Line(line) = seen {
-                for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
-                    let mut event = new.into_event(0);
-                    event.unit = Some(tag.unit.clone());
-                    write(core, event);
+            match seen {
+                Seen::Line(line) => {
+                    for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
+                        let mut event = new.into_event(0);
+                        event.unit = Some(tag.unit.clone());
+                        write(core, event);
+                    }
+                    if let Incoming::Result { is_error, text, .. } = &line
+                        && !self.finished.contains(&tag.record.number)
+                    {
+                        self.turn_ended(core, &tag, *is_error, text, &mut signals);
+                    }
                 }
+                Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
+                    self.dropped(core, &tag, why, &mut signals);
+                }
+                Seen::Closed(_) => {}
             }
         }
-        Vec::new()
+        let (parts, ctx) = (&self.parts, context(&self.parts));
+        signals.extend(self.reviews.advance(core, &ctx, &mut |unit, commit| {
+            let (repo, units) = (parts.repo.clone(), parts.units.clone());
+            let (steps, limiter) = (steps(parts, unit), parts.limiter.clone());
+            spawn_gate(repo, units, unit.to_owned(), commit.to_owned(), steps, limiter)
+        }));
+        signals
     }
 
     fn base_tip(&mut self) -> Option<String> {
         main_tip(&self.parts.repo, &self.parts.project.main_branch)
+    }
+}
+
+fn context(parts: &FeedParts) -> ReviewCtx<'_> {
+    ReviewCtx {
+        repo: &parts.repo,
+        project: &parts.project.name,
+        env_version: &parts.project.env_version,
+        system: if cfg!(target_os = "macos") {
+            Os::Macos
+        } else {
+            Os::Linux
+        },
+    }
+}
+
+/// The gate steps of the project with the unit's check from the plan.
+fn steps(parts: &FeedParts, unit: &str) -> Vec<Step> {
+    let check = parts.plan.units.iter().find(|entry| entry.id == unit);
+    gate_steps(&parts.project, check.map_or("", |entry| &entry.check))
+}
+
+fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
+    Event {
+        seq: 0,
+        kind: kind.to_owned(),
+        project: parts.project.name.clone(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: Some(unit.to_owned()),
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(data),
     }
 }
 
