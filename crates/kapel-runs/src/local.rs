@@ -17,10 +17,11 @@ const DEFAULT_BUSY_CODE: i32 = 78;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Limiter {
-    /// Command prefix; empty means that runs start directly.
+    /// Command prefix; empty means that runs start directly. What it sets stays with it: the
+    /// sandbox of a step starts from a clean environment.
     #[serde(rename = "limiter")]
     pub prefix: Vec<String>,
-    /// Environment variables for the limiter.
+    /// Environment variables for the limiter; a step does not see them.
     #[serde(rename = "limiter_env")]
     pub env: BTreeMap<String, String>,
     /// Exit code that means the limiter is busy.
@@ -271,13 +272,24 @@ mod tests {
     fn only_a_heavy_step_goes_through_the_limiter() -> std::io::Result<()> {
         let folder = Folder::new("prefix")?;
         let limiter = Limiter {
-            prefix: vec!["env".to_owned(), "SAMPLE_PREFIX=1".to_owned()],
+            // The limiter leaves a trace of what it saw: a step cannot see its variables.
+            prefix: [
+                "env",
+                "SAMPLE_PREFIX=1",
+                "bash",
+                "-c",
+                r#"echo "$SAMPLE_PREFIX$SAMPLE_SLOTS" >>trace; exec "$@""#,
+                "limiter",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             env: BTreeMap::from([("SAMPLE_SLOTS".to_owned(), "3".to_owned())]),
             ..Limiter::default()
         };
         let steps = [
-            step(r#"test "$SAMPLE_PREFIX$SAMPLE_SLOTS" = 13"#, true),
-            step(r#"test -z "$SAMPLE_PREFIX$SAMPLE_SLOTS""#, false),
+            step(r#"test -z "$SAMPLE_PREFIX$SAMPLE_SLOTS""#, true),
+            // Still one line: the light step did not go through the limiter.
+            step(r#"test "$(cat trace)" = 13"#, false),
         ];
         assert_eq!(exits(&folder, &steps, &limiter), [Some(0), Some(0)]);
         Ok(())
@@ -314,19 +326,60 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_write_outside_the_folder_is_red() -> std::io::Result<()> {
-        let folder = Folder::new("inside")?;
-        // Not under /tmp, which is absent in the sandbox and would not prove read-only.
+    fn the_home_is_hidden_and_the_root_is_read_only() -> std::io::Result<()> {
+        // Next to the test executable: not under /tmp or a system folder.
         let exe = std::env::current_exe()?;
         let base = exe.parent().ok_or(std::io::ErrorKind::NotFound)?;
-        let other = Folder::new_in(base, "outside")?;
-        let leak = other.0.join("leak");
-        // The first step is red if the sandbox hides the directory.
-        let seen = step(&format!("test -d '{}'", other.0.display()), false);
-        let write = step(&format!("touch '{}'", leak.display()), false);
-        let got = exits(&folder, &[seen, write], &Limiter::default());
+        let outer = Folder::new_in(base, "hidden")?;
+        let (home, unit) = (outer.0.join("home"), outer.0.join("unit"));
+        std::fs::create_dir(&home)?;
+        std::fs::create_dir(&unit)?;
+        std::fs::write(home.join("key"), "sample")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.home = home.clone();
+        // The parent of the home exists inside as the way to the step folder.
+        let writes = format!(
+            r#"test -d '{0}' && ! touch '{0}/leak' && ! touch /leak && touch "$HOME/a" "$TMPDIR/b""#,
+            outer.0.display()
+        );
+        let read = format!("cat '{}'", home.join("key").display());
+        let steps = [step(&writes, false), step(&read, false)];
+        let gate = run_gate_in(&unit, &steps, &Limiter::default(), &sandbox);
+        let got: Vec<_> = gate.steps.iter().map(|s| s.exit).collect();
         assert_eq!(got, [Some(0), Some(1)]);
-        assert!(!leak.exists());
+        assert!(!outer.0.join("leak").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_has_no_network() -> std::io::Result<()> {
+        let folder = Folder::new("network")?;
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let address = listener.local_addr()?;
+        let connect = format!("exec 3<>/dev/tcp/{}/{}", address.ip(), address.port());
+        let got = exits(&folder, &[step(&connect, false)], &Limiter::default());
+        assert_eq!(got, [Some(1)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_sees_declared_variables_and_none_of_the_limiter() -> std::io::Result<()> {
+        let folder = Folder::new("environment")?;
+        let limiter = Limiter {
+            prefix: vec!["env".to_owned()],
+            env: BTreeMap::from([("SAMPLE_SECRET".to_owned(), "sample".to_owned())]),
+            ..Limiter::default()
+        };
+        let mut sandbox = Sandbox::default();
+        sandbox.vars.insert("SAMPLE_DECLARED".to_owned(), "yes".to_owned());
+        // The search for PATH shows that the environments in /proc are readable.
+        let script = r#"test "$SAMPLE_DECLARED" = yes && test -z "${SAMPLE_SECRET+set}" &&
+            cat /proc/[0-9]*/environ 2>/dev/null | grep -qa PATH= &&
+            ! cat /proc/[0-9]*/environ 2>/dev/null | grep -qa SAMPLE_SECRET"#;
+        let gate = run_gate_in(&folder.0, &[step(script, true)], &limiter, &sandbox);
+        assert_eq!(gate.steps[0].exit, Some(0));
         Ok(())
     }
 
@@ -358,7 +411,7 @@ mod tests {
         let folder = Folder::new("no-bwrap")?;
         let sandbox = Sandbox {
             program: "/nonexistent/bwrap".into(),
-            build: None,
+            ..Sandbox::default()
         };
         let limiter = Limiter {
             prefix: vec!["env".to_owned()],
