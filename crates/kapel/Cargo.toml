@@ -21,3 +21,6 @@ kapel-metrics = { path = "../kapel-metrics" }
 kapel-plan = { path = "../kapel-plan" }
 kapel-wire = { path = "../kapel-wire" }
 serde_json = "1"
+
+[dev-dependencies]
+kapel-model = { path = "../kapel-model" }

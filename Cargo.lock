@@ -146,6 +146,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-core",
  "kapel-metrics",
+ "kapel-model",
  "kapel-plan",
  "kapel-wire",
  "serde_json",
