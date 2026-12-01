@@ -263,6 +263,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-env",
  "kapel-journal",
+ "kapel-metrics",
  "kapel-model",
  "kapel-word",
  "serde",
