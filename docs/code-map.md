@@ -184,6 +184,7 @@
 | `crates/kapel-system/src/view.rs` | The parts of a system listed for display, each with a description and a storage location (R-084). |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
+| `crates/kapel-wire/src/buildloop.rs` | Build loop: the one step function that answers a signal with give-out and line start (R-091). |
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/diffcheck.rs` | The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099). |
