@@ -221,7 +221,7 @@
 | `crates/kapel-wire/src/session.rs` | Wiring of the session list to the journal. |
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
-| `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, and each system's gate mark in the journal (R-133, R-055, R-106). |
+| `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058). |
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-wire/src/usageguard.rs` | Wiring of the usage threshold decision to give-out and the journal (R-039). |

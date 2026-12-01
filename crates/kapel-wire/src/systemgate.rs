@@ -1,4 +1,4 @@
-//! Required systems of the gate from the project setting, and each system's gate mark in the journal (R-133, R-055, R-106).
+//! Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058).
 
 use crate::base::draft;
 use crate::gateresult::{record_gate_result, settle_at_gate};
@@ -132,6 +132,17 @@ pub enum SystemSettleError {
     Required(RequiredSettingError),
     Move(MoveRecordError),
 }
+
+impl std::fmt::Display for SystemSettleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Required(error) => write!(f, "{error}"),
+            Self::Move(error) => write!(f, "cannot record the settle: {error:?}"),
+        }
+    }
+}
+
+impl std::error::Error for SystemSettleError {}
 
 impl From<RequiredSettingError> for SystemSettleError {
     fn from(e: RequiredSettingError) -> Self {
@@ -356,5 +367,11 @@ mod tests {
         ));
         assert_eq!(core.events_after(0).len(), before);
         Ok(())
+    }
+
+    #[test]
+    fn unset_setting_error_shows_the_setting_text() {
+        let error: Box<dyn Error> = Box::new(SystemSettleError::from(RequiredSettingError::NotSet));
+        assert_eq!(error.to_string(), RequiredSettingError::NotSet.to_string());
     }
 }
