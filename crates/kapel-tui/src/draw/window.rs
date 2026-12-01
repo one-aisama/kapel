@@ -4,7 +4,8 @@
 //! at R-3, the content spans L+3 to R-3, labels start two columns in, states end two columns early.
 
 use super::hit::Hit;
-use super::widgets::{fill, put, trunc, width};
+use super::rows::{Kind, Row};
+use super::widgets::{fill, put, rule, trunc, width};
 use crate::theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -91,9 +92,57 @@ pub fn frame(buf: &mut Buffer, r: Rect, title: &str, hits: &mut Vec<(Rect, Hit)>
     fr
 }
 
+/// Draws a row that has no table columns: blank, section header, free text or answer keys.
+/// Table rows are left untouched.
+pub fn simple_row(buf: &mut Buffer, fr: &Frame, y: u16, row: &Row) {
+    match row.kind {
+        Kind::Head => {
+            let x = fr.cx0.saturating_add(1);
+            let end = fr.cx1.saturating_add(1);
+            let label = row.cells.first().map_or("", |c| c.text.as_str());
+            let next = put(buf, x, y, label, theme::dim(), end.saturating_sub(x));
+            if next < fr.cx1 {
+                rule(buf, next + 1, y, fr.cx1 - next);
+            }
+        }
+        Kind::Text => {
+            let end = fr.xr().saturating_add(1);
+            row.cells.iter().fold(fr.x0(), |x, c| {
+                let style = theme::text().patch(c.style);
+                put(buf, x, y, &c.text, style, end.saturating_sub(x))
+            });
+        }
+        Kind::Keys => {
+            draw_keys(buf, fr, y, row);
+        }
+        Kind::Blank | Kind::Item | Kind::Info | Kind::Cols => {}
+    }
+}
+
+/// Draws the answer keys under an item, each a bold key and a dim word. Returns the rectangle
+/// and the key character of every answer that is on the screen.
+pub fn draw_keys(buf: &mut Buffer, fr: &Frame, y: u16, row: &Row) -> Vec<(Rect, char)> {
+    let mut answers = Vec::new();
+    let mut x = fr.x0().saturating_add(2);
+    let end = fr.xr().saturating_add(1);
+    for pair in row.cells.chunks(2) {
+        let key = pair.first().map_or("", |c| c.text.as_str());
+        let word = pair.get(1).map_or("", |c| c.text.as_str());
+        let start = x;
+        x = put(buf, x, y, key, theme::bold(), end.saturating_sub(x));
+        x = put(buf, x, y, &format!(" {word}"), theme::dim(), end.saturating_sub(x));
+        if let Some(ch) = key.chars().next().filter(|_| x > start) {
+            answers.push((Rect::new(start, y, x - start, 1), ch));
+        }
+        x = put(buf, x, y, "    ", theme::base(), end.saturating_sub(x));
+    }
+    answers
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::rows;
 
     /// One line of the buffer between two columns, both included.
     fn line(buf: &Buffer, y: u16, from: u16, to: u16) -> String {
@@ -133,5 +182,46 @@ mod tests {
                 assert_eq!(line(&buf, r.y, r.x + 1, r.x + 12), "─ Projects ─");
             }
         }
+    }
+
+    const FRAME: Frame = Frame { cx0: 1, cx1: 20 };
+
+    /// The row drawn on a line of 24 cells.
+    fn drawn(row: &Row) -> Buffer {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 24, 1));
+        simple_row(&mut buf, &FRAME, 0, row);
+        buf
+    }
+
+    #[test]
+    fn simple_rows_stay_in_their_columns() {
+        let long = "w".repeat(30);
+        let two = rows::text_cells(vec![rows::c("one "), rows::c("two")]);
+        let cases = [
+            (rows::blank(), " ".repeat(24)),
+            (rows::item(vec![rows::c("session")]), " ".repeat(24)),
+            (rows::head("Jobs"), format!("  Jobs {}   ", "─".repeat(14))),
+            (rows::head(long.clone()), format!("  {}   ", "w".repeat(19))),
+            (two, format!("   one two{}", " ".repeat(14))),
+            (rows::text(long), format!("   {}     ", "w".repeat(16))),
+        ];
+        for (row, expected) in cases {
+            assert_eq!(line(&drawn(&row), 0, 0, 23), expected, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn answer_keys_return_their_rectangles() {
+        let pairs = [("1", "yes"), ("2", "no"), ("3", "later")];
+        let row = rows::keys(&pairs.map(|(k, w)| (k.to_owned(), w.to_owned())));
+        let buf = drawn(&row);
+        assert_eq!(line(&buf, 0, 0, 23), "     1 yes    2 no      ");
+        assert_eq!(buf[(5, 0)].fg, theme::bold().fg.unwrap());
+        assert_eq!(buf[(7, 0)].fg, theme::dim().fg.unwrap());
+        let mut buf = Buffer::empty(buf.area);
+        let answers = draw_keys(&mut buf, &FRAME, 0, &row);
+        // The third answer has no room left, so it gets no rectangle.
+        let expected = [(Rect::new(5, 0, 5, 1), '1'), (Rect::new(14, 0, 4, 1), '2')];
+        assert_eq!(answers, expected);
     }
 }
