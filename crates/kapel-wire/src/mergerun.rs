@@ -1,10 +1,10 @@
-//! Merge run: the merge of the unit branch in a merge folder at main's tip (R-041, R-076).
+//! Merge run: the merge of the unit branch in a merge folder at main's tip (R-041, R-076, R-077).
 
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
 use std::io;
-use std::path::{self, Path};
+use std::path::{self, Path, PathBuf};
 use std::process::Command;
 
 /// Switches hooks off: no hook can be found under a path that is not a folder.
@@ -22,8 +22,15 @@ pub enum Prepared {
 pub enum MergeRunError {
     BadName(String),
     FolderExists,
+    /// A checkout of the main branch holds changes or files that the move would run over.
+    DirtyMain,
+    /// The main branch could not be moved from the commit the check ran on.
+    MainMoved,
     Io(io::Error),
-    Git { args: String, stderr: String },
+    Git {
+        args: String,
+        stderr: String,
+    },
 }
 
 impl fmt::Display for MergeRunError {
@@ -31,6 +38,8 @@ impl fmt::Display for MergeRunError {
         match self {
             Self::BadName(name) => write!(f, "bad name {name:?}"),
             Self::FolderExists => write!(f, "the merge folder already exists"),
+            Self::DirtyMain => write!(f, "the checkout of the main branch is not clean"),
+            Self::MainMoved => write!(f, "the main branch is not where the check ran"),
             Self::Io(error) => write!(f, "cannot run git: {error}"),
             Self::Git { args, stderr } => write!(f, "git {args} failed: {stderr}"),
         }
@@ -78,6 +87,47 @@ pub fn prepare_merge(
     }
     let new = git(&folder, &["rev-parse", "HEAD"])?;
     Ok(Prepared::Merged { old, new })
+}
+
+/// Moves `main_branch` from `old` to `new` only if it still is at `old`. A worktree that has the
+/// branch checked out must be clean, and follows the move; otherwise the branch stays at `old`.
+pub fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(), MergeRunError> {
+    let main_ref = format!("refs/heads/{main_branch}");
+    let checkout = checkout_of(repo, &main_ref)?;
+    if let Some(folder) = &checkout {
+        let status = ["status", "--porcelain", "--untracked-files=no"];
+        if !git(folder, &status)?.is_empty() {
+            return Err(MergeRunError::DirtyMain);
+        }
+    }
+    let forward = ["-c", NO_HOOKS, "update-ref", &main_ref, new, old];
+    git(repo, &forward).map_err(|error| match error {
+        MergeRunError::Git { .. } => MergeRunError::MainMoved,
+        other => other,
+    })?;
+    if let Some(folder) = &checkout {
+        let follow = ["-c", NO_HOOKS, "read-tree", "-m", "-u", old, new];
+        if git(folder, &follow).is_err() {
+            git(repo, &["-c", NO_HOOKS, "update-ref", &main_ref, old, new])?;
+            return Err(MergeRunError::DirtyMain);
+        }
+    }
+    Ok(())
+}
+
+/// The worktree of `repo` that has `full_ref` checked out, if one has.
+fn checkout_of(repo: &Path, full_ref: &str) -> Result<Option<PathBuf>, MergeRunError> {
+    let list = git(repo, &["worktree", "list", "--porcelain"])?;
+    let wanted = format!("branch {full_ref}");
+    let mut folder = None;
+    for line in list.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            folder = Some(PathBuf::from(path));
+        } else if line == wanted {
+            return Ok(folder);
+        }
+    }
+    Ok(None)
 }
 
 /// Removes the merge folder with whatever the merge or a check left in it.
@@ -170,6 +220,68 @@ mod tests {
         }
         let taken = prepare_merge(&repo, &holder, "main", "U-1");
         assert!(matches!(taken, Err(MergeRunError::FolderExists)));
+        Ok(())
+    }
+
+    #[test]
+    fn main_moves_and_its_clean_checkout_follows() -> Outcome {
+        let (repo, _) = forked("move-checked-out", "unit.rs")?;
+        let holder = TestDir::new("mergerun", "move-checked-out")?;
+        let Prepared::Merged { old, new } = prepare_merge(&repo, &holder.join("tree"), "main", "U-1")? else {
+            return Err("expected a merge".into());
+        };
+        move_main(&repo, "main", &old, &new)?;
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
+        assert_eq!(fs::read_to_string(repo.join("unit.rs"))?, "unit\n");
+        assert_eq!(git(&repo, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn main_that_is_not_checked_out_moves() -> Outcome {
+        let (repo, old) = forked("move-detached", "unit.rs")?;
+        git(&repo, &["checkout", "-q", "unit/U-1"])?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        move_main(&repo, "main", &old, &new)?;
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
+        assert_eq!(git(&repo, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn stale_old_commit_leaves_main_where_it_is() -> Outcome {
+        let (repo, main) = forked("move-stale", "unit.rs")?;
+        let stale = git(&repo, &["rev-parse", "main~1"])?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        let moved = move_main(&repo, "main", &stale, &new);
+        assert!(matches!(moved, Err(MergeRunError::MainMoved)));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        assert_eq!(git(&repo, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn uncommitted_change_in_the_checkout_keeps_main() -> Outcome {
+        let (repo, main) = forked("move-dirty", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        fs::write(repo.join("lib.rs"), "edited\n")?;
+        let moved = move_main(&repo, "main", &main, &new);
+        assert!(matches!(moved, Err(MergeRunError::DirtyMain)));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        assert_eq!(fs::read_to_string(repo.join("lib.rs"))?, "edited\n");
+        Ok(())
+    }
+
+    #[test]
+    fn untracked_file_in_the_way_moves_main_back_and_is_kept() -> Outcome {
+        let (repo, main) = forked("move-untracked", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        fs::write(repo.join("unit.rs"), "mine\n")?;
+        let moved = move_main(&repo, "main", &main, &new);
+        assert!(matches!(moved, Err(MergeRunError::DirtyMain)));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        assert_eq!(fs::read_to_string(repo.join("unit.rs"))?, "mine\n");
+        assert!(repo.join("shared").exists());
         Ok(())
     }
 }
