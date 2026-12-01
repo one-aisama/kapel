@@ -12316,3 +12316,25 @@ files = ["crates/kapel-wire/src/systemlife.rs", "crates/kapel-wire/src/systemwor
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-136, R-088. The owner's Copy and To archive of a system must go through kapel-wire (center decision: the owner may author them; kapel_system::record::LifeAuthor). systemlife.rs archive_system takes `author: impl Into<LifeAuthor>` (existing callers unchanged) and keeps every refusal, the units at work included. systemword.rs: new `pub fn copy_system_by(core, project: &str, actor: &Actor, author: &LifeAuthor, source: &str, new_name: &str) -> Result<(), LiveError>` with the same owner-word check and journal-trust check as copy_system (record_checked may take project, actor and name instead of Asked if that avoids a copy of it; create_system and change_system keep taking Asked with a session Author). copy_system delegates to it. Tests on a real journal: the owner copies and then archives the copy, both events have role owner, systems_from_journal accepts the journal; an owner copy of a system with a switched-off security guard is refused without the cited word and passes with a real one."""
+
+# ---------- units added by a sub-center for item P-034: SC-77: the running program stops what an archive closed and records the first environment
+
+[[unit]]
+id = "U-1050"
+item = "P-034"
+title = "the run stops what a project archive closed"
+deps = ["U-1043"]
+files = ["crates/kapel/src/ownerstops.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-134. kapel_wire::projectlife::archive_project only journals: its caller must stop the processes of Archived::closed_sessions and drop Archived::left_queue from the in-memory merge queue. New module crates/kapel/src/ownerstops.rs (pub): `#[derive(Clone, Default)] pub struct OwnerStops` around Arc<Mutex<..>> with close_sessions(&self, numbers: &[String]), left_queue(&self, units: &[String]) and take(&self) -> the pending numbers and units (empties them). The owner-action side of the core will write into it; the feed reads it. feed.rs: LocalFeed holds one, `pub fn stops(&self) -> OwnerStops` gives a clone; at the START of signals(), before the host events are read, it takes the pending ones: every number is remembered as stopped and host.close(number) is called; every unit is removed from the held set (so after the project's return the feed merges it again). For a stopped session no Result line ends a turn (no hand-in, no nudge, no review answer; its lines are still journaled). Its Closed event: an executor is only marked finished (no session_dropped event, no NoHandIn: the archive already ended its line); a reviewer goes the normal dropped way, so a review that waits for it ends and the unit goes to the center. Keep the edits in feed.rs minimal (other work edits it: rebase on conflict); put what you can into ownerstops.rs. Tests (unix) with a real Host and a stand-in session (crate::sessiontask::tests::launching with sh): after close_sessions the executor's session closes and signals() gives no HandedIn and no NoHandIn and records no session_dropped or executor_nudged; a held unit named by left_queue is no longer held; take empties. No real agent session and no model call."""
+
+[[unit]]
+id = "U-1051"
+item = "P-034"
+title = "serve records the first connected environment"
+deps = []
+files = ["crates/kapel/src/serve.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-138. kapel_wire::envlife::record_first_connections records the start state (the connectable harnesses without a history are connected, by the program); nothing in the program calls it, so the owner's disconnect always answers NotConnected. In crates/kapel/src/serve.rs build_driver calls it once on the opened core; an error stops the build of the driver with a named message. Test: extend the existing test of build_driver: after two builds the journal holds exactly one environment connect record per connectable harness. Keep the edit small (other work edits serve.rs: rebase on conflict)."""
