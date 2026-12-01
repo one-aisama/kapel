@@ -40,8 +40,9 @@ pub struct Overview {
     pub outside: Vec<OutsideSession>,
 }
 
-/// The rows of `session_rows` split by group; the outside sessions are in no group.
-/// A turn result after a waiting session's latest request closes that request.
+/// The rows of `session_rows` split by group, except that a waiting session with a turn result
+/// after its latest permission request takes the finished or error state and that state's group.
+/// The outside sessions are in no group.
 pub fn sessions_by_state(registry: &Registry, events: &[Recorded], seen: &[SeenSession], now_ms: u64) -> Overview {
     let mut rows = session_rows(registry, events, now_ms);
     for row in &mut rows {
@@ -160,6 +161,7 @@ mod tests {
                 journal.append(event).unwrap()
             })
             .collect();
+        drop(journal);
         drop(std::fs::remove_file(&path));
         events
     }
