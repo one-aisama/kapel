@@ -10,7 +10,7 @@ use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
 use crate::prepare::Prepare;
-use crate::sandbox::Sandbox;
+use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
@@ -76,8 +76,10 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// runs once, outside the sandbox and not through the limiter. If one does not succeed, no
 /// step is started and there is no result.
 ///
-/// With a prepare, a cargo project gets the cargo home of its project for the prepares and
-/// the steps, unless the sandbox names one; if it cannot be had, there is no result.
+/// With a prepare, a cargo project gets from the store of its project the cargo home for
+/// the prepares and the steps, and as `CARGO_TARGET_DIR` the build folder that all gates of
+/// the project reuse; what the sandbox names is kept. If the store cannot be had, there is
+/// no result.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     let mut gate = Gate::planned(steps.iter().map(|step| step.name.as_str()));
     if steps.is_empty() {
@@ -98,17 +100,23 @@ pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &S
     gate
 }
 
-/// The sandbox of this gate; `None` means that the project's cargo home cannot be had.
+/// The sandbox of this gate; `None` means that the project's store cannot be had.
 fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<Sandbox> {
     let mut own = sandbox.clone();
-    if own.cargo_home.is_none() && !own.prepare.is_empty() && folder.join("Cargo.toml").exists() {
-        own.cargo_home = Some(stored_cargo_home(folder, sandbox)?);
+    let lacks = own.cargo_home.is_none() || own.build.is_none();
+    if lacks && !own.prepare.is_empty() && folder.join("Cargo.toml").exists() {
+        let store = made_store(folder, sandbox)?;
+        own.cargo_home.get_or_insert_with(|| store.cargo_home());
+        own.build.get_or_insert_with(|| BuildDir {
+            var: "CARGO_TARGET_DIR".to_owned(),
+            path: store.build(),
+        });
     }
     Some(own)
 }
 
-/// Makes the store of the project of `folder` and gives its cargo home.
-fn stored_cargo_home(folder: &Path, sandbox: &Sandbox) -> Option<PathBuf> {
+/// Makes the store of the project of `folder`.
+fn made_store(folder: &Path, sandbox: &Sandbox) -> Option<ProjectStore> {
     let real = fs::canonicalize(folder).ok()?;
     // Without a name: the gate and unit folders of one project lie in one folder.
     let key = match &sandbox.project {
@@ -123,7 +131,7 @@ fn stored_cargo_home(folder: &Path, sandbox: &Sandbox) -> Option<PathBuf> {
         return None;
     }
     store.create().ok()?;
-    Some(store.cargo_home())
+    Some(store)
 }
 
 /// Exit code of one step; `None` is no result.
@@ -195,8 +203,6 @@ fn status_in(folder: &Path, command: &mut Command) -> Option<ExitStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "linux")]
-    use crate::sandbox::BuildDir;
 
     #[test]
     fn empty_text_gives_defaults() {
@@ -606,6 +612,67 @@ mod tests {
             let gate = run_gate_in(&folder, &[step(&same, false)], &Limiter::default(), &sandbox);
             assert_eq!(gate.steps[0].exit, Some(0), "{unit}");
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gates_of_one_parent_share_the_build_folder() -> std::io::Result<()> {
+        let parent = Folder::new("shared-build")?;
+        let other = Folder::new("other-build")?;
+        let homes = Folder::new("homes-shared-build")?;
+        let sandbox = with_homes(&homes)?;
+        for (base, unit, script) in [
+            (&parent, "first", r#"touch "$CARGO_TARGET_DIR/mark""#),
+            (&parent, "second", r#"test -e "$CARGO_TARGET_DIR/mark""#),
+            (
+                &other,
+                "third",
+                r#"test -d "$CARGO_TARGET_DIR" && test ! -e "$CARGO_TARGET_DIR/mark""#,
+            ),
+        ] {
+            let folder = base.0.join(unit);
+            std::fs::create_dir(&folder)?;
+            library(&folder, "sample", "")?;
+            let gate = run_gate_in(&folder, &[step(script, false)], &Limiter::default(), &sandbox);
+            assert_eq!(gate.steps[0].exit, Some(0), "{unit}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cargo_builds_into_the_store_and_not_into_the_folder() -> std::io::Result<()> {
+        let unit = Folder::new("built")?;
+        library(&unit.0, "sample", "")?;
+        let homes = Folder::new("homes-built")?;
+        let sandbox = with_homes(&homes)?;
+        let real = std::fs::canonicalize(&unit.0)?;
+        let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
+        let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let gate = run_gate_in(&unit.0, &[step("cargo build", false)], &Limiter::default(), &sandbox);
+        assert_eq!(gate.steps[0].exit, Some(0));
+        assert!(store.build().join("debug/libsample.rlib").is_file());
+        assert!(!unit.0.join("target").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_build_folder_of_the_caller_is_kept() -> std::io::Result<()> {
+        let unit = Folder::new("own-build")?;
+        library(&unit.0, "sample", "")?;
+        let out = Folder::new("own-build-out")?;
+        let homes = Folder::new("homes-own-build")?;
+        let mut sandbox = with_homes(&homes)?;
+        sandbox.build = Some(BuildDir {
+            var: "SAMPLE_BUILD".to_owned(),
+            path: out.0.clone(),
+        });
+        let script = r#"test -z "${CARGO_TARGET_DIR+set}" && touch "$SAMPLE_BUILD/built""#;
+        let gate = run_gate_in(&unit.0, &[step(script, false)], &Limiter::default(), &sandbox);
+        assert_eq!(gate.steps[0].exit, Some(0));
+        assert!(out.0.join("built").is_file());
         Ok(())
     }
 
