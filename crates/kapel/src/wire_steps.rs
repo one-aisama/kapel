@@ -51,7 +51,6 @@ pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Journal, read_all};
     use kapel_project::card::{ProjectKind, register};
@@ -109,17 +108,9 @@ unclear = []"#,
                 std::fs::write(root.join(name), text)?;
             }
             let mut journal = Journal::open(&root.join("journal.jsonl"))?;
-            let element = Element {
-                id: "a".into(),
-                kind: ElementKind::Guard,
-                class: Class::Quality,
-                topic: Topic::Other,
-                enabled: true,
-                text: "x".into(),
-            };
             let package = Package {
                 version: Version(1),
-                elements: vec![element],
+                elements: vec![],
                 docs: vec![],
             };
             let new = register(1, "demo", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
