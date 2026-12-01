@@ -29,9 +29,14 @@ impl Host {
             Some(value) => PathBuf::from(value),
             None => home.as_ref().map(|home| home.join(default)).unwrap_or_default(),
         };
-        let data_home = var("XDG_DATA_HOME").map(PathBuf::from);
-        let data_home = data_home.filter(|path| path.is_absolute());
-        let data_home = data_home.or_else(|| home.as_ref().map(|home| home.join(".local/share")));
+        let absolute = |name: &str| var(name).map(PathBuf::from).filter(|path| path.is_absolute());
+        let data_home = if cfg!(windows) {
+            // The folder the program keeps its own data in on Windows.
+            absolute("LOCALAPPDATA")
+        } else {
+            let default = || home.as_ref().map(|home| home.join(".local").join("share"));
+            absolute("XDG_DATA_HOME").or_else(default)
+        };
         Self {
             data_home: data_home.unwrap_or_default(),
             path: var("PATH").unwrap_or_default(),
@@ -123,11 +128,22 @@ mod tests {
         assert_eq!(found.home, home);
         assert_eq!(found.cargo_home, home.join(".cargo"));
         assert_eq!(found.rustup_home, home.join(".rustup"));
-        assert_eq!(found.data_home, home.join(".local/share"));
-        for (set, expected) in [("/d", Path::new("/d")), ("d", &home.join(".local/share"))] {
-            let found = host(&[("HOME", home), ("XDG_DATA_HOME", Path::new(set))]);
+        // The variable that names the data folder here, an absolute path here, and the folder
+        // without that variable.
+        let (name, absolute, unset) = if cfg!(windows) {
+            ("LOCALAPPDATA", Path::new(r"C:\d"), PathBuf::new())
+        } else {
+            ("XDG_DATA_HOME", Path::new("/d"), home.join(".local").join("share"))
+        };
+        assert_eq!(found.data_home, unset);
+        for (set, expected) in [(absolute, absolute), (Path::new("d"), &unset)] {
+            let found = host(&[("HOME", home), (name, set)]);
             assert_eq!(found.data_home, expected);
         }
+        // The other system's variable changes nothing.
+        let other = if cfg!(windows) { "XDG_DATA_HOME" } else { "LOCALAPPDATA" };
+        let found = host(&[("HOME", home), (other, absolute)]);
+        assert_eq!(found.data_home, unset);
         let found = host(&[
             ("PATH", Path::new("/p")),
             ("LANG", Path::new("C")),
