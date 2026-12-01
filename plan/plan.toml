@@ -10422,7 +10422,7 @@ what = """New module centerapply.rs (R-043, R-048, R-119, R-099). `pub enum Appl
 id = "U-870"
 item = "P-035"
 title = "kapel-wire: the center withdraws a unit, an owner-view item only by the owner's word"
-deps = ["U-869"]
+deps = ["U-1059"]
 files = ["crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -10432,7 +10432,7 @@ what = """New module centerwithdraw.rs (R-045, R-047, R-044). `pub fn apply_cent
 id = "U-871"
 item = "P-035"
 title = "kapel-wire: the center asks the owner"
-deps = ["U-869"]
+deps = ["U-1059"]
 files = ["crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -10442,7 +10442,7 @@ what = """New module centerask.rs (R-018, R-019, R-017). `pub fn apply_ask(core:
 id = "U-872"
 item = "P-035"
 title = "kapel-wire: the center cuts a unit finer"
-deps = ["U-886", "U-869"]
+deps = ["U-886", "U-1059"]
 files = ["crates/kapel-wire/src/centercutapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -10556,7 +10556,7 @@ what = """R-013, R-106: in localproject.rs the Roles struct gets `#[serde(defaul
 id = "U-883"
 item = "P-035"
 title = "kapel-wire: the center's rework note reaches the executor's prompt"
-deps = ["U-869"]
+deps = ["U-1059"]
 files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/sessionexec.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -12404,3 +12404,25 @@ files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/host.rs", "docs/co
 size = 90
 check = "cargo test -p kapel"
 what = """R-139, R-006. Host::answer(number, kapel_sessions::OwnerReply) -> Result<(), String> blocks until the session task has answered: a new Command::Answer carries the reply and a reply channel; the task calls kapel_sessions::answer_open with its OpenRequests and the live session (a question is answered natively: allow with updatedInput answers, see docs/claude-code-stream.md, Answering a question), replies the error text if it fails (the request then stays open), and on success emits Seen::Answered, so that the feed journals permission_answered as for a rule's answer. A number with no live session is an error. A command interrupts the wait in next(): say in a comment why that is sound while the session waits for this answer. Tests with a stand-in: the owner's allow of an open request reaches the stand-in and gives Seen::Answered; a text answers an AskUserQuestion; a refused reply (a plain allow on a question) is an error and the request stays open; an unknown number is an error. The client command that calls Host::answer is not part of this unit."""
+
+# ---------- cut of U-869 by the center: cut before work: its sibling units came out at twice their estimate. U-869 dropped; cut before work.
+
+[[unit]]
+id = "U-1058"
+item = "P-035"
+title = "kapel-wire: the center's decision and give-up are journaled"
+deps = ["U-888"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """New module centerapply.rs (R-119, R-091, R-099). `pub enum ApplyError { Refused(String), Failed(String) }` (Debug, PartialEq, Eq): Refused = the rules do not allow the decision and nothing was recorded; Failed = a journal or move error. `pub(crate) fn record_decision(core: &mut Core, project: &str, session: &str, case: &crate::centercase::Case, data: serde_json::Value) -> Result<(), ApplyError>`: records event `center_decision` (project, who role Center with session Some(session), unit = case.unit, cause = Some(case.seq), data = the given object plus the field `case`: case.kind.name()); then, if the unit's status is Stuck, records kapel_core::failures::stuck_analysis(unit, text, Some(case.seq)) with its project set to the given one, text = the first of data.note, data.reason, data.question that is a string. `pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reason: &str) -> Result<(), CoreError>`: records `center_gave_up` (who role Program with the session, unit, cause = case.seq, data {reason}). Until a later unit uses record_decision a reasoned allow of dead_code is fine. Tests on a real journal (crate::testdir::TestDir): a decision on a stuck unit records both events with the cause, one on a running unit no stuck_analysis; after record_decision and after give_up crate::centercase::open_cases no longer returns that case. Keep tests compact: table-driven, shared helpers, no more tests than named; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1059"
+item = "P-035"
+title = "kapel-wire: the center's rework is carried out"
+deps = ["U-1058"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In centerapply.rs add `pub fn apply_rework(core: &mut Core, project: &str, session: &str, case: &Case, note: &str) -> Result<Vec<crate::buildloop::Signal>, ApplyError>` (R-043, R-048), all in one core.batch: refused when the journal already holds CounterSettings::default().threshold (kapel_gate::counter) center_decision events of this project and unit with data.outcome `rework` (the reason says to cut finer, withdraw or ask); records the decision {outcome: rework, note} with record_decision; then by the unit's status before the call: Stuck or RolledBack: move to InList (crate::status::record_move as Role::Program, MoveProof all false), no signal (the loop gives it out again); AtGate, InMergeQueue or WaitsAnswer: move to Running and return [Signal::Rework{unit}]; Running: [Signal::Rework{unit}]; any other status: Refused (the batch records nothing). Tests on a real journal: one table over the source statuses; the limit refuses the next rework and records nothing. Keep tests compact: table-driven, shared helpers, no more tests than named; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
