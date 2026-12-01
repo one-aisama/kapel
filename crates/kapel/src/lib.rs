@@ -11,6 +11,7 @@ pub mod host;
 pub mod localconfig;
 pub mod mergejob;
 pub mod projectfiles;
+pub mod queued;
 mod reviewjournal;
 pub mod reviews;
 pub mod serve;
