@@ -123,12 +123,13 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
         running_subcenters: &[],
     };
     // Name, whether the merge fails, the index of the signal under test, and for a failure of each of its writes in
-    // turn how many first events of the unharmed list remain: it ends on a batch boundary (the line start has batches;
-    // Worked, Merged and MergeFailed are one batch each, so nothing of them remains).
+    // turn how many first events of the unharmed list remain: it ends on a batch boundary (the give-out of Next and
+    // the line start have batches; Worked, Merged and MergeFailed are one batch each, so nothing of them remains).
+    // In a full run a failed give-out stays its unit's own result, so Done and the earlier give-outs are committed.
     let cases: [(&str, bool, usize, &[usize]); 7] = [
-        ("next", false, 0, &[0, 1, 2, 3, 4, 5, 5, 5]),
-        ("failed", false, 0, &[0, 1, 2, 3, 4, 5, 5]),
-        ("refused", false, 0, &[0, 1, 2, 3, 4, 4]),
+        ("next", false, 0, &[0, 0, 0, 0, 4, 5, 5, 5]),
+        ("failed", false, 0, &[0, 0, 0, 0, 4, 5, 5]),
+        ("refused", false, 0, &[0, 0, 0, 0, 4, 4]),
         ("worked", false, 1, &[0; 6]),
         ("merged", false, 2, &[0; 4]),
         ("mergefailed", true, 2, &[0; 2]),
@@ -161,6 +162,19 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
             if n == writes {
                 done.map_err(|e| format!("{e:?}"))?;
                 assert_eq!(written.len() as u64, writes, "{name}");
+                if name == "fullrun" {
+                    // A line with `more` is in one batch with the next: Done and both give-outs, then each line start.
+                    let stored = std::fs::read_to_string(dir.join("j.jsonl"))?;
+                    let more = stored
+                        .lines()
+                        .rev()
+                        .take(written.len())
+                        .map(|l| l.contains("\"more\":true"));
+                    let mut more: Vec<_> = more.collect();
+                    more.reverse();
+                    let line = [false, true, true, false];
+                    assert_eq!(more, [&[true, true, false][..], &line, &line].concat());
+                }
                 full = written;
                 continue;
             }

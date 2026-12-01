@@ -178,7 +178,7 @@ pub fn step(
     let mut outcomes = Vec::new();
     match signal {
         Signal::Next => {
-            let picked = give_out_ready(core, ctx, reading)?;
+            let picked = core.batch(|core| give_out_ready(core, ctx, reading))?;
             if picked.awaiting_skeleton {
                 let project = ctx.project.to_string();
                 outcomes.push(StepOutcome::AwaitingSkeleton { project });
@@ -203,7 +203,7 @@ pub fn step(
             if !is_running(events, &unit) || open_run(events, &unit).is_some() {
                 return Err(LoopError::NotRunning(unit));
             }
-            let stop = check_usage(core, reading, ctx.settings, ctx.running_subcenters)?;
+            let stop = core.batch(|core| check_usage(core, reading, ctx.settings, ctx.running_subcenters))?;
             outcomes.push(if stop.refuse_give_out {
                 let refusal = Refusal {
                     kind: RefusalKind::UsageThreshold,
@@ -309,9 +309,9 @@ fn merge(
     Ok(units.map(|unit| StepOutcome::Merged { unit }).collect())
 }
 
-/// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. An error of a
-/// give-out (other than a refusal) or of a line start does not stop the other starts; after all of them the first
-/// error in give-out order is returned.
+/// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. The Done move and
+/// the give-outs are one batch before the first line start (R-099). An error of a give-out (other than a refusal) or
+/// of a line start does not stop the other starts; after all of them the first error in give-out order is returned.
 fn full_run(
     core: &mut Core,
     ctx: &LoopContext,
@@ -320,23 +320,29 @@ fn full_run(
     unit: String,
     green: bool,
 ) -> Result<Vec<StepOutcome>, LoopError> {
-    if State::from_events(core.events_after(0)).status(&unit) != Some(UnitStatus::Merged) {
-        return Err(LoopError::NotMerged(unit));
-    }
-    if !green {
+    let results = core.batch(|core| {
+        if State::from_events(core.events_after(0)).status(&unit) != Some(UnitStatus::Merged) {
+            return Err(LoopError::NotMerged(unit.clone()));
+        }
+        if !green {
+            return Ok(None);
+        }
+        enlist(core, ctx.plan)?;
+        let results = finish_and_give_out(
+            core,
+            ctx.plan,
+            &unit,
+            green,
+            ctx.inputs,
+            reading,
+            ctx.settings,
+            ctx.running_subcenters,
+        )?;
+        Ok(Some(results))
+    })?;
+    let Some(results) = results else {
         return Ok(vec![StepOutcome::NeedsCenter { unit }]);
-    }
-    enlist(core, ctx.plan)?;
-    let results = finish_and_give_out(
-        core,
-        ctx.plan,
-        &unit,
-        green,
-        ctx.inputs,
-        reading,
-        ctx.settings,
-        ctx.running_subcenters,
-    )?;
+    };
     let mut outcomes = vec![StepOutcome::Done { unit }];
     let mut failure = None;
     for (unit, result) in results {

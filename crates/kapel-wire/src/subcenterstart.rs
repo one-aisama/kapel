@@ -128,6 +128,18 @@ mod tests {
             let kinds: Vec<_> = recorded.map(|r| r.event().kind.clone()).collect();
             Ok::<_, String>((outcomes, kinds))
         };
+        // The note leaves one free seq: the write of the scope fails, and `session_created` goes with it (R-099).
+        let path = dir.join("cut.jsonl");
+        let mut cut = Core::open(&path)?;
+        let mut note = crate::base::draft("note", Role::Program, None, json!({}));
+        note.seq = u64::MAX - 1;
+        cut.append(note)?;
+        let recorded = cut.events_after(0).to_vec();
+        let failed = start(&mut cut, "S-1");
+        assert_eq!(failed, Err("Core(SeqExhausted)".into()));
+        assert_eq!(cut.events_after(0), recorded);
+        assert_eq!(kapel_journal::read_all(&path)?.events, recorded);
+
         let (outcomes, kinds) = start(&mut core, "S-1")?;
         let started = StepOutcome::SubcenterStarted { session: "S-1".into() };
         assert_eq!(outcomes, [started]);
