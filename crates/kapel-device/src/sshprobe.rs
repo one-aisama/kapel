@@ -85,7 +85,8 @@ pub fn probe_over_ssh(target: &SshTarget, limit_per_step: Duration) -> Result<Pr
     parse_probe(&printed.join("\n")).map_err(SshProbeError::Parse)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
