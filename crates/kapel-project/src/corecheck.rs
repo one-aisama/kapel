@@ -8,30 +8,37 @@ use kapel_env::rulescore::CoreCheck;
 use kapel_journal::Recorded;
 use kapel_metrics::Settings;
 
-/// The Principles step is passed but its event keeps no readable principles or no non-blank one (an
-/// empty list or only blank strings), so the core cannot be rebuilt: `record` never writes such an event.
+/// Why a passed Principles step cannot be checked again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NoStoredPrinciples;
+pub enum RecheckError {
+    /// The step's event keeps no readable principles or no non-blank one (an empty list or only blank
+    /// strings), so the core cannot be rebuilt: `record` never writes such an event.
+    NoStoredPrinciples,
+    /// No code rules were given and the built-in general set cannot be loaded (R-095).
+    BuiltInRulesBroken,
+}
 
-/// Rebuilds the core from the journaled principles and the current code rules and checks it against
-/// the current settings; `None` while the Principles step is not passed. Only reads.
+/// Rebuilds the core from the journaled principles and the current code rules (`None` means the
+/// built-in general set, as at the Principles step) and checks it against the current settings;
+/// `None` while the Principles step is not passed. Only reads.
 pub fn recheck_core(
     project: &str,
     events: &[Recorded],
-    code_rules: &CodeRules,
+    code_rules: Option<&CodeRules>,
     settings: &Settings,
-) -> Result<Option<CoreCheck>, NoStoredPrinciples> {
+) -> Result<Option<CoreCheck>, RecheckError> {
     if matches!(
         progress(project, events).next(),
         Some(Step::Description | Step::Principles)
     ) {
         return Ok(None);
     }
-    let kept = principles(project, events).ok_or(NoStoredPrinciples)?;
+    let kept = principles(project, events).ok_or(RecheckError::NoStoredPrinciples)?;
     if kept.iter().all(|principle| principle.trim().is_empty()) {
-        return Err(NoStoredPrinciples);
+        return Err(RecheckError::NoStoredPrinciples);
     }
-    Ok(Some(RulesCore::build(&kept, code_rules).check(settings)))
+    let core = RulesCore::for_template(&kept, code_rules).map_err(|_| RecheckError::BuiltInRulesBroken)?;
+    Ok(Some(core.check(settings)))
 }
 
 #[cfg(test)]
@@ -40,6 +47,7 @@ mod tests {
     use crate::card::{ProjectKind, register};
     use crate::registry::registration_event;
     use crate::sample::Sample;
+    use crate::stepcheck::Evidence;
     use crate::steplog::{record, rules_core, step_event};
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::coderules::{CodeRule, RuleScope};
@@ -109,18 +117,18 @@ mod tests {
         let mut written = Vec::new();
         for evidence in sample.evidence().iter().take(2) {
             let events = journaled("steps", written.clone())?;
-            let early = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+            let early = recheck_core("p", &events, Some(&sample.code_rules), &sample.settings);
             assert_eq!(early, Ok(None));
             written.push(record("p", &events, who(), evidence).map_err(|e| format!("{e:?}"))?);
         }
         let events = journaled("passed", written)?;
-        let other = recheck_core("q", &events, &sample.code_rules, &sample.settings);
+        let other = recheck_core("q", &events, Some(&sample.code_rules), &sample.settings);
         assert_eq!(other, Ok(None));
-        let stepless = recheck_core("r", &events, &sample.code_rules, &sample.settings);
+        let stepless = recheck_core("r", &events, Some(&sample.code_rules), &sample.settings);
         assert_eq!(stepless, Ok(None));
         assert_eq!(principles("r", &events), None);
         let lines = rules_core("p", &events).ok_or("no rules core")?.lines().count();
-        let unchanged = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+        let unchanged = recheck_core("p", &events, Some(&sample.code_rules), &sample.settings);
         assert_eq!(unchanged, Ok(Some(CoreCheck { lines, limit: 200 })));
         assert_eq!(unchanged.map(|check| check.map(|c| c.is_red())), Ok(Some(false)));
 
@@ -128,13 +136,13 @@ mod tests {
             let value = u64::try_from(limit)?;
             let changed = sample.settings.change("rules_core_limit", value, "center", "test", 1);
             assert_eq!(changed, Ok(()));
-            let check = recheck_core("p", &events, &sample.code_rules, &sample.settings);
+            let check = recheck_core("p", &events, Some(&sample.code_rules), &sample.settings);
             assert_eq!(check, Ok(Some(CoreCheck { lines, limit })));
             assert_eq!(check.map(|check| check.map(|c| c.is_red())), Ok(Some(red)));
         }
 
         let general = with_text(&sample, RuleScope::General, "one\ntwo\nthree")?;
-        let longer = recheck_core("p", &events, &general, &sample.settings);
+        let longer = recheck_core("p", &events, Some(&general), &sample.settings);
         let expected = CoreCheck {
             lines: lines + 2,
             limit: lines,
@@ -142,7 +150,7 @@ mod tests {
         assert_eq!(longer, Ok(Some(expected)));
         assert!(expected.is_red());
         let own = with_text(&sample, RuleScope::ProjectOnly, "one\ntwo\nthree")?;
-        let same = recheck_core("p", &events, &own, &sample.settings);
+        let same = recheck_core("p", &events, Some(&own), &sample.settings);
         assert_eq!(same, Ok(Some(CoreCheck { lines, limit: lines })));
         Ok(())
     }
@@ -152,8 +160,8 @@ mod tests {
         let sample = Sample::sound();
         let done = [Step::Description, Step::Principles].map(|step| step_event("p", step, who()));
         let events = journaled("unkept", done.to_vec())?;
-        let check = recheck_core("p", &events, &sample.code_rules, &sample.settings);
-        assert_eq!(check, Err(NoStoredPrinciples));
+        let check = recheck_core("p", &events, Some(&sample.code_rules), &sample.settings);
+        assert_eq!(check, Err(RecheckError::NoStoredPrinciples));
         Ok(())
     }
 
@@ -167,13 +175,39 @@ mod tests {
                 ..step_event("p", Step::Principles, who())
             };
             let events = journaled(name, vec![step_event("p", Step::Description, who()), kept])?;
-            Ok(recheck_core("p", &events, &sample.code_rules, &sample.settings))
+            Ok(recheck_core("p", &events, Some(&sample.code_rules), &sample.settings))
         };
-        assert_eq!(rechecked("empty", &[])?, Err(NoStoredPrinciples));
-        assert_eq!(rechecked("blank", &["", " \t\n"])?, Err(NoStoredPrinciples));
+        assert_eq!(rechecked("empty", &[])?, Err(RecheckError::NoStoredPrinciples));
+        assert_eq!(
+            rechecked("blank", &["", " \t\n"])?,
+            Err(RecheckError::NoStoredPrinciples)
+        );
         let mixed = rechecked("mixed", &[" ", "tests first"])?;
         let core = RulesCore::build(&["tests first".into()], &sample.code_rules);
         assert_eq!(mixed, Ok(Some(core.check(&sample.settings))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_core_recorded_with_the_built_in_set_is_rechecked_with_it() -> Outcome {
+        let sample = Sample::sound();
+        let settings = Settings::default();
+        let [description, ..] = sample.evidence();
+        let built_in = Evidence::Principles {
+            principles: &sample.principles,
+            code_rules: None,
+            settings: &settings,
+        };
+        let mut written = Vec::new();
+        for evidence in [description, built_in] {
+            let events = journaled("built-in-steps", written.clone())?;
+            written.push(record("p", &events, who(), &evidence).map_err(|e| format!("{e:?}"))?);
+        }
+        let events = journaled("built-in-passed", written)?;
+        let lines = rules_core("p", &events).ok_or("no rules core")?.lines().count();
+        let check = recheck_core("p", &events, None, &settings);
+        assert_eq!(check, Ok(Some(CoreCheck { lines, limit: 200 })));
+        assert_eq!(check.map(|check| check.map(|c| c.is_red())), Ok(Some(false)));
         Ok(())
     }
 }
