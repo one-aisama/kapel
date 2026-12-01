@@ -3,8 +3,9 @@
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Rule, Session, SessionError};
-use kapel_sessions::{DeviceCaps, RejectReason, SessionRecord, StartCheck, check_start};
-use std::sync::mpsc;
+use kapel_sessions::{DeviceCaps, OpenRequests, RejectReason, SessionRecord, StartCheck, check_start};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Which session an event belongs to: its record and its unit.
@@ -57,6 +58,8 @@ pub struct Launching {
 /// What a session showed: a stream line, or its end with the error text, if any.
 pub enum Seen {
     Line(Incoming),
+    /// The session's rule answered the permission request just shown.
+    Answered,
     /// The init line just shown fails the pin; the session ends.
     Rejected(RejectReason),
     Closed(Option<String>),
@@ -85,14 +88,26 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
     Ok(session)
 }
 
+/// `rule`, with `answered` telling whether it answered the last request it was asked about.
+fn watched(mut rule: Rule, answered: Arc<AtomicBool>) -> Rule {
+    Box::new(move |request| {
+        let answer = rule(request);
+        answered.store(answer.is_some(), Ordering::Relaxed);
+        answer
+    })
+}
+
 /// The life of one session: from its start to its Closed event.
 pub(crate) async fn run(
-    l: Launching,
+    mut l: Launching,
     reply: Reply,
     mut commands: UnboundedReceiver<Command>,
     seen: mpsc::Sender<HostEvent>,
 ) {
     let (tag, pin) = (l.tag.clone(), l.pin.clone());
+    let answered = Arc::new(AtomicBool::new(false));
+    l.rule = watched(l.rule, answered.clone());
+    let mut open = OpenRequests::default();
     let mut session = match start(l).await {
         Ok(session) => session,
         Err(e) => return drop(reply.send(Err(e))),
@@ -117,7 +132,16 @@ pub(crate) async fn run(
             line = session.next() => match line {
                 Some(Ok(line)) => {
                     let rejected = pin.as_ref().and_then(|pin| pin.rejects(&tag.record, &line));
+                    // `next()` asks the rule about a permission request just before it returns it.
+                    let asked = matches!(line, Incoming::CanUseTool { .. });
+                    let ruled = asked && answered.load(Ordering::Relaxed);
+                    if asked && !ruled {
+                        open.hold(&tag.record.number, &line);
+                    }
                     emit(Seen::Line(line));
+                    if ruled {
+                        emit(Seen::Answered);
+                    }
                     if let Some(reason) = rejected {
                         emit(Seen::Rejected(reason));
                         break None;

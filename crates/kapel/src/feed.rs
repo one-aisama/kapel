@@ -15,6 +15,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
+use kapel_wire::session::record_permission_answered;
 use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
@@ -193,6 +194,11 @@ impl Feed for LocalFeed {
                         && !self.finished.contains(&tag.record.number)
                     {
                         self.turn_ended(core, &tag, *is_error, text, &mut signals);
+                    }
+                }
+                Seen::Answered => {
+                    if let Err(error) = record_permission_answered(core, &tag.record, &self.parts.project.name) {
+                        eprintln!("kapel: an event is not recorded: {error}");
                     }
                 }
                 Seen::Rejected(reason) => {
@@ -387,6 +393,69 @@ mod tests {
             Some(&json!("version_mismatch"))
         );
         assert!(events.iter().all(|event| event.kind != "session_dropped"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_request_its_rule_answered_is_journaled_as_answered() -> Result<(), Box<dyn std::error::Error>> {
+        const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
+            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+        ;; esac; done"#;
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-answered-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        for answers in [true, false] {
+            let mut feed = LocalFeed::new(FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            });
+            // The end of the turn is handled elsewhere: no nudge starts a second turn here.
+            feed.finished.insert("7".into());
+            let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            let mut launching = crate::sessiontask::tests::launching("sh")?;
+            launching.args = vec!["-c".into(), ASKING.into()];
+            if answers {
+                launching.rule = Box::new(|_| Some(kapel_claude::session::Answer::Allow));
+            }
+            kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
+            feed.parts.host.launch(launching)?;
+            let ended = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "session_result");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !ended(&core) && std::time::Instant::now() < deadline {
+                feed.signals(&mut core);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+            let asked = kinds.iter().position(|kind| *kind == "permission_request");
+            let asked = asked.ok_or("no request in the journal")?;
+            if answers {
+                assert_eq!(
+                    kinds[asked..],
+                    ["permission_request", "permission_answered", "session_result"]
+                );
+                let registry = kapel_wire::session::registry_of(&core);
+                assert!(registry.anomalies().is_empty());
+            } else {
+                assert_eq!(kinds[asked..], ["permission_request", "session_result"]);
+            }
+        }
         Ok(())
     }
 
