@@ -129,8 +129,9 @@ fn record_checked(
     system: &str,
     call: impl FnOnce(&mut SystemStore) -> Result<SystemEvent, LiveError>,
 ) -> Result<(), LiveError> {
-    if let Actor::OwnerWord { reference } = asked.actor {
-        check_owner_word(core.events_after(0), reference, asked.project, system).map_err(LiveError::Word)?;
+    if let Actor::OwnerWord(word) = asked.actor {
+        let events = core.events_after(0);
+        check_owner_word(events, word.reference(), asked.project, system).map_err(LiveError::Word)?;
     }
     let events = core.events_after(0).iter().map(Recorded::event);
     let mut store = replay(events).map_err(LiveError::Replay)?;
