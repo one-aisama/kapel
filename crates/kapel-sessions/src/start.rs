@@ -45,7 +45,7 @@ pub enum StartError {
     Input(InputError),
     #[error("start items outside the project's system: {0:?}")]
     Foreign(Vec<StartItem>),
-    #[error("the folder of a worker must be absolute")]
+    #[error("the folder of a session must be absolute")]
     RelativeFolder,
     #[error("permissions {0:?} write without a permission request, past the write guard")]
     UnguardedPermissions(Permissions),
@@ -57,6 +57,10 @@ pub enum StartError {
     UnknownUnit(String),
     #[error("the parent texts do not match the parents of the plan item")]
     ParentTexts,
+    #[error("a sub-center must be started by the center's session")]
+    NoStarter,
+    #[error("worktree root is not absolute: {0}")]
+    RelativeRoot(PathBuf),
 }
 
 /// A refused start and its journal event; no event only when the record itself is invalid.
@@ -139,7 +143,7 @@ pub(crate) fn admit(
 }
 
 /// The write guard sees a write only as a permission request on an absolute folder (R-016).
-fn check_guarded(record: &SessionRecord) -> Result<(), StartError> {
+pub(crate) fn check_guarded(record: &SessionRecord) -> Result<(), StartError> {
     if !Path::new(&record.folder).is_absolute() {
         return Err(StartError::RelativeFolder);
     }
