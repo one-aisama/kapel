@@ -109,6 +109,13 @@ mod tests {
     }
 
     #[test]
+    fn escaped_quote_char_literal_does_not_open_a_string() {
+        let source = r#"['\"', b'\"']; assert!(x); f("assert!(y)");"#;
+        let expected = r#"['  ', b'  ']; assert!(x); f("          ");"#;
+        assert_eq!(mask_rust(source), expected);
+    }
+
+    #[test]
     fn lifetimes_survive() {
         let source = "fn f<'a,'b>(x: &'a str, y: &'static str) -> &'b u8 { 'l: loop {} }";
         assert_eq!(mask_rust(source), source);
