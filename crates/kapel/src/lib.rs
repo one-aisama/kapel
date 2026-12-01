@@ -13,6 +13,7 @@ pub mod mergejob;
 pub mod projectfiles;
 mod reviewjournal;
 pub mod reviews;
+pub mod serve;
 pub mod sessiontask;
 pub mod stop;
 pub mod turns;
