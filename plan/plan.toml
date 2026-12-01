@@ -9669,3 +9669,15 @@ files = ["crates/kapel-wire/src/devicewithdraw.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
 what = """Test only (R-137, R-099). Add to devicewithdraw.rs from the draft on branch unit/U-746 the tests unknown_and_twice_withdrawn_devices_write_nothing and a_failed_write_leaves_pool_and_list_as_before. Draft: `git show unit/U-746:crates/kapel-wire/src/devicewithdraw.rs`; take only these two tests."""
+
+# ---------- units added by a sub-center for item P-018: SC-62 non-blocking review note (R-051)
+
+[[unit]]
+id = "U-802"
+item = "P-018"
+title = "kapel-wire: a touched Rust source that is not UTF-8 is an error"
+deps = []
+files = ["crates/kapel-wire/src/unitdiff.rs"]
+size = 45
+check = "cargo test -p kapel-wire"
+what = """R-052, R-054, R-051. Review note: rust_source in crates/kapel-wire/src/unitdiff.rs still reads the `git show` output of touched .rs files lossily, so invalid bytes in unchanged lines are silently replaced before the weakened-test check. Make a touched .rs file that is not valid UTF-8 on either side an error of its own UnitDiffError variant naming the revision and path (Display included; check that no exhaustive match on UnitDiffError elsewhere in kapel-wire breaks). Public signatures stay. Test in a temp repository: a .rs file with invalid bytes in an unchanged line far from the changed line (so the diff itself is UTF-8) gives that error."""
