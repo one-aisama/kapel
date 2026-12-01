@@ -9499,3 +9499,35 @@ files = ["crates/kapel/src/feed.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-041, R-049, R-076. In feed.rs add from the draft: the fields merge and held, fn merges (settle a finished merge thread; start the next one only when none was running at the start of the call; Retry is printed, Held records merge_blocked and the unit is not picked again), fn handed_in, and the call in signals after reviews.advance. No new tests (the end-to-end test of a later unit covers the flow). Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150, keep it under without packing code. No real agent session and no model call in any test; no tests beyond the ones named."""
+
+# ---------- units added by a sub-center for item P-005: SC-67: center decisions on SC-59 open points, standalone modules
+
+[[unit]]
+id = "U-786"
+item = "P-005"
+title = "kapel-runs: per-project store folders"
+deps = []
+files = ["crates/kapel-runs/src/store.rs", "crates/kapel-runs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, E and A of the center decisions on SC-59 (docs/requirements-decisions.md). New module store.rs (declare in lib.rs): ProjectStore, the folders of ONE project on this device. ProjectStore::new(data_home: &Path, project: &OsStr) -> Option<ProjectStore>: root = data_home/kapel/projects/<name>-<16 hex digits>, where the hex digits are FNV-1a 64 of all bytes of `project` (a project key: a name or a path; write FNV yourself, std hashers are not stable) and <name> is the last path component of the key with every char outside ASCII letters, digits, '-' and '_' replaced by '_', cut to 40 chars. None when data_home is empty or relative or the key is empty. Methods: root(), cargo_home() = root/cargo, build() = root/build. create(&self) -> io::Result<()> makes cargo/registry, cargo/git and build; it refuses (error) when root, cargo, cargo/registry, cargo/git or build is a symlink. Pure std. Tests: two keys with the same last component give different roots, the same key the same root; empty or relative data_home and empty key give None; create makes the folders, twice is fine, keeps files already in build; a symlink at build is refused."""
+
+[[unit]]
+id = "U-787"
+item = "P-005"
+title = "kapel-runs: counter of prepare failures"
+deps = []
+files = ["crates/kapel-runs/src/failures.rs", "crates/kapel-runs/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision B: a prepare that fails three times in a row on the same manifest and lock gives red; earlier failures give no result. New module failures.rs (declare in lib.rs), pure std. fingerprint(folder: &Path) -> String: 16 hex digits of FNV-1a 64 over the bytes of folder/Cargo.toml and folder/Cargo.lock, each prefixed by a marker saying present (with its length) or absent, so that moving bytes between the two files or an absent versus empty lock changes the result. record_failure(file: &Path, fingerprint: &str) -> io::Result<u32>: the file holds one line '<fingerprint> <count>'; same fingerprint increments (saturating), another fingerprint, a missing file or unreadable text starts at 1; writes the new line and returns the count. clear(file: &Path) -> io::Result<()> removes the file; missing is fine. pub const RED_AFTER: u32 = 3. Tests: counts 1,2,3,4 on one fingerprint; another fingerprint restarts at 1; clear restarts; garbage text restarts; fingerprint changes with manifest, with lock, and between absent and empty lock."""
+
+[[unit]]
+id = "U-788"
+item = "P-005"
+title = "kapel-runs: the pinned toolchain is read as data"
+deps = []
+files = ["crates/kapel-runs/src/toolchain.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision D: prepare installs the toolchain the project pins before the steps. The pin file is written by an agent and rustup must never read it outside the sandbox (its `path` key can name any programs), so the program reads it itself. New module toolchain.rs (declare in lib.rs). Pin { channel: String, components: Vec<String>, targets: Vec<String> }. read_pin(folder: &Path) -> Result<Option<Pin>, PinError>: looks only at folder itself, for `rust-toolchain` first (rustup prefers it) and then `rust-toolchain.toml`; neither present = Ok(None). A symlink or non-regular file = PinError::Linked (check with symlink_metadata). `rust-toolchain` may be the legacy form (a single line holding the channel) or TOML; the .toml file is TOML: table [toolchain] with channel (required), components and targets (optional string arrays), profile ignored; a `path` key or any other key is PinError::Refused(reason). Every channel, component and target must start with an ASCII letter or digit and hold only ASCII letters, digits, '.', '_' and '-' (so no option and no path can be smuggled), else Refused. Read at most 64 KiB, larger is Refused. Pin::install_args(&self) -> Vec<String>: ['toolchain','install',channel,'--profile','minimal'] plus '--component', name for each component and '--target', name for each target. toml and serde are already dependencies. Tests: no file; legacy line; full TOML and its install_args; legacy wins over .toml; path key refused; channel with '/' or leading '-' refused; component with leading '-' refused; symlinked file refused (cfg(unix))."""
