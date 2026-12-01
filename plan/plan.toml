@@ -8672,7 +8672,7 @@ Tests (#[cfg(target_os = "linux")], through spawn_merge on a real temp repositor
 id = "U-714"
 item = "P-026"
 title = "kapel: what the end of an executor's turn means"
-deps = ["U-710"]
+deps = ["U-733"]
 files = ["crates/kapel/src/turns.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 60
 check = "cargo test -p kapel"
@@ -8852,3 +8852,35 @@ files = ["crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/local.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
 what = """R-077, docs/requirements-decisions.md 'Gate sandbox'. Sandbox gets pub prepare: Vec<crate::prepare::Prepare>, by default vec![Prepare::CargoFetch] (it does nothing in a folder without Cargo.toml), so run_gate and run_gate_in callers need no change. run_gate_in: when there are steps, first checks (as before each step) that the sandbox can be used for this folder, and only then runs every prepare of the sandbox in order with sandbox.host and a fixed limit of 600 seconds; if one does not return Some(0), no step is started and every step has no result. With an unusable sandbox nothing is downloaded. Prepare runs once per gate, not through the limiter. Update the doc comments. Tests (real bwrap, Linux, no network): a temp git repository (made with the git program, with explicit user name and email on the command line) holds a library crate; the project in the step folder depends on it by a file:// git URL; with a temp cargo_home in sandbox.host (real RUSTUP_HOME; PATH starting with the bin folder of 'rustc --print sysroot') a gate with the step 'cargo build' is green: the dependency repository itself is not visible in the sandbox (also assert that with a step), and the same gate with prepare empty on a second fresh cargo_home is red. A failing prepare (a broken Cargo.toml) gives no result for every step and starts none."""
+
+# ---------- cut of U-710 by the center: SC-58: 256 lines, over the size limit. U-710 dropped; its draft is on unit/U-710.
+
+[[unit]]
+id = "U-731"
+item = "P-026"
+title = "kapel: the command line of a local Claude Code session"
+deps = ["U-709"]
+files = ["crates/kapel/src/claudeargs.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-005, R-013, R-057; docs/claude-code-stream.md 'Launch'. New module claudeargs.rs with `pub(crate) fn claude_args(record: &kapel_sessions::SessionRecord, claude: &str, folder: &Path, extra: Vec<String>) -> Vec<String>`: the arguments for program sh as in the draft's launch: -c, the script that enters the folder and execs the rest (comment why: a session has no working directory of its own), sh, folder, claude, the stream flags, --model record.model, --effort low|medium|high|max from record.effort, --permission-prompt-tool stdio, --permission-mode default, --setting-sources=, then extra. A dead_code allow with a reason is fine until the harness uses it. One test: the whole list for a record with effort High and two extra words (build the record with SessionRecord::new). Take only this part of the draft. Count the added .rs lines (git diff main...HEAD, blank and comment lines not counted) BEFORE running the gate; keep it under the limit without packing code. No real agent session and no model call in any test."""
+
+[[unit]]
+id = "U-732"
+item = "P-026"
+title = "kapel harness: what a local worker start asks for"
+deps = ["U-731"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-013. New module harness.rs from the draft: HarnessParts, LocalHarness { parts, next_number, asked }, LocalHarness::new and the request logic as an inherent method `pub(crate) fn worker_request(&mut self, role, unit) -> Result<WorkerRequest, String>` (it remembers number -> unit). NOT the trait impl and NOT launch: the next unit adds them (a dead_code allow with a reason on the unused fields is fine). Keep the draft's request test with its helpers (PROJECT, PLAN, temp folder guard, harness()). Take only this part of the draft. Count the added .rs lines (git diff main...HEAD, blank and comment lines not counted) BEFORE running the gate; keep it under the limit without packing code. No real agent session and no model call in any test."""
+
+[[unit]]
+id = "U-733"
+item = "P-026"
+title = "kapel harness: LocalHarness starts workers through the session host"
+deps = ["U-732"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/claudeargs.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-015, R-057. In harness.rs: impl kapel_wire::sessionexec::Harness for LocalHarness (request calls worker_request, which may then be folded into it with the test calling request; parents, base, launch as in the draft; launch builds the arguments with claudeargs::claude_args(record, &parts.claude, &folder, l.args)). Remove the now useless dead_code allows. Keep the draft's #[cfg(unix)] launch test with the stand-in claude script (written by a child sh, as in the draft). Take only this part of the draft. Count the added .rs lines (git diff main...HEAD, blank and comment lines not counted) BEFORE running the gate; keep it under the limit without packing code. No real agent session and no model call in any test."""
