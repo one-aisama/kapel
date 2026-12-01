@@ -8258,7 +8258,7 @@ what = """R-050, R-133, R-058, R-099. All the product code of the draft: Signal:
 id = "U-678"
 item = "P-024"
 title = "kapel-wire: test of the green Gated step on a real repository"
-deps = ["U-677"]
+deps = ["U-684"]
 files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -8309,3 +8309,25 @@ files = ["crates/kapel-sessions/src/workrules.rs"]
 size = 30
 check = "cargo test -p kapel-sessions"
 what = """Review note of U-659 (R-051, R-006, R-088): no test checks the exact allow set of each role, so an added allow rule would pass unnoticed. In the tests of workrules.rs compare, for executor_rules() and reviewer_rules(), the whole list of tools with effect Allow against the exact expected list (executor: Read, Glob, Grep, Write, Edit, MultiEdit, Bash; reviewer: Read, Glob, Grep, Bash) and assert that no rule has effect Ask. Tests only."""
+
+# ---------- cut of U-677 by the center: over size. U-677 dropped; its draft is on unit/U-677.
+
+[[unit]]
+id = "U-683"
+item = "P-024"
+title = "kapel-wire: a shared helper ends a unit's run at the gate; loop errors for the system log and the gate path"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-058, R-099. Only two pieces of the draft's buildloop.rs: (1) the helper pub(crate) end_run_at_gate(core, project, unit, outcome) extracted from worked, with Signal::Worked behaving exactly as before (the existing tests cover it; no new test is needed for a pure extraction); (2) the public LoopError variants SystemLog(SystemLogError) and GatePath(GatePathError) with their From impls. No Signal::Gated, no gated.rs (next unit)."""
+
+[[unit]]
+id = "U-684"
+item = "P-024"
+title = "kapel-wire: Signal::Gated is wired into the build loop"
+deps = ["U-683"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-050, R-133, R-058, R-099. Signal::Gated, the new module gated.rs called by step inside one core.batch (the helper and the error variants are already on main), and the draft's one small test in gated.rs: with required_systems unset, Gated is an error, records nothing, and the unit stays running with its run open."""
