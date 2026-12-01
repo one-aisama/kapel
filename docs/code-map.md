@@ -139,6 +139,7 @@
 | `crates/kapel-reqs/src/freshness.rs` | Whether a reviewer is fresh, computed from the journal and never from what a session says (R-027). |
 | `crates/kapel-reqs/src/impact.rs` | What a changed view of the owner affects, computed by the links of the plan (R-046). |
 | `crates/kapel-reqs/src/lib.rs` | Kapel requirements: reading, form and wording check of a project's requirements document (R-025). |
+| `crates/kapel-reqs/src/outline.rs` | Whether a plan is detailed for the near wave only and in outline beyond it (R-034). |
 | `crates/kapel-reqs/src/redirect.rs` | A new view of the owner: the record of the center, and its impact after the yes of the owner (R-046). |
 | `crates/kapel-reqs/src/remark.rs` | The plan item of the owner's remark, placed by the center under the remark or a version (R-033, R-031). |
 | `crates/kapel-reqs/src/view.rs` | The owner confirms only the records of their view of the product (R-026). |
