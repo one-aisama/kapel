@@ -22,6 +22,9 @@ pub trait Harness {
     /// The texts of the parent requirements of the unit's plan item, in the item's order.
     fn parents(&mut self, unit: &str) -> Vec<ParentText>;
 
+    /// The commit the unit's work started from, if known.
+    fn base(&mut self, unit: &str) -> Option<String>;
+
     /// Launches a start that passed every check; the error is the reason it did not start.
     fn launch(&mut self, started: &Started) -> Result<(), String>;
 }
@@ -77,15 +80,28 @@ impl<H: Harness> SessionExecutor<H> {
         })
     }
 
-    /// A reviewer start that passed its checks and was launched.
+    /// A reviewer start that passed its checks and was launched; it reviews the latest handed-in commit of the unit.
+    /// With no such commit or no base it is refused without an event.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
-    fn start_review(&mut self, unit: &str) -> Result<SessionRecord, Rejected> {
+    fn start_review(&mut self, unit: &str, events: &[Recorded]) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
         let request = self.requested(Role::Reviewer, unit)?;
+        let unrecorded = |reason| Rejected { reason, event: None };
+        let handed_in = events
+            .iter()
+            .rev()
+            .map(Recorded::event)
+            .find(|e| e.kind == "result_handed_in" && e.project == self.project && e.unit.as_deref() == Some(unit));
+        let commit = handed_in.and_then(|e| e.data.as_ref()?.get("commit")?.as_str());
+        let commit = commit.ok_or_else(|| unrecorded(format!("unit {unit} has no handed-in commit")))?;
+        let base = self.harness.base(unit).filter(|base| !base.trim().is_empty());
+        let base = base.ok_or_else(|| unrecorded(format!("the base of unit {unit} is not known")))?;
         let started =
-            start_reviewer(request, &self.project, unit, &self.plan, &parents).map_err(|refused| Rejected {
-                reason: refused.error.to_string(),
-                event: refused.event,
+            start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, commit).map_err(|refused| {
+                Rejected {
+                    reason: refused.error.to_string(),
+                    event: refused.event,
+                }
             })?;
         self.launch_recorded(&started, Some(unit))?;
         Ok(started.record)
@@ -161,8 +177,8 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         })
     }
 
-    fn review(&mut self, unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
-        Some(self.start_review(unit))
+    fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        Some(self.start_review(unit, events))
     }
 
     fn subcenter(
@@ -186,7 +202,7 @@ pub(crate) mod tests {
     use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_gate::reviewtask::build_review_task;
+    use kapel_gate::reviewtask::{answer_section, build_review_task};
     use kapel_metrics::settings::Settings;
     use kapel_model::UnitStatus;
     use kapel_plan::{MoveProof, parse_plan};
@@ -202,6 +218,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
 "#;
 
     /// Asks for a session in `folder` and keeps the prompts it launched; in a `no-launch` folder every launch fails.
+    /// The base is `b0`; in a `no-base` folder there is none and in a `blank-base` folder it is blank.
     pub(crate) struct StandIn {
         pub(crate) folder: String,
         pub(crate) number: String,
@@ -239,6 +256,14 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                 id: "R-1".into(),
                 text: "parent text".into(),
             }]
+        }
+
+        fn base(&mut self, _unit: &str) -> Option<String> {
+            if self.folder.ends_with("no-base") {
+                return None;
+            }
+            let blank = self.folder.ends_with("blank-base");
+            Some(if blank { "  " } else { "b0" }.into())
         }
 
         fn launch(&mut self, started: &Started) -> Result<(), String> {
@@ -353,10 +378,10 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         Ok(())
     }
 
-    type HandedIn = (Vec<StepOutcome>, Vec<String>, StandIn);
+    type HandedIn = (Vec<StepOutcome>, Vec<String>, StandIn, Vec<Recorded>);
 
     /// Starts the executor's line, then hands in its unit with the reviewer asked for in `folder`;
-    /// gives the outcomes, the kinds the hand-in recorded and the harness.
+    /// gives the outcomes, the kinds the hand-in recorded, the harness and the journal.
     fn hand_in_reviewed(name: &str, folder: &str) -> Result<HandedIn, Box<dyn std::error::Error>> {
         let dir = TestDir::new("sessionexec", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -395,13 +420,13 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             .map_err(|e| format!("{e:?}"))?;
         let recorded = core.events_after(0).iter().skip(before);
         let kinds = recorded.map(|r| r.event().kind.clone()).collect();
-        Ok((outcomes, kinds, executor.harness))
+        Ok((outcomes, kinds, executor.harness, core.events_after(0).to_vec()))
     }
 
     #[test]
     fn an_accepted_result_starts_a_reviewer_with_the_review_task_and_no_write_root() -> R {
         let folder = std::env::temp_dir().join("wt").to_string_lossy().into_owned();
-        let (outcomes, kinds, mut harness) = hand_in_reviewed("review", &folder)?;
+        let (outcomes, kinds, mut harness, _) = hand_in_reviewed("review", &folder)?;
         let started = StepOutcome::ReviewStarted {
             unit: "U-001".into(),
             session: "S-2".into(),
@@ -409,13 +434,63 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         assert_eq!(outcomes.get(1), Some(&started));
         assert_eq!(kinds, ["result_handed_in", "session_created"]);
         let task = build_review_task("One", "Item", &harness.parents("U-001")).map_err(|e| format!("{e:?}"))?;
-        assert_eq!((harness.launched.get(1), harness.write_roots), (Some(&task), 0));
+        let prompt = task + &answer_section("b0", "c1");
+        assert_eq!((harness.launched.get(1), harness.write_roots), (Some(&prompt), 0));
+        Ok(())
+    }
+
+    #[test]
+    fn the_reviewer_gets_the_latest_commit_of_its_unit_and_is_refused_without_a_commit_or_a_base() -> R {
+        let dir = TestDir::new("sessionexec", "review-range")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let hand_ins = [
+            ("p", "U-001", "c1"),
+            ("p", "U-001", "c2"),
+            ("p", "U-002", "c3"),
+            ("q", "U-001", "c4"),
+        ];
+        for (project, unit, commit) in hand_ins {
+            let data = serde_json::json!({"unit": unit, "commit": commit});
+            let mut event = crate::base::draft("result_handed_in", Role::Executor, Some(unit), data);
+            event.project = project.into();
+            event.seq = core.next_seq()?;
+            core.append(event)?;
+        }
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        reviewed.map_err(|refused| refused.reason)?;
+        let parents = executor.harness.parents("U-001");
+        let task = build_review_task("One", "Item", &parents).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(executor.harness.launched, [task + &answer_section("b0", "c2")]);
+        let others = core.events_after(core.next_seq()? - 3);
+        let no_commit = "unit U-001 has no handed-in commit";
+        let no_base = "the base of unit U-001 is not known";
+        for (folder, events, reason) in [
+            ("wt", &[][..], no_commit),
+            ("wt", others, no_commit),
+            ("no-base", core.events_after(0), no_base),
+            ("blank-base", core.events_after(0), no_base),
+        ] {
+            executor.harness.folder = std::env::temp_dir().join(folder).to_string_lossy().into_owned();
+            let refused = executor.review("U-001", events).and_then(Result::err);
+            let refused = refused.ok_or("reviewed")?;
+            assert_eq!((refused.reason.as_str(), refused.event), (reason, None));
+            assert_eq!(executor.harness.launched.len(), 1);
+        }
         Ok(())
     }
 
     #[test]
     fn a_refused_reviewer_is_journalled_and_launches_nothing() -> R {
-        let (outcomes, kinds, harness) = hand_in_reviewed("review-refused", "wt")?;
+        let (outcomes, kinds, harness, _) = hand_in_reviewed("review-refused", "wt")?;
         let rejected = StepOutcome::ReviewRejected {
             unit: "U-001".into(),
             reason: "the folder of a session must be absolute".into(),
@@ -429,7 +504,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     #[test]
     fn a_failed_reviewer_or_subcenter_launch_is_refused_with_its_event() -> R {
         let folder = std::env::temp_dir().join("no-launch").to_string_lossy().into_owned();
-        let (outcomes, kinds, harness) = hand_in_reviewed("review-unlaunched", &folder)?;
+        let (outcomes, kinds, harness, events) = hand_in_reviewed("review-unlaunched", &folder)?;
         let rejected = StepOutcome::ReviewRejected {
             unit: "U-001".into(),
             reason: "the harness did not start".into(),
@@ -445,7 +520,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             worktree_roots: vec![std::env::temp_dir().join("wt")],
             line_cap: 2,
         };
-        let review = executor.review("U-001", &[]).and_then(Result::err);
+        let review = executor.review("U-001", &events).and_then(Result::err);
         let sub = executor.subcenter(&ask, &[], &[]).and_then(Result::err);
         for (refused, session, unit) in [
             (review.ok_or("reviewed")?, "S-2", Some("U-001")),
