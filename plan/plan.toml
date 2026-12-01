@@ -9949,3 +9949,15 @@ files = ["crates/kapel-project/src/archiveeffects.rs", "docs/code-map.md"]
 size = 50
 check = "cargo test -p kapel-project"
 what = """Test only (R-134, review notes on U-782). In the tests of archiveeffects.rs check that every closing event's data reason is project_archived and names its session and device, and that a session waiting for a permission is closed too: after appending the closing events the registry shows it dropped with no anomaly. No existing check is removed or weakened."""
+
+# ---------- units added by a sub-center for item P-030: SC-64 review note on U-757: comments of the system replay
+
+[[unit]]
+id = "U-827"
+item = "P-030"
+title = "kapel-system: replay comments match the life cycle"
+deps = []
+files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 10
+check = "cargo test -p kapel-system"
+what = """Comments only (review notes on U-757 and U-760). The module line of replay.rs cites R-012 and R-099; add R-136 and rebuild docs/code-map.md. The doc comment of the test helper copied_by_word says web is at version 2; check the version it really has there and correct the comment. No code or test change."""
