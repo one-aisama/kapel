@@ -7216,7 +7216,7 @@ what = """Serves R-091, R-039. In crates/kapel/src/drive.rs: a usage stop makes 
 id = "U-583"
 item = "P-015"
 title = "kapel-wire: a line start writes its events in all-or-nothing batches"
-deps = ["U-580", "U-574"]
+deps = ["U-626", "U-574"]
 files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop_faults.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -7659,3 +7659,35 @@ files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 20
 check = "cargo test -p kapel-wire"
 what = """Serves R-133. The Windows check of main is red: the test an_accepted_result_starts_a_reviewer_with_the_review_task_and_no_write_root in crates/kapel-wire/src/sessionexec.rs passes the folder "/wt", which is not absolute on Windows, so the reviewer start is refused. Only tests change: every test in sessionexec.rs (also the blank session number test) and any other kapel-wire test that needs an absolute session folder or write root uses a folder that is absolute on both systems (std::env::temp_dir().join("wt") as a string). Do not change or weaken the product check. Tests that mean a relative folder keep "wt"."""
+
+# ---------- cut of U-580 by the center: over size: 208 added lines. U-580 dropped; its draft is on unit/U-580.
+
+[[unit]]
+id = "U-624"
+item = "P-026"
+title = "kapel-wire: SessionExecutor starts a sub-center through start_subcenter"
+deps = ["U-579"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-016. In buildloop.rs add only pub struct SubcenterAsk (no signal, no outcomes yet); in linestart.rs the Executor::subcenter method with the default None; in sessionexec.rs the draft's launch_subcenter and subcenter impl and the stand-in changes. Do not add subcenterstart.rs. One short test in sessionexec.rs calls executor.subcenter directly: a good ask returns the record and scope and launches once with an empty prompt; an ask that overlaps a given existing scope is refused with its session_start_rejected event and launches nothing. Every session folder and write root in tests must be absolute on Windows too (use std::env::temp_dir() or the TestDir path, never a literal like "/wt"). The whole draft passes kapel-wire tests and clippy."""
+
+[[unit]]
+id = "U-625"
+item = "P-026"
+title = "kapel-wire: the build loop starts a sub-center and records its scope"
+deps = ["U-624"]
+files = ["crates/kapel-wire/src/subcenterstart.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-016. buildloop.rs: Signal::StartSubcenter(SubcenterAsk) and StepOutcome::SubcenterStarted / SubcenterRejected; new module subcenterstart.rs as in the draft (product code complete). Test in this part: only the successful start from the draft's test (outcome, kinds session_created and subcenter_scope); the refusal case comes in the next unit. Every session folder and write root in tests must be absolute on Windows too (use std::env::temp_dir() or the TestDir path, never a literal like "/wt"). The whole draft passes kapel-wire tests and clippy."""
+
+[[unit]]
+id = "U-626"
+item = "P-026"
+title = "kapel-wire: an overlapping sub-center is refused from the journalled scope"
+deps = ["U-625"]
+files = ["crates/kapel-wire/src/subcenterstart.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """Serves R-016. Add to the test of subcenterstart.rs the draft's second case: a second sub-center with the same item is refused from the journalled scope and the journal gets session_start_rejected only. Also a case where the first sub-center's session has a terminal state in the journal (drive it with the session events the registry knows), after which the same item is accepted again. Every session folder and write root in tests must be absolute on Windows too (use std::env::temp_dir() or the TestDir path, never a literal like "/wt"). The whole draft passes kapel-wire tests and clippy."""
