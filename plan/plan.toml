@@ -5946,3 +5946,45 @@ files = ["crates/kapel-metrics/src/settings.rs"]
 size = 25
 check = "cargo test -p kapel-metrics"
 what = """R-085, R-106. English only. Add the number setting ("rules_core_limit", 200) to DEFAULTS in crates/kapel-metrics/src/settings.rs, with a one-line comment like the others: the longest rules core in lines (R-085). It uses the same get, change and history as every number setting: no new code path. Do not edit crates/kapel-env (its check takes the limit as a parameter). Tests: the default is 200; a recorded change to another value is in the history with was 200."""
+
+# ---------- units added by a sub-center for item P-021: SC-27: hooks have a class and the protection of guards, live and on replay (amended R-088)
+
+[[unit]]
+id = "U-472"
+item = "P-021"
+title = "kapel-system: a hook has a recorded class and topic"
+deps = []
+files = ["crates/kapel-system/src/content.rs", "crates/kapel-system/src/system.rs", "crates/kapel-system/src/view.rs", "crates/kapel-system/src/feed/claude_code.rs"]
+size = 70
+check = "cargo test -p kapel-system"
+what = """Read R-088 in docs/requirements.md and crates/kapel-system (content.rs, system.rs). Use kapel-env only through its public API; do not change it. `content::Hook` gets two required serde fields: `class: kapel_env::class::Class` and `topic: kapel_env::class::Topic` (no serde default: a hook without a class is refused). Every hook gets a class, whatever its moment. System::validate additionally checks each hook with kapel_env::class::create_element(id, ElementKind::Guard, topic, Some(class), body) (the returned element is discarded) and refuses with a new `SystemError::Hook { id: String, error: kapel_env::class::CreateError }`: this refuses a forcing topic (secrets, data deletion, outbound network, access rights) with class quality, and an empty body. A body that is only whitespace must be refused too (EmptyText), whether or not create_element does it itself. Id, description and location keep being reported as before (part checks run first). Update every place that builds a Hook, test data included. Tests: a hook JSON without class is refused, and without topic too; validate refuses each forcing topic with quality and accepts it with security; accepts Other with both classes; refuses a blank body."""
+
+[[unit]]
+id = "U-473"
+item = "P-021"
+title = "kapel-system: the class rules of a hook change"
+deps = ["U-472"]
+files = ["crates/kapel-system/src/hookrules.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """New pure module hookrules.rs (R-088): the one function used for both live hook changes and replay. First read replayguard.rs (guards) and follow it; reuse its `Breach` and `Rule` types. `pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &kapel_env::change::Actor) -> Result<(), Breach>`; Breach.element is the hook id; hooks are matched by id. For a removed hook: class security and Actor::Center gives Rule::Refused(OwnerWordRequired). For a kept hook: a different topic is Rule::Reshaped (even with the owner's word). Otherwise judge each changed aspect with kapel_env::change::apply_change on the OLD hook viewed as an Element {id, kind: ElementKind::Guard, class, topic, enabled, text: body}: any difference in part (body, description, location), moment or action is Change::Edit { new_text: new body }; a differing `enabled` is SwitchOn or SwitchOff; a differing class is SetClass(new class). So for a security hook the center may only switch it on, and may move a quality hook to security. For an added hook: kapel_env::class::create_element with its class, topic and body gives Rule::Create on error; it must be enabled, else Rule::AddedDisabled. Until a later unit uses it, allow dead code with `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]`. Tests (table style): for a security hook each of body, description, location, moment, action change, switch off, move to quality and removal is refused for the center and accepted with the owner's word; switch on and quality-to-security are free; all of these are free for a quality hook; a topic change is refused with the word; a forcing topic cannot move to quality even with the word; an added disabled hook is refused; an added enabled one passes."""
+
+[[unit]]
+id = "U-474"
+item = "P-021"
+title = "kapel-system: live hook changes need the owner's word for security hooks"
+deps = ["U-473"]
+files = ["crates/kapel-system/src/change.rs", "crates/kapel-system/src/guard.rs", "crates/kapel-system/src/history.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/hookrules.rs"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-088, live protection. `SystemStore::change` gets a parameter `actor: &kapel_env::change::Actor` (before `why`, like change_guard: name, edit, actor, why, author). After edit::apply it calls hookrules::check_hooks(old hooks, new hooks, actor); a breach is a new `ChangeError::Hook(Breach)` and the store stays unchanged. When the actor is OwnerWord, the event data gets "owner_word" with the reference, exactly as change_guard does today: move that insertion into one shared place used by both. Remove the dead_code expectation in hookrules.rs. Update the callers of change (tests in history.rs and replay.rs pass Actor::Center). Tests in change.rs: for a security hook, PutHook with enabled=false, PutHook with a new body, PutHook moving it to quality and RemoveHook are refused for the center with the store unchanged, and pass with the owner's word, which is recorded in the event data; the center adds a hook and changes and removes a quality hook without the word (no owner_word key in the data); adding a disabled hook is refused."""
+
+[[unit]]
+id = "U-475"
+item = "P-021"
+title = "kapel-system: replay re-checks hook changes"
+deps = ["U-474"]
+files = ["crates/kapel-system/src/replay.rs", "crates/kapel-system/src/hookrules.rs"]
+size = 85
+check = "cargo test -p kapel-system"
+what = """R-088, replay protection. In replay.rs, `changed` also calls hookrules::check_hooks(stored system hooks, became hooks, the actor read from the data) next to the guard recheck; a breach is a new `Fault::Hook(Breach)`. Tests (like the forged-event tests in replayguard.rs; put them where the files stay small): events recorded live replay to an equal store, both an owner-word switch-off of a security hook and a free center change of a quality hook; forged system_changed events without owner_word that switch off, rewrite, move to quality or remove a security hook are refused with Fault::Hook and the right seq; the removal replays with the word; a forged topic change is refused even with the word; a forged added disabled hook is refused; a forged hook with a forcing topic and class quality is refused (by validation)."""
