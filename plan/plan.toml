@@ -6951,3 +6951,35 @@ files = ["crates/kapel-wire/src/skeletongate.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-110, R-091 (review note of U-552). Test only, in kapel-wire pick.rs or skeletongate.rs tests: for a new project before the Skeleton step whose plan has no ready unit (for example its only unit is already running or stuck in the journal), give_out_ready does not set awaiting_skeleton and the loop step for Signal::Next answers Idle. Real journal in a TestDir."""
+
+# ---------- units added by a sub-center for item P-025: SC-39: the new-project template uses the built-in general code rules by default (R-095)
+
+[[unit]]
+id = "U-559"
+item = "P-025"
+title = "kapel-project: the template rules core takes the built-in general rules by default"
+deps = []
+files = ["crates/kapel-project/src/rulescore.rs"]
+size = 65
+check = "cargo test -p kapel-project"
+what = """Serves R-095 (template side; read its text in docs/requirements.md and the notes on R-095 and the rules core of a new project in docs/requirements-decisions.md). In crates/kapel-project/src/rulescore.rs add RulesCore::for_template(principles: &[String], own_rules: Option<&CodeRules>) -> Result<RulesCore, GeneralRulesError>: with Some(set) the caller's set is used (RulesCore::build, so project-only rules still never enter); with None the built-in set kapel_env::generalrules::general_code_rules() is used and its load error is returned as it is (no unwrap or expect, no silent empty set). Do not change build or check; do not change other files (callers switch in the next unit). Tests: with None the core equals build(principles, built-in set) and holds the id and text of every built-in rule; a sample new project (a handful of principles) built with None is green under Settings::default() (limit 200); with None, the largest number of one-line principles that stays green is exactly the limit minus the lines of the rules section minus the one blank line (compute these numbers from prompt_section, do not hard-code them) and one more principle is red; with Some(own set) no built-in rule enters."""
+
+[[unit]]
+id = "U-560"
+item = "P-025"
+title = "kapel-project: the Principles step uses the built-in code rules unless a set is passed"
+deps = ["U-559"]
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/steplog.rs", "crates/kapel-project/src/sample.rs"]
+size = 85
+check = "cargo test -p kapel-project"
+what = """Serves R-095 and R-109. The field code_rules of Evidence::Principles (crates/kapel-project/src/stepcheck.rs) becomes Option<&'a CodeRules>: None means the built-in general set, Some is the caller's own set. Both places that build the core use RulesCore::for_template: the limit check in stepcheck.rs and the core kept in the journal by record in steplog.rs. A built-in set that cannot be loaded fails closed: new unit variant StepError::BuiltInRulesBroken (StepError stays Copy), passes() is false, advance and record refuse with it and nothing advances; no unwrap or expect in product code. sample.rs: principles_evidence passes Some(&self.code_rules), so existing tests keep their meaning. Tests (compact, in steplog.rs or stepcheck.rs tests): a sample new project recorded at the Principles step with code_rules None passes under the default settings and the journal event keeps the core equal to RulesCore::build(principles, built-in set); with None and a rules_core_limit lowered below that core the step is refused with CoreOverLimit holding the line count and the limit. Do not change recheck_core in corecheck.rs (next unit)."""
+
+[[unit]]
+id = "U-561"
+item = "P-025"
+title = "kapel-project: the re-check of a stored core uses the same default code rules"
+deps = ["U-560"]
+files = ["crates/kapel-project/src/corecheck.rs"]
+size = 70
+check = "cargo test -p kapel-project"
+what = """Serves R-085 and R-095. In crates/kapel-project/src/corecheck.rs recheck_core takes code_rules: Option<&CodeRules> (None means the built-in general set, as at the Principles step) and rebuilds the core with RulesCore::for_template. Its error becomes an enum RecheckError { NoStoredPrinciples, BuiltInRulesBroken } (replacing the unit struct NoStoredPrinciples; a built-in set that cannot be loaded fails, never green; no unwrap or expect). While the Principles step is not passed it still returns Ok(None) first. Update the doc comments and the existing tests. New test: a new project whose Principles step was recorded with None, journaled, re-checked with None under the default settings, is green, and its line count equals that of the stored core (steplog::rules_core). If sample.rs needs a change, keep it minimal."""
