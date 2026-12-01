@@ -135,6 +135,7 @@ mod tests {
         for text in [
             r#"limiter = "sample-limit""#,
             "limiter_env = { SAMPLE_SLOTS = 3 }",
+            r#"limiter_env = "SAMPLE_SLOTS=3""#,
             r#"limiter_busy_code = "42""#,
         ] {
             assert!(parse_limiter(text).is_err(), "accepted: {text}");
@@ -150,7 +151,12 @@ mod tests {
         fn new(label: &str) -> std::io::Result<Self> {
             let name = format!("kapel-local-{label}-{}", std::process::id());
             let path = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&path)?;
+            // An earlier process with the same id may have left the folder behind.
+            match std::fs::remove_dir_all(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            std::fs::create_dir(&path)?;
             Ok(Self(path))
         }
     }
@@ -176,6 +182,17 @@ mod tests {
     fn exits(folder: &Folder, steps: &[Step], limiter: &Limiter) -> Vec<Option<i32>> {
         let gate = run_gate(&folder.0, steps, limiter);
         gate.steps.iter().map(|s| s.exit).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_left_over_folder_is_emptied_before_use() -> std::io::Result<()> {
+        let earlier = Folder::new("stale")?;
+        std::fs::write(earlier.0.join("left"), "")?;
+        let folder = Folder::new("stale")?;
+        assert!(folder.0.is_dir());
+        assert!(!folder.0.join("left").exists());
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -244,6 +261,19 @@ mod tests {
         assert_eq!(exits(&folder, &[step("true", true)], &limiter), [None]);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn busy_code_with_an_empty_prefix_is_red() -> std::io::Result<()> {
+        let folder = Folder::new("unlimited")?;
+        let limiter = Limiter {
+            busy_code: 42,
+            ..Limiter::default()
+        };
+        let heavy = [step("exit 42", true)];
+        assert_eq!(exits(&folder, &heavy, &limiter), [Some(42)]);
         Ok(())
     }
 }
