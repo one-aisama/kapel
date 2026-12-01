@@ -8906,3 +8906,15 @@ files = ["crates/kapel/src/gatejob.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-053, R-058. In gatejob.rs add `pub fn spawn_gate(..)` from the draft, with the module doc line saying the gate runs in its own thread on a fresh clone, and the draft's two Linux tests (green gate leaves no gate folder; unknown commit is no result) with the Temp helper. Take only this part of the draft. Count the added .rs lines before running the gate."""
+
+# ---------- units added by a sub-center for item P-017: SC-61: Windows server tests under load (R-133)
+
+[[unit]]
+id = "U-736"
+item = "P-017"
+title = "Windows: a client waits for the access key as long as a loaded core may need to write it"
+deps = []
+files = ["crates/kapel-core/src/channel.rs"]
+size = 60
+check = "cargo test -p kapel-core"
+what = """Serves R-133. Windows only, in the `key` module of crates/kapel-core/src/channel.rs. serve() binds the socket (which also listens) and only then calls channel::owner_only, which on Windows writes the key file and for that starts three system processes one after another (whoami.exe once, icacls.exe twice). A client may therefore connect while there is no key file yet, or an empty one. key::read waits for it only 49 pauses of 20 ms (about 1 s) and then fails with NotFound or InvalidData; on a loaded machine the three processes can take longer, so a client of a starting core fails. The Windows run of the full test suite has failed in a server test where eight clients connect right after the server start; its error text was not kept, so this is a defect found in the code, not a proven cause of that failure; say so in the summary. Fix: key::read waits against a deadline of its own, 10 s (a named constant, like ADMIT_WAIT), polling every PAUSE; it keeps what it does today: it keeps waiting only while the file is missing, shorter than a key or held by another handle (sharing violation); every other error, PermissionDenied included, returns at once; a file longer than a key is InvalidData at once; when the deadline passes, the last result is returned as today. Do not change the retry of the writing side, admit, the order in serve() or anything for Linux. Windows test (cfg(windows)) in channel.rs: bind a socket, start a thread that sleeps 2 s and then calls owner_only, and meanwhile connect(&socket) must succeed and the accepted stream must pass admit; write it so that it fails on the old code. No existing test is removed or weakened. Before finishing, from the worktree run `wincheck.sh test -p kapel-core` and `wincheck.sh clippy -p kapel-core --all-targets -- -D warnings` (wincheck.sh is the Windows check script in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000); both must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through wincheck.sh. Linux behaviour and its tests stay the same."""
