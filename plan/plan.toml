@@ -7172,7 +7172,7 @@ what = """Serves R-015. (1) The session_created event of a line start must name 
 id = "U-579"
 item = "P-026"
 title = "kapel-wire: an accepted result starts a reviewer through start_reviewer"
-deps = ["U-578"]
+deps = ["U-613"]
 files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -7515,3 +7515,35 @@ files = ["crates/kapel/src/detach.rs", "crates/kapel/src/main.rs", "crates/kapel
 size = 100
 check = "cargo test -p kapel"
 what = """Serves R-010 (decision: the detached core on Windows does not inherit the caller's standard handles, so `kapel start | cat` returns). Cause: stable Rust std always spawns with handle inheritance on, so Stdio::null does not stop the caller's pipe handles from reaching the core (CommandExt::inherit_handles is unstable). Constraints: no unsafe code (the workspace forbids it; do not change lint settings), no new dependency. Chosen technique, Windows only (unix stays as it is): `kapel start` runs Windows PowerShell from the system directory (%SystemRoot%/System32/WindowsPowerShell/v1.0/powershell.exe) with -NoProfile -NonInteractive and a fixed script that calls Start-Process -WindowStyle Hidden with NO redirect parameters and without -NoNewWindow (that way it uses the shell launch, which passes no handles) on the current kapel executable with one fixed argument, a hidden relay subcommand. No value is ever put into the script text or the argument list: the program path, the serve arguments (as a JSON array in one variable) and the log path go in environment variables, which the relay inherits (a path that is not Unicode is an error). The relay has none of the caller's handles; it reads the variables, removes them from the child's environment, starts serve with the existing spawn_detached (output appended to the log), and tells kapel start the core's process id (e.g. a one-use file next to the log, written whole by rename, removed after reading) so that `kapel core started, pid N` still names the core and a core that never binds its socket can still be stopped (taskkill /F /PID); exit code 1 with the log named, as today. A failed PowerShell run is an error with its message. A stale pid file must never be taken for the new one. The start-up wait may be longer on Windows (about 20 s: PowerShell is slow to start). The hidden subcommand is not in USAGE. Test (all systems) in tests/detach.rs: run `kapel start` with stdout and stderr as pipes (Command::output) on a thread, wait with a channel recv_timeout (about 30 s): it must return while the core is still running, then stop the core with `kapel stop`; the test fails instead of hanging, and the core is killed or stopped also after a failed assert (use the printed pid in the Guard). Use temp folders whose names contain a space on at least this test. Besides the gate you MUST run, from the unit worktree, `wincheck.sh test -p kapel` (the Windows check script in the folder of the build helpers, next to kcargo.sh) (the only permitted way to reach Windows; exit 78 means busy, retry later) and it must pass; also show that the pipe test fails there without the fix if cheap. If the technique does not work there (for example over the remote session), do not switch to unsafe code or a new dependency: report what failed. Do not change other crates. Declare any new module in lib.rs, rebuild the code map."""
+
+# ---------- cut of U-578 by the center: over size: 186 added lines. U-578 dropped; its draft is on unit/U-578.
+
+[[unit]]
+id = "U-611"
+item = "P-026"
+title = "kapel-wire: the session_created event of a line start names its unit"
+deps = ["U-603"]
+files = ["crates/kapel-wire/src/session.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """Serves R-015. In session.rs add pub fn record_created_for(core, rec, project, unit), which sets the event's unit field; use it in linestart.rs; update the buildloop.rs test that expects session_created without a unit. Nothing else of the draft (no signal, no handin module). The whole draft passes kapel-wire tests and clippy."""
+
+[[unit]]
+id = "U-612"
+item = "P-026"
+title = "kapel-wire: the build loop accepts a handed-in result through hand_in"
+deps = ["U-611"]
+files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-015. buildloop.rs: Signal::HandedIn { session, unit, commit }, StepOutcome::HandedIn / ResultRefused, LoopError::UnknownSession; new module handin.rs as in the draft (product code complete). Tests in this part ONLY: the draft's helper and the single test of the accepted hand-in; keep the helper as small as possible (no tests of refusal or unknown session here). The whole draft passes kapel-wire tests and clippy."""
+
+[[unit]]
+id = "U-613"
+item = "P-026"
+title = "kapel-wire: tests of a refused and an unknown hand-in"
+deps = ["U-612"]
+files = ["crates/kapel-wire/src/handin.rs"]
+size = 45
+check = "cargo test -p kapel-wire"
+what = """Serves R-015. Add to the tests of handin.rs the draft's two remaining tests, reusing the helper: a claimed other unit is refused and recorded; an unknown, foreign-project or unassigned session records nothing."""
