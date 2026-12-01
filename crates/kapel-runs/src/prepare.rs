@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::host::Host;
 use crate::toolchain::{PinError, read_pin};
@@ -16,6 +17,7 @@ pub enum Prepare {
 
 impl Prepare {
     /// Runs the step for `folder` outside the sandbox, with network. `None` is no result.
+    /// `timeout_secs` limits the whole step, all its commands together.
     pub fn run(self, folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
         self.start(folder, host, timeout_secs, None)
     }
@@ -29,12 +31,13 @@ impl Prepare {
         if !cfg!(target_os = "linux") || !folder.is_absolute() || secs == 0 {
             return None;
         }
+        let deadline = Instant::now().checked_add(Duration::from_secs(secs))?;
         let log = match log {
             Some(path) => Some(new_log(path)?),
             None => None,
         };
         match self {
-            Self::CargoFetch => cargo_fetch(folder, host, secs, log),
+            Self::CargoFetch => cargo_fetch(folder, host, deadline, log),
         }
     }
 }
@@ -53,7 +56,7 @@ fn new_log(log: &Path) -> Option<File> {
     File::create_new(log).ok()
 }
 
-fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>) -> Option<i32> {
+fn cargo_fetch(folder: &Path, host: &Host, deadline: Instant, log: Option<File>) -> Option<i32> {
     let manifest = folder.join("Cargo.toml");
     // Cargo writes through a link at the lock file or at `target`, to wherever it leads.
     let linked = |name| folder.join(name).is_symlink();
@@ -74,7 +77,7 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
         }
     };
     if let Some(pin) = &pin {
-        let mut install = isolated("rustup", host, timeout_secs, log.as_ref())?;
+        let mut install = isolated("rustup", host, deadline, log.as_ref())?;
         // A self-update would rewrite the user's rustup, or fail in a store's cargo home.
         install.args(pin.install_args()).arg("--no-self-update");
         let code = exit_code(install.status().ok()?)?;
@@ -83,7 +86,7 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
         }
     }
     let pinned = || {
-        let mut command = isolated("cargo", host, timeout_secs, log.as_ref())?;
+        let mut command = isolated("cargo", host, deadline, log.as_ref())?;
         command.envs(pin.as_ref().map(|pin| ("RUSTUP_TOOLCHAIN", &pin.channel)));
         Some(command)
     };
@@ -121,16 +124,22 @@ fn inner_root(folder: &Path, printed: &[u8]) -> Option<PathBuf> {
 }
 
 /// `program` (cargo or rustup) under the timeout, as every run of them here must be; its
-/// output goes to `log`.
-fn isolated(program: &str, host: &Host, timeout_secs: u64, log: Option<&File>) -> Option<Command> {
+/// output goes to `log`. It may take what is left until `deadline`; `None` if nothing is.
+fn isolated(program: &str, host: &Host, deadline: Instant, log: Option<&File>) -> Option<Command> {
     // The fetch follows the manifest outside the sandbox: a local URL would copy any readable
     // repository to where a step can read it.
     let protocols = "https:ssh";
     #[cfg(test)]
     let protocols = if host.file_git { "https:ssh:file" } else { protocols };
+    let left = deadline.checked_duration_since(Instant::now())?;
+    if left.is_zero() {
+        return None;
+    }
+    // Whole seconds, rounded up: so never 0, which `timeout` takes as no limit.
+    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
     let mut command = Command::new("timeout");
     command
-        .args(["-k", "5", &timeout_secs.to_string()])
+        .args(["-k", "5", &secs.to_string()])
         .arg(program)
         // Cargo and rustup read config files of the current folder, and those can name
         // programs to run: it must never be the project.
@@ -496,6 +505,23 @@ mod tests {
         fake(&temp.0.join("bin/cargo"), ": > \"$HOME/cargo.txt\"")?;
         assert_eq!(Prepare::CargoFetch.run(&temp.0.join("unit"), &host, 60), None);
         assert!(!temp.0.join("cargo.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn one_time_limit_covers_all_the_commands() -> std::io::Result<()> {
+        let temp = Temp::new("one-limit")?;
+        let host = temp.only_timeout_on_path()?;
+        let unit = temp.0.join("unit");
+        fs::write(unit.join("rust-toolchain.toml"), PIN)?;
+        fake(&temp.0.join("bin/rustup"), "/bin/sleep 2")?;
+        let cargo = "[ \"$1\" != locate-project ] || \\\n\
+                     { echo run >> \"$HOME/cargo.txt\"; /bin/sleep 2; echo \"$HOME/unit/Cargo.toml\"; }";
+        fake(&temp.0.join("bin/cargo"), cargo)?;
+        // Each command alone fits in 3 s; the two sleeps together do not.
+        assert_eq!(Prepare::CargoFetch.run(&unit, &host, 3), None);
+        assert_eq!(fs::read_to_string(temp.0.join("cargo.txt"))?, "run\n");
+        assert_eq!(Prepare::CargoFetch.run(&unit, &host, 60), Some(0));
         Ok(())
     }
 
