@@ -36,6 +36,8 @@ impl fmt::Display for DiffError {
 
 impl Error for DiffError {}
 
+const PATH_NOT_UTF8: &str = "path is not valid UTF-8";
+
 /// The next line number and the lines still expected on one side of a hunk.
 struct Side {
     number: u32,
@@ -78,10 +80,7 @@ impl Section<'_> {
         let Some(mode) = self.mode else {
             return Ok(None);
         };
-        let path = header_path(self.paths).ok_or(DiffError {
-            line: self.at,
-            reason: "unreadable paths in `diff --git` line",
-        })?;
+        let path = header_path(self.paths).map_err(|reason| DiffError { line: self.at, reason })?;
         let (old_path, new_path) = match mode {
             Mode::Changed => (Some(path.clone()), Some(path)),
             Mode::Added => (None, Some(path)),
@@ -97,17 +96,31 @@ impl Section<'_> {
 
 /// The path of `a/P b/P`, either side possibly quoted. Both sides name the same path
 /// (no renames), so they are equally long and the line splits at its middle.
-fn header_path(paths: &str) -> Option<String> {
+fn header_path(paths: &str) -> Result<String, &'static str> {
+    const UNREADABLE: &str = "unreadable paths in `diff --git` line";
     let middle = paths.len() / 2;
     if paths.as_bytes().get(middle) != Some(&b' ') {
-        return None;
+        return Err(UNREADABLE);
     }
-    let side = |text: &str, prefix: &str| {
-        let text = unquote(text).unwrap_or_else(|| text.to_string());
-        text.strip_prefix(prefix).map(str::to_string)
+    let side = |text: Option<&str>, prefix: &str| {
+        let text = unquote(text.ok_or(UNREADABLE)?)?;
+        text.strip_prefix(prefix).map(str::to_string).ok_or(UNREADABLE)
     };
-    let old = side(paths.get(..middle)?, "a/")?;
-    (side(paths.get(middle + 1..)?, "b/")? == old).then_some(old)
+    let old = side(paths.get(..middle), "a/")?;
+    let new = side(paths.get(middle + 1..), "b/")?;
+    (new == old).then_some(old).ok_or(UNREADABLE)
+}
+
+/// [`parse_diff`] for the raw output of git, which is rejected if it is not valid UTF-8.
+pub fn parse_diff_bytes(diff: &[u8]) -> Result<Vec<FileDiff>, DiffError> {
+    let text = std::str::from_utf8(diff).map_err(|bad| {
+        let before = diff.iter().take(bad.valid_up_to());
+        DiffError {
+            line: 1 + before.filter(|&&byte| byte == b'\n').count(),
+            reason: "diff is not valid UTF-8",
+        }
+    })?;
+    parse_diff(text)
 }
 
 /// The files of a `git diff --no-renames` output, in its order: those with `---` and `+++`
@@ -130,8 +143,8 @@ pub fn parse_diff(diff: &str) -> Result<Vec<FileDiff>, DiffError> {
             let new = lines.next().and_then(|(_, next)| next.strip_prefix("+++ "));
             let new = new.ok_or_else(|| error("no `+++` header after `---`"))?;
             files.push(FileDiff {
-                old_path: path(old, "a/"),
-                new_path: path(new, "b/"),
+                old_path: path(old, "a/").map_err(error)?,
+                new_path: path(new, "b/").map_err(|reason| DiffError { line: at + 1, reason })?,
                 ..FileDiff::default()
             });
         } else if line.starts_with("@@") {
@@ -157,17 +170,20 @@ pub fn parse_diff(diff: &str) -> Result<Vec<FileDiff>, DiffError> {
     Ok(files)
 }
 
-fn path(header: &str, prefix: &str) -> Option<String> {
+fn path(header: &str, prefix: &str) -> Result<Option<String>, &'static str> {
     // git ends a path that contains spaces with a tab.
-    let path = header.strip_suffix('\t').unwrap_or(header);
-    let path = unquote(path).unwrap_or_else(|| path.to_string());
-    (path != "/dev/null").then(|| path.strip_prefix(prefix).unwrap_or(&path).to_string())
+    let path = unquote(header.strip_suffix('\t').unwrap_or(header))?;
+    Ok((path != "/dev/null").then(|| path.strip_prefix(prefix).unwrap_or(&path).to_string()))
 }
 
-/// The text of a path that git printed in quotes with C-style escapes (`core.quotePath`);
-/// nothing if it is not quoted. Unknown or cut-off escapes stay as written.
-fn unquote(path: &str) -> Option<String> {
-    let mut rest = path.strip_prefix('"')?.strip_suffix('"')?.as_bytes();
+/// The text of a path that git may have printed in quotes with C-style escapes
+/// (`core.quotePath`); unquoted text, unknown and cut-off escapes stay as written.
+/// An error if the escaped bytes are not valid UTF-8.
+fn unquote(path: &str) -> Result<String, &'static str> {
+    let Some(quoted) = path.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) else {
+        return Ok(path.to_string());
+    };
+    let mut rest = quoted.as_bytes();
     let mut bytes = Vec::with_capacity(rest.len());
     while let [first, tail @ ..] = rest {
         let (byte, next) = match (*first, tail) {
@@ -183,7 +199,7 @@ fn unquote(path: &str) -> Option<String> {
         bytes.push(byte);
         rest = next;
     }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    String::from_utf8(bytes).map_err(|_| PATH_NOT_UTF8)
 }
 
 fn hunk_header(line: &str) -> Option<(Side, Side)> {
@@ -273,6 +289,26 @@ mod tests {
         let files = parse_diff(diff).unwrap();
         assert_eq!(files[0].old_path.as_deref(), Some("caf\u{e9}"));
         assert_eq!(files[0].new_path.as_deref(), Some("say \"hi\""));
+    }
+
+    #[test]
+    fn escaped_invalid_byte_in_a_quoted_path_is_an_error_at_its_line() {
+        for (diff, at) in [
+            ("--- \"a/x\\377\"\n+++ b/x\n", 1),
+            ("--- a/x\n+++ \"b/x\\377\"\n", 2),
+            ("diff --git \"a/x\\377\" \"b/x\\377\"\nnew file mode 100644\n", 1),
+        ] {
+            let bad = parse_diff(diff).unwrap_err();
+            assert_eq!((bad.line, bad.reason), (at, "path is not valid UTF-8"));
+        }
+    }
+
+    #[test]
+    fn bytes_are_parsed_as_text_or_rejected_at_the_first_bad_line() {
+        let diff = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+caf\u{e9}\n";
+        assert_eq!(parse_diff_bytes(diff.as_bytes()), parse_diff(diff));
+        let bad = parse_diff_bytes(b"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+\xff\n").unwrap_err();
+        assert_eq!((bad.line, bad.reason), (5, "diff is not valid UTF-8"));
     }
 
     #[test]
