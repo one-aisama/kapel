@@ -26,7 +26,7 @@ pub mod workway;
 pub mod writeguard;
 
 pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
-pub use bashguard::{BashRefused, check_command, check_command_on};
+pub use bashguard::{BashRefused, check_command_on};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
@@ -50,4 +50,4 @@ pub use stream::{NewEvent, map_incoming};
 pub use wake::{WaitDecision, WaitInput, decide_wait};
 pub use workerinput::{InputError, WorkerInput, check_worker_input};
 pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
-pub use writeguard::{WriteRefused, check_write, check_write_on};
+pub use writeguard::{WriteRefused, check_write_on};
