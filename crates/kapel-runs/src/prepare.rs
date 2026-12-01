@@ -2,8 +2,8 @@
 
 use std::fs::{self, File};
 use std::io::ErrorKind;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::host::Host;
 
@@ -62,6 +62,41 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
     if let Err(error) = fs::symlink_metadata(&manifest) {
         return (error.kind() == ErrorKind::NotFound).then_some(0);
     }
+    let mut locate = cargo(host, timeout_secs, log.as_ref())?;
+    locate
+        .args(["locate-project", "--workspace", "--message-format", "plain"])
+        .arg("--manifest-path")
+        .arg(&manifest)
+        // `output` takes stdout; stderr stays where `cargo` sent it.
+        .stdout(Stdio::piped());
+    let located = locate.output().ok()?;
+    let code = exit_code(located.status)?;
+    if code != 0 {
+        return Some(code);
+    }
+    let root = inner_root(folder, &located.stdout)?;
+    let mut fetch = cargo(host, timeout_secs, log.as_ref())?;
+    fetch
+        .args(["fetch", "--manifest-path"])
+        .arg(&manifest)
+        // A lock that is here before the prepare is the committed one, as a gate checks a
+        // fresh clone: cargo must not change it.
+        .args(root.join("Cargo.lock").exists().then_some("--locked"));
+    exit_code(fetch.status().ok()?)
+}
+
+/// The folder of the workspace manifest cargo printed, if it is `folder` or lies under it:
+/// cargo reads and writes at the root, for one the lock file.
+fn inner_root(folder: &Path, printed: &[u8]) -> Option<PathBuf> {
+    let manifest = Path::new(std::str::from_utf8(printed).ok()?.strip_suffix('\n')?);
+    let root = fs::canonicalize(manifest.parent()?).ok()?;
+    let linked = |name| root.join(name).is_symlink();
+    let inside = root.starts_with(fs::canonicalize(folder).ok()?);
+    (inside && !["Cargo.toml", "Cargo.lock"].into_iter().any(linked)).then_some(root)
+}
+
+/// `cargo` under the timeout, as every run of it here must be; its output goes to `log`.
+fn cargo(host: &Host, timeout_secs: u64, log: Option<&File>) -> Option<Command> {
     // The fetch follows the manifest outside the sandbox: a local URL would copy any readable
     // repository to where a step can read it.
     let protocols = "https:ssh";
@@ -70,11 +105,7 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
     let mut command = Command::new("timeout");
     command
         .args(["-k", "5", &timeout_secs.to_string()])
-        .args(["cargo", "fetch", "--manifest-path"])
-        .arg(&manifest)
-        // A lock that is here before the prepare is the committed one, as a gate checks a
-        // fresh clone: cargo must not change it.
-        .args(folder.join("Cargo.lock").exists().then_some("--locked"))
+        .arg("cargo")
         // Cargo and rustup read config files of the current folder, and those can name
         // programs to run: it must never be the project.
         .current_dir("/")
@@ -94,12 +125,16 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
     if let Some(log) = log {
         // One handle for both streams and never a pipe: a left-over child could hold it open.
         command.env("CARGO_TERM_COLOR", "never");
-        command.stdout(log.try_clone().ok()?).stderr(log);
+        command.stdout(log.try_clone().ok()?).stderr(log.try_clone().ok()?);
     }
     if let Some(lang) = &host.lang {
         command.env("LANG", lang);
     }
-    let code = command.status().ok()?.code()?;
+    Some(command)
+}
+
+fn exit_code(status: ExitStatus) -> Option<i32> {
+    let code = status.code()?;
     // 124 is the code of a timeout; 128+N means killed by signal N.
     (!matches!(code, 124 | 129..=192)).then_some(code)
 }
@@ -108,7 +143,6 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::PathBuf;
 
     const MANIFEST: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
@@ -193,6 +227,33 @@ mod tests {
         assert_eq!(temp.fetch()?, Some(0));
         assert!(!wrapper_marker.exists());
         assert!(!build_marker.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_root_outside_the_folder_gives_no_result() -> std::io::Result<()> {
+        // The package names the outer root itself, or cargo finds it in the parent folder.
+        for (test, key) in [("named-root", "workspace = \"..\"\n"), ("parent-root", "")] {
+            let temp = Temp::new(test)?;
+            let unit = temp.0.join("unit");
+            fs::write(temp.0.join("Cargo.toml"), "[workspace]\nmembers = [\"unit\"]\n")?;
+            fs::write(unit.join("Cargo.toml"), format!("{MANIFEST}{key}"))?;
+            fs::write(unit.join("src/lib.rs"), "")?;
+            assert_eq!(temp.fetch()?, None, "{test}");
+            assert!(!temp.0.join("Cargo.lock").exists(), "{test}");
+            assert!(!unit.join("Cargo.lock").exists(), "{test}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_rooted_at_the_folder_is_fetched() -> std::io::Result<()> {
+        let temp = Temp::new("own-root")?;
+        let unit = temp.0.join("unit");
+        fs::write(unit.join("Cargo.toml"), format!("{MANIFEST}[workspace]\n"))?;
+        fs::write(unit.join("src/lib.rs"), "")?;
+        assert_eq!(temp.fetch()?, Some(0));
+        assert!(unit.join("Cargo.lock").is_file());
         Ok(())
     }
 
