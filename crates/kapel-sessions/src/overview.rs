@@ -93,8 +93,8 @@ mod tests {
     }
 
     /// Append the events, each with its unit, to a temp journal; their times differ.
-    fn journal(name: &str, items: Vec<(NewEvent, Option<&str>)>) -> Vec<Recorded> {
-        let path = std::env::temp_dir().join(format!("kapel-overview-{}-{name}.jsonl", std::process::id()));
+    fn journal(items: Vec<(NewEvent, Option<&str>)>) -> Vec<Recorded> {
+        let path = std::env::temp_dir().join(format!("kapel-overview-{}.jsonl", std::process::id()));
         drop(std::fs::remove_file(&path));
         let mut journal = Journal::open(&path).unwrap();
         let events = items
@@ -115,17 +115,21 @@ mod tests {
     fn rows_of_every_project_have_role_name_project_age_and_group() {
         let ten = record("10", Role::Center);
         let two = record("2", Role::Executor);
-        let events = journal(
-            "rows",
-            vec![
-                (created_event(&ten, "q"), None),
-                (created_event(&two, "p"), Some("U-2")),
-                (event(&two, "session_init", json!({})), Some("U-9")),
-                (created_event(&two, "p"), Some("U-8")),
-            ],
-        );
+        let ask = |r: &SessionRecord, tool: &str| (event(r, "permission_request", json!({"tool": tool})), None);
+        let events = journal(vec![
+            (created_event(&ten, "q"), None),
+            (created_event(&two, "p"), Some("U-2")),
+            (created_event(&two, "p"), Some("U-8")),
+            (event(&ten, "session_init", json!({})), Some("U-9")),
+            (event(&two, "session_init", json!({})), None),
+            ask(&two, "Bash"),
+            (event(&two, "permission_answered", json!({})), None),
+            ask(&two, QUESTION_TOOL),
+            // The later request of another session does not count for session 2.
+            ask(&ten, "Bash"),
+        ]);
         let registry = Registry::from_events(&events);
-        let now = events[3].at_ms() + 1000;
+        let now = events[8].at_ms() + 1000;
         let expected = [
             SessionRow {
                 number: "2".into(),
@@ -133,8 +137,8 @@ mod tests {
                 name: "U-2".into(),
                 project: "p".into(),
                 age_ms: now - events[1].at_ms(),
-                state: Some(SessionState::Working),
-                group: Group::Working,
+                state: Some(SessionState::WaitingPermission),
+                group: Group::Waiting,
             },
             SessionRow {
                 number: "10".into(),
@@ -142,36 +146,13 @@ mod tests {
                 name: "session 10".into(),
                 project: "q".into(),
                 age_ms: now - events[0].at_ms(),
-                state: None,
-                group: Group::Waiting,
+                state: Some(SessionState::WaitingPermission),
+                group: Group::NeedsOwner,
             },
         ];
         assert_eq!(session_rows(&registry, &events, now), expected);
         let early = session_rows(&registry, &events, 0);
         assert_eq!(early.iter().map(|r| r.age_ms).collect::<Vec<_>>(), [0, 0]);
         assert!(session_rows(&Registry::default(), &[], now).is_empty());
-    }
-
-    #[test]
-    fn the_latest_request_of_the_session_itself_decides_the_group() {
-        let asking = record("1", Role::Executor);
-        let other = record("2", Role::Executor);
-        let ask = |r: &SessionRecord, tool: &str| (event(r, "permission_request", json!({"tool": tool})), None);
-        let events = journal(
-            "latest",
-            vec![
-                (created_event(&asking, "p"), None),
-                (created_event(&other, "p"), None),
-                (event(&asking, "session_init", json!({})), None),
-                (event(&other, "session_init", json!({})), None),
-                ask(&asking, "Bash"),
-                (event(&asking, "permission_answered", json!({})), None),
-                ask(&asking, QUESTION_TOOL),
-                ask(&other, "Bash"),
-            ],
-        );
-        let rows = session_rows(&Registry::from_events(&events), &events, 0);
-        let groups: Vec<Group> = rows.iter().map(|r| r.group).collect();
-        assert_eq!(groups, [Group::Waiting, Group::NeedsOwner]);
     }
 }
