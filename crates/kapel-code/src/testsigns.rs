@@ -5,6 +5,7 @@ use kapel_gate::weaken::TestSigns;
 
 /// Adds the signs of every test in `source` under the key `<path>::<fn name>`. Tests that
 /// share a name in one file share the key, and their checks and thresholds are summed.
+/// A test named by a macro variable is keyed `<path>::<macro>$<variable>`.
 pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
     let masked = mask_rust(source);
     let tokens = tokenize(&masked);
@@ -23,7 +24,7 @@ pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
                 let open = (at..tokens.len()).find(|&i| tokens[i] == "{");
                 let open = open.unwrap_or(tokens.len());
                 let end = closing(&tokens, open, "{", "}");
-                let key = format!("{path}::{name}");
+                let key = format!("{path}::{}", test_name(&tokens, at + 1, name));
                 if ignored {
                     signs.skipped.insert(key.clone());
                 }
@@ -44,10 +45,24 @@ pub fn add_signs(signs: &mut TestSigns, path: &str, source: &str) {
     }
 }
 
+/// The name at `at`; for a `$` variable, the nearest preceding macro and the variable.
+fn test_name(tokens: &[&str], at: usize, name: &str) -> String {
+    let variable = tokens.get(at + 1).filter(|word| word.starts_with(is_word));
+    let Some(variable) = variable.filter(|_| name == "$") else {
+        return name.to_string();
+    };
+    let mut before = tokens[..at].windows(3).rev();
+    let rules = before.find(|w| w[0] == "macro_rules" && w[1] == "!");
+    format!("{}${variable}", rules.map_or("", |w| w[2]))
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// Words (a raw identifier such as `r#match` is one) and single punctuation characters,
 /// without whitespace.
 fn tokenize(text: &str) -> Vec<&str> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut tokens = Vec::new();
     let mut rest = text.trim_start();
     while let Some(first) = rest.chars().next() {
@@ -214,6 +229,30 @@ mod tests {
         "#;
         let expected = [("a.rs::r#match".into(), 1), ("a.rs::r#type".into(), 2)];
         assert_eq!(checks(source), expected);
+    }
+
+    #[test]
+    fn macro_tests_are_keyed_by_macro_and_variable() {
+        let source = r#"
+            #[test]
+            fn $bare() {}
+            macro_rules! first {
+                ($name:ident) => { #[test] fn $name() { assert!(a > 2); } };
+            }
+            macro_rules! second {
+                ($name:ident) => { #[test] #[ignore] fn $name() { assert!(b); assert!(c); } };
+            }
+        "#;
+        let expected = [
+            ("a.rs::$bare".into(), 0),
+            ("a.rs::first$name".into(), 1),
+            ("a.rs::second$name".into(), 2),
+        ];
+        assert_eq!(checks(source), expected);
+        let signs = signs(source);
+        let thresholds = [("a.rs::first$name".to_string(), 2)];
+        assert_eq!(signs.thresholds, thresholds.into());
+        assert!(signs.skipped.iter().eq(["a.rs::second$name"]));
     }
 
     #[test]
