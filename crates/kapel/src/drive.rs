@@ -25,6 +25,8 @@ pub struct Driver {
     running_subcenters: Vec<String>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
+    /// Last journal seq and reading after a `Next` that started nothing; while both hold, `Next` is skipped.
+    unchanged: Option<(u64, UsageReading)>,
 }
 
 impl Driver {
@@ -45,10 +47,13 @@ impl Driver {
             running_subcenters,
             executor,
             feed,
+            unchanged: None,
         }
     }
 
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
+    /// A `Next` that started nothing is not repeated while the journal and the reading stay the same, so that a
+    /// usage stop is recorded once (R-039).
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
         let Some(reading) = self.feed.reading() else {
             return Vec::new();
@@ -61,9 +66,25 @@ impl Driver {
             running_subcenters: &self.running_subcenters,
         };
         let executor = self.executor.as_mut();
-        let signals = self.feed.signals(core).into_iter().chain([Signal::Next]);
-        signals.map(|s| step(core, &ctx, executor, reading, s)).collect()
+        let signals = self.feed.signals(core).into_iter();
+        let mut results: Vec<_> = signals.map(|s| step(core, &ctx, executor, reading, s)).collect();
+        if self.unchanged != Some((last_seq(core), reading)) {
+            let next = step(core, &ctx, executor, reading, Signal::Next);
+            let started_nothing = next.as_ref().is_ok_and(|outcomes| !outcomes.iter().any(is_start));
+            self.unchanged = started_nothing.then(|| (last_seq(core), reading));
+            results.push(next);
+        }
+        results
     }
+}
+
+fn last_seq(core: &Core) -> u64 {
+    core.events_after(0).last().map_or(0, |r| r.event().seq)
+}
+
+/// Whether a line start was tried, whatever its end.
+fn is_start(outcome: &StepOutcome) -> bool {
+    matches!(outcome, StepOutcome::Started { .. } | StepOutcome::StartFailed { .. })
 }
 
 #[cfg(test)]
@@ -114,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn signals_wait_for_a_reading_and_a_failing_one_does_not_stop_next() {
+    fn signals_wait_for_a_reading_and_a_usage_stop_is_recorded_once() {
         let dir = std::env::temp_dir().join(format!("kapel-drive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
@@ -123,7 +144,7 @@ mod tests {
             env_version_checked: true,
             known_requirements: vec!["R-1".into()],
         };
-        let readings = [None, Some(10), Some(10)];
+        let readings = [None, Some(99), Some(99), Some(99), Some(10), Some(10), Some(10)];
         let failing = Signal::Rework { unit: "U-9".into() };
         let mut driver = Driver::new(
             kapel_plan::parse_plan(PLAN).unwrap(),
@@ -140,9 +161,17 @@ mod tests {
             (results, core.events_after(0).len() - before)
         };
         assert_eq!(turn(), ("[]".to_string(), 0));
+        let (stopped, recorded) = turn();
+        assert!(stopped.starts_with(r#"[Err(NotRunning("U-9")), Ok(["#));
+        assert!(recorded > 0);
+        assert_eq!(turn(), ("[]".to_string(), 0));
+        assert_eq!(turn(), ("[]".to_string(), 0));
         let started = turn().0;
-        assert!(started.starts_with(r#"[Err(NotRunning("U-9")), Ok([Started { unit: "U-1""#));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#));
         assert_eq!(turn(), ("[Ok([Idle])]".to_string(), 0));
+        assert_eq!(turn(), ("[]".to_string(), 0));
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "usage_stop").count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
