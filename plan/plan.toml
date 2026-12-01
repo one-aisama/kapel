@@ -7091,3 +7091,35 @@ files = ["crates/kapel-wire/src/codegate.rs"]
 size = 55
 check = "cargo test -p kapel-wire"
 what = """R-054, R-051 (review note on U-534). Tests only, in the tests of crates/kapel-wire/src/codegate.rs, on a real journal: (1) a weakening_review event with accepted true for the right unit and fingerprint recorded under a role other than Reviewer (for example Role::Program) does not make weakening_reviewed true; (2) record_weakening_review stores the verdict text in the event data; (3) with_code_steps on a mark whose outcome is Red but with no failed steps stays Red with failed_steps containing 'systems' (build such a mark through serde_json from the GateMark JSON shape)."""
+
+# ---------- units added by a sub-center for item P-015: SC-42: atomic batch append (R-099)
+
+[[unit]]
+id = "U-572"
+item = "P-015"
+title = "kapel-journal: reading and tail repair drop an unfinished batch"
+deps = []
+files = ["crates/kapel-journal/src/read.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/chain.rs"]
+size = 90
+check = "cargo test -p kapel-journal"
+what = """Serves R-099. A batch is several events written all-or-nothing. Stored format: every line of a batch except its last carries the extra field "more": true beside "prev" (lines written alone never carry it); the fingerprint chain covers the stored line as before. This unit teaches the reading side only: the line parser strips "more" (like prev) and tells it to its caller; read_all returns none of the events of a batch whose last line never made it (the file ends after lines with more=true, with or without a torn fragment after them) and sets torn_tail; the tail repair in write.rs (Journal::open) cuts all lines of such an unfinished batch and continues the chain from the line before it; a complete last line that has no newline and no more flag keeps its whole batch. A broken chain or a corrupt line inside the file stays an error. Tests write batch lines by hand (chain::attach plus the more field) into a temp folder with the crate's TestDir guard: unfinished batch at the end (with and without torn fragment) gives only the earlier events and, after reopen and append, a verifying chain; a finished batch reads whole."""
+
+[[unit]]
+id = "U-573"
+item = "P-015"
+title = "kapel-journal: a staged batch is written all-or-nothing"
+deps = ["U-572"]
+files = ["crates/kapel-journal/src/write.rs"]
+size = 95
+check = "cargo test -p kapel-journal"
+what = """Serves R-099. In write.rs add to Journal: begin_batch(), commit_batch() -> Result<(), JournalError>, rollback_batch(), and append_batch(Vec<Event>) -> Result<Vec<Recorded>, JournalError> built on them. While a batch is open, append() stamps and secret-scrubs the event as now and returns the Recorded but writes nothing: it keeps the encoded event in memory. commit_batch builds all lines (chain prev per line, "more": true on every line but the last, the format read.rs already understands), writes them with one write_all and one sync_data, and only after success moves the chain head; an empty batch writes nothing; a batch of one event is byte-for-byte like a single append. rollback_batch discards the staged events and leaves file and chain head untouched. begin_batch discards a batch left open earlier. If encoding of any event of append_batch fails nothing is written. Tests (TestDir guard): nothing in the file before commit; commit gives all events with a verifying chain and a following single append verifies too; rollback leaves the file bytes unchanged; a committed batch file truncated before its last line reads as none of the batch."""
+
+[[unit]]
+id = "U-574"
+item = "P-015"
+title = "kapel-core: Core::batch commits every record inside a closure all-or-nothing"
+deps = ["U-573"]
+files = ["crates/kapel-core/src/core.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """Serves R-099, R-118. Only crates/kapel-core/src/core.rs may change (other files of this crate are being changed elsewhere). Add pub fn batch<T, E: From<CoreError>>(&mut self, f: impl FnOnce(&mut Core) -> Result<T, E>) -> Result<T, E>. Every append()/record() inside f is staged with the journal's staged batch (Journal::begin_batch/commit_batch/rollback_batch; add the matching methods to the private EventSink trait and implement them for Journal, SecretJournal and the test fakes) and is visible at once in events_after, next_seq and units(). f returns Ok: commit; if the commit fails, set journal_fault as a failed append does, remove the staged events from memory and return that error. f returns Err: roll back, remove the staged events from memory, return f's error unchanged. With the fault already set, f is not run and the fault error is returned. A batch inside a batch joins the outer one (only the outermost commits; an inner Err returned outward behaves as the outer closure decides: the inner events are removed from memory and from the staged list, or, if that cannot be done simply, the inner error makes the whole outer batch roll back even if the outer closure swallows it - choose one, document it in the doc comment and test it). Tests: all events present after reopen; an Err leaves file and memory unchanged and the next seq as before; a failing commit (test fake) leaves memory unchanged and sets the fault."""
