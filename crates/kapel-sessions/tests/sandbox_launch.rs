@@ -66,7 +66,7 @@ fn reviewer() -> R<Started> {
         text: "text".into(),
     }];
     let plan = parse_plan(PLAN).map_err(|error| format!("{error:?}"))?;
-    start_reviewer(request, "p", "U-001", &plan, &parents).map_err(|refused| refused.error.into())
+    start_reviewer(request, "p", "U-001", &plan, &parents, "b0", "c1").map_err(|refused| refused.error.into())
 }
 
 async fn next(session: &mut Session) -> R<Incoming> {

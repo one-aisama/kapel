@@ -1,22 +1,24 @@
-//! Reviewer start: the review task is the starting prompt (R-005, R-057).
+//! Reviewer start: the review task and the range under review are the starting prompt (R-005, R-057, R-058).
 
 use crate::start::{Refused, StartError, Started, WorkerRequest, admit, refused};
-use kapel_gate::reviewtask::{ParentText, build_review_task};
+use kapel_gate::reviewtask::{ParentText, answer_section, build_review_task};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 
-/// The start of a reviewer of a unit. It gets no write root, so every guarded write is refused.
+/// The start of a reviewer of the range `base..commit` of a unit. It gets no write root, so every guarded write is refused.
 pub fn start_reviewer(
     req: WorkerRequest,
     project: &str,
     unit_id: &str,
     plan: &PlanFile,
     parents: &[ParentText],
+    base: &str,
+    commit: &str,
 ) -> Result<Started, Box<Refused>> {
     let record = admit(req, Role::Reviewer, project, unit_id)?;
     match review_task(plan, unit_id, parents) {
-        Ok(prompt) => Ok(Started {
-            prompt,
+        Ok(task) => Ok(Started {
+            prompt: task + &answer_section(base, commit),
             write_roots: Vec::new(),
             record,
         }),
@@ -71,7 +73,7 @@ unit = [
 
     fn start(req: WorkerRequest, unit: &str, ids: &[&str]) -> Result<Started, Box<Refused>> {
         let plan = parse_plan(PLAN).expect("plan");
-        start_reviewer(req, "p", unit, &plan, &parents(ids))
+        start_reviewer(req, "p", unit, &plan, &parents(ids), "b0", "c1")
     }
 
     fn assert_refused(req: WorkerRequest, unit: &str, ids: &[&str], error: StartError) {
@@ -87,10 +89,10 @@ unit = [
     }
 
     #[test]
-    fn prompt_is_the_review_task_and_there_is_no_write_root() {
+    fn prompt_is_the_review_task_with_the_answer_section_and_there_is_no_write_root() {
         let got = start(reviewer(), "U-001", &["R-1", "R-2"]).expect("started");
         let task = build_review_task("One", "Item", &parents(&["R-1", "R-2"]));
-        assert_eq!(Ok(got.prompt), task);
+        assert_eq!(Ok(got.prompt), task.map(|task| task + &answer_section("b0", "c1")));
         assert!(got.write_roots.is_empty());
     }
 

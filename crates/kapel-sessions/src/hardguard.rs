@@ -312,7 +312,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             id: "R-1".into(),
             text: "text".into(),
         }];
-        let got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
+        let got = start_reviewer(req, "p", "U-001", &plan(), &parents, "b0", "c1").expect("started");
         assert!(got.write_roots.is_empty());
         let Launch { args, hooks, mut rule } = got.launch(Os::Linux, allow_all()).expect("launch");
         let folder = Path::new(&got.record.folder);
@@ -395,7 +395,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             id: "R-1".into(),
             text: "text".into(),
         }];
-        let mut got = start_reviewer(req, "p", "U-001", &plan(), &parents).expect("started");
+        let mut got = start_reviewer(req, "p", "U-001", &plan(), &parents, "b0", "c1").expect("started");
         let folder = PathBuf::from(&got.record.folder);
         let root = folder.join("inner");
         got.write_roots = vec![root.clone()];
