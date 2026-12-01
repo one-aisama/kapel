@@ -23,11 +23,15 @@ pub struct CodeRule {
     pub check: Option<String>,
 }
 
-/// A condition of acceptance that a rule does not meet.
+/// A reason why a rule is refused: a failed condition of acceptance or a taken name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    FoundTooRarely { found: u32 },
+    FoundTooRarely {
+        found: u32,
+    },
     NotMechanical,
+    /// A different accepted rule already has this name.
+    NameTaken,
 }
 
 impl fmt::Display for Refusal {
@@ -38,6 +42,7 @@ impl fmt::Display for Refusal {
                 "checks found this class of error {found} time(s), at least {MIN_FOUND} are required"
             ),
             Self::NotMechanical => f.write_str("the rule has no mechanical check"),
+            Self::NameTaken => f.write_str("a different accepted rule already has this name"),
         }
     }
 }
@@ -68,9 +73,14 @@ pub struct RulesKeeper {
 }
 
 impl RulesKeeper {
-    /// Adds the rule only when admitted; an admitted rule replaces the one with its name.
+    /// Adds the rule only when admitted and its name is free. Offering an accepted rule again
+    /// changes nothing; a different rule under its name is refused and the old one stays.
+    /// A rule that is not admitted gets only the refusals of [`admit`].
     pub fn offer(&mut self, rule: CodeRule, found: &[ErrorFound]) -> Result<(), Vec<Refusal>> {
         admit(&rule, found)?;
+        if self.rules.get(&rule.name).is_some_and(|kept| *kept != rule) {
+            return Err(vec![Refusal::NameTaken]);
+        }
         self.rules.insert(rule.name.clone(), rule);
         Ok(())
     }
@@ -109,6 +119,35 @@ mod tests {
         assert_eq!(keeper.offer(accepted.clone(), &two), Ok(()));
         assert_eq!(keeper.offer(accepted.clone(), &two), Ok(()));
         assert_eq!(keeper.rules().collect::<Vec<_>>(), [&accepted]);
+    }
+
+    #[test]
+    fn a_different_rule_under_a_taken_name_is_refused_and_the_old_one_kept() {
+        let errors = [found("a", "1"), found("a", "2"), found("b", "3"), found("b", "4")];
+        let old = rule(Some("lint"));
+        let mut keeper = RulesKeeper::default();
+        assert_eq!(keeper.offer(old.clone(), &errors), Ok(()));
+        let other_class = CodeRule {
+            class: "b".to_string(),
+            ..old.clone()
+        };
+        for different in [rule(Some("other")), other_class] {
+            let refused = keeper.offer(different, &errors);
+            assert_eq!(refused, Err(vec![Refusal::NameTaken]));
+            assert_eq!(keeper.rules().collect::<Vec<_>>(), [&old]);
+        }
+        assert_eq!(
+            Refusal::NameTaken.to_string(),
+            "a different accepted rule already has this name"
+        );
+    }
+
+    #[test]
+    fn a_rule_without_a_check_is_offered_refused_and_not_kept() {
+        let mut keeper = RulesKeeper::default();
+        let refused = keeper.offer(rule(None), &[found("a", "1"), found("a", "2")]);
+        assert_eq!(refused, Err(vec![Refusal::NotMechanical]));
+        assert_eq!(keeper.rules().count(), 0);
     }
 
     #[test]
