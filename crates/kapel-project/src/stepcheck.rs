@@ -126,7 +126,12 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
     if let Some(check) = evidence.core_over_limit() {
         return Err(StepError::CoreOverLimit(check));
     }
-    if !evidence.passes() {
+    let passed = match *evidence {
+        // The core was checked just above; `passes` would build it again.
+        Evidence::Principles { principles, .. } => has_principle(principles),
+        _ => evidence.passes(),
+    };
+    if !passed {
         return Err(StepError::CheckFailed(step));
     }
     *progress = advanced;

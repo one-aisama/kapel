@@ -301,7 +301,11 @@ mod tests {
             rule.text = format!("text of {}", rule.id);
         }
         sample.code_rules = CodeRules::new(rules).map_err(|e| format!("{e:?}"))?;
-        let mut written = vec![registered(1, "p", ProjectKind::New)?];
+        // "r" is registered before the steps of "p", so those come after its registration too.
+        let mut written = vec![
+            registered(1, "p", ProjectKind::New)?,
+            registered(2, "r", ProjectKind::New)?,
+        ];
         for evidence in sample.evidence().iter().take(2) {
             let events = journaled("core-kept", written.clone())?;
             assert_eq!(rules_core("p", &events), None);
@@ -316,6 +320,7 @@ mod tests {
             assert!(!core.contains(absent), "{absent}");
         }
         assert_eq!(rules_core("q", &events), None);
+        assert_eq!(rules_core("r", &events), None);
 
         let data = serde_json::json!({ "step": Step::Principles, "core": "other" });
         let repeated = Event {
@@ -326,7 +331,7 @@ mod tests {
         let events = journaled("core-repeated", written.clone())?;
         assert_eq!(rules_core("p", &events), Some(core));
         // The counted event is now one without a core.
-        written.splice(2..3, [step_event("p", Step::Principles, who())]);
+        written.splice(3..4, [step_event("p", Step::Principles, who())]);
         let events = journaled("core-missing", written)?;
         assert_eq!(rules_core("p", &events), None);
         Ok(())
