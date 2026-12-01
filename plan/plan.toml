@@ -6233,3 +6233,15 @@ files = ["crates/kapel-env/src/package.rs", "crates/kapel-system/src/system.rs",
 size = 55
 check = "cargo test -p kapel-env -p kapel-system"
 what = """Center decision (docs/requirements-decisions.md, 'Element text'). In crates/kapel-env/src/package.rs add the variant PackageError::EmptyText(String) carrying the element id, and make Package::validate return it for an element whose text is blank by crate::class::is_blank_text (the same function that create_element and apply_change use). Order of the per-element checks: duplicate id, class rule, then blank text. Nothing is renamed or removed; change in kapel-env only this. Tests: an empty and a whitespace-only element text fail validate with the element id, also when the blank element is not the first one; plan_install of such a package returns InstallError::Invalid(PackageError::EmptyText(..)); one test shows that a text refused by create_element is refused by validate too and an accepted one (with surrounding whitespace) passes both. Two places of kapel-system must follow in the same unit: (1) crates/kapel-system/src/system.rs, System::validate validates a copy with a stand-in element whose text is empty: give the stand-in a non-blank text; (2) crates/kapel-system/src/replayguard.rs, the test added_element_must_be_switched_on_and_have_text expects Rule::Create(CreateError::EmptyText) for a blank added element but now gets Fault::Invalid(SystemError::Package(PackageError::EmptyText(..))): update the expectation and keep the order (validate before recheck). Do not weaken any other check of that test."""
+
+# ---------- units added by a sub-center for item P-019: SC-29: non-blocking review notes of U-480 and U-481 (R-051)
+
+[[unit]]
+id = "U-498"
+item = "P-019"
+title = "kapel-project: review notes on the rules core step"
+deps = []
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/steplog.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """Non-blocking review notes of U-480 and U-481 (R-051). 1) advance builds the new project's rules core twice (once for the over-limit reason and again inside Evidence::passes), and steplog::record builds it a third time. Remove the duplicate inside advance: for Principles evidence build the core and check the limit once per advance call, keeping the same results (order error first; CheckFailed for no non-blank principle takes precedence over CoreOverLimit; passes() stays false for a red core). Keep the code simple: if sharing the built core with record would complicate the public API, leave record's own build as it is. 2) The rules_core test's 'other project' case uses an unregistered name: also register a second new project in the same journal and assert rules_core is None for it while the first has its core. No behaviour change; existing tests stay unweakened."""
