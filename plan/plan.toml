@@ -11836,3 +11836,172 @@ files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/feed.rs", "docs/code-
 size = 60
 check = "cargo test -p kapel"
 what = """R-134, R-041. Defect: when admit_and_move refuses with MergeAdmitError::LeftQueue (the project was archived while the merge ran), mergejob::settle answers Held and LocalFeed keeps the unit in its in-memory held set, so after the project's return this feed never merges it again. Fix: settle answers a new variant (for example Settled::Left) for LeftQueue; the feed records nothing and does not hold the unit. There is no retry loop, because leaving the queue also moves the unit out of the merge queue status (kapel_wire::projectlife leave_merge_queue); check that for the other source of queue_left (kapel_wire::withdraw) too, and if a unit can keep the merge-queue status after queue_left, make the picker (queued.rs) skip a unit whose latest word is queue_left until it enters the queue again. Test: settle of a merge whose unit left the queue gives the new variant, main does not move, and after the unit enters the queue again the feed can start its merge (nothing is held)."""
+
+# Item added by a sub-center for the center: SC-76: project keying, stage 1 (writers carry the real project)
+[[item]]
+id = "P-041"
+title = "Project keying: events carry the real project and unit statuses are keyed by project and unit"
+parent = ["R-100"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-041: SC-76: project keying, stage 1 (writers carry the real project)
+
+[[unit]]
+id = "U-1006"
+item = "P-041"
+title = "Journal state: variants keyed by project and unit id"
+deps = []
+files = ["crates/kapel-journal/src/state.rs", "crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-100. In kapel-journal add to event.rs `pub const KAPEL_WIDE: &str = "";` (the project of an event that is about no project: core, devices, usage meter; project registration refuses a blank name, so no real project collides) and re-export it in lib.rs. In state.rs State also folds a second map keyed by (project of the event, unit id), with the new methods status_in(project, id), unit_in(project, id) and last_move_ms_in(project, id), with the same rules as the old ones. The old methods stay unchanged. Test: two projects share the id U-1 with different statuses and move times; each new method gives its own project's value, an unknown project gives None. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1007"
+item = "P-041"
+title = "Project-taking event builders: draft_in, status_event_in, record_move_in"
+deps = ["U-1006"]
+files = ["crates/kapel-wire/src/base.rs", "crates/kapel-wire/src/status.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-100. In kapel-wire add next to the old ones: base::draft_in(project, kind, role, unit, data) (draft then calls it with "kapel"), status::status_event_in(project, unit, current, to, who, proof) and status::record_move_in(core, project, unit, to, who, proof), which write the given project on the event. record_move_in still reads the current status with the project-blind State::status (writers move first, readers later); the old functions keep their behaviour and share the code. Test: record_move_in for two projects with the unit id U-1 writes events that carry each project (move U-1 of p to in_list, then U-1 of q to running; the current project-blind reading makes that a legal move), and State::status_in tells them apart. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1008"
+item = "P-041"
+title = "Diff and report checks write the real project"
+deps = ["U-1007"]
+files = ["crates/kapel-wire/src/diffcheck.rs", "crates/kapel-wire/src/reconcile.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. diffcheck::check_size, check_format and gate_diff and reconcile::gate_facts take `project: &str` after core and write their events with base::draft_in. Update their tests to pass a project name other than "kapel" and assert in one test per module that the events carry it. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1009"
+item = "P-041"
+title = "Device, usage, role model, way of work and wake events are Kapel-wide"
+deps = ["U-1007"]
+files = ["crates/kapel-wire/src/device.rs", "crates/kapel-wire/src/usageguard.rs", "crates/kapel-wire/src/rolemodel.rs", "crates/kapel-wire/src/workway.rs", "crates/kapel-wire/src/waker.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. These events are about no project: device::device_event, usageguard::check_usage, rolemodel::record_role_model_change, workway::record_way_set and waker::decide_for_session write them with base::draft_in(kapel_journal::KAPEL_WIDE, ..). No signature changes. One test per module (or an extended existing one) asserts the event project is KAPEL_WIDE. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1010"
+item = "P-041"
+title = "Wave, owner word, inbox and plan change events carry their project"
+deps = ["U-1007"]
+files = ["crates/kapel-wire/src/word.rs", "crates/kapel-wire/src/wave.rs", "crates/kapel-wire/src/inbox.rs", "crates/kapel-wire/src/plan.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-100. word::word_event and wave::wave_event and inbox::answered_event use draft_in with kapel_journal::KAPEL_WIDE (an answer and a word name no project on the event; the word's data stays whole). inbox::item_added_event uses item.project. plan::plan_change_event and plan::record_plan_change take `project: &str` and write it. Tests assert the event projects; for plan changes two projects with the same item id get their own project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1011"
+item = "P-041"
+title = "Modules that already know the project build events with draft_in"
+deps = ["U-1007"]
+files = ["crates/kapel-wire/src/settingslog.rs", "crates/kapel-wire/src/violation.rs", "crates/kapel-wire/src/rulescheck.rs", "crates/kapel-wire/src/release.rs", "crates/kapel-wire/src/subcenterstart.rs", "crates/kapel-wire/src/runevents.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-100. settingslog (append), violation::record_violation, rulescheck::recheck_rules_core, release (release_version events), subcenterstart (scope event) and runevents (event) now build with draft and then overwrite event.project, or use struct update: make each use base::draft_in(project, ..) directly. No signature or behaviour change; existing tests stay green, test-only draft calls may stay. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1012"
+item = "P-041"
+title = "Core events carry a real project or the Kapel-wide value"
+deps = ["U-1006"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/failures.rs", "crates/kapel-wire/src/failure.rs"]
+size = 80
+check = "cargo test -p kapel-core && cargo test -p kapel-wire"
+what = """R-100. In kapel-core no event writer may use the literal project "kapel" outside tests: core_started, guard_crashed and journal_recovered (failures.rs, core.rs new_event) use kapel_journal::KAPEL_WIDE; failures::stuck_analysis takes `project: &str` as its first parameter; record_owner_command writes the string args.project when the arguments carry one, else KAPEL_WIDE. In kapel-wire failure::record_counter_action takes `project: &str` after core and passes it on (it still finds the cause by unit id alone in this stage). Tests: owner command with and without a project, stuck analysis carries the given project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1013"
+item = "P-041"
+title = "System gate mark event carries the unit's project"
+deps = ["U-1007"]
+files = ["crates/kapel-wire/src/systemgate.rs", "crates/kapel-wire/src/gated.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-100. systemgate::record_system_mark takes `project: &str` after core and writes the event with base::draft_in. Update its callers (gated::gated passes ctx.project) and its tests (pass "demo"), one test asserting the event project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1014"
+item = "P-041"
+title = "Gate result, review verdict and settle moves carry the project"
+deps = ["U-1013"]
+files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/systemgate.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. gateresult::record_gate_result, record_review and settle_at_gate and systemgate::settle_commit and settle_on_systems take `project: &str` after core and write with draft_in and record_move_in. gatepath::GateInput gains `pub project: &'a str`, which settle_unit_gate passes on. buildloop passes ctx.project / project (Signal::Gated builds GateInput with ctx.project; worked passes its project). Update tests; one asserts that the gate_result, review_verdict and status events of a settle carry the given project. Other calls in codegate.rs tests or code only get the new argument. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1015"
+item = "P-041"
+title = "Code check and weakening review events carry the project"
+deps = ["U-1014"]
+files = ["crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. codegate::record_code_checks and record_weakening_review take `project: &str` after core and write with draft_in; gatepath::settle_unit_gate passes input.project. weakening_reviewed does not change in this stage. Update tests; one asserts the events carry the given project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1016"
+item = "P-041"
+title = "Active line events and the failed-start move carry the project"
+deps = ["U-1015"]
+files = ["crates/kapel-wire/src/active.rs", "crates/kapel-wire/src/subcenter.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/projectlife.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-100. active::active_started_event, active_ended_event, record_active_started and record_active_ended take `project: &str` (after core where there is one, else first) and write with draft_in. Update callers: linestart (start_line has project), gated::end_run, projectlife and the tests of subcenter.rs and active.rs. linestart::leave_stuck takes the project and uses status::record_move_in. A test with two projects asserts each event carries its own project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1017"
+item = "P-041"
+title = "Run end, merge failure, full run and queue leave moves carry the project"
+deps = ["U-1016"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/projectlife.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. Replace every production record_move call in gated.rs (end_run), buildloop.rs (merge_failed, which now takes the project from ctx.project at its caller, and full_run) and projectlife.rs (leave_merge_queue, end_working_lines) by status::record_move_in with the real project; projectlife stops overwriting event.project and uses base::draft_in. A test asserts that after a run ends the status events carry the context's project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1018"
+item = "P-041"
+title = "Give-out and enlisting moves carry the project"
+deps = ["U-1017"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/mergeapply.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/skeletongate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. pick::enlist becomes enlist(core, project, plan), giveout::give_out_next and mergeapply::finish_and_give_out take `project: &str` after core, and their status moves use record_move_in. Update callers (pick::give_out_ready passes ctx.project, buildloop::full_run, the tests of pick.rs, giveout.rs, mergeapply.rs, skeletongate.rs). A test asserts that enlist and give-out events carry the given project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1019"
+item = "P-041"
+title = "Merge outcome events and moves carry the project"
+deps = ["U-1018", "U-1012"]
+files = ["crates/kapel-wire/src/merge.rs", "crates/kapel-wire/src/mergeapply.rs", "crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/mergeadmit.rs", "crates/kapel-wire/src/failure.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. merge.rs: merged_events, failed_event, merged_events_by, failed_event_by, record_merge, record_failure, record_merge_by and record_failure_by take `project: &str` (first, or after core) and build with draft_in. mergeapply::apply_merge and apply_merge_failure and counter::on_merge_failed take `project: &str` after core and use record_move_in. Update callers in buildloop.rs and the tests (mergeadmit.rs and failure.rs tests only get the new argument). A test asserts merged and merge_failed events and their moves carry the given project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1020"
+item = "P-041"
+title = "Withdraw events and moves carry the project"
+deps = ["U-1007"]
+files = ["crates/kapel-wire/src/withdraw.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. withdraw::apply_withdraw and apply_withdraw_effects take `project: &str` after core; run_cancelled, branch_closed, unit_withdrawn, queue_left and the move to Dropped carry it (draft_in, status_event_in, record_move_in). Update tests; one asserts every event of a withdraw carries the given project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1021"
+item = "P-041"
+title = "Map refusal carries the project of the merge"
+deps = ["U-1019"]
+files = ["crates/kapel-wire/src/mergeadmit.rs", "crates/kapel-wire/src/mergerun.rs", "crates/kapel/src/mergejob.rs"]
+size = 80
+check = "cargo test -p kapel-wire && cargo test -p kapel"
+what = """R-100. mergeadmit::admit_checked and mergerun::admit_and_move take `project: &str` after core (the map_refused event is built with draft_in). In mergerun pass the project through from its caller (extend the job/ask struct if that is the smallest way). In crates/kapel mergejob.rs pass the local project's name. Update tests; one asserts map_refused carries the project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
