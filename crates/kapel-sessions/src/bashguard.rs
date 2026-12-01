@@ -11,17 +11,49 @@ pub enum BashRefused {
     Home(String),
     #[error("path is outside the worktrees: {0}")]
     Outside(String),
+    #[error("path climbs above its start through ..: {0}")]
+    Escape(String),
 }
 
 /// Characters that end a word, besides whitespace.
 const SEPARATORS: &str = ";|&<>()`=";
 
-/// Refuses a command whose text names a home-relative path, or an absolute path outside the
-/// roots; only exactly `/dev/null` is exempt.
+/// The path glued to a short option, as in `-o/etc/a`; any other word is returned whole.
+fn unglued(word: &str) -> &str {
+    let mut chars = word.chars();
+    if chars.next() != Some('-') || !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return word;
+    }
+    let rest = chars.as_str();
+    let is_path = ["/", "~", "$HOME", "${HOME}", ".."]
+        .iter()
+        .any(|start| rest.starts_with(start));
+    if is_path { rest } else { word }
+}
+
+/// Whether the parts of a relative path ever climb above the place where it starts.
+fn climbs_above_start(word: &str) -> bool {
+    let mut depth = 0_usize;
+    for part in word.split(|c: char| c == '/' || (cfg!(windows) && c == '\\')) {
+        match part {
+            "" | "." => {}
+            ".." => match depth.checked_sub(1) {
+                Some(above) => depth = above,
+                None => return true,
+            },
+            _ => depth += 1,
+        }
+    }
+    false
+}
+
+/// Refuses a command whose text names a home-relative path, an absolute path outside the
+/// roots (only exactly `/dev/null` is exempt), or a relative path that climbs above its start
+/// through `..`: the working directory of the command is unknown, so any such climb is refused.
+/// A path glued to a short option (`-o/etc/a`, `-C..`) is checked like a word of its own.
 ///
 /// This is a lexical check of the command text, not a shell parser. It cannot see variables
-/// other than `HOME`, paths computed by programs, or links on disk. Relative paths pass,
-/// including those that leave the roots through `..`.
+/// other than `HOME`, paths computed by programs, or links on disk.
 pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused> {
     // On Windows the backslash separates paths, so it stays.
     let text: String = command
@@ -29,13 +61,18 @@ pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused
         .filter(|&c| !matches!(c, '\'' | '"') && (cfg!(windows) || c != '\\'))
         .collect();
     for word in text.split(|c: char| c.is_whitespace() || SEPARATORS.contains(c)) {
+        let word = unglued(word);
         if ["~", "$HOME", "${HOME}"].iter().any(|home| word.starts_with(home)) {
             return Err(BashRefused::Home(word.to_string()));
         }
         let path = Path::new(word);
         let rooted = word.starts_with('/') || (cfg!(windows) && word.starts_with('\\')) || path.is_absolute();
-        if rooted && word != "/dev/null" && check_write(path, roots).is_err() {
-            return Err(BashRefused::Outside(word.to_string()));
+        if rooted {
+            if word != "/dev/null" && check_write(path, roots).is_err() {
+                return Err(BashRefused::Outside(word.to_string()));
+            }
+        } else if climbs_above_start(word) {
+            return Err(BashRefused::Escape(word.to_string()));
         }
     }
     Ok(())
@@ -110,6 +147,50 @@ mod tests {
         assert_eq!(check_command("ls a 2>/dev/null", &roots()), Ok(()));
         let got = check_command("ls >/dev/null2", &roots());
         assert_eq!(got, Err(BashRefused::Outside("/dev/null2".into())));
+    }
+
+    #[test]
+    fn climbing_above_the_start_is_refused() {
+        for word in ["..", "../x", "a/../../x", "./../x", ".//../x"] {
+            let got = check_command(&format!("cat {word}"), &roots());
+            assert_eq!(got, Err(BashRefused::Escape(word.into())), "{word}");
+        }
+    }
+
+    #[test]
+    fn dots_that_stay_below_the_start_pass() {
+        for command in ["cat a/../b", "cat ./a/b/../../c", "git log main..HEAD", "ls ..."] {
+            assert_eq!(check_command(command, &roots()), Ok(()), "{command}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn climbing_through_backslashes_is_refused() {
+        let got = check_command(r"type a\..\..\x", &roots());
+        assert_eq!(got, Err(BashRefused::Escape(r"a\..\..\x".into())));
+    }
+
+    #[test]
+    fn path_glued_to_a_short_option_is_checked() {
+        let outside = |word: &str| BashRefused::Outside(word.into());
+        let home = |word: &str| BashRefused::Home(word.into());
+        for (command, refused) in [
+            ("cc -o/etc/a", outside("/etc/a")),
+            ("tool -o~/a", home("~/a")),
+            ("tool -o$HOME/a", home("$HOME/a")),
+            ("tool -o${HOME}/a", home("${HOME}/a")),
+            ("git -C.. log", BashRefused::Escape("..".into())),
+        ] {
+            assert_eq!(check_command(command, &roots()), Err(refused), "{command}");
+        }
+    }
+
+    #[test]
+    fn other_dash_words_pass() {
+        for command in ["cc -Isrc/include", "cc -I./a", "tool --o/etc/a", "tool -1/etc/a"] {
+            assert_eq!(check_command(command, &roots()), Ok(()), "{command}");
+        }
     }
 
     #[test]
