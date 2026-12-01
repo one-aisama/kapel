@@ -49,8 +49,10 @@ fn ask(socket: &Path, request: &str) -> std::io::Result<String> {
     Ok(line)
 }
 
-fn fault(socket: &Path) -> std::io::Result<bool> {
-    Ok(ask(socket, "{\"type\":\"state\"}")?.contains("journal_fault"))
+/// The journal fault text in the state reply, if any.
+fn fault(socket: &Path) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let reply: serde_json::Value = serde_json::from_str(&ask(socket, "{\"type\":\"state\"}")?)?;
+    Ok(reply["journal_fault"].as_str().map(str::to_string))
 }
 
 #[test]
@@ -62,13 +64,20 @@ fn a_failed_journal_is_retried_and_leaves_one_failure_signal() -> Result<(), Box
     for _ in 0..8 {
         ask(&socket, "{\"type\":\"command\",\"command\":\"note\",\"args\":{}}")?;
     }
-    assert!(fault(&socket)?, "the journal write did not fail");
+    let message = fault(&socket)?.ok_or("the journal write did not fail")?;
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        fault(&socket)?,
+        Some(message.clone()),
+        "a failed retry must keep the fault"
+    );
     std::fs::write(&journal, "")?;
     let deadline = Instant::now() + Duration::from_secs(20);
-    while fault(&socket)? && Instant::now() < deadline {
+    while fault(&socket)?.is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert!(!fault(&socket)?, "the fault stayed");
+    assert_eq!(fault(&socket)?, None, "the fault stayed");
+    std::thread::sleep(Duration::from_millis(2500));
     let text = std::fs::read_to_string(&journal)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(
@@ -81,5 +90,7 @@ fn a_failed_journal_is_retried_and_leaves_one_failure_signal() -> Result<(), Box
         1,
         "{text}"
     );
+    let quoted = serde_json::to_string(&message)?;
+    assert!(text.contains(&format!("\"message\":{quoted}")), "{text}");
     Ok(())
 }
