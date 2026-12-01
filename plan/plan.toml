@@ -9983,3 +9983,55 @@ files = ["crates/kapel-sessions/src/openrequest.rs"]
 size = 90
 check = "cargo test -p kapel-sessions"
 what = """R-139. docs/claude-code-stream.md, "Answering a question": the answers object maps each question text to a label or the owner's text; for a multi-select question ("multiSelect": true) to an array of labels. One request may hold several questions, which OwnerReply::Text cannot answer. Add OwnerReply::Answers(BTreeMap<String, Vec<String>>): question text to the chosen labels or the owner's text. On a question request answer_for returns Answer::AllowWith with the same questions and an answers object holding every question: a multiSelect question gets the JSON array of its values (at least one), any other question needs exactly one value and gets it as a string. New ReplyError variant AnswersDoNotFit: a question of the request is missing from the map, the map has a key that is no question of the request, or the number of values is wrong; a blank value is EmptyText. On a permission request Answers gives NotAQuestion. OwnerReply::Text stays as it is. Tests: a request with two questions, one of them multiSelect, gives exactly the expected updated input; each refusal case; Answers on a single-select single question works too."""
+
+# ---------- units added by a sub-center for item P-028: SC-65: silent withdrawn device with going runs (R-137, R-063) and run wiring, center's yes
+
+[[unit]]
+id = "U-830"
+item = "P-028"
+title = "a silent withdrawn device with going runs is reported lost"
+deps = []
+files = ["crates/kapel-device/src/lib.rs", "crates/kapel-device/src/silent.rs"]
+size = 95
+check = "cargo test -p kapel-device"
+what = """R-063 with R-137 (center decision). vanish::sweep skips retired devices and heartbeat refuses them, so the going runs of a withdrawn device that goes silent never return. New module silent.rs in kapel-device (pool.rs and vanish.rs stay unchanged; Pool.entries and Entry.state/last_seen are pub(crate)): `retired_ids(pool: &Pool) -> Vec<&str>` sorted by id; `heartbeat_withdrawn(pool: &mut Pool, id: &DeviceId, now: u64) -> Result<(), PoolError>`: the sign of life of a retired device sets last_seen; an unknown id is UnknownDevice, any other state IllegalTransition, nothing changes; `silent_withdrawn(pool: &Pool, with_going_runs: &[&str], now: u64, threshold_secs: u64) -> Vec<vanish::Vanished>`: the retired devices named in with_going_runs that were silent strictly longer than the threshold, in id order, reason text as sweep makes it. It changes nothing: the device stays Retired. Tests: silent retired device with runs is reported and stays Retired; at the threshold it is not; a heartbeat_withdrawn keeps it unreported; a retired device without going runs and a silent in-pool device named in the list are not reported; heartbeat_withdrawn on in-pool and unknown is a typed error. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+[[unit]]
+id = "U-831"
+item = "P-028"
+title = "one waiting run can lose its pin"
+deps = []
+files = ["crates/kapel-runs/src/unpin.rs"]
+size = 30
+check = "cargo test -p kapel-runs"
+what = """R-137, for the replay of run_unpinned. In unpin.rs add `RunList::release_run(&mut self, id: RunId) -> bool`: if the run with this id is WAITING and pinned to a device, clear requirements.device and return true; otherwise (unknown, started, not pinned) change nothing and return false. Test those cases. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+[[unit]]
+id = "U-832"
+item = "P-028"
+title = "waiting runs pinned to a withdrawn device are released again after a run ends"
+deps = ["U-830", "U-831"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/withdrawnruns.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-137, R-099. A going run of a withdrawn device that ends with no result returns to waiting with its pin. New module withdrawnruns.rs in kapel-wire: `unpin_withdrawn(core: &mut Core, pool: &Pool, list: &mut RunList) -> Result<Vec<RunId>, CoreError>`: for every id of kapel_device::silent::retired_ids and every run of list.pinned_to(id): journal first one `run_unpinned` event (device::device_event, data {"run": n}, as devicewithdraw.rs writes it), and only after all writes succeed call list.release_device for those devices; returns the released ids; idempotent (a second call writes nothing). `finish_listed_run(core, pool, list, id: RunId, outcome: kapel_model::RunOutcome) -> Result<(kapel_runs::outcome::Finished, Vec<RunId>), FinishRunError>` (thiserror: the list's RunError, which has no Display, in a variant with its own message, or CoreError): list.finish, then unpin_withdrawn; a RunError writes nothing. It does not write run_finished or run_returned (existing functions do). Tests: pool with a withdrawn device a and a going run on a pinned to a: finish with no result releases it with one run_unpinned event; finish green releases nothing; a run pinned to an in-pool device keeps its pin; second unpin_withdrawn writes nothing; unknown run id is an error. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+[[unit]]
+id = "U-833"
+item = "P-028"
+title = "run_unpinned events are replayed onto a run list"
+deps = ["U-832"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/unpinreplay.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-137, R-099. The journal keeps no run requirements, so the caller builds the RunList; this applies the journaled unpins to it. New module unpinreplay.rs in kapel-wire: `replay_unpinned(list: &mut RunList, events: &[kapel_journal::Recorded]) -> Vec<RunId>`: for each event of kind run_unpinned in journal order with data run = unsigned number, call list.release_run(RunId(n)); return the ids that changed; events of other kinds or without a number are skipped. Test: after devicewithdraw::withdraw_device on a live list, a second list built with the same runs and given replay_unpinned of the journal has the same runs() as the live one; a malformed and a foreign event change nothing. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
+
+[[unit]]
+id = "U-834"
+item = "P-028"
+title = "the loop's sweep of withdrawn devices returns their runs"
+deps = ["U-832"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/withdrawnsweep.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-063, R-064, R-137, R-099. New module withdrawnsweep.rs in kapel-wire: `sweep_withdrawn_and_return(core: &mut Core, pool: &Pool, list: &mut RunList, now: u64, threshold_secs: u64) -> Result<(Vec<Vanished>, Vec<RunId>), CoreError>`: with_going_runs = the retired ids whose list.running_on is not empty; lost = silent::silent_withdrawn; record one device_vanished per lost device (device::record_vanished, pub(crate)), then run::return_lost_runs (records run_returned and returns the runs to waiting), then withdrawnruns::unpin_withdrawn so a returned or waiting run does not keep a pin to the withdrawn device. Gives the lost devices and the returned run ids. The device stays Retired, also after device::rebuild_pool of the journal. A second call records nothing. Tests: withdrawn device with a going pinned run goes silent: events device_vanished, run_returned, run_unpinned in that order, the run waits without a pin and place-able elsewhere, pool and rebuilt pool say Retired, second call writes nothing; a fresh one records nothing. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow. Count the added lines before the gate; keep tests compact."""
