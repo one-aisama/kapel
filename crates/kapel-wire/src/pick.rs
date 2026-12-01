@@ -7,6 +7,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile, Refusal, RefusalKind, UsageReading, ready_units};
+use kapel_project::archiveeffects::gives_out;
 use kapel_project::systemuse::given_out_event;
 use std::collections::HashMap;
 
@@ -57,7 +58,8 @@ pub(crate) fn record_system(core: &mut Core, project: &str, unit: &str) -> Resul
 }
 
 /// Gives out the first ready unit in plan order that is not refused, at most one per call;
-/// a usage threshold refusal ends the call, and a new project before a ready skeleton gets none (R-091, R-039, R-110).
+/// a usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
+/// (R-091, R-039, R-110, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.plan)?;
     let mut picked = Picked {
@@ -65,6 +67,9 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         refused: Vec::new(),
         awaiting_skeleton: false,
     };
+    if !gives_out(ctx.project, core.events_after(0)) {
+        return Ok(picked);
+    }
     let ready = ready_units(ctx.plan, &statuses(core));
     if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
         picked.awaiting_skeleton = true;
