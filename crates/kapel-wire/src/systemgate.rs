@@ -116,16 +116,17 @@ pub enum CommitSettled {
 /// Settles the unit by the mark of its commit; no result is not red, so it only records the gate result.
 pub fn settle_commit(
     core: &mut Core,
+    project: &str,
     unit: &str,
     mark: &GateMark,
     verdict: &Verdict,
     tip: &Fingerprint,
 ) -> Result<CommitSettled, MoveRecordError> {
     if mark.outcome() == RunOutcome::NoResult {
-        record_gate_result(core, unit, mark, tip)?;
+        record_gate_result(core, project, unit, mark, tip)?;
         return Ok(CommitSettled::Waiting);
     }
-    settle_at_gate(core, unit, mark, verdict, tip).map(CommitSettled::Settled)
+    settle_at_gate(core, project, unit, mark, verdict, tip).map(CommitSettled::Settled)
 }
 
 /// Why a unit was not settled over the required systems.
@@ -161,6 +162,7 @@ impl From<MoveRecordError> for SystemSettleError {
 /// Settles the unit by the store's one mark of `tip` over the systems the settings require.
 pub fn settle_on_systems(
     core: &mut Core,
+    project: &str,
     unit: &str,
     store: &OsResultStore,
     settings: &Settings,
@@ -169,7 +171,7 @@ pub fn settle_on_systems(
 ) -> Result<CommitSettled, SystemSettleError> {
     let required = required_systems(settings)?;
     let mark = store.gate_mark(tip, &required);
-    Ok(settle_commit(core, unit, &mark, verdict, tip)?)
+    Ok(settle_commit(core, project, unit, &mark, verdict, tip)?)
 }
 
 #[cfg(test)]
@@ -315,7 +317,7 @@ mod tests {
         let mut settings = Settings::default();
         let words = [Linux, Windows].map(|os| system_name(os).to_string());
         settings.change_list("required_systems", &words, "owner", "start", 1)?;
-        let to = settle_on_systems(&mut core, "U-1", &store, &settings, &accepted()?, &fp())
+        let to = settle_on_systems(&mut core, "demo", "U-1", &store, &settings, &accepted()?, &fp())
             .map_err(|e| format!("{e:?}"))?;
         let status = State::from_events(core.events_after(0)).status("U-1");
         let mut events = core.events_after(0).iter().map(|r| r.event());
@@ -366,7 +368,7 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let (store, settings) = (OsResultStore::default(), Settings::default());
         let before = core.events_after(0).len();
-        let result = settle_on_systems(&mut core, "U-1", &store, &settings, &accepted()?, &fp());
+        let result = settle_on_systems(&mut core, "demo", "U-1", &store, &settings, &accepted()?, &fp());
         assert!(matches!(
             result,
             Err(SystemSettleError::Required(RequiredSettingError::NotSet))
