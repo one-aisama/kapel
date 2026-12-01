@@ -38,6 +38,11 @@ pub enum Os {
     Macos,
 }
 
+impl Os {
+    /// Every system, in declaration order, so callers do not list the variants by hand.
+    pub const ALL: [Os; 3] = [Os::Linux, Os::Windows, Os::Macos];
+}
+
 /// R-073: a cloud device is an ordinary card marked cloud; nothing starts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -206,6 +211,22 @@ mod tests {
     fn macos_card_parses() {
         let cards = parse_devices(&card("dev-m", "macos", 4096, "own")).unwrap();
         assert_eq!((cards[0].os, cards[0].id.as_str()), (Os::Macos, "dev-m"));
+    }
+
+    #[test]
+    fn all_lists_every_system_once() {
+        for (i, os) in Os::ALL.into_iter().enumerate() {
+            // No wildcard arm: a new variant does not compile until it is handled here.
+            let (word, index) = match os {
+                Os::Linux => ("linux", 0),
+                Os::Windows => ("windows", 1),
+                Os::Macos => ("macos", 2),
+            };
+            assert_eq!(i, index, "{word}");
+            assert!(!Os::ALL[..i].contains(&os), "{word}");
+            let cards = parse_devices(&card("dev-a", word, 1, "own")).unwrap();
+            assert_eq!(cards[0].os, os);
+        }
     }
 
     #[test]
