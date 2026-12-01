@@ -2,6 +2,7 @@
 
 use crate::description::{Description, Scenario};
 use crate::retelling::Retelling;
+use crate::rulessource::OwnRules;
 use crate::skeleton::{PartRun, Skeleton};
 use crate::stack::{Decision, StackOption, StackRecord};
 use crate::stepcheck::Evidence;
@@ -122,7 +123,7 @@ impl Sample {
     pub(crate) fn principles_evidence<'a>(&'a self, principles: &'a [String]) -> Evidence<'a> {
         Evidence::Principles {
             principles,
-            code_rules: Some(&self.code_rules),
+            code_rules: OwnRules::new("sample-rules", &self.code_rules),
             settings: &self.settings,
         }
     }

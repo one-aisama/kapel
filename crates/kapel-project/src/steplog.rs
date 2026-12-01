@@ -3,6 +3,7 @@
 use crate::card::ProjectKind;
 use crate::registry::registry;
 use crate::rulescore::RulesCore;
+use crate::rulessource::RulesSource;
 use crate::stepcheck::{Evidence, StepError, advance};
 use crate::template::{Progress, Step};
 use kapel_journal::{Event, Recorded, Who};
@@ -49,6 +50,11 @@ pub fn principles(project: &str, events: &[Recorded]) -> Option<Vec<String>> {
     replay(project, events).principles
 }
 
+/// The set that core was built from, kept by the same event as `rules_core`; None also for an unreadable value.
+pub fn rules_source(project: &str, events: &[Recorded]) -> Option<RulesSource> {
+    replay(project, events).rules_source
+}
+
 /// What the step events give: the progress and what its counted events keep.
 #[derive(Default)]
 struct Replay {
@@ -56,6 +62,7 @@ struct Replay {
     baseline: Option<u32>,
     rules_core: Option<String>,
     principles: Option<Vec<String>>,
+    rules_source: Option<RulesSource>,
 }
 
 /// Folds the step events of the project.
@@ -86,6 +93,7 @@ fn replay(project: &str, events: &[Recorded]) -> Replay {
                 let core = kept("core").and_then(serde_json::Value::as_str);
                 replayed.rules_core = core.map(str::to_string);
                 replayed.principles = kept("principles").and_then(|list| Vec::deserialize(list).ok());
+                replayed.rules_source = RulesSource::read(kept("rules_source"));
             }
         }
     }
@@ -124,9 +132,12 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
                 principles, code_rules, ..
             } = *evidence
             {
-                let core = RulesCore::for_template(principles, code_rules)
+                let core = RulesCore::for_template(principles, code_rules.map(|own| own.rules()))
                     .map_err(|_| RecordStepError::Step(StepError::BuiltInRulesBroken))?;
-                event.data = Some(serde_json::json!({ "step": step, "core": core.text(), "principles": principles }));
+                let source = RulesSource::of(code_rules);
+                event.data = Some(serde_json::json!({
+                    "step": step, "core": core.text(), "principles": principles, "rules_source": source,
+                }));
             }
             Ok(event)
         }
@@ -418,6 +429,49 @@ mod tests {
             let events = journaled("principles-broken", written.clone())?;
             assert_eq!(progress("p", &events).next(), Some(Step::Requirements));
             assert_eq!(principles("p", &events), None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_journal_keeps_the_source_of_the_rules_core() -> Outcome {
+        let sample = Sample::sound();
+        let written = vec![
+            registered(1, "p", ProjectKind::New)?,
+            step_event("p", Step::Description, who()),
+        ];
+        let events = journaled("source-before", written.clone())?;
+        assert_eq!(rules_source("p", &events), None);
+        let built_in = Evidence::Principles {
+            principles: &sample.principles,
+            code_rules: None,
+            settings: &sample.settings,
+        };
+        let own = RulesSource::Own {
+            name: "sample-rules".into(),
+        };
+        let own_evidence = sample.principles_evidence(&sample.principles);
+        for (evidence, source) in [(built_in, RulesSource::BuiltIn), (own_evidence, own)] {
+            let event = record("p", &events, who(), &evidence).map_err(|e| format!("{e:?}"))?;
+            let events = journaled("source-kept", [written.clone(), vec![event]].concat())?;
+            assert_eq!(rules_source("p", &events), Some(source));
+        }
+
+        let counted = |data| Event {
+            data: Some(data),
+            ..step_event("p", Step::Principles, who())
+        };
+        let repeated = counted(serde_json::json!({
+            "step": Step::Principles, "rules_source": { "set": "own", "name": "other" },
+        }));
+        let broken = serde_json::json!({ "step": Step::Principles, "rules_source": null });
+        for (first, source) in [
+            (step_event("p", Step::Principles, who()), Some(RulesSource::BuiltIn)),
+            (counted(broken), None),
+        ] {
+            let events = [written.clone(), vec![first, repeated.clone()]].concat();
+            let events = journaled("source-counted", events)?;
+            assert_eq!(rules_source("p", &events), source);
         }
         Ok(())
     }

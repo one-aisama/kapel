@@ -3,11 +3,11 @@
 use crate::description::Description;
 use crate::retelling::{self, Retelling};
 use crate::rulescore::RulesCore;
+use crate::rulessource::OwnRules;
 use crate::skeleton::Skeleton;
 use crate::stack::StackRecord;
 use crate::structure::Structure;
 use crate::template::{OrderError, Progress, Step};
-use kapel_env::coderules::CodeRules;
 use kapel_env::rulescore::CoreCheck;
 use kapel_metrics::Settings;
 use kapel_model::outcome::RunOutcome;
@@ -21,7 +21,7 @@ pub enum Evidence<'a> {
     Principles {
         principles: &'a [String],
         /// The caller's own set of code rules; without one the built-in general set (R-095).
-        code_rules: Option<&'a CodeRules>,
+        code_rules: Option<OwnRules<'a>>,
         settings: &'a Settings,
     },
     /// The outcome of the requirements form check (R-025).
@@ -98,13 +98,15 @@ impl Evidence<'_> {
                 principles,
                 code_rules,
                 settings,
-            } if has_principle(principles) => match RulesCore::for_template(principles, code_rules) {
-                Ok(core) => {
-                    let check = core.check(settings);
-                    check.is_red().then_some(StepError::CoreOverLimit(check))
+            } if has_principle(principles) => {
+                match RulesCore::for_template(principles, code_rules.map(|own| own.rules())) {
+                    Ok(core) => {
+                        let check = core.check(settings);
+                        check.is_red().then_some(StepError::CoreOverLimit(check))
+                    }
+                    Err(_) => Some(StepError::BuiltInRulesBroken),
                 }
-                Err(_) => Some(StepError::BuiltInRulesBroken),
-            },
+            }
             _ => None,
         }
     }
