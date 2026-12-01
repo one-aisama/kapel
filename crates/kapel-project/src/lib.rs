@@ -6,6 +6,7 @@ pub mod description;
 pub mod registry;
 pub mod retelling;
 pub mod rulescore;
+pub mod rulessource;
 #[cfg(test)]
 mod sample;
 pub mod skeleton;
