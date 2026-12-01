@@ -301,6 +301,7 @@ dependencies = [
  "kapel-model",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
