@@ -76,8 +76,10 @@ pub fn finish_and_give_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mergetestmap::FreshMapTree;
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Running};
+    use kapel_merge::mapqueue::admit_fresh_map;
     use kapel_merge::queue::{Check, Entry, Queue};
 
     type R = Result<(), MoveRecordError>;
@@ -108,8 +110,7 @@ mod tests {
     #[test]
     fn admitted_units_show_merged_and_events_keep_merge_order() -> R {
         let (_dir, mut core, mut q, check) = setup("ok", &[InList, Running, AtGate, InMergeQueue])?;
-        let adm = q
-            .admit(&check, true)
+        let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
         apply_merge(&mut core, &adm, &HashMap::new())?;
         let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
@@ -127,8 +128,7 @@ mod tests {
     #[test]
     fn failure_rolls_back_the_removed_unit_and_records_merge_failed() -> R {
         let (_dir, mut core, mut q, check) = setup("fail", &[InList, Running, AtGate, InMergeQueue])?;
-        let adm = q
-            .admit(&check, true)
+        let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
         apply_merge(&mut core, &adm, &HashMap::new())?;
         let f = Failed {
