@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::iter::Enumerate;
 use std::str::Lines;
 
 /// The changed lines of one file; a missing side (`/dev/null`) has no path.
@@ -60,15 +61,12 @@ impl Side {
 /// The files of a `git diff` output that have `---` and `+++` headers.
 pub fn parse_diff(diff: &str) -> Result<Vec<FileDiff>, DiffError> {
     let mut files: Vec<FileDiff> = Vec::new();
-    let mut lines = diff.lines();
-    let total = diff.lines().count();
-    // The number of the line most recently taken from `lines`.
-    let number = |rest: &Lines| total - rest.clone().count();
-    while let Some(line) = lines.next() {
-        let at = number(&lines);
+    let mut lines = diff.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let at = index + 1;
         let error = |reason| DiffError { line: at, reason };
         if let Some(old) = line.strip_prefix("--- ") {
-            let new = lines.next().and_then(|next| next.strip_prefix("+++ "));
+            let new = lines.next().and_then(|(_, next)| next.strip_prefix("+++ "));
             let new = new.ok_or_else(|| error("no `+++` header after `---`"))?;
             files.push(FileDiff {
                 old_path: path(old, "a/"),
@@ -123,9 +121,9 @@ fn hunk_header(line: &str) -> Option<(Side, Side)> {
 }
 
 /// Reads exactly the lines the header counts; nothing if the hunk breaks off.
-fn read_hunk(lines: &mut Lines, mut old: Side, mut new: Side, file: &mut FileDiff) -> Option<()> {
+fn read_hunk(lines: &mut Enumerate<Lines>, mut old: Side, mut new: Side, file: &mut FileDiff) -> Option<()> {
     while old.left > 0 || new.left > 0 {
-        let line = lines.next()?;
+        let (_, line) = lines.next()?;
         let mut chars = line.chars();
         let sign = chars.next()?;
         let text = chars.as_str().to_string();
@@ -212,6 +210,24 @@ mod tests {
         assert_eq!((bad.line, bad.reason), (3, "malformed hunk header"));
         let cut = failure("@@ -1 +1,2 @@\n-a\n+b\n");
         assert_eq!((cut.line, cut.reason), (3, "truncated hunk"));
+    }
+
+    #[test]
+    fn malformed_header_after_files_and_hunks_is_at_its_line() {
+        let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n\
+                    @@ -9 +9,2 @@\n c\n+d\n\
+                    diff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-e\n+f\n@@ bad @@\n+g\n";
+        let bad = parse_diff(diff).unwrap_err();
+        assert_eq!((bad.line, bad.reason), (16, "malformed hunk header"));
+    }
+
+    #[test]
+    fn no_newline_marker_in_the_middle_of_a_hunk_is_on_neither_side() {
+        let diff = "--- a/x\n+++ b/x\n@@ -3 +3,2 @@\n-old\n\\ No newline at end of file\n\
+                    +new\n+more\n";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files[0].removed, [line(3, "old")]);
+        assert_eq!(files[0].added, [line(3, "new"), line(4, "more")]);
     }
 
     #[test]
