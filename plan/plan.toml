@@ -12338,3 +12338,15 @@ files = ["crates/kapel/src/serve.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-138. kapel_wire::envlife::record_first_connections records the start state (the connectable harnesses without a history are connected, by the program); nothing in the program calls it, so the owner's disconnect always answers NotConnected. In crates/kapel/src/serve.rs build_driver calls it once on the opened core; an error stops the build of the driver with a named message. Test: extend the existing test of build_driver: after two builds the journal holds exactly one environment connect record per connectable harness. Keep the edit small (other work edits serve.rs: rebase on conflict)."""
+
+# ---------- units added by a sub-center for item P-037: SC-74: owner copy and archive of a system, asked for by SC-77
+
+[[unit]]
+id = "U-1052"
+item = "P-037"
+title = "Owner actions: archive and copy a system"
+deps = ["U-988", "U-1049"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/systemactions.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-136: crates/kapel-link/src/action.rs: Action gains ArchiveSystem{name: String} and CopySystem{source: String, name: String, owner_word: Option<String>} (add them to the round-trip test). New module crates/kapel-pages/src/systemactions.rs: `pub fn archive(core, name) -> Result<Done, Refusal>` with kapel_wire::systemlife::archive_system(core, "kapel", name, &LifeAuthor) where the author is kapel_system::record::LifeAuthor::new of a Who with role Owner and no session; `pub fn copy(core, source, name, owner_word: Option<&str>) -> Result<Done, Refusal>` with kapel_wire::systemword::copy_system_by(core, "kapel", &actor, &LifeAuthor, source, name), actor = Actor::owner_word(reference) when a word reference is given, else Actor::Center (read the current signatures in kapel-system and kapel-wire, they win over this text). A journal write error is Unavailable, every other refusal is Refused with its text; an archive refused because the system is in use or has units at work must name those projects or units in the reason. Done.seq = the seq of the system event written. backend.rs: act dispatches the two actions. Test: copy a system, archive the copy, and archiving a system a project is built by is refused with the project in the reason."""
