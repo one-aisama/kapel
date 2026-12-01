@@ -8443,3 +8443,15 @@ files = ["crates/kapel-wire/src/mergerun.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Second half (R-041, R-077): `run_merge(core, queue, job: &MergeJob, gate: impl FnOnce(&Path) -> Gate) -> Result<MergeOutcome, MergeRunError>` with `MergeJob { repo, merge_folder: PathBuf, main_branch, unit, change: String, code_map: Option<PathBuf> }` and `enum MergeOutcome { Admitted { admitted: Admitted, merge_commit: String }, Failed(Failed), NoResult }`. prepare_merge (BadName / FolderExists returned without removing anything); refs/heads/unit/<unit>, and after a clean merge also <new>^2, must equal job.change, else error ChangeMoved; Check { base: old, stack: [change] }; Conflict -> queue.fail -> Failed; read MapTree BEFORE the gate (nothing the gate writes can freshen a stale map); gate Red -> queue.fail -> Failed; NoResult -> queue unchanged; Green -> admit_and_move. The merge folder is removed on every path after prepare_merge ran, and a failed removal does not hide the outcome. merged / merge_failed events are the caller's. Tests with a closure gate: green sees the merged files, moves main and removes the folder; red gives Failed with main unchanged; no result keeps the queue; a conflict gives Failed; a branch that is not at change gives ChangeMoved."""
+
+# ---------- units added by a sub-center for item P-019: SC-51: notes of the reviews, end-to-end run group D
+
+[[unit]]
+id = "U-695"
+item = "P-019"
+title = "Project run settings: gate errors name the step"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs"]
+size = 45
+check = "cargo test -p kapel-project"
+what = """Review notes on U-662 and U-663, in localproject.rs: a refused gate value names the step (for 'gate.run' and 'gate.timeout' the step's name; for a blank 'gate.name' its position in the list, starting at 1). Add a test that a file without `gate` and without `code_map` parses to an empty list and None. Adjust the existing expected texts, keep every refusal tested."""
