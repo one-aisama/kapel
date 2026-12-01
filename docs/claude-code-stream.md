@@ -55,7 +55,7 @@ A plain `sleep 60` is blocked by Claude Code itself before it runs ("standalone 
 
 ## Not verified
 
-- Denying a tool from the hook itself (a `permissionDecision` in the hook answer) and changing a tool input from a hook; the hook answer was only `{"continue":true}`.
+- Denying a tool from the hook itself (a `permissionDecision` in the hook answer) and changing a tool input from a hook; in the experiment the hook answer was only `{"continue":true}`. For a hook deny or allow Kapel now sends `hookSpecificOutput` with `hookEventName`, `permissionDecision` and `permissionDecisionReason` (functions `hook_deny` and `hook_allow`), but no live run has shown that Claude Code obeys them.
 - A question from the model to the user (`AskUserQuestion`), `set_permission_mode`, `--include-partial-messages`, `control_cancel_request`, `can_use_tool` with `updatedPermissions`.
 - An SSH drop in the middle of a turn (does the remote `claude` stay alive or die), buffering of a large stream, several sessions over one SSH connection.
 - Running without `--setting-sources=` (device settings and permissions may allow tools without asking the program).

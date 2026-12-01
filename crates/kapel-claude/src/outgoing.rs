@@ -66,6 +66,34 @@ pub fn hook_continue(request_id: &str) -> String {
     control_response(request_id, json!({"continue":true}))
 }
 
+// The only place holding the Claude Code field names of a hook decision.
+fn hook_decision(request_id: &str, decision: &str, reason: &str) -> String {
+    control_response(
+        request_id,
+        json!({"hookSpecificOutput":{
+            "hookEventName":"PreToolUse",
+            "permissionDecision":decision,
+            "permissionDecisionReason":reason}}),
+    )
+}
+
+/// Answer to a `PreToolUse` `hook_callback`: allow the tool call, with a reason.
+///
+/// The shape follows the Claude Code hook output format and is not verified by a
+/// live run yet. An allow from a hook may let the call run without a
+/// `can_use_tool` request.
+pub fn hook_allow(request_id: &str, reason: &str) -> String {
+    hook_decision(request_id, "allow", reason)
+}
+
+/// Answer to a `PreToolUse` `hook_callback`: deny the tool call, with a reason.
+///
+/// The shape follows the Claude Code hook output format and is not verified by a
+/// live run yet.
+pub fn hook_deny(request_id: &str, reason: &str) -> String {
+    hook_decision(request_id, "deny", reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +149,27 @@ mod tests {
         );
         same(deny_tool("q", "no"), ok(json!({"behavior":"deny","message":"no"})));
         same(hook_continue("q"), ok(json!({"continue":true})));
+    }
+
+    #[test]
+    fn hook_decision_lines() {
+        assert_eq!(
+            hook_allow("q", "in scope"),
+            concat!(
+                r#"{"response":{"request_id":"q","response":{"hookSpecificOutput":{"#,
+                r#""hookEventName":"PreToolUse","permissionDecision":"allow","#,
+                r#""permissionDecisionReason":"in scope"}},"subtype":"success"},"#,
+                r#""type":"control_response"}"#
+            )
+        );
+        assert_eq!(
+            hook_deny("q", "not \"here\"\nstop"),
+            concat!(
+                r#"{"response":{"request_id":"q","response":{"hookSpecificOutput":{"#,
+                r#""hookEventName":"PreToolUse","permissionDecision":"deny","#,
+                r#""permissionDecisionReason":"not \"here\"\nstop"}},"subtype":"success"},"#,
+                r#""type":"control_response"}"#
+            )
+        );
     }
 }
