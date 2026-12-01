@@ -4,7 +4,6 @@ use kapel_sessions::{Effort, SessionRecord};
 use std::path::Path;
 
 /// The arguments for program `sh` that runs `claude` in `folder`; `extra` goes last.
-#[allow(dead_code, reason = "the local harness that uses it is not there yet")]
 pub(crate) fn claude_args(record: &SessionRecord, claude: &str, folder: &Path, extra: Vec<String>) -> Vec<String> {
     let effort = match record.effort {
         Effort::Low => "low",
