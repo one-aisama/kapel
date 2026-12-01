@@ -27,8 +27,7 @@ impl Prepare {
 
 fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
     let manifest = folder.join("Cargo.toml");
-    // Cargo writes the lock file and its rustc info cache in `target` through a link,
-    // to wherever it leads.
+    // Cargo writes through a link at the lock file or at `target`, to wherever it leads.
     let linked = |name| folder.join(name).is_symlink();
     if ["Cargo.toml", "Cargo.lock", "target"].into_iter().any(linked) {
         return None;
@@ -49,6 +48,8 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64) -> Option<i32> {
         .env("HOME", &host.home)
         .env("CARGO_HOME", &host.cargo_home)
         .env("RUSTUP_HOME", &host.rustup_home)
+        // A link inside a real `target` must not receive the rustc info cache.
+        .env("CARGO_CACHE_RUSTC_INFO", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -158,6 +159,21 @@ mod tests {
             assert_eq!(temp.fetch()?, None, "{name}");
             assert_eq!(fs::read_to_string(&target)?, MANIFEST);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rustc_info_cache_is_not_written_through_a_link() -> std::io::Result<()> {
+        let temp = Temp::new("linked-rustc-info")?;
+        let unit = temp.0.join("unit");
+        fs::write(unit.join("Cargo.toml"), MANIFEST)?;
+        fs::write(unit.join("src/lib.rs"), "")?;
+        let outside = temp.0.join("outside.txt");
+        fs::write(&outside, "known text")?;
+        fs::create_dir(unit.join("target"))?;
+        symlink(&outside, unit.join("target/.rustc_info.json"))?;
+        assert_eq!(temp.fetch()?, Some(0));
+        assert_eq!(fs::read_to_string(&outside)?, "known text");
         Ok(())
     }
 
