@@ -1,14 +1,18 @@
 //! The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
+use kapel_journal::{Event, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
-use kapel_model::RunOutcome;
-use kapel_runs::local::{Limiter, Step, run_gate};
+use kapel_model::{Role, RunOutcome};
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::sandbox::{BuildDir, Sandbox};
+use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
 use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
@@ -16,6 +20,8 @@ use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
 /// What to merge: `change` is the unit commit held in the queue entry, `folder` a path that was
 /// never used.
 pub struct MergeAsk {
+    /// The project's name; it picks the project store of the merge gate.
+    pub project: String,
     pub repo: PathBuf,
     pub folder: PathBuf,
     pub main_branch: String,
@@ -34,6 +40,8 @@ pub enum Checked {
         new: String,
         tree: MapTree,
         gate: Gate,
+        /// The end of the output of a failed prepare of the gate.
+        prepare_output: Option<String>,
     },
 }
 
@@ -72,14 +80,46 @@ fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, M
             Prepared::Merged { old, new } => {
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
-                let gate = run_gate(&ask.folder, steps, limiter);
-                Ok(Checked::Merged { old, new, tree, gate })
+                let run = match merge_sandbox(Sandbox::default(), &ask.project, &ask.folder) {
+                    Some(sandbox) => run_gate_report(&ask.folder, steps, limiter, &sandbox),
+                    None => GateRun {
+                        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+                        prepare_output: None,
+                    },
+                };
+                let GateRun { gate, prepare_output } = run;
+                Ok(Checked::Merged {
+                    old,
+                    new,
+                    tree,
+                    gate,
+                    prepare_output,
+                })
             }
         }),
     };
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
+}
+
+/// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
+/// the build folder of the project store, so a cargo project gets one of the merge gate's own,
+/// made here. `None` means that it cannot be made, and then the gate must not run (R-077).
+fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Option<Sandbox> {
+    let mut sandbox = Sandbox {
+        project: Some(project.to_owned()),
+        ..base
+    };
+    if folder.join("Cargo.toml").exists() {
+        let store = ProjectStore::new(&sandbox.host.data_home, project.as_ref())?;
+        let path = store.root().join("merge-build");
+        // The store refuses symlinked folders; the sandbox refuses a `path` that is a link.
+        store.create().and_then(|()| fs::create_dir_all(&path)).ok()?;
+        let var = "CARGO_TARGET_DIR".to_owned();
+        sandbox.build = Some(BuildDir { var, path });
+    }
+    Some(sandbox)
 }
 
 /// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
@@ -92,13 +132,22 @@ pub fn settle(core: &mut Core, ran: Ran) -> Settled {
 fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     let Ran { ask, result } = ran;
     let checked = result?;
+    if let Checked::Merged {
+        prepare_output: Some(output),
+        ..
+    } = &checked
+    {
+        record_prepare_failed(core, &ask, output);
+    }
     let branch = format!("refs/heads/unit/{}", ask.unit);
     if rev_parse(&ask.repo, &branch)? != ask.change {
         return Err("the unit branch is not at the queued change".to_owned());
     }
     let (old, merged) = match checked {
         Checked::Conflict { old } => (old, None),
-        Checked::Merged { old, new, tree, gate } => (old, Some((new, tree, gate))),
+        Checked::Merged {
+            old, new, tree, gate, ..
+        } => (old, Some((new, tree, gate))),
     };
     let mut queue = Queue::new(&old);
     let entry = Entry {
@@ -145,6 +194,34 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     }
 }
 
+/// Journals what the failed prepare of the merge gate said (R-041); a failed write is only
+/// printed, the fault stays set in the core.
+fn record_prepare_failed(core: &mut Core, ask: &MergeAsk, output: &str) {
+    let event = Event {
+        seq: 0,
+        kind: "prepare_failed".to_owned(),
+        project: ask.project.clone(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: Some(ask.unit.clone()),
+        attempt: None,
+        run: None,
+        device: None,
+        commit: Some(ask.change.clone()),
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(serde_json::json!({"output": output, "gate": "merge"})),
+    };
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
+}
+
 /// The commit that `rev` names in `repo`.
 fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
     let mut git = Command::new("git");
@@ -160,8 +237,8 @@ fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use kapel_journal::Recorded;
     use std::error::Error;
-    use std::fs;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -208,6 +285,7 @@ mod tests {
         /// Merges `U-1` in the folder `merge` with one step that needs both sides of the merge.
         fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
             let ask = MergeAsk {
+                project: "demo".to_owned(),
                 repo: self.0.join("repo"),
                 folder: self.0.join("merge"),
                 main_branch: "main".to_owned(),
@@ -336,6 +414,43 @@ mod tests {
         let why = "the merge gate gave no result";
         assert!(matches!(settled, Settled::Held(held) if held == why));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn the_merge_gate_has_its_own_build_folder_under_the_project_store() -> Outcome {
+        let temp = Temp::forked("own-build", "unit.rs")?;
+        let folder = temp.0.join("repo");
+        fs::write(folder.join("Cargo.toml"), "")?;
+        let mut base = Sandbox::default();
+        base.host.data_home = temp.0.join("data");
+        let store = ProjectStore::new(&base.host.data_home, "demo".as_ref()).ok_or("no store")?;
+        let sandbox = merge_sandbox(base, "demo", &folder).ok_or("no sandbox")?;
+        assert_eq!(sandbox.project.as_deref(), Some("demo"));
+        let build = sandbox.build.ok_or("no build folder")?;
+        assert_eq!(build.var, "CARGO_TARGET_DIR");
+        assert_ne!(build.path, store.build());
+        assert!(build.path.starts_with(store.root()));
+        assert!(build.path.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_prepare_of_the_merge_gate_is_recorded() -> Outcome {
+        let temp = Temp::forked("settle-prepare", "unit.rs")?;
+        let mut ran = temp.merge(30)?;
+        let Ok(Checked::Merged { prepare_output, .. }) = &mut ran.result else {
+            return Err("expected a merge".into());
+        };
+        *prepare_output = Some("no network".to_owned());
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        settle(&mut core, ran);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let event = events.find(|event| event.kind == "prepare_failed").ok_or("no event")?;
+        assert_eq!((event.who.role, event.project.as_str()), (Role::Program, "demo"));
+        assert_eq!(event.unit.as_deref(), Some("U-1"));
+        let data = serde_json::json!({"output": "no network", "gate": "merge"});
+        assert_eq!(event.data, Some(data));
         Ok(())
     }
 
