@@ -23,6 +23,7 @@ pub mod state;
 pub mod stream;
 pub mod wake;
 pub mod workerinput;
+pub mod workrules;
 pub mod workway;
 pub mod writeguard;
 
@@ -51,5 +52,6 @@ pub use state::{SessionState, TransitionError, Trigger, next};
 pub use stream::{NewEvent, map_incoming};
 pub use wake::{WaitDecision, WaitInput, decide_wait};
 pub use workerinput::{InputError, WorkerInput, check_worker_input};
+pub use workrules::{executor_rules, reviewer_rules};
 pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
 pub use writeguard::{WriteRefused, check_write_on};
