@@ -1,8 +1,10 @@
 //! Stale code map check and rebuild on disk (R-092).
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::Path;
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::codemap::{SourceFile, build_map};
 
@@ -82,15 +84,33 @@ pub fn check_map(root: &Path, map_path: &Path) -> io::Result<MapState> {
     }
 }
 
-/// Writes the built map over whatever is there; with a missing header nothing is written.
+/// Replaces the map file with the built map; with a missing header nothing is written.
 pub fn rebuild_map(root: &Path, map_path: &Path) -> io::Result<MapState> {
     match build_map(&collect_sources(root)?) {
         Ok(text) => {
-            fs::write(map_path, text)?;
+            replace_file(map_path, text.as_bytes())?;
             Ok(MapState::Fresh)
         }
         Err(missing) => Ok(MapState::MissingHeader(missing)),
     }
+}
+
+/// Writes a new temporary file beside `path`, syncs it and renames it over `path`, so a crash
+/// or a full disk never leaves `path` cut off.
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_file_name(format!(".code-map-{}-{call}.tmp", process::id()));
+    let mut file = File::create_new(&temporary)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // Closed before the rename and the removal: Windows may refuse them on an open file.
+    drop(file);
+    let replaced = written.and_then(|()| fs::rename(&temporary, path));
+    if replaced.is_err() {
+        // The first error is the one to report, so a failed removal is ignored.
+        drop(fs::remove_file(&temporary));
+    }
+    replaced
 }
 
 #[cfg(test)]
@@ -246,6 +266,38 @@ mod tests {
             fs::write(root.map(), &edited)?;
             assert_eq!(check_map(&root.0, &root.map())?, MapState::Stale, "{edited:?}");
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rebuild_replaces_the_map_and_a_hard_link_keeps_the_old_text() -> io::Result<()> {
+        let root = TestRoot::new("replace", "//! Demo.\n")?;
+        let old = root.0.join("old-map.md");
+        fs::write(root.map(), "old text\n")?;
+        fs::hard_link(root.map(), &old)?;
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        assert_eq!(fs::read_to_string(old)?, "old text\n");
+        assert_eq!(check_map(&root.0, &root.map())?, MapState::Fresh);
+        Ok(())
+    }
+
+    #[test]
+    fn successful_and_failed_rebuilds_leave_no_extra_file() -> io::Result<()> {
+        let root = TestRoot::new("noextra", "//! Demo.\n")?;
+        let names = || -> io::Result<Vec<_>> {
+            let entries = fs::read_dir(&root.0)?.map(|entry| Ok(entry?.file_name()));
+            let mut names = entries.collect::<io::Result<Vec<_>>>()?;
+            names.sort();
+            Ok(names)
+        };
+        assert_eq!(rebuild_map(&root.0, &root.map())?, MapState::Fresh);
+        assert_eq!(names()?, ["code-map.md", "crates"]);
+        fs::remove_file(root.map())?;
+        fs::create_dir(root.map())?;
+        fs::write(root.map().join("kept"), "")?;
+        assert!(rebuild_map(&root.0, &root.map()).is_err());
+        assert_eq!(names()?, ["code-map.md", "crates"]);
         Ok(())
     }
 }
