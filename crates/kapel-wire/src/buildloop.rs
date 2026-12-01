@@ -968,8 +968,8 @@ pub(crate) mod tests {
             Err(LoopError::Move(MoveRecordError::Core(CoreError::JournalFault(_))))
         ));
         assert_eq!(executor.launched, ["U-2", "U-3"]);
-        let u2 = ("run_started".to_string(), "U-2".to_string());
-        assert_eq!(started, [[u2].as_slice(), &u3].concat());
+        // The failed record after the launch of U-2 rolls its whole batch back, `run_started` too (R-099).
+        assert_eq!(started, u3);
         Ok(())
     }
 }
