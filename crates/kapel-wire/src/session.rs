@@ -43,6 +43,9 @@ pub fn record_permission_answered(core: &mut Core, rec: &SessionRecord, project:
     let mut new = created_event(rec, project);
     new.kind = "permission_answered".into();
     new.data = serde_json::json!({"session": rec.number, "device": rec.device});
+    if let (Some(connection), Some(o)) = (&rec.connection, new.data.as_object_mut()) {
+        o.insert("connection".into(), connection.clone().into());
+    }
     let event = new.into_event(core.next_seq()?);
     core.append(event).cloned()
 }
@@ -78,6 +81,7 @@ mod tests {
             variant: RoleVariant::Executor,
             resumes: None,
             started_by: None,
+            connection: None,
         }
     }
 
@@ -133,7 +137,8 @@ mod tests {
         let dir = TestDir::new("session", "restart")?;
         let path = dir.join("j.jsonl");
         let mut core = Core::open(&path)?;
-        let rec = rec();
+        let mut rec = rec();
+        rec.connection = Some("conn-a".into());
         record_created(&mut core, &rec, "p")?;
         let init = json!({"type": "system", "subtype": "init", "model": "m", "capabilities": ["a"]});
         record_incoming(&mut core, &rec, "p", &incoming(init))?;
@@ -143,7 +148,9 @@ mod tests {
             registry_of(&core).get("S-1").ok_or("missing")?.state,
             Some(SessionState::WaitingPermission)
         );
-        record_permission_answered(&mut core, &rec, "p")?;
+        let answered = record_permission_answered(&mut core, &rec, "p")?;
+        let data = answered.event().data.as_ref().ok_or("no data")?;
+        assert_eq!(data["connection"], "conn-a");
         let before = registry_of(&core);
         let entry = before.get("S-1").ok_or("missing")?;
         assert_eq!(entry.state, Some(SessionState::Working));

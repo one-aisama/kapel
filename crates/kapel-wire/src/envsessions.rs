@@ -58,6 +58,7 @@ mod tests {
                 variant: RoleVariant::Executor,
                 resumes: None,
                 started_by: None,
+                connection: None,
             };
             core.record(created_event(&record, project).into_event(0))?;
             for kind in kinds {

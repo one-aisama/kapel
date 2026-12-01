@@ -343,6 +343,7 @@ mod tests {
                 variant: RoleVariant::Executor,
                 resumes: None,
                 started_by: None,
+                connection: None,
             };
             core.record(created_event(&session, project).into_event(0))?;
             for id in [waiting, started] {

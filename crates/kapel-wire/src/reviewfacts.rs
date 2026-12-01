@@ -98,6 +98,7 @@ mod tests {
             variant: variant_for(role)?,
             resumes: None,
             started_by: None,
+            connection: None,
         })
     }
 
