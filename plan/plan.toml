@@ -8353,3 +8353,25 @@ files = ["crates/kapel-code/src/diff.rs"]
 size = 60
 check = "cargo test -p kapel-code"
 what = """R-052, R-056. diff.rs: (1) unquote decodes git's escaped bytes with from_utf8_lossy, so a path that is not valid UTF-8 is silently changed; make parse_diff return a DiffError with the diff line number and reason `path is not valid UTF-8` instead (every place that reads a path, the `---`/`+++` headers and the `diff --git` header-only entries). A header that is not quoted stays as written. (2) Add `pub fn parse_diff_bytes(diff: &[u8]) -> Result<Vec<FileDiff>, DiffError>` for the raw output of git: bytes that are not valid UTF-8 give a DiffError whose line is the 1-based line of the first bad byte and whose reason is `diff is not valid UTF-8`; valid bytes go to parse_diff. Do not touch other crates (the caller that reads git is switched later). Tests: an escaped invalid byte in a quoted path is an error at its line; bad bytes on line 5 of a diff are reported at line 5; valid bytes parse the same as the text."""
+
+# ---------- units added by a sub-center for item P-020: SC-54: R-042 ready check on the journal
+
+[[unit]]
+id = "U-687"
+item = "P-020"
+title = "kapel-reqs: read a version's release record and the owner's version words from the journal"
+deps = []
+files = ["crates/kapel-reqs/src/releaselog.rs", "crates/kapel-reqs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """R-042 (docs/requirements-decisions.md, bullet 'R-042'). New public module crates/kapel-reqs/src/releaselog.rs: lookups over journal events (&[kapel_journal::Recorded], in journal order; the position in the slice decides, never at_ms). (1) The position of the release of a version of a project: the first event of kind 'version_released' whose event.project equals the project and whose data field 'version' equals the version's text (kapel_merge::version::Version, Display). A 'version_declined' event is not a release. The writer is crates/kapel-wire/src/release.rs (read it, do not change it; do not add a dependency on kapel-wire). (2) The latest owner's word on that version in a given slice of events: an event of kind 'owner_word' with who.role Owner whose data deserializes to kapel_word::OwnerWord (as crates/kapel-wire/src/word.rs writes it), of kind WordKind::Version, with subject.project equal to the project and subject.target equal to the version's text; the project of the event envelope is NOT used for words (the writer does not set it). Anything else is skipped. Returns the whole OwnerWord. Tests on a real journal (kapel_journal::Journal and read_all) in a temp folder removed by a drop guard (see the TmpDir in freshness.rs); keep the test journal helper small and reusable by ready.rs tests (a cfg(test) pub(crate) item). Cases: release found at its position; other project, other version and 'version_declined' give none; the latest word wins; a word of another kind, project, target or of a non-Owner role is skipped; word at_ms values do not change the order."""
+
+[[unit]]
+id = "U-688"
+item = "P-020"
+title = "kapel-reqs: ready only with the owner's yes before the version's release record"
+deps = ["U-687"]
+files = ["crates/kapel-reqs/src/ready.rs", "crates/kapel-reqs/src/releaselog.rs"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-042 (docs/requirements-decisions.md, bullet 'R-042'). Change crates/kapel-reqs/src/ready.rs: ready(version, project, events: &[kapel_journal::Recorded]) -> Result<Ready, NotReady>, using releaselog.rs. The caller no longer passes Channels or a word. Rules, by journal position only: no release record of this project and version -> NotStable. The latest version word BEFORE the release record must exist (else NoWord, also when the only yes comes after the release record) and say yes (No -> VerdictNo, no verdict -> NoVerdict). The latest version word in the WHOLE journal must also say yes, so a later no wins (VerdictNo, NoVerdict). Ready carries the version and the word that stood before the release. Remove the variants OtherKind, OtherProject and OtherVersion: such words are skipped (nothing outside this file uses them). Tests on a real journal in a temp folder with a drop guard (reuse the test helper of releaselog.rs): yes then release is ready; release only in another project or only declined -> NotStable; no word -> NoWord; yes written after the release -> NoWord; yes then no then release -> VerdictNo; yes, release, no -> VerdictNo; yes, release, no, yes is ready; a word without a verdict -> NoVerdict before and after the release; a yes of another kind, project or version before the release -> NoWord. Keep the existing test no_unit_status_is_ready unchanged. Do not remove the kapel-merge dependency. Replace the old Channels-based tests by the journal ones (the cases they cover stay covered)."""
