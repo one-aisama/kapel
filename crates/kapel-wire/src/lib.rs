@@ -22,6 +22,8 @@ pub mod giveout;
 mod handin;
 pub mod inbox;
 #[cfg(test)]
+mod lifecycle_system_tests;
+#[cfg(test)]
 mod lifecycle_tests;
 pub mod linecount;
 pub mod linestart;
