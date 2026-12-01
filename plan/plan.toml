@@ -9647,3 +9647,25 @@ files = ["crates/kapel-wire/src/rulescheck.rs"]
 size = 35
 check = "cargo test -p kapel-wire"
 what = """R-085, R-099, R-051. Review note: no test makes the write fail through change_core_limit in crates/kapel-wire/src/rulescheck.rs. Add one test (tests only): make the journal write fail the way the failed-write tests of settingslog.rs do (append a note with seq u64::MAX); change_core_limit returns an error, the caller's settings stay as before and the journal holds no new event."""
+
+# ---------- cut of U-746 by the center: over size: 168 added lines against 150. U-746 dropped; its draft is on unit/U-746.
+
+[[unit]]
+id = "U-800"
+item = "P-028"
+title = "the owner's withdrawal of a device is journaled and applied"
+deps = ["U-745"]
+files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/devicewithdraw.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-137, R-099, R-124. Module devicewithdraw.rs in kapel-wire from the draft: DeviceWithdrawError, withdraw_device (journal first: device_retired by the owner, then one run_unpinned per run of list.pinned_to; pool and list change only after every write) with its doc comment, the module line in lib.rs, the code map. Tests in this part: only the test setup (it may be shortened to what the kept tests use) and a_withdrawn_device_frees_the_queue_and_keeps_the_going_run. Leave unknown_and_twice_withdrawn_devices_write_nothing and a_failed_write_leaves_pool_and_list_as_before to the next unit."""
+
+[[unit]]
+id = "U-801"
+item = "P-028"
+title = "tests: refused and failed withdrawals change nothing"
+deps = ["U-800"]
+files = ["crates/kapel-wire/src/devicewithdraw.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Test only (R-137, R-099). Add to devicewithdraw.rs from the draft on branch unit/U-746 the tests unknown_and_twice_withdrawn_devices_write_nothing and a_failed_write_leaves_pool_and_list_as_before. Draft: `git show unit/U-746:crates/kapel-wire/src/devicewithdraw.rs`; take only these two tests."""
