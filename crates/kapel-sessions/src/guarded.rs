@@ -1,33 +1,37 @@
-//! Write guard applied to a session's permission requests (R-016).
+//! Write guard applied to a session's permission requests: file writes and Bash commands (R-057, R-016).
 
 use std::path::{Path, PathBuf};
 
+use crate::bashguard::check_command;
 use crate::decision::{Decision, PermRequest, PermRule, decide};
 use crate::writeguard::check_write;
 
-/// The input field holding the target path, for the tools that write files.
-fn path_field(tool: &str) -> Option<&'static str> {
+/// The input field the guard reads, for the tools that write files or run commands.
+fn guarded_field(tool: &str) -> Option<&'static str> {
     match tool {
-        "Edit" | "Write" => Some("file_path"),
+        "Edit" | "MultiEdit" | "Write" => Some("file_path"),
         "NotebookEdit" => Some("notebook_path"),
+        "Bash" => Some("command"),
         _ => None,
     }
 }
 
-/// [`decide`] behind the write guard. `write_roots` is `None` for an unrestricted session;
-/// otherwise a write outside the roots is denied whatever the rules say.
-pub fn decide_guarded(rules: &[PermRule], req: &PermRequest, write_roots: Option<&[PathBuf]>) -> Decision {
-    let (Some(roots), Some(field)) = (write_roots, path_field(&req.tool_name)) else {
-        return decide(rules, req);
-    };
-    let refusal = match req.input.get(field).and_then(|v| v.as_str()) {
+/// Why the write guard refuses a tool use under these roots; `None` if it has no objection.
+pub(crate) fn objection(tool_name: &str, input: &serde_json::Value, roots: &[PathBuf]) -> Option<String> {
+    let field = guarded_field(tool_name)?;
+    let why = match input.get(field).and_then(|v| v.as_str()) {
+        Some(command) if tool_name == "Bash" => check_command(command, roots).err().map(|e| e.to_string()),
         Some(path) => check_write(Path::new(path), roots).err().map(|e| e.to_string()),
-        None => Some(format!("tool {} has no string input.{field}", req.tool_name)),
+        None => Some(format!("tool {tool_name} has no string input.{field}")),
     };
-    match refusal {
-        Some(why) => Decision::Deny {
-            reason: format!("write guard: {why}"),
-        },
+    why.map(|why| format!("write guard: {why}"))
+}
+
+/// [`decide`] behind the write guard. `write_roots` is `None` for an unrestricted session;
+/// otherwise a use the guard objects to is denied whatever the rules say.
+pub fn decide_guarded(rules: &[PermRule], req: &PermRequest, write_roots: Option<&[PathBuf]>) -> Decision {
+    match write_roots.and_then(|roots| objection(&req.tool_name, &req.input, roots)) {
+        Some(reason) => Decision::Deny { reason },
         None => decide(rules, req),
     }
 }
@@ -39,8 +43,9 @@ mod tests {
     use super::*;
     use crate::decision::{Asker, Class, Effect};
 
-    const WRITE_TOOLS: [(&str, &str); 3] = [
+    const WRITE_TOOLS: [(&str, &str); 4] = [
         ("Edit", "file_path"),
+        ("MultiEdit", "file_path"),
         ("Write", "file_path"),
         ("NotebookEdit", "notebook_path"),
     ];
@@ -150,9 +155,40 @@ mod tests {
 
     #[test]
     fn other_tools_are_unchanged() {
-        for tool in ["Read", "Bash"] {
+        for tool in ["Read", "Grep"] {
             let req = request(tool, json!({ "file_path": repo("a.rs") }));
             assert_unchanged(&req, Some(&[]));
+        }
+    }
+
+    #[test]
+    fn command_naming_an_outside_path_is_denied() {
+        let command = format!("cat {}", repo("a.rs").display());
+        let req = request("Bash", json!({ "command": command }));
+        assert_refused(&req, &roots(), "path is outside the worktrees");
+    }
+
+    #[test]
+    fn missing_or_non_string_command_is_denied() {
+        for input in [Value::Null, json!({}), json!({ "command": 7 })] {
+            assert_refused(&request("Bash", input), &roots(), "command");
+        }
+    }
+
+    #[test]
+    fn command_within_the_roots_falls_through_to_the_rules() {
+        let inside = format!("cat {}", repo("wt/U-1/a.rs").display());
+        for command in ["cargo test -p a", "cat src/a.rs", inside.as_str()] {
+            let req = request("Bash", json!({ "command": command }));
+            assert_unchanged(&req, Some(&roots()));
+        }
+    }
+
+    #[test]
+    fn unrestricted_session_runs_any_command() {
+        let command = format!("cat {}", repo("a.rs").display());
+        for input in [json!({ "command": command }), Value::Null] {
+            assert_unchanged(&request("Bash", input), None);
         }
     }
 }
