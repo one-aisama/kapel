@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod change;
+pub mod connection;
 pub mod content;
 pub mod copy;
 pub mod edit;
