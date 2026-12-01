@@ -10240,3 +10240,25 @@ files = ["crates/kapel-runs/src/prepare.rs"]
 size = 45
 check = "cargo test -p kapel-runs"
 what = """R-077 and the build decision that a start error is no result (docs/requirements-decisions.md, group D of the end-to-end run). Non-blocking review note: prepare runs cargo and rustup through `timeout`, which exits 125 (timeout itself failed), 126 (command found but not executable) or 127 (command not found). Today these count as a prepare failure, so a device without cargo or rustup turns a unit red after three gates. In prepare.rs the shared reading of the exit code maps 125, 126 and 127 to None (no result, so nothing is counted), for rustup, cargo locate-project and cargo fetch alike. Cargo and rustup themselves do not use these codes. Tests with a controlled host.path (a temp folder holding fake or non-executable files; `timeout` itself must still be found): cargo not found gives None; a non-executable cargo gives None; a fake cargo that exits 101 still gives 101; with a toolchain pin and no rustup the result is None and cargo is not started."""
+
+# ---------- units added by a sub-center for item P-005: SC-67: review notes of U-795 and U-797, a failure count per fingerprint and one time limit for the whole prepare
+
+[[unit]]
+id = "U-854"
+item = "P-005"
+title = "kapel-runs: each manifest and lock has its own prepare failure count"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """R-077, center decision B. Non-blocking review note of the wiring unit: there is one counter file per project store, so units of one project with different broken manifests reset each other's count, and any other unit's good prepare clears it; with parallel units a broken one could stay without result for ever. In local.rs the counter file becomes one per fingerprint, <store root>/prepare.failures.<fingerprint> (record_failure and clear of failures.rs are used as they are). A successful prepare clears only the file of its own fingerprint. Nothing else changes. Adapt the existing tests to the new file name without weakening them (a changed manifest still starts at no result; a successful prepare of the same fingerprint still restarts its count). One existing case relies on another manifest resetting the row: keep a check that a changed manifest starts at no result. New test with two folders under the same parent (one store): folder A broken fails twice, then folder B with another manifest fails or succeeds, then the third gate of A is red."""
+
+[[unit]]
+id = "U-855"
+item = "P-005"
+title = "kapel-runs: one time limit for the whole prepare"
+deps = ["U-854"]
+files = ["crates/kapel-runs/src/prepare.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """R-077 and the recorded build decision that prepare runs at most 600 s (docs/requirements-decisions.md, gate prepare and sandbox). Non-blocking review note: the toolchain install, cargo locate-project and cargo fetch each get the full timeout_secs, so one prepare can take three times the limit. In prepare.rs one deadline (std Instant) is taken at the start of the prepare; every command gets as its `timeout` argument the whole seconds that remain, rounded up and at least 1; when no time remains the next command is not started and the result is None. The public signatures do not change. Test with fake rustup and cargo scripts on a controlled host.path: a fake rustup that sleeps 2 s with a limit of 3 s followed by a fake cargo that sleeps 2 s gives None in total (today each command is within its own limit); with a generous limit the same fakes give 0. Keep the test's sleeps short."""
