@@ -1,4 +1,4 @@
-//! The draft of a new project, answered step by step: name, primary connection, device (R-142).
+//! The draft of a new project, answered step by step: name, primary connection, device, folder (R-142).
 
 /// The steps of a new project, in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +45,7 @@ pub struct NewProject {
     primary: Option<Primary>,
     chosen_device: Option<String>,
     device_answered: bool,
+    folder: Option<FolderChoice>,
 }
 
 impl NewProject {
@@ -56,8 +57,10 @@ impl NewProject {
             Step::PrimaryConnection
         } else if !self.device_answered {
             Step::Device
-        } else {
+        } else if self.folder.is_none() {
             Step::Folder
+        } else {
+            Step::MoreConnections
         }
     }
 
@@ -76,6 +79,10 @@ impl NewProject {
         self.chosen_device.as_deref().or(default)
     }
 
+    pub fn folder(&self) -> Option<&FolderChoice> {
+        self.folder.as_ref()
+    }
+
     pub fn set_name(&mut self, name: &str, taken: &[String]) -> Result<(), DraftError> {
         filled("name", name)?;
         if taken.iter().any(|other| other == name) {
@@ -90,10 +97,11 @@ impl NewProject {
         self.reached(Step::PrimaryConnection)?;
         filled("connection", name)?;
         filled("device", device)?;
-        self.primary = Some(Primary {
+        let primary = Primary {
             name: name.to_string(),
             device: device.to_string(),
-        });
+        };
+        self.change_device(|draft| draft.primary = Some(primary));
         Ok(())
     }
 
@@ -101,7 +109,7 @@ impl NewProject {
     pub fn choose_device(&mut self, device: &str) -> Result<(), DraftError> {
         self.reached(Step::Device)?;
         filled("device", device)?;
-        self.chosen_device = Some(device.to_string());
+        self.change_device(|draft| draft.chosen_device = Some(device.to_string()));
         self.device_answered = true;
         Ok(())
     }
@@ -109,8 +117,19 @@ impl NewProject {
     /// Answers the device step with the default, which then follows the primary connection.
     pub fn accept_device(&mut self) -> Result<(), DraftError> {
         self.reached(Step::Device)?;
-        self.chosen_device = None;
+        self.change_device(|draft| draft.chosen_device = None);
         self.device_answered = true;
+        Ok(())
+    }
+
+    /// Answers the folder step with an absolute path on the device.
+    pub fn set_folder(&mut self, choice: FolderChoice) -> Result<(), DraftError> {
+        self.reached(Step::Folder)?;
+        filled("folder", &choice.path)?;
+        if !choice.path.starts_with('/') {
+            return Err(DraftError::NotAbsolute(choice.path));
+        }
+        self.folder = Some(choice);
         Ok(())
     }
 
@@ -119,6 +138,15 @@ impl NewProject {
             return Err(DraftError::NotYet(step));
         }
         Ok(())
+    }
+
+    /// Applies a change; the folder is on the device, so a new device removes it.
+    fn change_device(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.device().map(str::to_string);
+        change(self);
+        if self.device() != before.as_deref() {
+            self.folder = None;
+        }
     }
 }
 
@@ -135,11 +163,19 @@ mod tests {
 
     type Answer = fn(&mut NewProject) -> Result<(), DraftError>;
 
-    const IN_ORDER: [Answer; 3] = [
+    const IN_ORDER: [Answer; 4] = [
         |draft| draft.set_name("p", &[]),
         |draft| draft.set_primary("main", "a"),
         |draft| draft.accept_device(),
+        |draft| draft.set_folder(folder("/work/p")),
     ];
+
+    fn folder(path: &str) -> FolderChoice {
+        FolderChoice {
+            path: path.to_string(),
+            create: true,
+        }
+    }
 
     fn answered(count: usize) -> NewProject {
         let mut draft = NewProject::default();
@@ -150,8 +186,14 @@ mod tests {
     }
 
     #[test]
-    fn first_steps_come_in_order() {
-        let steps = [Step::Name, Step::PrimaryConnection, Step::Device, Step::Folder];
+    fn steps_come_in_order() {
+        let steps = [
+            Step::Name,
+            Step::PrimaryConnection,
+            Step::Device,
+            Step::Folder,
+            Step::MoreConnections,
+        ];
         for (count, step) in steps.into_iter().enumerate() {
             assert_eq!(answered(count).step(), step);
         }
@@ -188,9 +230,30 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_device_removes_the_folder() {
+        // The answer, then whether the folder is kept; each row goes on from the one before.
+        let table: [(Answer, bool); 6] = [
+            (|draft| draft.set_primary("other", "a"), true),
+            (|draft| draft.set_primary("other", "b"), false),
+            (|draft| draft.choose_device("b"), true),
+            (|draft| draft.set_primary("third", "c"), true),
+            (|draft| draft.accept_device(), false),
+            (|draft| draft.choose_device("d"), false),
+        ];
+        let mut draft = answered(4);
+        for (answer, kept) in table {
+            assert_eq!(answer(&mut draft), Ok(()));
+            let expected = kept.then(|| folder("/work/p"));
+            let step = if kept { Step::MoreConnections } else { Step::Folder };
+            assert_eq!((draft.folder(), draft.step()), (expected.as_ref(), step));
+            assert_eq!(draft.set_folder(folder("/work/p")), Ok(()));
+        }
+    }
+
+    #[test]
     fn refusals_change_nothing() {
-        use DraftError::{Blank, NameTaken, NotYet};
-        let table: [(usize, Answer, DraftError); 8] = [
+        use DraftError::{Blank, NameTaken, NotAbsolute, NotYet};
+        let table: [(usize, Answer, DraftError); 11] = [
             (
                 0,
                 |draft| draft.set_primary("main", "a"),
@@ -198,7 +261,14 @@ mod tests {
             ),
             (1, |draft| draft.choose_device("a"), NotYet(Step::Device)),
             (1, |draft| draft.accept_device(), NotYet(Step::Device)),
+            (2, |draft| draft.set_folder(folder("/work/p")), NotYet(Step::Folder)),
             (0, |draft| draft.set_name(" ", &[]), Blank("name")),
+            (3, |draft| draft.set_folder(folder(" ")), Blank("folder")),
+            (
+                3,
+                |draft| draft.set_folder(folder("work/p")),
+                NotAbsolute("work/p".to_string()),
+            ),
             (2, |draft| draft.choose_device(" "), Blank("device")),
             (2, |draft| draft.set_primary(" ", "b"), Blank("connection")),
             (2, |draft| draft.set_primary("other", ""), Blank("device")),
