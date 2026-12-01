@@ -161,8 +161,9 @@ fn isolated(program: &str, host: &Host, timeout_secs: u64, log: Option<&File>) -
 
 fn exit_code(status: ExitStatus) -> Option<i32> {
     let code = status.code()?;
-    // 124 is the code of a timeout; 128+N means killed by signal N.
-    (!matches!(code, 124 | 129..=192)).then_some(code)
+    // 124 is the code of a timeout; 125..=127 mean it failed itself or could not start the
+    // command (cargo and rustup do not use them); 128+N means killed by signal N.
+    (!matches!(code, 124..=127 | 129..=192)).then_some(code)
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -178,6 +179,19 @@ mod tests {
     const PIN: &str = "[toolchain]\nchannel = \"1.90.0\"\ncomponents = [\"clippy\"]\n";
 
     struct Temp(PathBuf);
+
+    /// An executable shell script at `path`.
+    fn fake(path: &Path, body: &str) -> std::io::Result<()> {
+        // Another process writes it: a test that forks while this one holds the file open
+        // for writing would make running it fail as busy.
+        let written = Command::new("sh")
+            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(path)
+            .arg(body)
+            .status()?;
+        assert!(written.success());
+        Ok(())
+    }
 
     impl Temp {
         /// A fresh folder holding an empty project folder `unit`.
@@ -220,14 +234,7 @@ mod tests {
             let cargo = "echo \"$1 ${RUSTUP_TOOLCHAIN-unset}\" >> \"$HOME/cargo.txt\"\n\
                          [ \"$1\" != locate-project ] || echo \"$HOME/unit/Cargo.toml\"";
             for (name, body) in [("rustup", rustup.as_str()), ("cargo", cargo)] {
-                // Another process writes it: a test that forks while this one holds the file
-                // open for writing would make running it fail as busy.
-                let written = Command::new("sh")
-                    .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\""])
-                    .arg(bin.join(name))
-                    .arg(body)
-                    .status()?;
-                assert!(written.success());
+                fake(&bin.join(name), body)?;
             }
             let mut host = self.host()?;
             let mut path = bin.into_os_string();
@@ -238,6 +245,21 @@ mod tests {
             let code = Prepare::CargoFetch.run_logged(&unit, &host, 60, &log);
             let read = |name| fs::read_to_string(self.0.join(name)).unwrap_or_default();
             Ok((code, read("rustup.txt"), read("cargo.txt"), read("log.txt")))
+        }
+
+        /// A project, and a host whose path is the folder `bin` alone, which holds only a
+        /// link to the real `timeout`: no `cargo` or `rustup` of this device is found.
+        fn only_timeout_on_path(&self) -> std::io::Result<Host> {
+            fs::write(self.0.join("unit/Cargo.toml"), MANIFEST)?;
+            let mut host = self.host()?;
+            let caller = Host::from_env();
+            let mut found = std::env::split_paths(&caller.path);
+            let timeout = found.find_map(|dir| Some(dir.join("timeout")).filter(|p| p.is_file()));
+            let bin = self.0.join("bin");
+            fs::create_dir(&bin)?;
+            symlink(timeout.ok_or(ErrorKind::NotFound)?, bin.join("timeout"))?;
+            host.path = bin.into_os_string();
+            Ok(host)
         }
 
         fn fetch(&self) -> std::io::Result<Option<i32>> {
@@ -439,6 +461,41 @@ mod tests {
         assert_eq!(code, Some(1));
         assert_eq!((rustup.as_str(), cargo.as_str()), ("", ""));
         assert!(log.contains("path"), "{log}");
+        Ok(())
+    }
+
+    #[test]
+    fn cargo_that_cannot_start_gives_no_result() -> std::io::Result<()> {
+        // No `cargo` at all, then a file of that name that cannot be executed.
+        for (test, file) in [("no-cargo", None), ("plain-cargo", Some("cargo"))] {
+            let temp = Temp::new(test)?;
+            let host = temp.only_timeout_on_path()?;
+            if let Some(name) = file {
+                fs::write(temp.0.join("bin").join(name), "#!/bin/sh\nexit 0\n")?;
+            }
+            let code = Prepare::CargoFetch.run(&temp.0.join("unit"), &host, 60);
+            assert_eq!(code, None, "{test}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failing_cargo_keeps_its_code() -> std::io::Result<()> {
+        let temp = Temp::new("cargo-101")?;
+        let host = temp.only_timeout_on_path()?;
+        fake(&temp.0.join("bin/cargo"), "exit 101")?;
+        assert_eq!(Prepare::CargoFetch.run(&temp.0.join("unit"), &host, 60), Some(101));
+        Ok(())
+    }
+
+    #[test]
+    fn pin_without_rustup_gives_no_result_and_cargo_is_not_run() -> std::io::Result<()> {
+        let temp = Temp::new("no-rustup")?;
+        let host = temp.only_timeout_on_path()?;
+        fs::write(temp.0.join("unit/rust-toolchain.toml"), PIN)?;
+        fake(&temp.0.join("bin/cargo"), ": > \"$HOME/cargo.txt\"")?;
+        assert_eq!(Prepare::CargoFetch.run(&temp.0.join("unit"), &host, 60), None);
+        assert!(!temp.0.join("cargo.txt").exists());
         Ok(())
     }
 
