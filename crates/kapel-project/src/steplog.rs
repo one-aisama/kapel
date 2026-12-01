@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 const STEP_DONE: &str = "project_step_done";
 
-/// Builds the event of a passed step; the journal writer sets `seq`.
+/// Builds the event of a passed step with `seq` 0; `Journal::append` assigns no number and writes `seq` as given.
 pub fn step_event(project: &str, step: Step, who: Who) -> Event {
     Event {
         seq: 0,
