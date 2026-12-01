@@ -1,4 +1,4 @@
-//! Types of the structure and jobs pages of the client link (R-127, R-122).
+//! Types of the structure, jobs and processes pages of the client link (R-120, R-127, R-122).
 
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +104,28 @@ pub struct Jobs {
     pub journal: Vec<FinishedJob>,
 }
 
+/// A machine on the Processes page; a figure that is not known is absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+    pub name: String,
+    pub state: String,
+    pub busy: Option<u32>,
+    pub places: Option<u32>,
+    pub memory_used_mb: Option<u64>,
+    pub memory_total_mb: Option<u64>,
+    pub cpu_percent: Option<u32>,
+}
+
+/// The Processes page: the machines and the jobs of all projects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Processes {
+    pub machines: Vec<Machine>,
+    pub active: Vec<Job>,
+    pub journal: Vec<FinishedJob>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +180,27 @@ mod tests {
         let line = serde_json::to_string(&jobs)?;
         assert!(!line.contains('\n'), "{line}");
         assert_eq!(serde_json::from_str::<Jobs>(&line)?, jobs);
+        Ok(())
+    }
+
+    #[test]
+    fn processes_with_a_machine_without_figures_round_trip_through_one_json_line() -> Result<(), serde_json::Error> {
+        let processes = Processes {
+            machines: vec![Machine {
+                name: "m".to_string(),
+                state: "s".to_string(),
+                busy: None,
+                places: None,
+                memory_used_mb: None,
+                memory_total_mb: None,
+                cpu_percent: None,
+            }],
+            active: Vec::new(),
+            journal: Vec::new(),
+        };
+        let line = serde_json::to_string(&processes)?;
+        assert!(!line.contains('\n'), "{line}");
+        assert_eq!(serde_json::from_str::<Processes>(&line)?, processes);
         Ok(())
     }
 }
