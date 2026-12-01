@@ -12774,3 +12774,25 @@ files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/answer.rs"]
 size = 50
 check = "cargo test -p kapel-pages"
 what = """R-080, R-082, R-124: crates/kapel-pages/src/live.rs: Live gains `fn version_answered(&mut self, core: &mut kapel_core::core::Core, project: &str, version: &str) -> Result<(), Refusal>` (default Ok; doc: called after the owner's yes or no on a version release is journaled, so the program can release or handle the no). answer.rs: for an inbox item of kind version_release, after the batch that records the word and the answer succeeded, call live.version_answered with the item's project and subject (the version); its refusal is returned as Refusal::Refused whose text says that the answer is recorded, followed by the hook's reason. Nothing is called for other kinds or when the answer was refused. Test: a stand-in Live gets project and version once for a yes and for a no, nothing for another kind, and a failing hook leaves the journaled answer in place."""
+
+# ---------- units added by a sub-center for item P-013: SC-80: safety wiring: main never moves while the journal is faulted
+
+[[unit]]
+id = "U-1092"
+item = "P-013"
+title = "kapel-wire: main does not move while the journal is faulted"
+deps = []
+files = ["crates/kapel-wire/src/mergerun.rs", "crates/kapel-core/src/core.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-118. Today admit_checked writes nothing on a green merge, so admit_and_move (kapel-wire/src/mergerun.rs) moves main although the journal is faulted. Rule: admit_and_move first asks core.gate_open(); when closed it returns a new MergeRunError::JournalFault(<the fault text>) with queue and main untouched. When open, after the admission and BEFORE move_main it records one program event of kind main_move_started with data {"units": [ids of admitted.merged], "old": check.base, "new": new} and commit = new (journal first: a write that fails here closes the gate and main must not move; return JournalFault). If move_main then fails, record main_move_failed {old, new, reason} (a failure of that write is ignored, the move error is returned). Look at every caller of admit_and_move and move_main in the workspace: no non-test path may move main without this check; make move_main not public if no other crate needs it. Test seam: in kapel-core core.rs add one #[doc(hidden)] pub fn fail_journal_for_tests(&mut self, why) that sets the fault as a failed write does, with a comment that it is only the R-118 experiment of callers. Tests in mergerun.rs on a real repository: with the fault set main stays, the queue is unchanged and the error is JournalFault; a green merge records main_move_started before main moves, with the data above. Adapt existing tests that count events."""
+
+[[unit]]
+id = "U-1093"
+item = "P-013"
+title = "kapel: a faulted journal stops the turn and the gate works again after recovery"
+deps = ["U-1092"]
+files = ["crates/kapel/src/journalgate.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/journal_fault.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-118. Wire core.gate_open() and core.retry_journal() (today neither has a non-test caller) into the real loop. New module crates/kapel/src/journalgate.rs: a small state with one function called at the very start of Driver::turn (drive.rs; keep the edit small): when the gate is open, go on; when closed, call retry_journal(); while it still fails, the turn does nothing at all (no usage reading, no feed signals, no gate, no merge, so no signal is drained and lost) and prints the fault to stderr once per distinct fault text; after a successful retry record one program event merge_refused with data {"reason": "journal write failure", "fault": <text>} (the journaled reason of the closed time) and go on with the turn. In mergejob.rs a MergeRunError::JournalFault is Settled::Retry, never Held (a held unit would stay blocked after recovery); and settle must not drop a finished merge while the gate is closed. End-to-end test crates/kapel/tests/journal_fault.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): run until the journal shows the unit in the merge queue, set the fault with core.fail_journal_for_tests and make the journal file read-only (chmod 0o400; skip with a message if the file can still be opened for writing, e.g. as root), turn the driver several times: main does not move and the unit is not done; make it writable again: the unit reaches Done, the journal has journal_recovered and merge_refused."""
