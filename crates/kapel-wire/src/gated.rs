@@ -96,8 +96,8 @@ mod tests {
         }
     }
 
-    /// A green Linux gate of U-1 for `tip` of `repo`, with an accepted review.
-    fn green_linux(repo: &Path, base: &str, tip: &str) -> Result<Signal, Box<dyn Error>> {
+    /// The verdict of a fresh reviewer on `tip`.
+    fn reviewed(tip: &str, accepted: bool) -> Result<Verdict, Box<dyn Error>> {
         let facts = ReviewerFacts {
             reviewer_session: "r".into(),
             executor_session: "e".into(),
@@ -105,7 +105,12 @@ mod tests {
             commit_at: 1,
             history_items: 0,
         };
-        let verdict = Verdict::record(&facts, Fingerprint::of(tip, "1"), true, "text");
+        let verdict = Verdict::record(&facts, Fingerprint::of(tip, "1"), accepted, "text");
+        Ok(verdict.map_err(|e| format!("{e:?}"))?)
+    }
+
+    /// A green Linux gate of U-1 for `tip` of `repo`, with an accepted review.
+    fn green_linux(repo: &Path, base: &str, tip: &str) -> Result<Signal, Box<dyn Error>> {
         let passed = StepResult {
             name: "test".into(),
             exit: Some(0),
@@ -118,7 +123,7 @@ mod tests {
             env_version: "1".into(),
             system: Os::Linux,
             gate: Gate { steps: vec![passed] },
-            verdict: verdict.map_err(|e| format!("{e:?}"))?,
+            verdict: reviewed(tip, true)?,
         })
     }
 
@@ -164,6 +169,46 @@ mod tests {
         let finished: Vec<_> = of_kind("run_finished").map(|e| e.outcome).collect();
         assert_eq!(finished, [Some(RunOutcome::Green)]);
         assert!(open_run(events, "U-1").is_none());
+        // The same signal again: the run is over, so nothing more is recorded.
+        let recorded = events.len();
+        let again = run.send(green_linux(&repo, &base, &tip)?);
+        assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
+        assert_eq!(run.core.events_after(0).len(), recorded);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_that_does_not_pass_goes_to_the_center() -> Result<(), Box<dyn Error>> {
+        use RunOutcome::{Green, NoResult, Red};
+        use UnitStatus::{AtGate, Running};
+        let repo = repository("gated-not-passed")?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+        let base = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+        let tip = commit(&repo)?;
+        for (name, exit, accepted, status, outcome) in [
+            ("red", Some(1), true, Running, Red),
+            ("rejected", Some(0), false, Running, Green),
+            ("no-exit", None, true, AtGate, NoResult),
+        ] {
+            let mut settings = Settings::default();
+            settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+            let mut run = GatedLoop::new(name, settings)?;
+            run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+            let mut signal = green_linux(&repo, &base, &tip)?;
+            if let Signal::Gated { gate, verdict, .. } = &mut signal {
+                gate.steps[0].exit = exit;
+                *verdict = reviewed(&tip, accepted)?;
+            }
+            let done = run.send(signal).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }], "{name}");
+            let events = run.core.events_after(0);
+            assert_eq!(State::from_events(events).status("U-1"), Some(status), "{name}");
+            let finished = events.iter().map(|r| r.event()).filter(|e| e.kind == "run_finished");
+            let finished: Vec<_> = finished.map(|e| e.outcome).collect();
+            assert_eq!(finished, [Some(outcome)], "{name}");
+            assert!(open_run(events, "U-1").is_none(), "{name}");
+        }
         Ok(())
     }
 }
