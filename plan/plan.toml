@@ -8693,7 +8693,7 @@ Tests with a Core on a temp journal where the test writes result_handed_in and s
 id = "U-716"
 item = "P-026"
 title = "kapel feed: LocalFeed turns session lines into journal events and loop signals"
-deps = ["U-715", "U-713"]
+deps = ["U-767", "U-713"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -9251,3 +9251,35 @@ files = ["crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/envlife.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-138, R-099. New module envlife.rs in kapel-wire: `connect_environment(core: &mut Core, name: &str) -> Result<(), EnvLifeError>` and `disconnect_environment(core: &mut Core, name: &str, open: &[OpenSession], uses: &[RoleUse]) -> Result<(), EnvLifeError>` (thiserror: the kapel_system envlink LinkError, or CoreError). Each folds Environments::from_events(core.events_after(0)), calls can_connect / can_disconnect, and on Ok records link_event through core.record; a refusal writes nothing. Tests with testdir::TestDir and Core: disconnect an environment used by a project role: refused, the error text names the project and role, the journal is unchanged; after the role moves to another environment: done; the history of the environment keeps the disconnect; it can be connected again. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow."""
+
+# ---------- cut of U-715 by the center: SC-58: 274 lines, over the size limit. U-715 dropped; its draft is on unit/U-715.
+
+[[unit]]
+id = "U-765"
+item = "P-026"
+title = "kapel: what the journal says about a handed-in commit under review"
+deps = ["U-714", "U-735"]
+files = ["crates/kapel/src/reviewjournal.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-057, R-058. New module reviewjournal.rs with `pub(crate) fn accepted_hand_in(events: &[kapel_journal::Recorded], project: &str, unit: &str, commit: &str) -> Result<bool, String>`, taken from the first half of the draft's Pending::step in reviews.rs: only events of the project with data.unit == unit; a result_handed_in with data.commit == commit means accepted; when not accepted and the last of result_handed_in / result_refused is result_refused: Err("the hand-in was refused"), else Ok(false) (not yet in the journal); when accepted and a later (greater seq) session_start_rejected with who.role Reviewer exists: Err("the reviewer start was rejected"); else Ok(true). A dead_code allow with a reason is fine. Tests with events written to a Core on a temp journal (the draft's Temp helper): not yet journalled, accepted, refused, rejected reviewer start after the hand-in. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150. No real agent session and no model call in any test; do not add other tests."""
+
+[[unit]]
+id = "U-766"
+item = "P-026"
+title = "kapel: a pending review takes the reviewer's answer; no readable verdict sends the unit to the center"
+deps = ["U-765"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-057, R-058. New module reviews.rs from the draft: ReviewCtx, Pending (commit, base, thread, gate, answer), Reviews with handed_in, waits_for_review, answer, and the private fn failed (records review_failed, gives Signal::NoHandIn). NOT advance and step: the next unit adds them (dead_code allows with a reason on what only it uses). Tests: the draft's unreadable-answer test; a readable answer gives None and the unit no longer waits for a review. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150. No real agent session and no model call in any test; do not add other tests."""
+
+[[unit]]
+id = "U-767"
+item = "P-026"
+title = "kapel: gate and review of an accepted commit join into the Gated signal"
+deps = ["U-766"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/reviewjournal.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-050, R-057, R-058. In reviews.rs add Reviews::advance and Pending::step from the draft; step uses reviewjournal::accepted_hand_in (Ok(false) means wait) instead of the draft's own journal checks, then the gate thread, then unit_verdict and Signal::Gated. Remove the dead_code allows that are no longer needed. Tests: the draft's pass test (no spawn before the hand-in is journalled; gate plus pass gives Gated with that commit and base) and the draft's rejected-reviewer-start test. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate; the limit is 150. No real agent session and no model call in any test; do not add other tests."""
