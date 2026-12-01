@@ -1,11 +1,14 @@
 //! Local runner: the run limiter of the local machine config and gate steps run under it (R-053).
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
+
+use crate::sandbox::Sandbox;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
@@ -52,12 +55,19 @@ pub struct Step {
     pub timeout_secs: u64,
 }
 
-/// Runs the steps in `folder` in order and stops after the first one that is not green.
-/// The result is read from exit codes only (R-058); on a non-unix system nothing runs.
+/// [`run_gate_in`] with the default sandbox.
 pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
+    run_gate_in(folder, steps, limiter, &Sandbox::default())
+}
+
+/// Runs the steps in `folder` in order, each inside `sandbox` (R-077), and stops after the
+/// first one that is not green. The result is read from exit codes only (R-058). A step never
+/// runs outside the sandbox: if the sandbox cannot be used, and on any system but Linux,
+/// there is no result.
+pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     let mut gate = Gate::planned(steps.iter().map(|step| step.name.as_str()));
     for (step, result) in steps.iter().zip(&mut gate.steps) {
-        result.exit = exit_of(folder, step, limiter);
+        result.exit = exit_of(folder, step, limiter, sandbox);
         if result.exit != Some(0) {
             break;
         }
@@ -66,9 +76,14 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 }
 
 /// Exit code of one step; `None` is no result.
-fn exit_of(folder: &Path, step: &Step, limiter: &Limiter) -> Option<i32> {
-    // Windows has another `timeout` program, whose failure would read as red.
-    if !cfg!(unix) || step.timeout_secs == 0 {
+fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> Option<i32> {
+    // The sandbox is bubblewrap, which only Linux has.
+    if !cfg!(target_os = "linux") || step.timeout_secs == 0 {
+        return None;
+    }
+    let wrap = sandbox.command_line(folder)?;
+    // A missing or unusable sandbox would otherwise read as a red step.
+    if !usable(folder, &wrap) {
         return None;
     }
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
@@ -83,24 +98,40 @@ fn exit_of(folder: &Path, step: &Step, limiter: &Limiter) -> Option<i32> {
     if step.heavy {
         command.envs(&limiter.env);
     }
-    // No pipes: a left-over child could hold one open.
-    let status = command
+    command
         .args(["-k", "5", &step.timeout_secs.to_string()])
-        .args(["bash", "-c", &step.run])
+        .args(&wrap)
+        .args(["bash", "-c", &step.run]);
+    let code = status_in(folder, &mut command)?.code()?;
+    let busy = !prefix.is_empty() && code == limiter.busy_code;
+    // 124 is the code of a timeout; 128+N means killed by signal N, also reported by bwrap.
+    (!matches!(code, 124 | 129..=192) && !busy).then_some(code)
+}
+
+/// Whether the sandbox can run a command that cannot fail by itself.
+fn usable(folder: &Path, wrap: &[OsString]) -> bool {
+    let mut probe = Command::new("timeout");
+    probe.args(["-k", "5", "30"]).args(wrap).arg("true");
+    status_in(folder, &mut probe).is_some_and(|status| status.success())
+}
+
+/// Runs `command` in `folder`; `None` means that it did not start.
+fn status_in(folder: &Path, command: &mut Command) -> Option<ExitStatus> {
+    // No pipes: a left-over child could hold one open.
+    command
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    let code = status.ok()?.code()?;
-    let busy = !prefix.is_empty() && code == limiter.busy_code;
-    // 124 and 137 are the codes of a timeout.
-    (!matches!(code, 124 | 137) && !busy).then_some(code)
+        .status()
+        .ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::sandbox::BuildDir;
 
     #[test]
     fn empty_text_gives_defaults() {
@@ -143,14 +174,18 @@ mod tests {
     }
 
     /// A temp folder that is removed on drop.
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     struct Folder(std::path::PathBuf);
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     impl Folder {
         fn new(label: &str) -> std::io::Result<Self> {
+            Self::new_in(&std::env::temp_dir(), label)
+        }
+
+        fn new_in(base: &Path, label: &str) -> std::io::Result<Self> {
             let name = format!("kapel-local-{label}-{}", std::process::id());
-            let path = std::env::temp_dir().join(name);
+            let path = base.join(name);
             // An earlier process with the same id may have left the folder behind.
             match std::fs::remove_dir_all(&path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
@@ -161,14 +196,14 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn step(run: &str, heavy: bool) -> Step {
         Step {
             name: run.to_owned(),
@@ -178,13 +213,13 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn exits(folder: &Folder, steps: &[Step], limiter: &Limiter) -> Vec<Option<i32>> {
         let gate = run_gate(&folder.0, steps, limiter);
         gate.steps.iter().map(|s| s.exit).collect()
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_left_over_folder_is_emptied_before_use() -> std::io::Result<()> {
         let earlier = Folder::new("stale")?;
@@ -195,7 +230,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn green_steps_run_in_the_folder() -> std::io::Result<()> {
         let folder = Folder::new("green")?;
@@ -206,7 +241,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn red_stops_the_gate() -> std::io::Result<()> {
         let folder = Folder::new("red")?;
@@ -217,7 +252,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn timeout_and_zero_limit_are_no_result() -> std::io::Result<()> {
         let folder = Folder::new("timeout")?;
@@ -231,7 +266,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_a_heavy_step_goes_through_the_limiter() -> std::io::Result<()> {
         let folder = Folder::new("prefix")?;
@@ -248,7 +283,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn busy_code_is_no_result_only_from_the_limiter() -> std::io::Result<()> {
         let folder = Folder::new("busy")?;
@@ -264,7 +299,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn busy_code_with_an_empty_prefix_is_red() -> std::io::Result<()> {
         let folder = Folder::new("unlimited")?;
@@ -274,6 +309,73 @@ mod tests {
         };
         let heavy = [step("exit 42", true)];
         assert_eq!(exits(&folder, &heavy, &limiter), [Some(42)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_outside_the_folder_is_red() -> std::io::Result<()> {
+        let folder = Folder::new("inside")?;
+        // Not under /tmp, which is absent in the sandbox and would not prove read-only.
+        let exe = std::env::current_exe()?;
+        let base = exe.parent().ok_or(std::io::ErrorKind::NotFound)?;
+        let other = Folder::new_in(base, "outside")?;
+        let leak = other.0.join("leak");
+        let write = step(&format!("touch '{}'", leak.display()), false);
+        assert_eq!(exits(&folder, &[write], &Limiter::default()), [Some(1)]);
+        assert!(!leak.exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_folder_temp_and_build_folder_are_writable() -> std::io::Result<()> {
+        let folder = Folder::new("writable")?;
+        let own = [step(r#"touch made "$TMPDIR/scratch""#, false)];
+        assert_eq!(exits(&folder, &own, &Limiter::default()), [Some(0)]);
+        assert!(folder.0.join("made").exists());
+        let out = Folder::new("build-out")?;
+        let sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            ..Sandbox::default()
+        };
+        let build = [step(r#"touch "$SAMPLE_BUILD/built""#, false)];
+        let gate = run_gate_in(&folder.0, &build, &Limiter::default(), &sandbox);
+        assert_eq!(gate.steps[0].exit, Some(0));
+        assert!(out.0.join("built").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn without_bwrap_nothing_runs() -> std::io::Result<()> {
+        let folder = Folder::new("no-bwrap")?;
+        let sandbox = Sandbox {
+            program: "/nonexistent/bwrap".into(),
+            build: None,
+        };
+        let limiter = Limiter {
+            prefix: vec!["env".to_owned()],
+            ..Limiter::default()
+        };
+        for heavy in [false, true] {
+            let steps = [step("touch ran", heavy)];
+            let gate = run_gate_in(&folder.0, &steps, &limiter, &sandbox);
+            assert_eq!(gate.steps[0].exit, None);
+        }
+        assert!(!folder.0.join("ran").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_killed_by_a_signal_is_no_result() -> std::io::Result<()> {
+        let folder = Folder::new("signal")?;
+        let killed = [step("kill -SEGV $$", false)];
+        assert_eq!(exits(&folder, &killed, &Limiter::default()), [None]);
         Ok(())
     }
 }
