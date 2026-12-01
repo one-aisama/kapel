@@ -7317,3 +7317,65 @@ files = ["crates/kapel/tests/unattended.rs", "crates/kapel/Cargo.toml", "Cargo.l
 size = 80
 check = "cargo test -p kapel"
 what = """Serves R-010. Extend crates/kapel/tests/unattended.rs to the whole draft: the feed reports Signal::Worked (worked(): green gate mark, accepting verdict) once U-1 runs, but only after the test sets finish_work; the test connects a client, reads Running, the client disconnects; only then set the flag; with no client connected wait for the unit to advance; then a new client sees U-1 in the merge queue; after stopping, the journal has run_finished and the move to in_merge_queue after the seq at which the work was reported. Add dev-dependencies (kapel-gate, kapel-model) as needed. No real sessions. Draft: the dropped unit's code is on branch unit/U-564 (`git show unit/U-564:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-026: SC-44: the hard write guard on a PreToolUse hook (R-057)
+
+[[unit]]
+id = "U-593"
+item = "P-026"
+title = "kapel-sessions: Bash guard refuses absolute and home-relative paths outside the write roots"
+deps = []
+files = ["crates/kapel-sessions/src/bashguard.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057, R-016. First read docs/requirements-decisions.md ('Hard write guard') and crates/kapel-sessions/src/writeguard.rs. New module bashguard.rs: pub fn check_command(command: &str, roots: &[PathBuf]) -> Result<(), BashRefused>, a thiserror enum with the variants Home(String) (the word is home-relative) and Outside(String) (the word names a path outside the roots). It is a lexical check of the command text, not a shell parser; the doc comment says what it cannot see (variables other than HOME, paths computed by programs, links on disk). Words: first delete the quote characters ' and " (and the backslash, but NOT on Windows, where it separates paths), then split on whitespace and on ; | & < > ( ) ` and =. A word is home-relative when it starts with ~ or $HOME or ${HOME}: always Home. A word that starts with / (or on Windows with a backslash) or is Path::is_absolute is checked with writeguard::check_write, any error is Outside; the one exception is exactly /dev/null, which passes. Other words pass (relative paths with .. are the next unit, not this one). Tests (build roots absolute for the current system as writeguard.rs tests do; Unix-only command texts may be cfg(not(windows))): plain commands with relative paths and a URL pass; an absolute path inside a root passes; outside is refused, also after a redirect without a space (echo x >/etc/a), after = (--out=/etc/a, X=/etc/a), inside quotes and split by quotes (/et''c/a), inside $( ) ; ~, ~/a, $HOME/a, ${HOME}/a are Home; 2>/dev/null passes; empty roots refuse every absolute path. Export in lib.rs; rebuild docs/code-map.md."""
+
+[[unit]]
+id = "U-594"
+item = "P-026"
+title = "kapel-sessions: Bash guard refuses .. escapes and paths glued to a short option"
+deps = ["U-593"]
+files = ["crates/kapel-sessions/src/bashguard.rs"]
+size = 65
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. First read crates/kapel-sessions/src/bashguard.rs. Extend check_command: (1) a relative word whose .. climbs above the place where it starts (walk the parts split on / (and on the backslash on Windows): +1 for a normal name, -1 for .., 0 for . and empty; refused when the depth goes below zero at any point) is refused with a new variant Escape(String). The guard does not know the working directory of the command, so any such climb is refused. 'a/../b' passes; '..', '../x', 'a/../../x', './../x' are refused; a git range like main..HEAD passes. (2) a short option with a glued path: a word that starts with exactly one '-', then one ASCII letter, and whose rest starts with '/', '~', '$HOME', '${HOME}' or '..' is checked as that rest (-o/etc/a refused, -C.. refused, -Isrc/include passes). Tests for each case."""
+
+[[unit]]
+id = "U-595"
+item = "P-026"
+title = "kapel-sessions: the write guard objects to MultiEdit writes and to Bash commands too"
+deps = ["U-594"]
+files = ["crates/kapel-sessions/src/guarded.rs"]
+size = 65
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057, R-016. First read crates/kapel-sessions/src/guarded.rs and bashguard.rs. Add pub(crate) fn objection(tool_name: &str, input: &serde_json::Value, roots: &[PathBuf]) -> Option<String> (the text starts with 'write guard: '): Write, Edit, MultiEdit check input.file_path and NotebookEdit input.notebook_path with check_write as today (a missing or non-string field is an objection); Bash checks input.command with bashguard::check_command (a missing or non-string command is an objection); every other tool has none. decide_guarded uses objection and otherwise stays as it is. Update the module doc line if needed. Tests: add MultiEdit to WRITE_TOOLS; other_tools_are_unchanged uses tools that do not write (Read, Grep); Bash: a command naming a path outside the roots is denied under every rule set, a missing command is denied, a command with only relative paths or paths inside the roots falls through to the rules, an unrestricted session is unchanged."""
+
+[[unit]]
+id = "U-596"
+item = "P-026"
+title = "kapel-sessions: PreToolUse hook of the hard write guard, its answer and the session rule"
+deps = ["U-595"]
+files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. First read docs/requirements-decisions.md ('Hard write guard'), docs/claude-code-stream.md (Hooks), crates/kapel-claude/src/session.rs and outgoing.rs, crates/kapel-sessions/src/guarded.rs and decision.rs. New module hardguard.rs: pub fn guard_hooks() -> Vec<HookSpec>: one entry, event PreToolUse, matcher 'Write|Edit|MultiEdit|NotebookEdit|Bash', callback_ids ['write_guard']. pub fn answer_hook(input: &Value, roots: &[PathBuf]) -> Answer for the input of a hook callback: if outgoing::is_pre_tool_use(input) is false: Continue. Otherwise the tool is input.tool_name and its input is input.tool_input (the Claude Code hook input format); a missing or non-string tool_name is HookDeny (fail closed); guarded::objection(..) Some(why) gives HookDeny(why); no objection gives Continue, NEVER HookAllow, so the permission rules still apply. pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<PathBuf>>) -> kapel_claude::session::Rule: for CanUseTool the answer is to_answer(&decide_guarded(..)) (None while the owner has not spoken); for HookCallback with Some(roots) it is Some(answer_hook(..)), with None (unrestricted) Some(Continue); anything else None. Tests: the hook spec; each of the five tools with a write outside gives HookDeny with the guard reason; inside gives Continue; a Read gives Continue; another event gives Continue; a missing tool_name is denied; the rule answers both request kinds, and an allow rule does not turn a hook answer into an allow. Export in lib.rs; rebuild docs/code-map.md."""
+
+[[unit]]
+id = "U-597"
+item = "P-026"
+title = "kapel-sessions: a started session with write roots carries the guard hook and its rule"
+deps = ["U-596"]
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 55
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057, R-016. First read crates/kapel-sessions/src/hardguard.rs, start.rs (Started) and startsub.rs (SubcenterStart). In hardguard.rs add impl blocks for Started and SubcenterStart, each with pub fn hooks(&self) -> Vec<HookSpec> (guard_hooks(); these sessions are always restricted, also the reviewer with no write root) and pub fn rule(&self, rules: Vec<PermRule>) -> Rule (session_rule with Some(self.write_roots.clone()); asker: Asker::Executor for Started, Asker::Center for SubcenterStart). These two methods are what a caller passes to kapel_claude Session::start. Tests build the structs through the existing start functions or test helpers where possible: a reviewer start (empty roots) registers the hook and its rule denies a Write; an executor's rule continues a write inside its folder and denies one outside."""
+
+[[unit]]
+id = "U-598"
+item = "P-026"
+title = "kapel-sessions: the hard write guard over a real session with a stand-in harness"
+deps = ["U-597"]
+files = ["crates/kapel-sessions/examples/fake_hooked.rs", "crates/kapel-sessions/tests/guard_session.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. First read crates/kapel-claude/examples/fake_claude.rs, tests/hook_decision.rs and tests/common/mod.rs, and crates/kapel-sessions/src/hardguard.rs. The stand-in of kapel-claude is not built by tests of this crate, so add a minimal one: examples/fake_hooked.rs (starts with a //! line): argument 1 is the JSON of a hook input; it prints a system init line like fake_claude, echoes every input line, and after the first one also prints a control_request with subtype hook_callback, request_id q2, callback_id write_guard and that input. dev-dependencies: tokio (same version, features as the tests need: rt, macros, time). tests/guard_session.rs: through kapel_claude Session::start with guard_hooks() and session_rule(allow-everything rule, Asker::Executor, Some(roots)): the initialize line the process receives registers the PreToolUse hook; a Write outside the roots and a Bash command naming an outside path reach the process as exactly outgoing::hook_deny(q2, reason) (compare parsed lines; the reason is the one answer_hook gives); a Write inside the roots reaches it as exactly outgoing::hook_continue(q2). Every wait has a timeout; close the session."""
