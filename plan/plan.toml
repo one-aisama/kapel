@@ -9372,7 +9372,7 @@ what = """R-135, R-136. New module projectsystem.rs (kapel-system becomes a depe
 id = "U-774"
 item = "P-033"
 title = "kapel-project: the system a unit works under, and the projects that use a system"
-deps = ["U-773"]
+deps = ["U-809"]
 files = ["crates/kapel-project/src/systemuse.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-project"
@@ -9735,3 +9735,25 @@ files = ["crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs", "docs/code-map.
 size = 100
 check = "cargo test -p kapel"
 what = """R-010, R-106, R-133. New module serve.rs from the draft: ServeOptions and `pub fn build_driver(core, options) -> Result<Driver, String>`, built on projectfiles::load_project and known_requirements (do not copy their code); re-export `pub use crate::localconfig::local_config_text;`. Keep the draft's test that the required systems are journaled once (cfg(unix)). The other draft tests already live in localconfig.rs and projectfiles.rs. Take only this part of the draft. Count the added .rs lines (blank and comment lines not counted) BEFORE running the gate. No real agent session and no model call in any test; no tests beyond the ones named."""
+
+# ---------- cut of U-773 by the center: over size: 180 lines. U-773 dropped; its draft is on unit/U-773.
+
+[[unit]]
+id = "U-808"
+item = "P-033"
+title = "kapel-project: the current system of a project, folded from the journal"
+deps = ["U-758", "U-782"]
+files = ["crates/kapel-project/src/projectsystem.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel-project"
+what = """R-135. New module projectsystem.rs: the event kind constant project_system_switched (data {system, from}) and `current_system(project, events: &[Recorded]) -> Option<String>`: the system of the last such event of this project that counts: written by role Owner, after the counted registration, with a readable non-blank name. No switch function, no SwitchError and no kapel-system dependency in this part. One short test through a journal: the test writes the events itself; first and second switch, another project keeps its own, an event before the registration, one of another role and blank or unreadable names are ignored. Keep the test compact. Draft: the dropped unit's code is on branch unit/U-773 (git show unit/U-773:crates/kapel-project/src/projectsystem.rs); take only this part. Count the added .rs lines before running the gate."""
+
+[[unit]]
+id = "U-809"
+item = "P-033"
+title = "kapel-project: the owner switches the system of a project"
+deps = ["U-808"]
+files = ["crates/kapel-project/src/projectsystem.rs", "crates/kapel-project/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-135, R-136. In projectsystem.rs add `switch_system(project, events, who, system: &str, store: &SystemStore) -> Result<Event, SwitchError>` (kapel-system becomes a dependency of kapel-project, with Cargo.lock), building the event with seq 0 and data {system, from} for the caller to append; SwitchError: NotRegistered, NotOwner, UnknownSystem, ArchivedSystem (Entry::is_archived), Unchanged. An archived project may switch its system. Compact test: each refusal; a first and a second switch, appended to a journal, change current_system and carry the right from; an archived project switches. Reuse the helpers of the first part's test and keep fixtures minimal (a System may have an empty package element list and no parts). Draft: the dropped unit's code is on branch unit/U-773 (git show unit/U-773:crates/kapel-project/src/projectsystem.rs); take only this part. Count the added .rs lines before running the gate: the limit is 150."""
