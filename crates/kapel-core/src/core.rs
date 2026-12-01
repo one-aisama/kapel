@@ -2,7 +2,7 @@
 
 use crate::failures::core_started;
 use crate::protocol::{Response, UnitView};
-use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, Secrets, State, Who, read_all};
+use kapel_journal::{Event, Journal, JournalError, KAPEL_WIDE, ReadError, Recorded, Secrets, State, Who, read_all};
 use kapel_model::Role;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -273,7 +273,7 @@ impl Core {
         Ok(Event {
             seq: self.next_seq()?,
             kind: kind.to_string(),
-            project: "kapel".to_string(),
+            project: KAPEL_WIDE.to_string(),
             who,
             unit,
             attempt: None,
@@ -298,7 +298,10 @@ impl Core {
         }
         let unit = args.get("unit").and_then(Value::as_str).map(str::to_string);
         let data = json!({"command": command, "args": args});
-        let event = self.new_event("owner_command", Role::Owner, unit, data)?;
+        let mut event = self.new_event("owner_command", Role::Owner, unit, data)?;
+        if let Some(project) = args.get("project").and_then(Value::as_str) {
+            event.project = project.to_string();
+        }
         self.record(event).cloned()
     }
 
@@ -473,6 +476,8 @@ mod tests {
         );
         assert!(e.who.session.is_none() && e.who.env.is_none() && e.who.model.is_none());
         assert_eq!(b.event().unit, None);
+        let c = cmd(&mut core, "pause", json!({"project": "web"}))?;
+        assert_eq!((e.project.as_str(), c.event().project.as_str()), (KAPEL_WIDE, "web"));
         assert_eq!(core.events, read_all(&path)?.events);
         Ok(())
     }
@@ -536,6 +541,7 @@ mod tests {
                 core.events.last().map(|r| r.event().kind.as_str()),
                 Some("journal_recovered")
             );
+            assert_eq!(core.events.last().map(|r| r.event().project.as_str()), Some(KAPEL_WIDE));
             let seqs: Vec<u64> = read_all(&path)?.events.iter().map(|r| r.event().seq).collect();
             assert_eq!(seqs.last(), Some(&(seqs.len() as u64)));
             assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
