@@ -3,7 +3,8 @@
 use crate::assigned::{TaskRefusal, given_out};
 use crate::params::{Permissions, SystemRef};
 use crate::record::{NewSession, SessionError, SessionRecord};
-use crate::runcap::{CapReached, RunCap};
+use crate::runcap::{CapReached, RunCap, ZeroCap};
+use crate::scope::Overlap;
 use crate::startset::{StartItem, check_start_set};
 use crate::stream::{NewEvent, new_event};
 use crate::workerinput::{InputError, WorkerInput, check_worker_input};
@@ -61,6 +62,12 @@ pub enum StartError {
     NoStarter,
     #[error("worktree root is not absolute: {0}")]
     RelativeRoot(PathBuf),
+    #[error("the scope owner {0} is not the new session")]
+    OwnerMismatch(String),
+    #[error(transparent)]
+    Scope(Overlap),
+    #[error(transparent)]
+    ZeroCap(ZeroCap),
 }
 
 /// A refused start and its journal event; no event only when the record itself is invalid.
