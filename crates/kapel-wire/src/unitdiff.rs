@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use kapel_code::codemap::SourceFile;
-use kapel_code::diff::{DiffError, FileDiff, parse_diff};
+use kapel_code::diff::{DiffError, FileDiff, parse_diff_bytes};
 
 /// Why the diff could not be read; a failing git is never an empty diff.
 #[derive(Debug)]
@@ -41,7 +41,7 @@ pub fn read_unit_diff(repo: &Path, base: &str, tip: &str) -> Result<(String, Vec
     }
     let fork = git(repo, &["merge-base", base, tip])?;
     let fork = fork.trim();
-    let text = git(
+    let raw = git_bytes(
         repo,
         &[
             "-c",
@@ -58,7 +58,7 @@ pub fn read_unit_diff(repo: &Path, base: &str, tip: &str) -> Result<(String, Vec
             "--",
         ],
     )?;
-    let diff = parse_diff(&text).map_err(UnitDiffError::Diff)?;
+    let diff = parse_diff_bytes(&raw).map_err(UnitDiffError::Diff)?;
     Ok((fork.to_string(), diff))
 }
 
@@ -92,8 +92,13 @@ fn rust_source(repo: &Path, revision: &str, path: Option<&str>) -> Result<Option
     }))
 }
 
-/// The output of one git run in `repo`, without a shell.
+/// [`git_bytes`] as text; bytes that are not UTF-8 are replaced.
 fn git(repo: &Path, args: &[&str]) -> Result<String, UnitDiffError> {
+    Ok(String::from_utf8_lossy(&git_bytes(repo, args)?).into_owned())
+}
+
+/// The output of one git run in `repo`, without a shell.
+fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, UnitDiffError> {
     let output = Command::new("git").arg("-C").arg(repo).args(args).output();
     let output = output.map_err(UnitDiffError::Io)?;
     if !output.status.success() {
@@ -102,7 +107,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, UnitDiffError> {
             stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output.stdout)
 }
 
 #[cfg(test)]
@@ -157,6 +162,19 @@ pub(crate) mod tests {
             let refused = read_unit_diff(&repo, from, to);
             assert!(matches!(refused, Err(UnitDiffError::BadRevision(_))));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn diff_that_is_not_utf8_is_an_error() -> Outcome {
+        let repo = repository("bytes")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        fs::write(repo.join("notes.txt"), b"text \xff\xfe line\n")?;
+        let Err(error @ UnitDiffError::Diff(_)) = read_unit_diff(&repo, &base, &commit(&repo)?) else {
+            return Err("the diff was not rejected".into());
+        };
+        assert!(error.to_string().contains("diff is not valid UTF-8"));
         Ok(())
     }
 
