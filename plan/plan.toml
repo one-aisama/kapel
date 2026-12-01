@@ -9815,3 +9815,15 @@ files = ["crates/kapel-gate/src/required.rs"]
 size = 5
 check = "cargo test -p kapel-gate"
 what = """R-133. In crates/kapel-gate/src/required.rs the test system_name_matches_what_deserializes lists all systems by hand. Iterate over kapel_device::card::Os::ALL instead, so a new system is covered without editing the test. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-005: SC-67: main is red on Windows, the default data folder of the gate host (center)
+
+[[unit]]
+id = "U-815"
+item = "P-005"
+title = "kapel-runs: the host data folder is built per OS (main is red on Windows)"
+deps = []
+files = ["crates/kapel-runs/src/host.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """R-077. Main is red on Windows: host::tests::variables_are_read_with_defaults_in_home fails (left HOME joined with a Windows separator and .local/share, right /d), because Host::from_vars builds data_home by Unix rules everywhere and /d is not absolute on Windows. Fix the PRODUCT code so that data_home is built per OS: on Unix, XDG_DATA_HOME if absolute, else HOME joined with .local then share as separate components, empty without HOME (as today); on Windows (cfg!(windows)), LOCALAPPDATA if set and absolute (the same folder the program uses for its own data on Windows, see windows_paths in crates/kapel/src/main.rs, read only), else empty; XDG_DATA_HOME and HOME give no data folder there. The test must expect the right value per OS and check both the set-and-absolute and the set-but-relative case with a path that IS absolute on that OS (for Windows one with a drive letter). Do not weaken or skip any existing assertion on either OS. Besides the Linux gate, verify on Windows from the unit worktree: the Windows check tool named in the center note, with the arguments test -p kapel-runs host (it must pass; exit 78 means the laptop is busy, run it again later) and report its result in the summary."""
