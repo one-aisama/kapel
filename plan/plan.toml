@@ -7010,7 +7010,7 @@ what = """Serves R-010, R-091. The crate crates/kapel gets a library beside the 
 id = "U-564"
 item = "P-026"
 title = "The serving command runs the driver on a schedule; a unit advances with no client"
-deps = ["U-563"]
+deps = ["U-582"]
 files = ["crates/kapel/src/drive.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/unattended.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel"
@@ -7187,3 +7187,25 @@ files = ["crates/kapel-wire/src/subcenterstart.rs", "crates/kapel-wire/src/build
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Serves R-016. New module crates/kapel-wire/src/subcenterstart.rs. buildloop.rs: new Signal::StartSubcenter(SubcenterAsk) where SubcenterAsk { items: Vec<String>, areas: Vec<String>, worktree_roots: Vec<PathBuf>, line_cap: u32 } derives Debug, Clone, PartialEq, Eq; outcomes StepOutcome::SubcenterStarted { session } and StepOutcome::SubcenterRejected { reason }. Trait Executor (linestart.rs) gets a method with a default body returning None: fn subcenter(&mut self, ask: &SubcenterAsk, existing: &[Scope], events: &[Recorded]) -> Option<Result<(SessionRecord, Scope), Rejected>> (None: the step is Idle and nothing is recorded). existing = the scopes of the project's sub-centers, folded from journal events subcenter_scope {owner, items, areas}, leaving out owners whose session state in session::registry_of is terminal. On success the loop records session_created and subcenter_scope; on refusal the rejected event when present. SessionExecutor (sessionexec.rs) implements it: harness.request(Role::Center, "") gives session, system and number; Scope owner is that number; calls kapel_sessions::start_subcenter, then harness.launch with Started { record, prompt: empty, write_roots }. Tests with stand-ins on a real journal (TestDir guard): started and journalled; a second one with an overlapping item is refused from the journalled scope and journals session_start_rejected."""
+
+# ---------- cut of U-563 by the center: over the size limit (156 added lines). U-563 dropped; its draft is on unit/U-563.
+
+[[unit]]
+id = "U-581"
+item = "P-026"
+title = "Build loop driver: a turn answers the feed's signals and asks for the next unit"
+deps = ["U-562"]
+files = ["crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """Serves R-010, R-091. The crate crates/kapel gets a library beside the binary: new crates/kapel/src/lib.rs (header line, `pub mod drive;`) and new module crates/kapel/src/drive.rs; path dependencies kapel-wire, kapel-plan, kapel-metrics. pub trait Feed: Send { reading(&mut self) -> Option<UsageReading>; signals(&mut self, core: &Core) -> Vec<Signal> }. pub struct Driver (plan, project, inputs, settings, running_subcenters, executor Box<dyn Executor + Send>, feed Box<dyn Feed>), Driver::new, and Driver::turn(&mut self, core) -> Vec<Result<Vec<StepOutcome>, LoopError>> over kapel_wire::buildloop::step only (do not change kapel-wire): without a reading do nothing and do not take signals; else one step per signal in order (an error does not stop the later ones), then step with Signal::Next. Skipping a repeated Next (the `quiet` field of the draft and the usage test) is NOT part of this unit; the next unit adds it. Tests with a stand-in executor and scripted feed on a Core in a temp folder: no reading adds no event and takes no signals; then a failing signal is returned as an error and Next still starts the ready unit; a later turn is Idle and adds no event. Keep the code small: at most 140 added code lines. Rebuild the code map. No real sessions."""
+
+[[unit]]
+id = "U-582"
+item = "P-026"
+title = "Driver does not repeat a Next that changed nothing, so a usage stop is recorded once"
+deps = ["U-581"]
+files = ["crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Serves R-091, R-039. In crates/kapel/src/drive.rs: a usage stop makes buildloop::step record journal events on every call, and the driver runs on a schedule. Driver remembers (last journal seq after the call, reading) of a Next whose outcomes held no Started and no StartFailed, and skips Next while both are unchanged; after a started unit or a Next that returned an error nothing is remembered, so Next runs again. Test: at a reading of 99 the first turn records the stop and the next turns add no event; after the reading drops to 10 the unit starts; adjust the earlier tests to the skip."""
