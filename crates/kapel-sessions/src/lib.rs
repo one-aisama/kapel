@@ -42,7 +42,7 @@ pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
 pub use launchargs::launch_args;
 pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, answer_for, answer_open};
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
-pub use overview::{SessionRow, session_rows};
+pub use overview::{Overview, SessionRow, session_rows, sessions_by_state};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
