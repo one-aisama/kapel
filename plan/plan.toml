@@ -9937,3 +9937,15 @@ files = ["crates/kapel-system/src/envlink.rs"]
 size = 35
 check = "cargo test -p kapel-system"
 what = """Test only (R-138, R-051). Review notes on U-804: add a test that (1) the Display text of LinkError::InUse returned by can_disconnect for a role of project p names the environment, the project and the role (assert on the returned error's text), and the texts of Blank, AlreadyConnected and NotConnected name the environment where they carry one; (2) a not connected environment that a role still uses gives NotConnected, not InUse."""
+
+# ---------- units added by a sub-center for item P-032: SC-64 review notes on U-782: payload and waiting sessions
+
+[[unit]]
+id = "U-826"
+item = "P-032"
+title = "kapel-project tests: archive closing events carry their cause, waiting sessions are closed"
+deps = []
+files = ["crates/kapel-project/src/archiveeffects.rs", "docs/code-map.md"]
+size = 50
+check = "cargo test -p kapel-project"
+what = """Test only (R-134, review notes on U-782). In the tests of archiveeffects.rs check that every closing event's data reason is project_archived and names its session and device, and that a session waiting for a permission is closed too: after appending the closing events the registry shows it dropped with no anomaly. No existing check is removed or weakened."""
