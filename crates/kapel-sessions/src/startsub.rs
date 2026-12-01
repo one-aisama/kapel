@@ -80,6 +80,7 @@ mod tests {
     use super::*;
     use crate::decision::{Asker, Decision, Effect, PermRequest, PermRule};
     use crate::guarded::decide_guarded;
+    use crate::launchargs::BashBoundary;
     use crate::params::Permissions;
     use crate::record::SessionError;
     use crate::runcap::ZeroCap;
@@ -193,7 +194,7 @@ mod tests {
                 input: serde_json::json!({ "file_path": path }),
                 asker: Asker::Center,
             };
-            decide_guarded(&rules, &req, Some(&got.write_roots))
+            decide_guarded(&rules, &req, Some(&got.write_roots), BashBoundary::Lexical)
         };
         let outside = write(std::env::temp_dir().join("a.rs"));
         assert!(matches!(outside, Decision::Deny { reason } if reason.starts_with("write guard: ")));

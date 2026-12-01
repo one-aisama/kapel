@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::decision::{Asker, PermRequest, PermRule, to_answer};
 use crate::guarded::{decide_guarded, objection};
+use crate::launchargs::BashBoundary;
 use crate::start::Started;
 use crate::startsub::SubcenterStart;
 
@@ -31,7 +32,7 @@ pub fn answer_hook(input: &Value, roots: &[PathBuf]) -> Answer {
         return Answer::HookDeny("write guard: hook input has no string tool_name".into());
     };
     let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
-    match objection(tool, tool_input, roots) {
+    match objection(tool, tool_input, roots, BashBoundary::Lexical) {
         Some(why) => Answer::HookDeny(why),
         None => Answer::Continue,
     }
@@ -47,7 +48,8 @@ pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<
                 input: input.clone(),
                 asker,
             };
-            to_answer(&decide_guarded(&rules, &req, write_roots.as_deref()))
+            let roots = write_roots.as_deref();
+            to_answer(&decide_guarded(&rules, &req, roots, BashBoundary::Lexical))
         }
         Incoming::HookCallback { input, .. } => Some(match &write_roots {
             Some(roots) => answer_hook(input, roots),
