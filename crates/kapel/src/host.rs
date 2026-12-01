@@ -18,6 +18,14 @@ enum Order {
     To(String, Command),
 }
 
+/// The command senders of the hosted sessions, by session number.
+type Sessions = HashMap<String, UnboundedSender<Command>>;
+
+/// Removes the ended sessions: a session task drops its command receiver when it ends.
+fn drop_ended(sessions: &mut Sessions) {
+    sessions.retain(|_, commands| !commands.is_closed());
+}
+
 /// The handle of the host thread. Dropping it ends the thread and kills every session.
 pub struct Host {
     orders: UnboundedSender<Order>,
@@ -77,8 +85,9 @@ impl Host {
 /// Runs the orders until the Host is dropped; the runtime then drops every session task,
 /// and a dropped session kills its process.
 async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEvent>) {
-    let mut sessions = HashMap::new();
+    let mut sessions = Sessions::new();
     while let Some(order) = orders.recv().await {
+        drop_ended(&mut sessions);
         match order {
             Order::Launch(l, reply) => {
                 let (commands, received) = unbounded_channel();
@@ -118,6 +127,16 @@ mod tests {
 
     fn answered(seen: &[Seen]) -> bool {
         matches!(seen, [Seen::Line(Incoming::Init { .. }), Seen::Line(Incoming::Result { text, .. })] if text == "done")
+    }
+
+    #[test]
+    fn an_ended_session_leaves_the_map_and_a_live_one_stays() {
+        let (ended, ended_commands) = unbounded_channel();
+        let (live, _live_commands) = unbounded_channel();
+        let mut sessions = Sessions::from([("7".into(), ended), ("8".into(), live)]);
+        drop(ended_commands);
+        drop_ended(&mut sessions);
+        assert_eq!(sessions.keys().collect::<Vec<_>>(), ["8"]);
     }
 
     #[test]
