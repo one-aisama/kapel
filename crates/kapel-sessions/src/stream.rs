@@ -133,6 +133,9 @@ fn with_origin(mut data: Value, rec: &SessionRecord) -> Value {
     if let Some(o) = data.as_object_mut() {
         o.insert("session".into(), rec.number.clone().into());
         o.insert("device".into(), rec.device.clone().into());
+        if let Some(connection) = &rec.connection {
+            o.insert("connection".into(), connection.clone().into());
+        }
     }
     data
 }
@@ -159,6 +162,7 @@ pub(crate) mod tests {
             variant: RoleVariant::Executor,
             resumes: None,
             started_by: None,
+            connection: None,
         }
     }
     fn inc(v: Value) -> Incoming {
@@ -190,6 +194,21 @@ pub(crate) mod tests {
         assert_eq!(evs[1].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
+    }
+
+    #[test]
+    fn events_name_the_connection_only_when_the_record_has_one() {
+        let result = inc(json!({"type": "result", "subtype": "success"}));
+        for connection in [Some("conn-a"), None] {
+            let mut r = rec();
+            r.connection = connection.map(str::to_string);
+            let mut events = map_incoming(&r, "p", &result);
+            events.push(crate::registry::created_event(&r, "p"));
+            assert_eq!(events.len(), 2);
+            for e in &events {
+                assert_eq!(e.data.get("connection").and_then(Value::as_str), connection);
+            }
+        }
     }
 
     #[test]

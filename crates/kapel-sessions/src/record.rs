@@ -43,6 +43,9 @@ pub struct SessionRecord {
     /// Number of the session that started this one; None for the center's own.
     #[serde(default)]
     pub started_by: Option<String>,
+    /// Name of the connection the session runs on; None for records written before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
 }
 
 impl SessionRecord {
@@ -65,6 +68,7 @@ impl SessionRecord {
             variant: variant_for(p.role)?,
             resumes: None,
             started_by: p.started_by,
+            connection: None,
         })
     }
 
@@ -182,6 +186,21 @@ mod tests {
         let old = none.replace(",\"started_by\":null", "");
         assert_ne!(old, none);
         assert_eq!(serde_json::from_str::<SessionRecord>(&old)?.started_by, None);
+        Ok(())
+    }
+
+    #[test]
+    fn connection_round_trips_resumes_and_is_absent_when_none() -> Result<(), Box<dyn std::error::Error>> {
+        let mut r = make(Role::Executor)?;
+        // Without a connection there is no key, which is also how old JSON looks.
+        let old = serde_json::to_string(&r)?;
+        assert!(!old.contains("\"connection\""));
+        assert_eq!(serde_json::from_str::<SessionRecord>(&old)?, r);
+        r.connection = Some("conn-a".into());
+        let text = serde_json::to_string(&r)?;
+        assert_eq!(serde_json::from_str::<SessionRecord>(&text)?, r);
+        let resumed = SessionRecord::resume(&r, "S-2".into());
+        assert_eq!(resumed.connection.as_deref(), Some("conn-a"));
         Ok(())
     }
 

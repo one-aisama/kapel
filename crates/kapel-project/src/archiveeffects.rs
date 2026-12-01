@@ -78,6 +78,7 @@ mod tests {
             variant: RoleVariant::Executor,
             resumes: None,
             started_by: None,
+            connection: None,
         }
     }
 

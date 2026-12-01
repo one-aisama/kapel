@@ -233,6 +233,7 @@ mod tests {
             variant,
             resumes: None,
             started_by: None,
+            connection: None,
         }
     }
 

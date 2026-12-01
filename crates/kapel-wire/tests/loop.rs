@@ -57,6 +57,7 @@ impl Executor for StandIn {
             variant: RoleVariant::Executor,
             resumes: None,
             started_by: Some("S-0".into()),
+            connection: None,
         };
         Ok(ExecutorStart {
             session,

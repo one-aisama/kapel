@@ -55,6 +55,7 @@ mod tests {
             variant: RoleVariant::Executor,
             resumes: None,
             started_by: started_by.map(String::from),
+            connection: None,
         }
     }
 

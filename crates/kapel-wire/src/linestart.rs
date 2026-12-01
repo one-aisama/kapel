@@ -195,6 +195,7 @@ mod tests {
                 variant: RoleVariant::Executor,
                 resumes: None,
                 started_by: started_by.map(str::to_string),
+                connection: None,
             },
             device: "dev-a".into(),
         }
