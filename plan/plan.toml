@@ -7949,3 +7949,15 @@ files = ["crates/kapel-device/src/probe.rs"]
 size = 5
 check = "cargo test -p kapel-device"
 what = """Review note of U-638 (R-051). Tests only, in probe.rs: the confirm test of the socat version line uses a three-part version ('socat version 1.8.0 on ...', card '1.8.0') instead of the two-part one. Never write a dotted number of four parts anywhere (the clean check reads it as an address)."""
+
+# ---------- units added by a sub-center for item P-026: SC-47: review note of U-635 (R-051)
+
+[[unit]]
+id = "U-651"
+item = "P-026"
+title = "kapel-sessions: the Bash boundary type is internal to the crate"
+deps = []
+files = ["crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/src/launchargs.rs"]
+size = 5
+check = "cargo test -p kapel-sessions"
+what = """Review note of U-635 (R-057, R-051). No code outside kapel-sessions uses BashBoundary since the public functions take the device OS. Remove it from the lib.rs export and make it as private as the compiler allows (pub(crate)). No behaviour change."""
