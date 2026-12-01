@@ -10,6 +10,8 @@ pub struct Session {
     pub greeted: bool,
     /// Last seq already sent to this client by a subscription.
     pub cursor: Option<u64>,
+    /// Set once the `stop` command of this connection was recorded: the server stops after its ack.
+    pub stop_requested: bool,
 }
 
 fn error(code: ErrorCode, message: &str) -> Vec<Response> {
@@ -44,7 +46,10 @@ pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<R
             pending_events(core, session)
         }
         Request::Command { command, args } => match core.record_owner_command(&command, &args) {
-            Ok(rec) => vec![Response::Ack { seq: rec.event().seq }],
+            Ok(rec) => {
+                session.stop_requested |= command == "stop";
+                vec![Response::Ack { seq: rec.event().seq }]
+            }
             Err(e @ CoreError::UnknownCommand) => error(ErrorCode::UnknownCommand, &e.to_string()),
             Err(e) => error(ErrorCode::JournalUnwritable, &e.to_string()),
         },
@@ -192,6 +197,16 @@ mod tests {
     }
 
     #[test]
+    fn stop_before_hello_does_not_request_a_stop() -> R {
+        let (mut core, _dir) = core_with_units("earlystop")?;
+        let mut s = Session::default();
+        let stop = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
+        assert_eq!(code(&respond_line(&mut core, &mut s, stop))?, "not_ready");
+        assert!(!s.stop_requested);
+        Ok(())
+    }
+
+    #[test]
     fn not_ready_message_text_is_pinned() -> R {
         let (mut core, _dir) = core_with_units("msg")?;
         let out = respond_line(&mut core, &mut Session::default(), STATE);
@@ -269,6 +284,7 @@ mod tests {
         let mut s = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let out = handle(&mut core, &mut s, Request::Subscribe { from_seq: Some(0) });
         assert_eq!(seqs(&out), vec![1, 2]);
@@ -284,6 +300,7 @@ mod tests {
         let mut fresh = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let later = handle(&mut core, &mut fresh, Request::Subscribe { from_seq: Some(1) });
         assert_eq!(seqs(&later), vec![2]);
@@ -296,6 +313,7 @@ mod tests {
         let mut s = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let out = handle(&mut core, &mut s, Request::Subscribe { from_seq: None });
         assert!(out.is_empty());
@@ -315,10 +333,12 @@ mod tests {
         let mut a = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let mut b = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         handle(&mut core, &mut a, Request::Subscribe { from_seq: None });
         let ack = handle(

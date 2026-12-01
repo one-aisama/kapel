@@ -31,7 +31,20 @@ fn transient_accept(e: &io::Error) -> bool {
     matches!(e.kind(), ConnectionAborted | ConnectionReset | Interrupted)
 }
 
+/// Writes `lines` in blocking mode; the stream is non-blocking again afterwards.
+fn send(out: &mut UnixStream, lines: &[String]) -> io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    out.set_nonblocking(false)?;
+    for l in lines {
+        out.write_all(l.as_bytes())?;
+    }
+    out.set_nonblocking(true)
+}
+
 /// Serves one admitted client until it disconnects or `stop` is set: answers, then the events it subscribed to.
+/// After the client's `stop` command was recorded, it writes the ack and then sets `stop`.
 fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop: &AtomicBool) -> io::Result<()> {
     channel::admit(&mut stream, socket)?;
     // No receive timeout: on Windows a timed-out receive leaves the socket state indeterminate. The reader is a clone of
@@ -63,13 +76,12 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
                     .filter_map(|r| encode_line(r).ok()),
             );
         }
-        if !lines.is_empty() {
-            out.set_nonblocking(false)?;
-            for l in lines {
-                out.write_all(l.as_bytes())?;
-            }
-            out.set_nonblocking(true)?;
+        let sent = send(&mut out, &lines);
+        // Also after a failed write: the command is already recorded.
+        if session.stop_requested {
+            stop.store(true, Ordering::Relaxed);
         }
+        sent?;
         if idle {
             std::thread::sleep(POLL);
         }
@@ -313,6 +325,40 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&live.1)?.permissions().mode() & 0o777, 0o600);
         }
+        finish(live)
+    }
+
+    #[test]
+    fn stop_command_is_acked_and_stops_the_server_cleanly() -> R {
+        let live = start("stopcommand")?;
+        let lines = request(&live.1, "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}", WAIT)?;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("\"hello\"") && lines[1].contains("\"ack\""),
+            "{lines:?}"
+        );
+        let started = Instant::now();
+        while !live.3.is_finished() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(live.3.is_finished(), "the stop command did not end the server");
+        let left = channel::is_socket(&live.1).map_err(|e| e.kind());
+        assert_eq!(left, Err(io::ErrorKind::NotFound));
+        let journal = Core::open_quiet(&live.0.join("j.jsonl"))?;
+        let events = journal.events_after(0);
+        let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
+        assert!(kinds.ends_with(&["owner_command", "core_stopped"]), "{kinds:?}");
+        finish(live)
+    }
+
+    #[test]
+    fn another_command_leaves_the_server_running() -> R {
+        let live = start("pause")?;
+        let pause = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+        assert!(request(&live.1, pause, WAIT)?[1].contains("\"ack\""));
+        std::thread::sleep(POLL * 5);
+        assert!(!live.2.load(Ordering::Relaxed));
+        assert_eq!(request(&live.1, STATE, WAIT)?.len(), 2);
         finish(live)
     }
 
