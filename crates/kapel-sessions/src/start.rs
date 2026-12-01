@@ -1,4 +1,4 @@
-//! Worker start request: record, role and input checks with a journalled refusal (R-095, R-015, R-005, R-016).
+//! Worker start checks with a journalled refusal; executor start with its starting prompt (R-095, R-015, R-005, R-016).
 
 use crate::assigned::{TaskRefusal, given_out};
 use crate::params::{Permissions, SystemRef};

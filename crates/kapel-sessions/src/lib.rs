@@ -1,4 +1,4 @@
-//! Kapel sessions: session parameter types and the session record (R-004, R-013).
+//! Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-095).
 
 pub mod assigned;
 pub mod capcheck;
