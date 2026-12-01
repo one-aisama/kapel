@@ -144,14 +144,23 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "kapel"
 version = "0.1.0"
 dependencies = [
+ "kapel-claude",
  "kapel-core",
+ "kapel-device",
+ "kapel-env",
  "kapel-gate",
  "kapel-journal",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-plan",
+ "kapel-project",
+ "kapel-reqs",
+ "kapel-runs",
+ "kapel-sessions",
  "kapel-wire",
  "serde_json",
+ "tokio",
  "toml",
 ]
 

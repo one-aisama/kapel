@@ -2,5 +2,6 @@
 
 pub mod detach;
 pub mod drive;
+pub mod sessiontask;
 pub mod stop;
 pub mod usage;
