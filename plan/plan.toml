@@ -6549,3 +6549,15 @@ files = ["crates/kapel-project/src/retelling.rs", "crates/kapel-project/Cargo.to
 size = 70
 check = "cargo test -p kapel-project"
 what = """R-023, docs/requirements-decisions.md (line on R-046 U-514: the same text rule applies to the retelling of a project description): the owner's yes is tied to the retelling's text, not to its number alone. In module retelling, Retelling::target() becomes "retelling-<number>@<lowercase hex SHA-256 of the retelling text, its bytes as stored>", the same shape as kapel_reqs ViewRecord::target() in crates/kapel-reqs/src/redirect.rs (do not depend on kapel-reqs; add sha2 = "0.10" to this crate's Cargo.toml, Cargo.lock updated). No trimming or normalizing: a changed text, whitespace included, has another target and needs a new yes. confirmed() keeps judging from the latest View word on the current target in journal order (a later no wins) and keeps refusing a blank text. Update the doc comments and the existing tests (their hard-coded "retelling-2" target must come from the current target() where a confirming word is meant). Tests: the exact target for one fixed text, written as a literal expected hex digest computed outside the code under test; a yes on the bare "retelling-<number>" is refused; a yes given on an older text of the same number is refused, including a whitespace-only change; the same text under another number needs its own yes; a later no on the current target wins; a later word on an older target changes nothing. sample.rs already takes its word target from target(); check that the whole crate stays green."""
+
+# ---------- units added by a sub-center for item P-023: SC-34: rule violations reach the journal (R-087)
+
+[[unit]]
+id = "U-527"
+item = "P-023"
+title = "rule violations are written to the event journal"
+deps = []
+files = ["crates/kapel-wire/src/violation.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-087. New module violation.rs in kapel-wire: record_violation(core, project, &kapel_env::violation::Violation) appends one event built from Violation::event (kind rule_violated, its data unchanged) with the given project; the envelope role follows who found it (Review -> Reviewer, CenterAnalysis -> Center, Owner -> Owner); the empty device and absent package version of the EnvEvent stay unset in the envelope. Add kapel-env to kapel-wire's dependencies. Tests on a real journal in a TestDir: after recording and reopening the journal, the event carries rule, place, who and found_by, and kapel_metrics::rules::violated_rules returns the rule."""
