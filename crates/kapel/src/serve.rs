@@ -15,6 +15,7 @@ use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
+use kapel_wire::planjournal::record_plan_file;
 use kapel_wire::sessionexec::SessionExecutor;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
 use std::fmt::Display;
@@ -81,6 +82,7 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         let (list, why) = (&file.required_systems, "from .kapel/project.toml");
         change_list_setting(core, &mut settings, &name, LIST, list, "program", why, at_ms).map_err(named(LIST))?;
     }
+    record_plan_file(core, &name, &plan).map_err(named("the record of the plan's changes"))?;
     record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
@@ -156,6 +158,19 @@ roles.executor = { model = "model-a", effort = "medium" }
 roles.reviewer = { model = "model-b", effort = "high" }
 "#;
 
+    const PLAN: &str = r#"
+wave = 1
+item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
+[[unit]]
+id = "U-1"
+item = "P-1"
+title = "t"
+files = ["a.rs"]
+size = 50
+check = "cargo test"
+what = "w"
+"#;
+
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
 
@@ -172,7 +187,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         std::fs::create_dir_all(repo.join(".kapel"))?;
         for (file, text) in [
             (".kapel/project.toml", PROJECT),
-            ("plan.toml", "wave = 1"),
+            ("plan.toml", PLAN),
             ("requirements.md", "### R-001 One\n"),
         ] {
             std::fs::write(repo.join(file), text)?;
@@ -209,6 +224,9 @@ roles.reviewer = { model = "model-b", effort = "high" }
                 let events = core.events_after(0).iter();
                 let changes = events.filter(|r| r.event().kind == "list_setting_changed");
                 assert_eq!(changes.count(), 1);
+                let events = core.events_after(0).iter();
+                // One item and one unit, journaled by the first build only.
+                assert_eq!(events.filter(|r| r.event().kind == "plan_change").count(), 2);
                 let events = core.events_after(0).iter();
                 let connects = events.filter(|r| r.event().kind == "environment_connected");
                 let names = connects.filter_map(|r| r.event().data.as_ref()?["environment"].as_str());
