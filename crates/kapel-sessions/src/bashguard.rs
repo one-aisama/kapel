@@ -19,8 +19,13 @@ pub enum BashRefused {
 /// Characters that end a word, besides whitespace.
 const SEPARATORS: &str = ";|&<>()`=,";
 
+/// Whether the word starts with a drive letter, `:` and a separator.
+fn starts_with_drive(word: &str) -> bool {
+    matches!(word.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic())
+}
+
 /// The path glued to a short option, as in `-o/etc/a`; any other word is returned whole.
-fn unglued(word: &str) -> &str {
+fn unglued(os: Os, word: &str) -> &str {
     let mut chars = word.chars();
     if chars.next() != Some('-') || !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
         return word;
@@ -29,6 +34,9 @@ fn unglued(word: &str) -> &str {
     let is_path = ["/", "~", "$HOME", "${HOME}", "..", "./"]
         .iter()
         .any(|start| rest.starts_with(start));
+    // A Windows device also starts a path with a backslash, a drive and a separator, or `.\`.
+    let is_path = is_path
+        || (os == Os::Windows && (rest.starts_with('\\') || rest.starts_with(".\\") || starts_with_drive(rest)));
     if is_path { rest } else { word }
 }
 
@@ -51,7 +59,8 @@ fn climbs_above_start(os: Os, word: &str) -> bool {
 /// Refuses a command whose text names a home-relative path, an absolute path outside the
 /// roots (only exactly `/dev/null` is exempt), or a relative path that climbs above its start
 /// through `..`: the working directory of the command is unknown, so any such climb is refused.
-/// A path glued to a short option (`-o/etc/a`, `-C..`) is checked like a word of its own.
+/// A path glued to a short option (`-o/etc/a`, `-C..`) is checked like a word of its own; on
+/// Windows such a path may also start with a backslash, a drive (`-oC:\a`) or `.\`.
 /// A comma separates words, leading `{` and `@` are removed from a word (`{/etc/a,b}`,
 /// `@/etc/a`) and from the text glued to a short option (`-d@/etc/a`), and the `$` of a dollar
 /// quote (`$'..'`, `$".."`) is dropped.
@@ -71,15 +80,12 @@ pub fn check_command_on(os: Os, command: &str, roots: &[PathBuf]) -> Result<(), 
         .filter(|&c| !matches!(c, '\'' | '"') && (os == Os::Windows || c != '\\'))
         .collect();
     for word in text.split(|c: char| c.is_whitespace() || SEPARATORS.contains(c)) {
-        let word = unglued(word.trim_start_matches(['{', '@']));
+        let word = unglued(os, word.trim_start_matches(['{', '@']));
         if ["~", "$HOME", "${HOME}"].iter().any(|home| word.starts_with(home)) {
             return Err(BashRefused::Home(word.to_string()));
         }
         let rooted = match os {
-            Os::Windows => {
-                let drive = matches!(word.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
-                drive || word.starts_with(['/', '\\'])
-            }
+            Os::Windows => starts_with_drive(word) || word.starts_with(['/', '\\']),
             Os::Linux | Os::Macos => word.starts_with('/'),
         };
         if rooted {
@@ -231,6 +237,23 @@ mod tests {
             ("git -C.. log", BashRefused::Escape("..".into())),
         ] {
             assert_eq!(check_command(command, &roots()), Err(refused), "{command}");
+        }
+    }
+
+    #[test]
+    fn windows_paths_glued_to_a_short_option_are_checked() {
+        let outside = |word: &str| BashRefused::Outside(word.into());
+        let escape = |word: &str| BashRefused::Escape(word.into());
+        for (command, refused) in [
+            (r"tool -oC:\other\a", outside(r"C:\other\a")),
+            (r"tool -o\other\a", outside(r"\other\a")),
+            (r"tool -o..\x", escape(r"..\x")),
+            (r"tool -o.\..\x", escape(r".\..\x")),
+        ] {
+            assert_eq!(windows(command), Err(refused), "{command}");
+        }
+        for command in [r"tool -oC:\repo\a", r"cc -Isrc\include"] {
+            assert_eq!(windows(command), Ok(()), "{command}");
         }
     }
 
