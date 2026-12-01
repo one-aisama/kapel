@@ -6505,3 +6505,35 @@ files = ["crates/kapel-wire/src/buildloop_faults.rs", "crates/kapel-wire/src/lib
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-091, R-099. Tests (in a new test-only module buildloop_faults.rs declared with #[cfg(test)] in lib.rs) that for the multi-event steps of the build loop (Next, Worked, Merged, MergeFailed, FullRun) a journal write that fails part way returns an error, launches no executor session that was not yet launched, and appends no event after the failing one. Make a write fail with the technique used in run.rs tests (append a note whose seq is u64::MAX - n so the n-th following record fails), on a real journal in a TestDir. Assert for FullRun with a failing Done write that no dependent is given out. Only change production code if a test shows a step doing something outside the journal after a failed write; keep such a fix minimal and in buildloop.rs."""
+
+# ---------- units added by a sub-center for item P-022: SC-33: the merge path of kapel-wire goes through the fresh code map check (R-076)
+
+[[unit]]
+id = "U-523"
+item = "P-022"
+title = "kapel-wire: the checked tree on disk with its code map rebuilt by kapel-code"
+deps = []
+files = ["crates/kapel-wire/Cargo.toml", "Cargo.lock", "crates/kapel-wire/src/freshtree.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-076. Add the path dependency kapel-code to crates/kapel-wire/Cargo.toml. New module freshtree.rs: `CheckedTree` holds the committed map text and the rebuild result of one real directory (the tree of the checked stack applied on the fresh main branch; the caller prepares that directory). `CheckedTree::read(root: &Path, map_file: &Path) -> std::io::Result<CheckedTree>` (map_file relative to root; the project's map location comes from the caller): the committed text is the file at root.join(map_file) with each CRLF read as LF, an absent file is the empty text, any other read error is returned; the rebuild is `kapel_code::codemap::build_map(&kapel_code::mapfs::collect_sources(root)?)`, evaluated at read time. Implement `kapel_merge::mapqueue::FreshTree` for it. It writes nothing. Tests on a temp tree with crates/demo/src/lib.rs: a map equal to the built one (and the same with CRLF) gives `prepare_map` == Keep; a changed module header without rebuilding the map gives Write(new text); a source without a header makes rebuild_map Err naming it; an absent map file reads as empty text. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+[[unit]]
+id = "U-524"
+item = "P-022"
+title = "kapel-wire: admission to the main branch goes through the fresh map check and a refusal is recorded"
+deps = ["U-523"]
+files = ["crates/kapel-wire/src/mergeadmit.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-076. New module mergeadmit.rs: `admit_checked(core: &mut Core, queue: &mut Queue, check: &Check, green: bool, tree: &impl FreshTree) -> Result<Admitted, MergeAdmitError>`; it calls `kapel_merge::mapqueue::admit_fresh_map` and nothing else admits. `MergeAdmitError { Refused(MapAdmitError), Core(CoreError) }`. When the refusal is `MapAdmitError::Map(verdict)`, before returning it records one `map_refused` event (crate::base::draft, Role::Program, no unit, event.commit = the last change of check.stack) with data {"reason": "stale" or "missing_header", "modules": [..names from the verdict..], "stack": check.stack}. A queue error records nothing. The caller then applies the returned Admitted with mergeapply::apply_merge (or the build loop's Merged signal): this function does not apply it. Tests on a real journal and a real temp tree read with freshtree::CheckedTree: a module header changed without rebuilding the map is refused, the queue is unchanged, the event names the module; after writing the rebuilt map the same stack is admitted and then mergeapply::apply_merge moves the unit (in the merge queue) to Merged; a stale base returns the queue error and records no map_refused. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
+
+[[unit]]
+id = "U-525"
+item = "P-022"
+title = "kapel-wire: merge tests admit only through the fresh map check"
+deps = ["U-524"]
+files = ["crates/kapel-wire/src/merge.rs", "crates/kapel-wire/src/mergeapply.rs", "crates/kapel-wire/src/mergetestmap.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-076. In the test modules of crates/kapel-wire/src/merge.rs and mergeapply.rs no code may call `Queue::admit` directly any more: replace every `.admit(&check, green)` with `kapel_merge::mapqueue::admit_fresh_map(&mut queue, &check, green, &tree)` where tree is a small test fake implementing FreshTree whose committed map equals its rebuild (put one shared fake in a `#[cfg(test)]` module mergetestmap.rs declared in lib.rs, so it is not duplicated). All existing assertions stay unchanged; no test is removed or weakened. After the change `grep -rnF '.admit(' crates/kapel-wire/src` finds nothing. New modules get a `//!` purpose line, are declared `pub mod` in crates/kapel-wire/src/lib.rs, and docs/code-map.md is rebuilt. Tests that need a journal or files use crate::testdir::TestDir (the drop guard) and a real Core. Do not edit buildloop.rs, run.rs, device.rs, withdraw.rs, giveout.rs or other crates."""
