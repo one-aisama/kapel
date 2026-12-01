@@ -133,6 +133,11 @@ unit = [
         record_plan_file(&mut core, "p", &plan(PLAN))?;
         let edited = PLAN.replace("\"One\"", "\"Uno\"");
         assert_eq!(record_plan_file(&mut core, "p", &plan(&edited))?, 1);
+        let changed = core.events_after(0).last().and_then(|r| r.event().data.clone());
+        assert_eq!(
+            changed.map(|d| (d["change"].clone(), d["item"].clone())),
+            Some((json!("changed"), json!("U-1")))
+        );
         let dropped = edited.replace(
             "  { id = \"U-2\", item = \"P-1\", title = \"Two\", files = [\"b.rs\"], size = 10, what = \"y\" },\n",
             "",
