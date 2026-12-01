@@ -254,6 +254,7 @@
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
 | `crates/kapel-tui/src/source.rs` | The data source of the pages: all area traits in one, and the offline source (R-125). |
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
+| `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
 | `crates/kapel-wire/src/buildloop.rs` | Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091). |
