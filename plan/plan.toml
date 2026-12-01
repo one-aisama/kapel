@@ -12005,3 +12005,62 @@ files = ["crates/kapel-wire/src/mergeadmit.rs", "crates/kapel-wire/src/mergerun.
 size = 80
 check = "cargo test -p kapel-wire && cargo test -p kapel"
 what = """R-100. mergeadmit::admit_checked and mergerun::admit_and_move take `project: &str` after core (the map_refused event is built with draft_in). In mergerun pass the project through from its caller (extend the job/ask struct if that is the smallest way). In crates/kapel mergejob.rs pass the local project's name. Update tests; one asserts map_refused carries the project. Decision in docs/requirements-decisions.md ('Several projects in one journal'): every event carries the real project and unit statuses are keyed by project and unit id; no compatibility with old journals. This is a staged change: in this stage only the WRITERS move; no reader may start to filter by project yet. Existing checks must not be weakened."""
+
+# Item added by a sub-center for the center: SC-75: central sessions in turn (R-141)
+[[item]]
+id = "P-042"
+title = "Central sessions follow one another across the project's connections"
+parent = ["R-141"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-042: SC-75: central sessions in turn (R-141)
+
+[[unit]]
+id = "U-1022"
+item = "P-042"
+title = "kapel-wire: which connections are out of their limit"
+deps = ["U-989", "U-991"]
+files = ["crates/kapel-wire/src/connlimit.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141, R-039. New pure module connlimit.rs: `pub fn limited_connections(events: &[Recorded], now_secs: u64) -> BTreeMap<String, Option<u64>>`: connection name -> reset time in seconds (None unknown) for every known connection (kapel_system::connection::Connections::from_events) that is out of its limit now. Readings are events of kind `rate_limit` (any project) whose data has a string `connection`, with data kind, status, resets_at. The limit belongs to the login: connections with the same (harness, login) share readings, also across devices. Per (harness, login, reading kind) only the latest reading counts; it limits when kapel_claude::limit::rejection_in_force(status, resets_at, now_secs). A reading with an unknown reset counts only if it comes after the latest `core_started` event (as crates/kapel/src/usage.rs does); one with a known reset counts until the reset, also across a restart. When several kinds limit one login, the result is the latest reset, or None if any is unknown. Tests as a table: rejected before and after the reset, a later allowed of the same kind clears, another kind stays, shared login on two devices, unknown reset across a restart, a reading without connection ignored. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1023"
+item = "P-042"
+title = "kapel-wire: whose turn the central session is"
+deps = ["U-1022", "U-992"]
+files = ["crates/kapel-wire/src/centerturn.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141. New pure module centerturn.rs. `pub struct CenterRef { pub number: String, pub connection: Option<String> }`. `pub enum CenterTurn { Keep(String), Start { connection: String, after: Option<CenterRef> }, Wait { until: Option<u64> }, NoConnection }`. `pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterTurn`. Central sessions of a project are those of kapel_sessions::Registry with role Center and started_by None; the latest is the last in list order; it is open when its state is None or not terminal. No project_connections -> NoConnection. Open latest whose connection is not limited (crate::connlimit::limited_connections), or that names no connection -> Keep(number). Otherwise Start with after = the latest if any, on: if there is no latest (or its connection is not listed) the primary if free, else the first free after the primary in listed order, wrapping; if the latest's connection is listed and free (it ended without a limit) that one again; if it is limited, the first free one after it in listed order, wrapping. No free connection -> Wait with the earliest known reset among the project's connections, None if none is known. Tests: one table over journals with two or three stand-in connections. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1024"
+item = "P-042"
+title = "kapel-wire: the next central session replaces the previous one"
+deps = ["U-1023"]
+files = ["crates/kapel-wire/src/centerhandover.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-141, R-099. New module centerhandover.rs. `pub const HANDOVER: &str = "center_handover"` (data {from, to, from_connection, to_connection}, author the program, project of the sessions). `pub enum HandoverError` { NotACenter (the new record is not a central session: role Center and started_by None), NoConnection, UnknownPrevious(String) (not a central session of this project), AnotherOpen(String) (a central session of the project other than `previous` is still open: only one at a time), Core(CoreError) }. `pub fn start_next_center(core: &mut Core, project: &str, new: &SessionRecord, previous: Option<&str>) -> Result<(), HandoverError>`: checks first, then one Core::batch: if the previous one is open, record the event that ends it: kind session_dropped with its own who and device (build it from kapel_sessions::created_event of its record, as session::record_permission_answered does), data {session, device, connection, reason: "connection limit"}; then session::record_created(new); then, if previous is Some, the HANDOVER event. `pub fn center_links(events: &[Recorded], project: &str) -> Vec<(String, String)>` (from, to) in journal order. A refusal writes nothing. Tests: refusals table; replace an open previous one; replace an already finished one (no second end event); first center with no previous. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1025"
+item = "P-042"
+title = "kapel-wire: the hand-over text of the next central session"
+deps = ["U-1024"]
+files = ["crates/kapel-wire/src/handovertext.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-141. New pure module handovertext.rs: `pub fn handover_text(events: &[Recorded], project: &str, previous: &str) -> Option<String>`: None when `previous` is not a central session (role Center, started_by None) of the project. Otherwise English text built by the program from the journal (the previous session may have had no limit left to write anything): its number and connection (or `unknown connection`), the sentence that the new central session continues from the journal, and one line per journal event of kind `center_decision` of this project recorded after the previous session's session_created and before the next central session's session_created: the unit (or `no unit`) and data.outcome (or `unknown`). With none, the line `no decisions recorded`. Tests: unknown previous; with and without decisions; another project's decision and a later center's decision are left out. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1026"
+item = "P-042"
+title = "kapel-wire: test of the central session hand-over on a limit"
+deps = ["U-1025"]
+files = ["crates/kapel-wire/src/centerrotation_tests.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-141 check, tests only: new test module centerrotation_tests.rs (declared with #[cfg(test)] in lib.rs). With a real Core and two stand-in connections on a registered project (crate::connectionlife): the center turn says start on the primary; start it with crate::centerhandover::start_next_center; it reports its limit reached through session::record_incoming with a session_init item and a rate_limit_event item whose status is rejected with a future resetsAt (the record names its connection, so the event does too); center_turn now says start on the second after the first; start_next_center; the first session is finished (terminal state in the registry), the second is the only open central session, center_links links the two, handover_text names the first; then the second is limited too and center_turn says wait until the earliest reset; after that reset it says start on the first again. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
