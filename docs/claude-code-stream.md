@@ -51,6 +51,8 @@ Live check (2026-12-01, Claude Code 2.1.332, Linux, bubblewrap 0.9.0, socat 1.8.
 
 Further live checks (2026-12-01): `sandbox.filesystem.denyWrite` with the working directory makes a Bash write there fail ("Read-only file system") while a directory given with `--add-dir` stays writable under the sandbox. With `autoAllowBashIfSandboxed: true` a sandboxed Bash call sends no `can_use_tool` request at all; with `false` the request arrives as usual, so the program's permission rules still apply.
 
+A directory given with `--add-dir` that lies inside a `denyWrite` directory is not writable either (live, 2026-12-01): deny-write covers everything below it. The probe output of `socat -V` (socat 1.8) has the version on a line starting "socat version", not on the first line (seen on a real binary).
+
 ## Interrupt
 
 The program sends a `control_request` with `subtype: interrupt`. Claude Code answers with a `control_response` (`{"still_queued":[]}`), the running tool result says the user did not proceed, the stream contains the marker "Request interrupted by user for tool use", a `system/task_notification` with status `stopped` follows, and the turn ends with a `result` (`stop_reason: tool_use`). The session stays alive: the next user message got a normal answer. The long-running command was gone from the process list on both devices afterwards.
