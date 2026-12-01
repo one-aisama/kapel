@@ -8,6 +8,7 @@ pub mod guard;
 pub mod history;
 pub mod record;
 pub mod replay;
+pub mod replayguard;
 pub mod store;
 pub mod system;
 pub mod view;
