@@ -58,7 +58,13 @@ impl Sandbox {
         let real_folder = fs::canonicalize(folder).ok()?;
         let home = fs::canonicalize(&self.host.home).ok();
         let holds_home = |real: &Path| home.as_ref().is_some_and(|home| home.starts_with(real));
-        if real_folder == Path::new("/") || holds_home(&real_folder) {
+        // The cargo home holds credentials: a writable folder must not hold it or lie in it.
+        let cargo = fs::canonicalize(&self.host.cargo_home).ok();
+        let meets_cargo = |real: &Path| {
+            let meets = |cargo: &PathBuf| cargo.starts_with(real) || real.starts_with(cargo);
+            cargo.as_ref().is_some_and(meets)
+        };
+        if real_folder == Path::new("/") || holds_home(&real_folder) || meets_cargo(&real_folder) {
             return None;
         }
         // `env -i`: a step can read the environment of bwrap's own process in `/proc`.
@@ -95,7 +101,11 @@ impl Sandbox {
                 // A trailing slash would make symlink_metadata follow a link.
                 let path: PathBuf = build.path.components().collect();
                 let real = fs::canonicalize(&path).ok()?;
-                if !fs::symlink_metadata(&path).ok()?.is_dir() || real_folder.starts_with(&real) || holds_home(&real) {
+                if !fs::symlink_metadata(&path).ok()?.is_dir()
+                    || real_folder.starts_with(&real)
+                    || holds_home(&real)
+                    || meets_cargo(&real)
+                {
                     return None;
                 }
                 bind(&mut words, "--bind", &build.path);
@@ -218,6 +228,34 @@ mod tests {
             });
             assert_eq!(sandbox.command_line(&unit), None, "{}", home.display());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_cargo_home_its_inside_and_its_parents_are_refused() -> std::io::Result<()> {
+        let temp = Temp::new("cargo")?;
+        let unit = temp.0.join("unit");
+        let outer = temp.0.join("outer");
+        let cargo = outer.join("cargo");
+        let (inner, sibling) = (cargo.join("inner"), outer.join("sibling"));
+        fs::create_dir_all(&inner)?;
+        fs::create_dir_all(&sibling)?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.cargo_home = cargo.clone();
+        let with_build = |path: &Path| {
+            let mut sandbox = sandbox.clone();
+            sandbox.build = Some(BuildDir {
+                var: "OUT_DIR".to_string(),
+                path: path.to_path_buf(),
+            });
+            sandbox.command_line(&unit)
+        };
+        for refused in [&cargo, &inner, &outer] {
+            assert_eq!(with_build(refused), None, "build {}", refused.display());
+            assert_eq!(sandbox.command_line(refused), None, "step {}", refused.display());
+        }
+        assert!(with_build(&sibling).is_some());
+        assert!(sandbox.command_line(&sibling).is_some());
         Ok(())
     }
 
