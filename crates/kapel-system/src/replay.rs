@@ -113,7 +113,9 @@ mod tests {
         let mut store = SystemStore::default();
         let create = store.create(system("web"), &author("s7")).unwrap();
         let edit = Edit::SetLogic("test first".into());
-        let change = store.change("web", &edit, "why", &author("s8")).unwrap();
+        let change = store
+            .change("web", &edit, &Actor::Center, "why", &author("s8"))
+            .unwrap();
         let owner = Actor::owner_word("J-7").unwrap();
         let guard = store.change_guard("web", "secrets", Change::SwitchOff, &owner, "why", &author("s9"));
         let drafts = [create, change, guard.unwrap()];

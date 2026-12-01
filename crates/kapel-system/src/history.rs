@@ -69,7 +69,9 @@ mod tests {
             section: Section::Rules,
             part,
         };
-        store.change("web", &edit, "clearer", &author("s8")).unwrap();
+        store
+            .change("web", &edit, &Actor::Center, "clearer", &author("s8"))
+            .unwrap();
         let owner = Actor::owner_word("J-7").unwrap();
         store
             .change_guard("web", "secrets", Change::SwitchOff, &owner, "noisy", &author("s9"))

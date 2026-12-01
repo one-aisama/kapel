@@ -6,7 +6,6 @@ use kapel_env::change::{Actor, Change, ChangeError, apply_change};
 use kapel_env::class::{Class, Element, ElementKind, create_element};
 
 /// Checks every hook of `was` against its namesake in `became`, and every added hook as a live addition.
-#[cfg_attr(not(test), expect(dead_code, reason = "a later unit calls it"))]
 pub(crate) fn check_hooks(was: &[Hook], became: &[Hook], actor: &Actor) -> Result<(), Breach> {
     for old in was {
         let breach = |rule| Breach {

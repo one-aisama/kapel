@@ -2,9 +2,8 @@
 
 use kapel_env::change::{self, Actor, Change, apply_change};
 use kapel_env::class::{CreateError, Element, create_element};
-use serde_json::json;
 
-use crate::change::{ChangeError, save};
+use crate::change::{ChangeError, record_owner_word, save};
 use crate::record::{Author, SystemEvent};
 use crate::store::{Entry, SystemStore};
 use crate::system::SystemError;
@@ -45,9 +44,7 @@ impl SystemStore {
         }
         *element = next;
         let mut event = save(entry, changed, why, author).map_err(GuardError::System)?;
-        if let (Actor::OwnerWord { reference }, Some(data)) = (actor, event.data.as_object_mut()) {
-            data.insert("owner_word".into(), json!(reference));
-        }
+        record_owner_word(&mut event, actor);
         Ok(event)
     }
 
