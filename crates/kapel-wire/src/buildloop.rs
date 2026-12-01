@@ -2,9 +2,10 @@
 
 use crate::active::{ActiveKind, record_active_ended};
 use crate::gateresult::settle_at_gate;
+use crate::giveout::GiveOutError;
 use crate::linestart::{Executor, LineStart, open_run, start_line};
-use crate::mergeapply::{apply_merge, apply_merge_failure};
-use crate::pick::{LoopContext, give_out_ready};
+use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
+use crate::pick::{LoopContext, enlist, give_out_ready};
 use crate::runevents::{record_codemap_built, record_merge_finished, record_run_finished};
 use crate::status::{MoveRecordError, record_move};
 use crate::usageguard::check_usage;
@@ -40,6 +41,11 @@ pub enum Signal {
     },
     /// The merge check of a queued unit was red: the unit goes back to rework.
     MergeFailed(Failed),
+    /// The full run after the merge of a unit ended: a green one finishes the unit and starts its dependents.
+    FullRun {
+        unit: String,
+        green: bool,
+    },
 }
 
 /// One thing a step did.
@@ -63,7 +69,10 @@ pub enum StepOutcome {
     Merged {
         unit: String,
     },
-    /// A failed gate, review or merge: a decision event for the center.
+    Done {
+        unit: String,
+    },
+    /// A failed gate, review, merge or full run: a decision event for the center.
     NeedsCenter {
         unit: String,
     },
@@ -79,6 +88,8 @@ pub enum LoopError {
     NotRunning(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
+    /// The unit of a full run is not merged.
+    NotMerged(String),
 }
 
 impl From<MoveRecordError> for LoopError {
@@ -159,6 +170,9 @@ pub fn step(
             codemap_built,
         } => outcomes.extend(merge(core, ctx.project, &admitted, codemap_built)?),
         Signal::MergeFailed(failed) => outcomes.push(merge_failed(core, &failed)?),
+        Signal::FullRun { unit, green } => {
+            outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
+        }
     }
     if outcomes.is_empty() {
         outcomes.push(StepOutcome::Idle);
@@ -212,6 +226,49 @@ fn merge(
     }
     let units = admitted.merged.iter().map(|e| e.unit.clone());
     Ok(units.map(|unit| StepOutcome::Merged { unit }).collect())
+}
+
+/// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. An error of a
+/// give-out other than a refusal is returned only after the lines of the given-out units were started.
+fn full_run(
+    core: &mut Core,
+    ctx: &LoopContext,
+    executor: &mut dyn Executor,
+    reading: UsageReading,
+    unit: String,
+    green: bool,
+) -> Result<Vec<StepOutcome>, LoopError> {
+    if State::from_events(core.events_after(0)).status(&unit) != Some(UnitStatus::Merged) {
+        return Err(LoopError::NotMerged(unit));
+    }
+    if !green {
+        return Ok(vec![StepOutcome::NeedsCenter { unit }]);
+    }
+    enlist(core, ctx.plan)?;
+    let results = finish_and_give_out(
+        core,
+        ctx.plan,
+        &unit,
+        green,
+        ctx.inputs,
+        reading,
+        ctx.settings,
+        ctx.running_subcenters,
+    )?;
+    let mut outcomes = vec![StepOutcome::Done { unit }];
+    let mut failure = None;
+    for (unit, result) in results {
+        match result {
+            Ok(()) => outcomes.push(start(core, ctx.project, executor, unit)?),
+            Err(GiveOutError::Refused(refusals)) => outcomes.push(StepOutcome::Refused { unit, refusals }),
+            Err(GiveOutError::Move(e)) => failure = failure.or(Some(LoopError::Move(e))),
+            Err(GiveOutError::Core(e)) => failure = failure.or(Some(LoopError::Core(e))),
+        }
+    }
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(outcomes),
+    }
 }
 
 /// The session that started each unit, from `active_started`; the latest wins.
@@ -632,6 +689,98 @@ mod tests {
         let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
         let unit = "U-1".to_string();
         assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_finishes_the_unit_and_gives_out_or_refuses_its_dependent() -> Result<(), Box<dyn std::error::Error>> {
+        for (name, green, percent) in [("green", true, 10), ("red", false, 10), ("full", true, 99)] {
+            let dir = TestDir::new("buildloop", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let second = r#"
+                [[unit]]
+                id = "U-2"
+                item = "P-1"
+                title = "t"
+                files = ["b.rs"]
+                size = 50
+                check = "cargo test"
+                what = "w"
+                deps = ["U-1"]
+            "#;
+            let plan = parse_plan(&format!("{PLAN}{second}")).map_err(|e| format!("{e:?}"))?;
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &Settings::default(),
+                running_subcenters: &[],
+            };
+            let send = |core: &mut Core, percent, signal| {
+                let done = step(core, &ctx, &mut StandIn(None), UsageReading { percent }, signal);
+                done.map_err(|e| format!("{e:?}"))
+            };
+            send(&mut core, 10, Signal::Next)?;
+            let tip = Fingerprint::of("abc", "1");
+            let passed = StepResult {
+                name: "test".into(),
+                exit: Some(0),
+            };
+            let facts = ReviewerFacts {
+                reviewer_session: "r".into(),
+                executor_session: "e".into(),
+                reviewer_started_at: 2,
+                commit_at: 1,
+                history_items: 0,
+            };
+            let verdict = Verdict::record(&facts, tip.clone(), true, "text");
+            let worked = Signal::Worked {
+                unit: "U-1".into(),
+                mark: GateMark::from_gate(&Gate { steps: vec![passed] }, tip.clone()),
+                verdict: verdict.map_err(|e| format!("{e:?}"))?,
+                tip,
+            };
+            send(&mut core, 10, worked)?;
+            let entry = Entry {
+                unit: "U-1".into(),
+                change: "c1".into(),
+            };
+            let merged = Signal::Merged {
+                admitted: Admitted { merged: vec![entry] },
+                codemap_built: true,
+            };
+            send(&mut core, 10, merged)?;
+            let recorded = core.events_after(0).len();
+            let full = Signal::FullRun {
+                unit: "U-1".into(),
+                green,
+            };
+            let done = send(&mut core, percent, full)?;
+            let finished = StepOutcome::Done { unit: "U-1".into() };
+            let status = State::from_events(core.events_after(0)).status("U-2");
+            if !green {
+                assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
+                assert_eq!(core.events_after(0).len(), recorded);
+                assert_eq!(status, Some(UnitStatus::InList));
+            } else if percent == 10 {
+                let unit = "U-2".to_string();
+                assert_eq!(done, [finished, StepOutcome::Started { unit, run: RunId(2) }]);
+                assert_eq!(status, Some(UnitStatus::Running));
+            } else {
+                let [first, StepOutcome::Refused { unit, .. }] = done.as_slice() else {
+                    return Err(format!("not done and a refusal: {done:?}").into());
+                };
+                assert_eq!((first, unit.as_str()), (&finished, "U-2"));
+                assert_eq!(status, Some(UnitStatus::InList));
+                let mut after = core.events_after(0).iter().skip(recorded);
+                assert!(!after.any(|r| r.event().kind == "session_created"));
+            }
+        }
         Ok(())
     }
 }
