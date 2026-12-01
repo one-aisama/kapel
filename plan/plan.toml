@@ -7559,3 +7559,15 @@ files = ["crates/kapel-sessions/src/bashguard.rs"]
 size = 55
 check = "cargo test -p kapel-sessions"
 what = """Serves R-057, R-051 (review notes of U-593 and U-594). First read crates/kapel-sessions/src/bashguard.rs. Close these gaps, each shown by a test that passes today but must be refused: (1) a short option with a glued path that starts with './' (-o./../x is Escape on './../x'; -I./a still passes); (2) brace lists: {/etc/a,b} and {x,~/a}: the comma separates words and leading { characters are removed from a word before it is checked (a trailing } may stay), while ${HOME}/a stays Home as today; (3) a file argument written as @path (curl -d @/etc/a, @~/a): leading @ characters are removed before the check; npm scope names such as @types/node still pass; (4) the shell's dollar quotes: $'/etc/a' and $"/etc/a" are checked as /etc/a (drop a $ that directly precedes a quote character, before the quotes are deleted). In the doc comment add to what the check cannot see: a path after ':' inside a word (PATH=a:/b), escape sequences inside dollar quotes, and Windows drive-relative words such as C:x. Existing tests stay unchanged."""
+
+# ---------- units added by a sub-center for item P-026: SC-44: review notes of the hard write guard (R-051)
+
+[[unit]]
+id = "U-615"
+item = "P-026"
+title = "kapel-sessions: test of the guard hook and rule of a started sub-center"
+deps = []
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057, R-016, R-051 (review note of U-597: SubcenterStart::hooks and rule have no direct test). First read crates/kapel-sessions/src/hardguard.rs and startsub.rs (its tests show how a sub-center start is built). Add one test in the tests module of hardguard.rs: a started sub-center (through start_subcenter, or the struct built directly if the test helpers of startsub.rs are private) registers guard_hooks(); with an allow-all rule set its rule continues a hook callback for a write inside a worktree root, answers HookDeny for one outside, and denies the same outside write as a permission request. No product code changes."""
