@@ -238,7 +238,8 @@ fn merge(
 }
 
 /// Answers the full run of a merged unit: green finishes it and starts every unit it gives out. An error of a
-/// give-out other than a refusal is returned only after the lines of the given-out units were started.
+/// give-out (other than a refusal) or of a line start does not stop the other starts; after all of them the first
+/// error in give-out order is returned.
 fn full_run(
     core: &mut Core,
     ctx: &LoopContext,
@@ -268,7 +269,10 @@ fn full_run(
     let mut failure = None;
     for (unit, result) in results {
         match result {
-            Ok(()) => outcomes.push(start(core, ctx.project, executor, unit)?),
+            Ok(()) => match start(core, ctx.project, executor, unit) {
+                Ok(outcome) => outcomes.push(outcome),
+                Err(e) => failure = failure.or(Some(e.into())),
+            },
             Err(GiveOutError::Refused(refusals)) => outcomes.push(StepOutcome::Refused { unit, refusals }),
             Err(GiveOutError::Move(e)) => failure = failure.or(Some(LoopError::Move(e))),
             Err(GiveOutError::Core(e)) => failure = failure.or(Some(LoopError::Core(e))),
@@ -802,6 +806,77 @@ mod tests {
                 assert!(!after.any(|r| r.event().kind == "session_created"));
             }
         }
+        Ok(())
+    }
+
+    /// The first executor session it starts has an empty starter number.
+    struct FirstUnnamed(u32);
+
+    impl Executor for FirstUnnamed {
+        fn start(&mut self, unit: &str) -> Result<ExecutorStart, String> {
+            self.0 += 1;
+            let mut started = StandIn(None).start(unit)?;
+            if self.0 == 1 {
+                started.session.started_by = Some(String::new());
+            }
+            Ok(started)
+        }
+    }
+
+    #[test]
+    fn a_failed_line_start_in_a_full_run_keeps_the_other_units() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("buildloop", "startfails")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let dependents = [("U-2", "b.rs"), ("U-3", "c.rs")].map(|(id, file)| {
+            format!(
+                "[[unit]]\nid = \"{id}\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = [\"{file}\"]\nsize = 50\n\
+                 check = \"cargo test\"\nwhat = \"w\"\ndeps = [\"U-1\"]\n"
+            )
+        });
+        let plan = parse_plan(&format!("{PLAN}\n{}", dependents.concat())).map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: false,
+        };
+        use UnitStatus::{AtGate, InList, InMergeQueue, Merged, Running};
+        for to in [InList, Running, AtGate, InMergeQueue, Merged] {
+            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let full = Signal::FullRun {
+            unit: "U-1".into(),
+            green: true,
+        };
+        let mut executor = FirstUnnamed(0);
+        let reading = UsageReading { percent: 10 };
+        let done = step(&mut core, &ctx, &mut executor, reading, full);
+        assert!(matches!(
+            done,
+            Err(LoopError::Move(MoveRecordError::Core(CoreError::JournalFault(_))))
+        ));
+        assert_eq!(executor.0, 2);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let started: Vec<_> = events
+            .filter(|e| e.kind == "run_started" || e.kind == "active_started")
+            .map(|e| (e.kind.as_str(), e.unit.as_deref()))
+            .collect();
+        let want = [
+            ("run_started", Some("U-2")),
+            ("run_started", Some("U-3")),
+            ("active_started", Some("U-3")),
+        ];
+        assert_eq!(started, want);
         Ok(())
     }
 }
