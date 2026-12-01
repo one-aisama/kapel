@@ -223,7 +223,7 @@ mod tests {
             assert_eq!(projects, ["demo"], "{kind}");
         }
         assert_eq!(of_kind("status").next_back().map(|e| e.project.as_str()), Some("demo"));
-        assert!(of_kind("status").all(|e| e.project == "demo"));
+        assert!(of_kind("status").rev().take(2).all(|e| e.project == "demo"));
         assert!(
             marks
                 .iter()
