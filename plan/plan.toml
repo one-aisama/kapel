@@ -8263,3 +8263,25 @@ files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-050, R-133. Tests only: the draft's green case on a real journal and a real git repository (helpers unitdiff::tests::repository and commit), required_systems = [linux]: Next, then Gated gives Queued, the journal has system_gate_result for linux and a finished run. Put the shared setup so that further Gated tests can reuse it."""
+
+# ---------- cut of U-673 by the center: draft over size. U-673 dropped; its draft is on unit/U-673.
+
+[[unit]]
+id = "U-679"
+item = "P-016"
+title = "kapel: usage_assumed_percent of the local config"
+deps = ["U-670"]
+files = ["crates/kapel/src/usage.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-039. Only assumed_percent(config_text) with its two tests and the module usage.rs (declared pub in lib.rs), dependency toml 0.8: absent key gives None; not an integer, outside 0..=100 or unreadable TOML is an error; other keys are ignored."""
+
+[[unit]]
+id = "U-680"
+item = "P-016"
+title = "kapel: the usage reading from a rejected rate limit, else the assumed percent"
+deps = ["U-679"]
+files = ["crates/kapel/src/usage.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-039. fn usage_reading(core, project, assumed) -> Result<UsageReading, CoreError> as in the draft: journal events of kind rate_limit after the latest core_started, the latest of each limit kind; any rejected gives 100; otherwise the assumed percent; with neither, 0 and one usage_not_read event per project (who: program, data text "usage not read"). Dependencies kapel-journal, and kapel-model moved from dev-dependencies. Take the draft's tests of these branches."""
