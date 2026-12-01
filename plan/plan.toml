@@ -6419,3 +6419,25 @@ files = ["crates/kapel-reqs/src/redirect.rs"]
 size = 60
 check = "cargo test -p kapel-reqs"
 what = """R-046, docs/requirements-decisions.md (R-046, U-428): the owner's yes to a new view is tied to the text of the retelling, as a confirmation is tied to its record's text (see view::target, R-026): a changed retelling needs a new yes. In redirect.rs add the public method ViewRecord::target(): the subject target of the View word on this record, '<id>@<lowercase hex SHA-256 of the retelling bytes, as stored, untrimmed>' (sha2 is already a dependency; not std DefaultHasher). confirmed_impact accepts only a word whose subject target equals record.target(); a word on the bare id, or on an older retelling under the same id, is refused with Unconfirmed::OtherRecord (update that variant's and the function's doc comments to say so). The other checks and their order stay. The requirement numbers and the view text are not part of the target. Tests: pin one literal target for the record 'V-1' with retelling 'retold' (digest d0ca31206ccdf02a0ab71ca5393e858d6e79b6e0939e01a27d88880588d8b992, from sha256sum); a yes on the current target confirms; the same yes is refused after the record is rebuilt under the same id with another retelling (including a change of whitespace only) and a yes on the new target confirms it; a bare-id target is refused; another id with the same retelling is refused. Change the existing tests to use the new target; change nothing else."""
+
+# ---------- units added by a sub-center for item P-021: SC-30: review notes of U-507 and U-508 (R-051)
+
+[[unit]]
+id = "U-515"
+item = "P-021"
+title = "kapel-system: test that a refused new system leaves a filled store unchanged"
+deps = ["U-508"]
+files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 25
+check = "cargo test -p kapel-system"
+what = """Review note of U-507: the check that a refused SystemStore::create leaves the store unchanged is made only on an empty store. Tests only, next to the U-507 tests in replay.rs (reuse their fixture): in a store that already holds another system, the center's create of a system with a disabled security guard, and of one with a disabled security hook, returns StoreError::OwnerWordRequired and the store keeps exactly the same names, content and history as before. Do not change product code and do not weaken existing tests."""
+
+[[unit]]
+id = "U-516"
+item = "P-021"
+title = "kapel-system: test that a class rule refusal wins over the hook order refusal"
+deps = ["U-515"]
+files = ["crates/kapel-system/src/replay.rs", "docs/code-map.md"]
+size = 30
+check = "cargo test -p kapel-system"
+what = """Review note of U-508: no test combines a per-hook breach with a reorder. Tests only, next to the replay reorder tests in replay.rs (reuse their fixtures): a forged system_changed event without the owner's word that both changes a security hook against the class rules and puts the hooks out of order is refused with the class rule (Fault::Hook, Rule::Refused(OwnerWordRequired)), not Rule::Reordered; the same event with the owner's word is refused with Rule::Reordered. Do not change product code and do not weaken existing tests."""
