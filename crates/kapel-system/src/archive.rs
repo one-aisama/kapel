@@ -12,6 +12,9 @@ pub enum ArchiveError {
     AlreadyArchived(String),
     /// The projects outside the archive that are built by the system.
     InUse(Vec<String>),
+    /// The units, as "<project>/<unit>", still at work under the system. Only a caller with the
+    /// journal knows them: `SystemStore::archive` never answers this.
+    UnitsAtWork(Vec<String>),
 }
 
 impl SystemStore {
