@@ -129,6 +129,8 @@ impl LocalFeed {
                 Settled::Signals(signals) => return signals,
                 Settled::Retry(why) => eprintln!("kapel: the merge of unit {unit:?} runs again: {why}"),
                 Settled::Held(why) => self.hold(core, unit, &why),
+                // The picker leaves it out until it enters the queue again (R-134).
+                Settled::Left => {}
             }
             return Vec::new();
         }
@@ -256,6 +258,8 @@ fn write(core: &mut Core, event: Event) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use kapel_journal::state::STATUS_KIND;
     use std::process::Command;
 
     /// A temp folder that is removed when dropped, also when an assert fails.
@@ -265,6 +269,59 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_unit_that_left_the_queue_during_its_merge_is_merged_after_it_enters_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = crate::mergejob::tests::Temp::forked("feed-left", "unit.rs")?;
+        let ran = temp.merge(30)?;
+        let change = ran.ask.change.clone();
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let note = |core: &mut Core, kind: &str, data: Value| {
+            write(core, program_event(&feed.parts, kind, "U-1", data));
+        };
+        note(&mut core, "result_handed_in", json!({"commit": change}));
+        note(&mut core, "queue_left", json!({}));
+        let thread = std::thread::spawn(move || ran);
+        while !thread.is_finished() {
+            std::thread::yield_now();
+        }
+        feed.merge = Some(("U-1".to_owned(), thread));
+        let recorded = core.events_after(0).len();
+        assert!(feed.merges(&mut core).is_empty());
+        assert!(feed.held.is_empty());
+        assert_eq!(core.events_after(0).len(), recorded);
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
+        assert!(feed.merges(&mut core).is_empty());
+        let (unit, thread) = feed.merge.take().ok_or("no merge started")?;
+        assert_eq!(unit, "U-1");
+        thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
     }
 
     #[test]

@@ -1,6 +1,7 @@
-//! The event of a project's folders on its devices, set by the owner (R-142, R-099).
+//! The folders of a project on its devices, set by the owner and folded from the journal (R-142, R-099).
 
-use kapel_journal::{Event, Who};
+use crate::registry::registry;
+use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -69,9 +70,27 @@ pub fn folders_event(project: &str, who: Who, folders: &ProjectFolders) -> Resul
     })
 }
 
+/// The folders of the last valid owner event of this project after its counted registration.
+pub fn project_folders(project: &str, events: &[Recorded]) -> Option<ProjectFolders> {
+    let counted = registry(events).into_iter().find(|reg| reg.card.name == project)?;
+    events
+        .iter()
+        .skip_while(|event| registry(std::slice::from_ref(*event)).first() != Some(&counted))
+        .map(Recorded::event)
+        .filter(|event| event.kind == FOLDERS_SET && event.project == project && event.who.role == Role::Owner)
+        .filter_map(|event| serde_json::from_value::<ProjectFolders>(event.data.clone()?).ok())
+        .filter(|folders| check(folders).is_ok())
+        .last()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card::{ProjectKind, register};
+    use crate::registry::registration_event;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::{Journal, read_all};
 
     fn who(role: Role) -> Who {
         Who {
@@ -133,6 +152,66 @@ mod tests {
             data: Some(data),
         };
         assert_eq!(event, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_valid_owner_event_after_registration_is_read_back() -> Result<(), Box<dyn std::error::Error>> {
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        let registered = registration_event(&reg, who(Role::Owner))?;
+        let set = |project: &str, folder: &str| {
+            let wanted = folders(("a", folder), &[("b", "/q")]);
+            folders_event(project, who(Role::Owner), &wanted).map_err(|e| format!("{e:?}"))
+        };
+        let dir = std::env::temp_dir().join(format!("kapel-project-folders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("journal.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut journal = Journal::open(&path)?;
+        let mut after = |written: Vec<Event>| -> Result<_, Box<dyn std::error::Error>> {
+            for event in written {
+                journal.append(event)?;
+            }
+            Ok(project_folders("p", &read_all(&path)?.events))
+        };
+
+        assert_eq!(after(vec![set("p", "/early")?, registered])?, None);
+        let first = set("p", "/first")?;
+        let read = after(vec![first.clone()])?;
+        assert_eq!(read, Some(folders(("a", "/first"), &[("b", "/q")])));
+        let second = after(vec![set("p", "/second")?])?;
+        assert_eq!(second, Some(folders(("a", "/second"), &[("b", "/q")])));
+
+        let forged = |data| Event {
+            data: Some(data),
+            ..first.clone()
+        };
+        let mut by_center = first.clone();
+        by_center.who = who(Role::Center);
+        let mut other_kind = first.clone();
+        other_kind.kind = "unit_started".into();
+        let ignored = vec![
+            by_center,
+            other_kind,
+            set("q", "/other")?,
+            forged(json!(folders(("a", " "), &[]))),
+            forged(json!(folders(("a", "/p"), &[("a", "/q")]))),
+            forged(json!({"primary": {"device": "a", "folder": "/p"}, "others": [], "more": 1})),
+        ];
+        assert_eq!(after(ignored)?, second);
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

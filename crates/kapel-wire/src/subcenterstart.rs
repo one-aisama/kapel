@@ -30,8 +30,7 @@ pub(crate) fn start_subcenter_step(
                 "owner": scope.owner, "items": scope.items, "areas": scope.areas,
                 "line_cap": ask.line_cap, "worktree_roots": roots,
             });
-            let mut event = crate::base::draft(SCOPE_KIND, Role::Program, None, data);
-            event.project = project.into();
+            let event = crate::base::draft_in(project, SCOPE_KIND, Role::Program, None, data);
             core.batch(|core| {
                 record_created(core, &record, project)?;
                 core.record(event)?;

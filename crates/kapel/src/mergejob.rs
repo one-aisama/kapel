@@ -14,6 +14,7 @@ use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::mergeadmit::MergeAdmitError;
 use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
 use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
 
@@ -52,12 +53,14 @@ pub struct Ran {
 }
 
 /// How a checked merge was settled: the signals for the build loop, a merge to run again on the
-/// moved main branch, or why the unit is held.
+/// moved main branch, why the unit is held, or that it left the queue while the merge ran.
 #[derive(Debug)]
 pub enum Settled {
     Signals(Vec<Signal>),
     Retry(String),
     Held(String),
+    /// Nothing is recorded and the unit is not held: it merges after it enters the queue again (R-134).
+    Left,
 }
 
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
@@ -190,6 +193,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
             Ok(Settled::Signals(vec![merged, full]))
         }
         Err(error @ MergeRunError::MainMoved) => Ok(Settled::Retry(error.to_string())),
+        Err(MergeRunError::Admit(MergeAdmitError::LeftQueue(_))) => Ok(Settled::Left),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -235,7 +239,7 @@ fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kapel_journal::Recorded;
     use std::error::Error;
@@ -244,10 +248,10 @@ mod tests {
 
     /// A temp folder with a repository `repo` on `main` and a branch `unit/U-1` that adds
     /// `unit_file`, while `main` adds `shared`; removed on drop.
-    struct Temp(PathBuf);
+    pub(crate) struct Temp(pub(crate) PathBuf);
 
     impl Temp {
-        fn forked(label: &str, unit_file: &str) -> Result<Self, Box<dyn Error>> {
+        pub(crate) fn forked(label: &str, unit_file: &str) -> Result<Self, Box<dyn Error>> {
             let name = format!("kapel-mergejob-{}-{label}", std::process::id());
             let temp = Self(std::env::temp_dir().join(name));
             fs::create_dir_all(temp.0.join("repo"))?;
@@ -270,7 +274,7 @@ mod tests {
             Ok(())
         }
 
-        fn git(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        pub(crate) fn git(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
             let output = Command::new("git")
                 .arg("-C")
                 .arg(self.0.join("repo"))
@@ -283,7 +287,7 @@ mod tests {
         }
 
         /// Merges `U-1` in the folder `merge` with one step that needs both sides of the merge.
-        fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
+        pub(crate) fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
             let ask = MergeAsk {
                 project: "demo".to_owned(),
                 repo: self.0.join("repo"),
@@ -373,6 +377,21 @@ mod tests {
         let main = temp.git(&["rev-parse", "main"])?;
         assert!(matches!(temp.settle(ran)?, Settled::Retry(_)));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_of_a_unit_that_left_the_queue_is_left_and_main_stays() -> Outcome {
+        let temp = Temp::forked("settle-left", "unit.rs")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let ran = temp.merge(30)?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let left = r#"{"seq":0,"kind":"queue_left","project":"demo","who":{"role":"program"},"unit":"U-1"}"#;
+        core.record(serde_json::from_str(left)?)?;
+        let recorded = core.events_after(0).len();
+        assert!(matches!(settle(&mut core, ran), Settled::Left));
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        assert_eq!(core.events_after(0).len(), recorded);
         Ok(())
     }
 

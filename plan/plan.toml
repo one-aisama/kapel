@@ -10997,7 +10997,7 @@ what = """Module draw/window.rs: Frame {cx0, cx1} with label start and state edg
 id = "U-924"
 item = "P-038"
 title = "TUI table rows with the state column at the right edge"
-deps = ["U-923"]
+deps = ["U-1066"]
 files = ["crates/kapel-tui/src/draw/table.rs", "crates/kapel-tui/src/draw/mod.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -12367,7 +12367,7 @@ what = """R-140. New module connections.rs in the style of projectsystem.rs. `pu
 id = "U-1054"
 item = "P-039"
 title = "kapel-project: a project's connections folded from the journal"
-deps = ["U-1053"]
+deps = ["U-1068"]
 files = ["crates/kapel-project/src/connections.rs"]
 size = 85
 check = "cargo test -p kapel-project"
@@ -12482,3 +12482,69 @@ files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs",
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In centerfacts.rs, case_prompt gets the section `## What the journal says` between the `Code:` line and `## Answer`: one line `<kind> <data as compact JSON>` for each of the last 20 events, in journal order, that name the unit (event.unit or data.unit is the unit id) and whose kind is one of gate_result, system_gate_result, review_verdict, merge_failed, merge_blocked, review_failed, executor_gave_up, session_start_rejected, session_dropped, result_refused, center_decision, inbox_item_answered (for inbox_item_answered match data.unit_to_release); events of another project are left out except kinds gate_result, system_gate_result, review_verdict and inbox_item_answered, which are journaled under a fixed project name; a line longer than 2000 characters is cut at a character boundary. Tests: another unit's and another project's events are absent, only the last 20 are kept, a long multi-byte line is cut safely. Keep tests compact (one fixture, shared helpers); the limit of 150 added lines counts tests too."""
+
+# ---------- cut of U-923 by the center: over the size limit: 196 lines. U-923 dropped; its draft is on unit/U-923.
+
+[[unit]]
+id = "U-1065"
+item = "P-038"
+title = "TUI window rectangle and frame"
+deps = ["U-922"]
+files = ["crates/kapel-tui/src/draw/window.rs", "crates/kapel-tui/src/draw/hit.rs", "crates/kapel-tui/src/draw/mod.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Module draw/window.rs: Frame {cx0, cx1} with label start, state edge and content width, window_band(screen), window_rect(screen, small) depending only on terminal size and class (one width about 62 percent, centred), frame(buf, rect, title, hits) with title left and a close mark right. draw/hit.rs: enum Hit (Menu, HomeRow(usize), Place, Notices, Prev, Next, Row(usize), Tab(usize), Close, Slash(usize), Answer(usize, char)). Tests with a ratatui Buffer: same rectangle regardless of content, centred, never outside the screen at 60x20 and 200x60. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1066"
+item = "P-038"
+title = "TUI simple window rows and answer keys"
+deps = ["U-1065"]
+files = ["crates/kapel-tui/src/draw/window.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In draw/window.rs: simple_row drawing of Blank, Head (with a rule to the right edge), Text and Keys rows, and draw_keys returning the rect and key character of each answer. Tests with a ratatui Buffer. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-1053 by the center: over the size limit (191 added lines). U-1053 dropped; its draft is on unit/U-1053.
+
+[[unit]]
+id = "U-1067"
+item = "P-039"
+title = "kapel-project: the checks of a project's list of connections"
+deps = ["U-991"]
+files = ["crates/kapel-project/src/connections.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-project"
+what = """R-140. New module connections.rs. `pub struct ProjectConnections { pub connections: Vec<String>, pub primary: String }`. `pub enum ConnectionsError` { NotRegistered, NotOwner, NoneListed, Repeated(String), Unknown(String), PrimaryNotListed(String) } with a Display in plain words and std::error::Error. `pub fn check_list(known: &[&str], connections: &[String], primary: &str) -> Result<(), ConnectionsError>`: NoneListed, then the first Repeated or Unknown name in list order, then PrimaryNotListed. No event and no fold in this part. Tests: one refusals table, with the Display text checked in it, and one accepted list. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1068"
+item = "P-039"
+title = "kapel-project: the event that sets a project's connections and its primary"
+deps = ["U-1067"]
+files = ["crates/kapel-project/src/connections.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-140. In connections.rs: `pub const CONNECTIONS_SET: &str = "project_connections_set"`, data {connections: [names], primary: name}. `pub fn set_connections(project: &str, events: &[Recorded], who: Who, connections: &[String], primary: &str) -> Result<Event, ConnectionsError>` (seq 0 event, not appended, in the style of projectsystem::switch_system): NotRegistered, then NotOwner, then check_list with the names of kapel_system::connection::Connections::from_events(events). Tests with a real journal: the two refusals that need events and the event's fields; keep the setup small. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: the local run resumes its work after a restart
+
+[[unit]]
+id = "U-1069"
+item = "P-026"
+title = "after a restart the feed gives orphaned units out again and finishes merged ones"
+deps = ["U-1047", "U-1057"]
+files = ["crates/kapel/src/resume.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-015, R-099. Wire recover.rs into the running feed. New module resume.rs holding the restart state of one LocalFeed: on its FIRST signals() call it calls recover::recover(core, project, plan) (an error is printed and the call is repeated at the next turn, nothing else of the resume happens before it succeeded) and notes the plan units whose status is Merged and that have a result_handed_in of this project (the core died between the merge and its full run: the full gate ran on the merged commit, so one Signal::FullRun {unit, green: true} is given for each, once). On every call it gives Signal::Rework {unit} for each unit of recover::to_give_out. Rework can be refused (usage at the stop threshold, an archived project) and the unit then stays in to_give_out: so a unit's Rework is given again only when the usage percent of the feed's latest reading differs from the one at its last attempt (LocalFeed::reading is called before signals; remember the percent there), never at every turn. The resume signals come before the other signals of the first call, so orphaned units are given out before any new unit. The usage stop and archive refusals stay the loop's. Held merges need nothing: the held set is in memory only, so a restarted feed tries a queued unit again; say that in the module header or a comment. Reviews in progress need nothing more: the orphaned unit is given out again and its new executor hands in. Tests on a real journal: first call gives Rework for an orphaned unit and FullRun for a merged unit of this project only; the second call with the same percent gives nothing for them; a changed percent gives Rework again while the unit is still orphaned; after a run_queued of the unit no more Rework. Keep edits in feed.rs small."""
+
+[[unit]]
+id = "U-1070"
+item = "P-026"
+title = "a killed local run resumes: executor, review and held merge"
+deps = ["U-1069"]
+files = ["crates/kapel/tests/restart.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-099. New end-to-end test crates/kapel/tests/restart.rs (Linux, same shape and stand-in claude program as tests/local_run.rs; keep its helpers short, every wait has a deadline). One test: a unit is given out to a stand-in executor that, the first time (marker file outside the repository), never ends its turn; after the executor session is in the journal the driver and the core are dropped (the host kills its sessions) and a new core and driver are built on the same journal and folders; the unit must reach Done, with session_dropped for the first executor, a unit_orphaned event, a second executor session and one merge on main. Second case, same file: the same with the first REVIEWER never answering (the restart happens after the reviewer session is in the journal): the unit is given out again and reaches Done. Third case: a merge that is held the first time (for example the unit branch moved away, or the first run of a gate step gives no result by a marker file) is retried by the restarted core and the unit reaches Done. If a case cannot be built without changing product code, report exactly why instead of changing product code."""
