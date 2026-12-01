@@ -12426,3 +12426,37 @@ files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/lib.rs",
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In centerapply.rs add `pub fn apply_rework(core: &mut Core, project: &str, session: &str, case: &Case, note: &str) -> Result<Vec<crate::buildloop::Signal>, ApplyError>` (R-043, R-048), all in one core.batch: refused when the journal already holds CounterSettings::default().threshold (kapel_gate::counter) center_decision events of this project and unit with data.outcome `rework` (the reason says to cut finer, withdraw or ask); records the decision {outcome: rework, note} with record_decision; then by the unit's status before the call: Stuck or RolledBack: move to InList (crate::status::record_move as Role::Program, MoveProof all false), no signal (the loop gives it out again); AtGate, InMergeQueue or WaitsAnswer: move to Running and return [Signal::Rework{unit}]; Running: [Signal::Rework{unit}]; any other status: Refused (the batch records nothing). Tests on a real journal: one table over the source statuses; the limit refuses the next rework and records nothing. Keep tests compact: table-driven, shared helpers, no more tests than named; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- units added by a sub-center for item P-026: SC-69: the local run - pin from the local config; first connections recorded at start
+
+[[unit]]
+id = "U-1060"
+item = "P-026"
+title = "the pinned Claude Code version and required capabilities come from the local config"
+deps = ["U-1055"]
+files = ["crates/kapel/src/localconfig.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/devcheck.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-008, R-106. Rule: the local config of the machine may set claude_version = "<version>" (the pin of this device) and required_capabilities = [..] (default empty). localconfig.rs parses both keys (other keys ignored, a wrong type is an error); build_driver gives HarnessParts the pin made of them (None when both are absent). Without a claude_version in the config, serve --project pins the version the device check read from `claude --version` at start: check_local_device returns that version, and local_driver adds it to the pin, so a Claude Code replaced while Kapel runs is refused; a configured claude_version always wins. Do not add a field to ServeOptions if it can be avoided (other tests construct it). Tests: parsing; the configured version wins over the probed one; with neither there is no pin."""
+
+[[unit]]
+id = "U-1061"
+item = "P-026"
+title = "the first connections of environments are recorded at start"
+deps = ["U-1060"]
+files = ["crates/kapel/src/serve.rs", "docs/code-map.md"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-138. build_driver calls kapel_wire::envlife::record_first_connections(core) once, so that a later disconnect is not refused as NotConnected; it records nothing for an environment that has any link history. Test: building the driver twice records the connected event once."""
+
+# ---------- units added by a sub-center for item P-005: SC-71 urgent: the store lock outlives its drop while a forked child holds a copy of the handle (flaky gate test)
+
+[[unit]]
+id = "U-1062"
+item = "P-005"
+title = "Store lock is released at drop even when a child holds a copy of the handle"
+deps = []
+files = ["crates/kapel-runs/src/storeuse.rs", "crates/kapel-runs/src/local.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """R-077, urgent: local::tests::a_gate_locks_its_store_and_marks_its_build is flaky (assertion try_lock_for_removal() is some, after the gate) and reddens other gates. Cause to PROVE: a file lock of the standard library belongs to the open file description. Rust already opens files close-on-exec, but between fork and exec a child spawned by ANOTHER thread of the process holds a duplicate of the descriptor; when the gate then only closes its handle, the lock stays until that child execs. This is a product defect too (a lock outlives the gate). FIX in storeuse.rs: lock_in_use and try_lock_for_removal return a guard type (such as pub struct StoreLock holding the File, must_use) whose Drop calls File::unlock explicitly, which releases the lock for every duplicate of the descriptor; adjust local.rs (the InUse type) and other users. PROVE FIRST with a deterministic test in storeuse.rs: take a lock, make a duplicate of the underlying file with try_clone (it shares the open file description exactly like the forked child), drop the guard while the duplicate is still alive, and assert that try_lock_for_removal() gives the lock; do it for the shared and for the removal lock. Show that this test fails without the explicit unlock (temporarily remove the Drop body) and passes with it. Do not weaken any assertion: no retries and no sleeps in the existing tests. Then run the whole kapel-runs tests with default parallel threads at least 100 times in a row with 0 failures (all heavy runs through the run limiter as for the gate; build once, then you may run the test binary in a loop, in batches short enough for your command time limit) and state the counts you observed in your final report."""

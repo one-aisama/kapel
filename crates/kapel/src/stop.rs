@@ -85,7 +85,7 @@ mod tests {
         }
     }
 
-    /// Longest the stand-in waits for a connection or for the end of one.
+    /// Longest the stand-in waits for a connection or for the end of one; also the stop's wait where it must not expire.
     const PATIENCE: Duration = Duration::from_secs(5);
 
     /// What the stand-in does with a connection it has read to its end.
@@ -119,8 +119,9 @@ mod tests {
     }
 
     /// Runs the stop against a stand-in that reads each connection to its end and then does `then`; the socket file stays
-    /// unless `then` removes it. Returns the exit code and stdout.
-    fn against(name: &str, then: Then) -> io::Result<(i32, String)> {
+    /// unless `then` removes it. `wait` is the stop's wait: `SHORT` only where it is to expire. Returns the exit code and
+    /// stdout.
+    fn against(name: &str, then: Then, wait: Duration) -> io::Result<(i32, String)> {
         let dir = Dir::new(name)?;
         let socket = dir.0.join("s.sock");
         let listener = UnixListener::bind(&socket)?;
@@ -145,7 +146,7 @@ mod tests {
             Ok(held)
         });
         let mut out = Vec::new();
-        let code = stop_within(&socket, &mut out, SHORT);
+        let code = stop_within(&socket, &mut out, wait);
         stand_in
             .join()
             .map_err(|_| io::Error::other("the stand-in panicked"))??;
@@ -164,14 +165,14 @@ mod tests {
 
     #[test]
     fn a_close_without_an_answer_fails() -> io::Result<()> {
-        assert_eq!(against("silent", Then::Reply(""))?, (1, String::new()));
+        assert_eq!(against("silent", Then::Reply(""), PATIENCE)?, (1, String::new()));
         Ok(())
     }
 
     #[test]
     fn no_answer_within_the_wait_fails_with_nothing_on_stdout() -> io::Result<()> {
         let started = Instant::now();
-        assert_eq!(against("hold", Then::Hold)?, (1, String::new()));
+        assert_eq!(against("hold", Then::Hold, SHORT)?, (1, String::new()));
         assert!(started.elapsed() >= SHORT && started.elapsed() < PATIENCE);
         Ok(())
     }
@@ -179,7 +180,7 @@ mod tests {
     #[test]
     fn a_core_gone_without_a_reply_is_stopped() -> io::Result<()> {
         let stopped = (0, "kapel core stopped\n".to_owned());
-        assert_eq!(against("gone", Then::RemoveAndClose)?, stopped);
+        assert_eq!(against("gone", Then::RemoveAndClose, PATIENCE)?, stopped);
         Ok(())
     }
 
@@ -187,7 +188,7 @@ mod tests {
     fn an_error_reply_fails_with_nothing_on_stdout() -> io::Result<()> {
         let reply = "{\"type\":\"error\",\"code\":\"not_ready\",\"message\":\"no\"}\n";
         assert!(matches!(serde_json::from_str(reply), Ok(Response::Error { .. })));
-        assert_eq!(against("error", Then::Reply(reply))?, (1, String::new()));
+        assert_eq!(against("error", Then::Reply(reply), PATIENCE)?, (1, String::new()));
         Ok(())
     }
 
@@ -196,7 +197,7 @@ mod tests {
         let reply = "{\"type\":\"ack\",\"seq\":1}\n";
         assert!(matches!(serde_json::from_str(reply), Ok(Response::Ack { .. })));
         let started = Instant::now();
-        assert_eq!(against("ack", Then::Reply(reply))?, (1, String::new()));
+        assert_eq!(against("ack", Then::Reply(reply), SHORT)?, (1, String::new()));
         assert!(started.elapsed() >= SHORT && started.elapsed() < WAIT);
         Ok(())
     }

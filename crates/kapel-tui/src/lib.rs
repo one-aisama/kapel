@@ -6,3 +6,4 @@ pub mod sample;
 pub mod source;
 pub mod text;
 pub mod theme;
+pub mod tree;
