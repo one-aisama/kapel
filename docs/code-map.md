@@ -124,6 +124,7 @@
 | `crates/kapel-plan/src/wave.rs` | Wave start and end events and stalled-item detection (R-049). |
 | `crates/kapel-plan/src/withdraw.rs` | Plan for withdrawing a unit: what to cancel, leave and close (R-047, R-044). |
 | `crates/kapel-project/src/archive.rs` | Archive and return of a project, journaled by the owner; nothing is erased (R-134, R-044, R-099). |
+| `crates/kapel-project/src/archiveeffects.rs` | What an archive stops: give-out and queued runs (R-134). |
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
 | `crates/kapel-project/src/corecheck.rs` | The stored rules core checked again against the current rules and limit (R-085). |
 | `crates/kapel-project/src/description.rs` | The project description with its four parts and unclear marks (R-023). |

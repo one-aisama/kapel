@@ -16,6 +16,7 @@ kapel-env = { path = "../kapel-env" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-metrics = { path = "../kapel-metrics" }
 kapel-model = { path = "../kapel-model" }
+kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-word = { path = "../kapel-word" }
 serde = { version = "1", features = ["derive"] }
