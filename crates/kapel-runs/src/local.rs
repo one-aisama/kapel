@@ -90,6 +90,11 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// the prepares and the steps, and as `CARGO_TARGET_DIR` the build folder that all gates of
 /// the project reuse; what the sandbox names is kept. If the store cannot be had, there is
 /// no result.
+///
+/// Until the gate returns it holds the store's lock against removal; no lock, no result. A
+/// build folder of the store that the gate uses is marked as used at the start and after the
+/// last step. A caller that names both the cargo home and the build folder gets no store, so
+/// no lock.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     run_gate_report(folder, steps, limiter, sandbox).gate
 }
@@ -114,10 +119,13 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
     if steps.is_empty() {
         return run;
     }
-    let Some((sandbox, store)) = &of_project(folder, sandbox) else {
+    // The lock in `in_use` is held until this function returns.
+    let Some((sandbox, in_use)) = &of_project(folder, sandbox) else {
         return run;
     };
-    if let Err(failed) = prepared(folder, sandbox, store.as_ref()) {
+    let store = in_use.as_ref().map(|(store, _lock)| store);
+    mark_build(sandbox, store);
+    if let Err(failed) = prepared(folder, sandbox, store) {
         run.prepare_output = failed.output;
         if let Some(first) = run.gate.steps.first_mut() {
             first.exit = failed.red;
@@ -130,29 +138,41 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
             break;
         }
     }
+    mark_build(sandbox, store);
     run
 }
 
+/// Marks the build folder of the sandbox as used now, if it is one of the store's.
+fn mark_build(sandbox: &Sandbox, store: Option<&ProjectStore>) {
+    if let (Some(store), Some(build)) = (store, &sandbox.build) {
+        // The mark is not part of the result of the gate.
+        drop(store.mark_used(&build.path));
+    }
+}
+
+/// A project store with its lock against removal, held until the file is dropped.
+type InUse = (ProjectStore, File);
+
 /// The sandbox of this gate and the project store made for it, if one was needed; `None` means
 /// that the project's store cannot be had.
-fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<ProjectStore>)> {
+fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse>)> {
     let mut own = sandbox.clone();
     let mut made = None;
     let lacks = own.cargo_home.is_none() || own.build.is_none();
     if lacks && !own.prepare.is_empty() && folder.join("Cargo.toml").exists() {
-        let store = made_store(folder, sandbox)?;
+        let (store, lock) = made_store(folder, sandbox)?;
         own.cargo_home.get_or_insert_with(|| store.cargo_home());
         own.build.get_or_insert_with(|| BuildDir {
             var: "CARGO_TARGET_DIR".to_owned(),
             path: store.build(),
         });
-        made = Some(store);
+        made = Some((store, lock));
     }
     Some((own, made))
 }
 
-/// Makes the store of the project of `folder`.
-fn made_store(folder: &Path, sandbox: &Sandbox) -> Option<ProjectStore> {
+/// Makes the store of the project of `folder`, locked before any of its folders is made.
+fn made_store(folder: &Path, sandbox: &Sandbox) -> Option<InUse> {
     let real = fs::canonicalize(folder).ok()?;
     // Without a name: the gate and unit folders of one project lie in one folder.
     let key = match &sandbox.project {
@@ -166,8 +186,9 @@ fn made_store(folder: &Path, sandbox: &Sandbox) -> Option<ProjectStore> {
     if nearest.starts_with(&real) {
         return None;
     }
+    let lock = store.lock_in_use().ok()?;
     store.create().ok()?;
-    Some(store)
+    Some((store, lock))
 }
 
 /// Exit code of one step; `None` is no result.
@@ -788,6 +809,51 @@ mod tests {
         let gate = run_gate_in(&unit.0, &[step(script, false)], &Limiter::default(), &sandbox);
         assert_eq!(gate.steps[0].exit, Some(0));
         assert!(out.0.join("built").is_file());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gate_locks_its_store_and_marks_its_build() -> std::io::Result<()> {
+        let unit = Folder::new("in-use")?;
+        library(&unit.0, "sample", "")?;
+        let homes = Folder::new("homes-in-use")?;
+        let mut sandbox = with_homes(&homes)?;
+        sandbox.project = Some("in-use".to_owned());
+        let store =
+            ProjectStore::new(&sandbox.host.data_home, OsStr::new("in-use")).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let (lock, trace) = (store.root().with_added_extension("lock"), homes.0.join("trace"));
+        for (build, other) in [
+            (store.build(), store.merge_build()),
+            (store.merge_build(), store.build()),
+        ] {
+            let mark = build.with_added_extension("used");
+            // The first gate gets the build folder of the store without naming it.
+            sandbox.build = (build == store.merge_build()).then(|| BuildDir {
+                var: "CARGO_TARGET_DIR".to_owned(),
+                path: build.clone(),
+            });
+            // Outside the sandbox: the removal lock is refused, and the first mark is there
+            // to be removed, so the one found after the gate is a later one.
+            let script = format!(
+                r#"! flock -n -x '{}' true && rm '{}' && echo held >>'{}'; exec "$@""#,
+                lock.display(),
+                mark.display(),
+                trace.display()
+            );
+            let limiter = Limiter {
+                prefix: ["bash", "-c", &script, "limiter"].map(str::to_owned).to_vec(),
+                ..Limiter::default()
+            };
+            let gate = run_gate_in(&unit.0, &[step("true", true)], &limiter, &sandbox);
+            assert_eq!(gate.steps[0].exit, Some(0));
+            assert_eq!(std::fs::read_to_string(&trace)?, "held\n");
+            assert!(store.try_lock_for_removal()?.is_some());
+            assert!(store.last_used(&build)?.is_some());
+            assert_eq!(store.last_used(&other)?, None);
+            std::fs::remove_file(&trace)?;
+            std::fs::remove_file(&mark)?;
+        }
         Ok(())
     }
 
