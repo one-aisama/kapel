@@ -7435,3 +7435,25 @@ files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 65
 check = "cargo test -p kapel-wire"
 what = """Serves R-015. Add to the tests of crates/kapel-wire/src/sessionexec.rs, reusing its stand-in Harness, the two start_line tests of the draft on a real journal (TestDir guard): a good start records session_created and launches with the prompt that holds the unit; a refused one (relative folder) records session_start_rejected and the Stuck move and never launches. Drop the direct admit test only if the start_line test fully covers it, otherwise keep it."""
+
+# ---------- units added by a sub-center for item P-015: SC-42: review notes of U-573 and U-574 (R-051)
+
+[[unit]]
+id = "U-604"
+item = "P-015"
+title = "kapel-journal: no append after a failed write until the journal is reopened"
+deps = []
+files = ["crates/kapel-journal/src/write.rs"]
+size = 60
+check = "cargo test -p kapel-journal"
+what = """Review note of U-573. In crates/kapel-journal/src/write.rs: when write_all, flush or sync_data of a single append or of commit_batch fails, lines may be on disk while the Journal keeps the old chain head, so a later append through the same Journal would break the chain. Make the Journal refuse every further append and commit_batch with a JournalError (add a variant or use Io with a clear message) until it is opened again (open repairs the tail). A test must force a real write failure without product-code hooks that exist only for tests if possible (for example a Journal whose file handle is read-only, set up inside the test module). Also add the missing tests: an empty batch commits with the file unchanged; a batch of one event is stored without the more field."""
+
+[[unit]]
+id = "U-605"
+item = "P-015"
+title = "kapel-core: test that an inner batch which appended before failing leaves nothing"
+deps = []
+files = ["crates/kapel-core/src/core.rs"]
+size = 30
+check = "cargo test -p kapel-core"
+what = """Review note of U-574. Only the test module of crates/kapel-core/src/core.rs changes: add a test where the outer batch appends an event, an inner batch appends an event and then returns an error that the outer closure swallows, and the outer closure appends one more and returns Ok: the result is the batch-aborted error, memory and file hold none of the three, and the next single record verifies after reopen."""
