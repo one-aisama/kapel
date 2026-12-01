@@ -107,7 +107,7 @@ mod tests {
         let roots = [PathBuf::from("/work/a")];
         let folder = Path::new("/work/c");
         assert_eq!(launch_args(Os::Windows, folder, Some(&roots)), Ok(Vec::new()));
-        for os in [Os::Linux, Os::Macos, Os::Windows] {
+        for os in Os::ALL {
             assert_eq!(launch_args(os, folder, None), Ok(Vec::new()));
         }
     }
