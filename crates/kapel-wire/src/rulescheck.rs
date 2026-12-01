@@ -1,6 +1,6 @@
 //! The re-check of a stored rules core is journaled (R-085, R-106, R-099).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use crate::settingslog::{CORE_LIMIT, SettingsLogError, write_setting};
 use kapel_core::core::{Core, CoreError};
 use kapel_env::rulescore::CoreCheck;
@@ -39,9 +39,7 @@ pub fn recheck_rules_core(
         Ok(Some(check)) => json!({ "lines": check.lines, "limit": check.limit, "red": check.is_red() }),
         Err(error) => json!({ "red": true, "error": format!("{error:?}") }),
     };
-    let mut event = draft(KIND, Role::Program, None, data);
-    event.project = project.to_string();
-    core.record(event)?;
+    core.record(draft_in(project, KIND, Role::Program, None, data))?;
     checked.map_err(RulesCheckError::Recheck)
 }
 
@@ -78,6 +76,7 @@ pub fn change_core_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::settingslog::settings_from_events;
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};

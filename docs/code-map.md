@@ -36,10 +36,12 @@
 | `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and the device probe plan. |
 | `crates/kapel-device/src/pool.rs` | Device pool: states and the in-memory registry of devices (R-060, R-062). |
 | `crates/kapel-device/src/probe.rs` | Device probe plan (commands per OS as data) and parsing of what a device printed (R-062). |
+| `crates/kapel-device/src/probecard.rs` | The device card built from what a probe of the device printed (R-061, R-073). |
 | `crates/kapel-device/src/silent.rs` | A withdrawn device that goes silent while its runs are going is reported lost (R-063, R-137). |
 | `crates/kapel-device/src/ssh.rs` | An ssh target of a device and the ssh command line that reaches it (R-005, R-061). |
 | `crates/kapel-device/src/sshchild.rs` | A child process run with a time limit (R-061, R-064). |
 | `crates/kapel-device/src/sshline.rs` | The one command string that ssh hands to the shell of a device (R-061, R-133). |
+| `crates/kapel-device/src/sshprobe.rs` | The probe of a device over ssh: detects its system and runs the probe plan (R-061, R-062, R-133). |
 | `crates/kapel-device/src/sshrun.rs` | One command run over ssh with a time limit (R-061, R-064). |
 | `crates/kapel-device/src/vanish.rs` | The vanished device rule: heartbeat and sweep over the pool (R-063). |
 | `crates/kapel-device/src/waitreason.rs` | Why a queued run waits: all fitting devices are busy, or there is no device for it (R-137). |
@@ -85,6 +87,7 @@
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
+| `crates/kapel-link/src/action.rs` | Owner actions of the client link and the replies to notifications (R-124, R-125, R-134..R-138, R-142). |
 | `crates/kapel-link/src/lib.rs` | Crate kapel-link: the message types of the client link between the TUI and the core (R-120, R-125). |
 | `crates/kapel-link/src/other.rs` | Types of the connect, systems, notifications and settings pages of the client link (R-124, R-137, R-138, R-142). |
 | `crates/kapel-link/src/page.rs` | The pages of the client link: what the core answers to each page query (R-120, R-125). |
@@ -171,7 +174,7 @@
 | `crates/kapel-reqs/src/remark.rs` | The plan item of the owner's remark, placed by the center under the remark or a version (R-033, R-031). |
 | `crates/kapel-reqs/src/view.rs` | The owner confirms only the records of their view of the product (R-026). |
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
-| `crates/kapel-runs/src/cleanup.rs` | Store cleaning: removes the stores that no live project names (R-077). |
+| `crates/kapel-runs/src/cleanup.rs` | Store cleaning: removes gone projects' stores and live projects' unused builds (R-077). |
 | `crates/kapel-runs/src/device.rs` | Matching a run to a device that has everything it needs (R-067, R-068). |
 | `crates/kapel-runs/src/failures.rs` | Counter of prepare failures in a row on the same manifest and lock (R-077). |
 | `crates/kapel-runs/src/flaky.rs` | Detects a flaky run by repeating the same input and comparing outcomes (R-064). |
@@ -279,7 +282,9 @@
 | `crates/kapel-wire/src/buildloop_faults.rs` | Tests: a journal write that fails part way through a build loop step leaves only whole batches (R-091, R-099). |
 | `crates/kapel-wire/src/centeranswer.rs` | The final text of a center session, parsed into its decision (R-043). |
 | `crates/kapel-wire/src/centercase.rs` | The units that wait for the center, read from the journal (R-014, R-091, R-119). |
+| `crates/kapel-wire/src/centerplan.rs` | The plan with the center's cuts applied: a view of the plan from the journal (R-031). |
 | `crates/kapel-wire/src/codegate.rs` | The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054). |
+| `crates/kapel-wire/src/connlimit.rs` | Which connections are out of their limit now, read from the journal (R-141, R-039). |
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/devicewithdraw.rs` | The owner's withdrawal of a device is journaled and applied (R-137, R-099, R-124). |
@@ -361,6 +366,7 @@
 | `crates/kapel/src/mergejob.rs` | The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077). |
 | `crates/kapel/src/projectfiles.rs` | The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133). |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
+| `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |

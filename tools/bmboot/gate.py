@@ -33,7 +33,10 @@ def sh(cmd, heavy=False, secs=110, tries=15, pause=20):
             break
         time.sleep(pause)
     out = (p.stdout + p.stderr).strip().splitlines()
-    return p.returncode, "\n".join(out[-25:])
+    # The failing tests are named first: the last 25 lines alone often cut their names off (2026-12-01).
+    failed = [l for l in out if re.match(r"^(---- .+ stdout ----|test .+ \.\.\. FAILED|thread .+ panicked at )", l)][:20]
+    head = ["failing:", *failed, "last lines:"] if p.returncode and failed else []
+    return p.returncode, "\n".join(head + out[-25:])
 
 
 def no_result_codes():

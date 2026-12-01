@@ -1,6 +1,6 @@
 //! Violations of text rules recorded in the journal (R-087).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_env::violation::{FoundBy, Violation};
 use kapel_model::Role;
@@ -14,8 +14,7 @@ pub fn record_violation(core: &mut Core, project: &str, violation: &Violation) -
     };
     // The empty device and absent package version of the EnvEvent stay unset in the draft.
     let found = violation.event();
-    let mut event = draft(&found.kind, role, None, found.data);
-    event.project = project.to_string();
+    let event = draft_in(project, &found.kind, role, None, found.data);
     core.record(event).map(drop)
 }
 

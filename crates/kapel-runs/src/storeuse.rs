@@ -7,19 +7,33 @@ use std::time::SystemTime;
 
 use crate::store::ProjectStore;
 
+/// A held lock of a store, released when it is dropped.
+#[derive(Debug)]
+#[must_use = "the lock is released when this is dropped"]
+pub struct StoreLock(File);
+
+impl Drop for StoreLock {
+    /// Closing is not enough: the lock stays while any copy of the handle is open, and a child
+    /// that another thread starts holds one until it execs. An unlock releases it for all.
+    fn drop(&mut self) {
+        // After a failed unlock the lock still goes when the last copy is closed.
+        drop(self.0.unlock());
+    }
+}
+
 impl ProjectStore {
-    /// Holds a shared lock until the file is dropped; waits while a removal runs.
-    pub fn lock_in_use(&self) -> io::Result<File> {
+    /// Holds a shared lock until the guard is dropped; waits while a removal runs.
+    pub fn lock_in_use(&self) -> io::Result<StoreLock> {
         let file = self.open_lock()?;
         file.lock_shared()?;
-        Ok(file)
+        Ok(StoreLock(file))
     }
 
-    /// The exclusive lock, held until the file is dropped; `None` when somebody holds the lock.
-    pub fn try_lock_for_removal(&self) -> io::Result<Option<File>> {
+    /// The exclusive lock, held until the guard is dropped; `None` when somebody holds the lock.
+    pub fn try_lock_for_removal(&self) -> io::Result<Option<StoreLock>> {
         let file = self.open_lock()?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(StoreLock(file))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
@@ -111,6 +125,33 @@ mod tests {
         assert!(store.try_lock_for_removal()?.is_none());
         drop(second);
         assert!(store.try_lock_for_removal()?.is_some());
+        Ok(())
+    }
+
+    // In the two tests below the copy shares the open file description of the lock, exactly
+    // like the handle that a forked child holds.
+    #[test]
+    fn a_dropped_use_lock_is_free_while_a_copy_of_its_handle_lives() -> io::Result<()> {
+        let temp = Temp::new("copy-shared");
+        let store = temp.store()?;
+        let held = store.lock_in_use()?;
+        let copy = held.0.try_clone()?;
+        drop(held);
+        assert!(store.try_lock_for_removal()?.is_some());
+        drop(copy);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_removal_lock_is_free_while_a_copy_of_its_handle_lives() -> io::Result<()> {
+        let temp = Temp::new("copy-removal");
+        let store = temp.store()?;
+        let held = store.try_lock_for_removal()?;
+        let held = held.ok_or_else(|| io::Error::other("no lock"))?;
+        let copy = held.0.try_clone()?;
+        drop(held);
+        assert!(store.try_lock_for_removal()?.is_some());
+        drop(copy);
         Ok(())
     }
 
