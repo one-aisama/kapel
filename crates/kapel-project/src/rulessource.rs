@@ -49,18 +49,21 @@ impl RulesSource {
     }
 
     /// The source a journal keeps. An absent value, from a journal written before the field, is
-    /// the built-in set; a present value that cannot be read is None, never the built-in set.
+    /// the built-in set; a present value that cannot be read, or that holds a key its variant does
+    /// not have, is None, never the built-in set.
     pub fn read(kept: Option<&Value>) -> Option<RulesSource> {
         let Some(value) = kept else {
             return Some(RulesSource::BuiltIn);
         };
         // serde would also take an array such as `["built_in"]` for a tagged enum.
-        if !value.is_object() {
-            return None;
-        }
+        let object = value.as_object()?;
+        // serde ignores extra keys. A value it takes holds every key of its variant, so the
+        // count alone tells whether there is another one.
         match RulesSource::deserialize(value).ok()? {
-            RulesSource::Own { name } if name.trim().is_empty() => None,
-            source => Some(source),
+            RulesSource::BuiltIn => (object.len() == 1).then_some(RulesSource::BuiltIn),
+            RulesSource::Own { name } => {
+                (object.len() == 2 && !name.trim().is_empty()).then_some(RulesSource::Own { name })
+            }
         }
     }
 }
@@ -129,6 +132,9 @@ mod tests {
             json!(true),
             json!(1),
             json!(["built_in"]),
+            json!({"set": "built_in", "name": "x"}),
+            json!({"set": "built_in", "extra": 1}),
+            json!({"set": "own", "name": "team", "extra": 1}),
         ];
         for kept in broken {
             assert_eq!(RulesSource::read(Some(&kept)), None, "{kept}");
