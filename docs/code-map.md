@@ -224,6 +224,7 @@
 | `crates/kapel-wire/src/codegate.rs` | The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054). |
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
+| `crates/kapel-wire/src/devicewithdraw.rs` | The owner's withdrawal of a device is journaled and applied (R-137, R-099, R-124). |
 | `crates/kapel-wire/src/diffcheck.rs` | The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099). |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
 | `crates/kapel-wire/src/freshtree.rs` | The checked tree on disk, with its code map rebuilt by kapel-code (R-076). |
