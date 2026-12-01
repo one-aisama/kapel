@@ -69,6 +69,35 @@ pub fn check_owner_word(
     Ok(())
 }
 
+/// Why the systems in the journal cannot be trusted.
+#[derive(Debug, PartialEq)]
+pub enum JournalSystemsError {
+    /// The system event with this seq cites an owner word that does not allow it.
+    Word {
+        seq: u64,
+        error: CitedWordError,
+    },
+    Replay(ReplayError),
+}
+
+/// Replays the systems after checking every cited owner word against the events before it (R-021, R-099).
+pub fn systems_from_journal(events: &[Recorded], project: &str) -> Result<SystemStore, JournalSystemsError> {
+    for (index, event) in events.iter().map(Recorded::event).enumerate() {
+        if !matches!(event.kind.as_str(), "system_created" | "system_changed") {
+            continue;
+        }
+        let Some(data) = &event.data else { continue };
+        let Some(cited) = data.get("owner_word") else { continue };
+        // A missing system name is left for the replay to refuse.
+        let system = data["system"].as_str().unwrap_or_default();
+        let checked = cited.as_str().ok_or(CitedWordError::BadReference);
+        checked
+            .and_then(|reference| check_owner_word(&events[..index], reference, project, system))
+            .map_err(|error| JournalSystemsError::Word { seq: event.seq, error })?;
+    }
+    replay(events.iter().map(Recorded::event)).map_err(JournalSystemsError::Replay)
+}
+
 /// Who asks for a change of a system, and in which project.
 #[derive(Debug, Clone, Copy)]
 pub struct Asked<'a> {
@@ -308,6 +337,92 @@ mod tests {
         for (reference, expected) in rows {
             let got = check_owner_word(core.events_after(0), &reference, "kapel", "web");
             assert_eq!(got, expected, "{reference:?}");
+        }
+        Ok(())
+    }
+
+    /// Records a switch of the guard as the system store drafts it, without any check of the cited word.
+    fn forge(core: &mut Core, change: Change, cited: serde_json::Value) -> Result<u64, Box<dyn std::error::Error>> {
+        let mut store = replay(core.events_after(0).iter().map(Recorded::event)).map_err(|e| format!("{e:?}"))?;
+        // The store only needs some word to draft a loosening; the cited value is written over it below.
+        let word = Actor::owner_word("J-1").filter(|_| !cited.is_null());
+        let actor = word.unwrap_or(Actor::Center);
+        let author = Author::new(Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            ..good().who
+        });
+        let author = author.map_err(|e| format!("{e:?}"))?;
+        let draft = store.change_guard("web", "secrets", change, &actor, "why", &author);
+        let mut event = draft.map_err(|e| format!("{e:?}"))?.into_event(0, "kapel");
+        if let (false, Some(data)) = (cited.is_null(), event.data.as_mut()) {
+            data["owner_word"] = cited;
+        }
+        Ok(core.record(event)?.event().seq)
+    }
+
+    /// A journal with "web" created by the center.
+    fn journal(dir: &TestDir) -> Result<Core, Box<dyn std::error::Error>> {
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = Who {
+            session: Some("s7".into()),
+            role: Role::Center,
+            ..good().who
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, asked, system()).map_err(|e| format!("{e:?}"))?;
+        Ok(core)
+    }
+
+    #[test]
+    fn a_correct_history_replays_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemword", "history")?;
+        let mut core = journal(&dir)?;
+        let proper = core.record(good())?.event().seq;
+        forge(&mut core, Change::SwitchOff, json!(format!("J-{proper}")))?;
+        forge(&mut core, Change::SwitchOn, json!(null))?;
+        let reopened = Core::open(&dir.join("j.jsonl"))?;
+        let store = systems_from_journal(reopened.events_after(0), "kapel").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(store.get("web").ok_or("no system")?.history().len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn forged_citations_are_refused_with_the_event_seq() -> Result<(), Box<dyn std::error::Error>> {
+        use CitedWordError::{AlreadyUsed, BadReference, NoRecord};
+        for (name, expected) in [
+            ("none", NoRecord),
+            ("later", NoRecord),
+            ("reused", AlreadyUsed),
+            ("number", BadReference),
+        ] {
+            let dir = TestDir::new("systemword", name)?;
+            let mut core = journal(&dir)?;
+            let proper = core.record(good())?.event().seq;
+            let cited = match name {
+                "none" => json!("J-999"),
+                // The forged event takes the next seq, so the word recorded after it gets the one behind.
+                "later" => json!(format!("J-{}", core.next_seq().map_err(|e| format!("{e:?}"))? + 1)),
+                "reused" => {
+                    forge(&mut core, Change::SwitchOff, json!(format!("J-{proper}")))?;
+                    forge(&mut core, Change::SwitchOn, json!(null))?;
+                    json!(format!("J-{proper}"))
+                }
+                _ => json!(7),
+            };
+            let seq = forge(&mut core, Change::SwitchOff, cited.clone())?;
+            let after = core.record(good())?.event().seq;
+            if name == "later" {
+                assert_eq!(cited, json!(format!("J-{after}")));
+            }
+            let got = systems_from_journal(core.events_after(0), "kapel");
+            let refused = JournalSystemsError::Word { seq, error: expected };
+            assert_eq!(got, Err(refused), "{name}");
         }
         Ok(())
     }
