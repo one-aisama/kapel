@@ -11644,3 +11644,82 @@ files = ["crates/kapel-pages/src/backend.rs", "crates/kapel-pages/tests/link_soc
 size = 100
 check = "cargo test -p kapel-pages"
 what = """R-125, R-124, R-134..R-139, R-142: crates/kapel-pages/src/backend.rs: `impl<L: Live> kapel_core::pages::Pages for Backend<L>`: page = page_at with the system clock; act dispatches Action to answer::answer, lifecycle (archive, return_back, switch), deviceactions (withdraw, reconnect, connect_env, disconnect_env), create::create, live.create_folder (Done{seq: None}) and tuisettings::set. New test file crates/kapel-pages/tests/link_socket.rs: kapel_core::server::serve_pages with Backend<NoLive> on a temp journal that holds a registered project and an open inbox item, in a thread; a kapel_core::client::CoreLink reads Projects and Notifications, answers the item, archives the project, sees both changes in the pages, gets Refused for a second archive, and the server is stopped; the journal then holds the events."""
+
+# Item added by a sub-center for the center: SC-75: connections (R-140)
+[[item]]
+id = "P-039"
+title = "Connections: any number of harness logins, listed by projects and named by sessions"
+parent = ["R-140"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-039: SC-75: connections (R-140)
+
+[[unit]]
+id = "U-989"
+item = "P-039"
+title = "kapel-sessions: a session record names its connection"
+deps = []
+files = ["crates/kapel-sessions/src/record.rs", "crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/src/registry.rs", "crates/kapel-sessions/src/overview.rs", "crates/kapel-sessions/src/outside.rs", "crates/kapel-project/src/archiveeffects.rs", "crates/kapel-wire/src/session.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/projectlife.rs", "crates/kapel-wire/src/envsessions.rs", "crates/kapel-wire/src/subcenter.rs", "crates/kapel-wire/src/reviewfacts.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/tests/loop.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """R-140. Add to SessionRecord (record.rs) the field `pub connection: Option<String>` with `#[serde(default, skip_serializing_if = "Option::is_none")]`: the name of the connection the session runs on; None for records written before it. SessionRecord::new sets None (NewSession does not change); resume keeps it. In stream.rs with_origin also puts data `connection` when it is Some, so every stream event of the session names it (created_event already carries the whole record). In crates/kapel-wire/src/session.rs record_permission_answered puts data `connection` too when Some. Every other change is the one line `connection: None,` in each existing struct literal of SessionRecord (find them with `grep -rn 'SessionRecord {' crates`; add any literal not in the files list). Tests: a record with a connection round-trips, old JSON without the key parses, stream events and the created event name the connection, a record without one writes no key. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-990"
+item = "P-039"
+title = "kapel-system: the connection record and the connection list"
+deps = []
+files = ["crates/kapel-system/src/connection.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-system"
+what = """R-140. New module connection.rs next to the harness list. `pub struct Connection { pub name: String, pub harness: String, pub login: String, pub device: String }` (Debug, Clone, PartialEq, Eq, serde Serialize and Deserialize, deny_unknown_fields): one harness with one login on one device. `login` is only the account label the owner gives, never a secret value; the doc says so. `pub enum ConnectionError` with a Display in plain words (follow the error style of envlink.rs): Empty(field name), LoginNotALabel, DuplicateName(name), SameConnection(name of the existing one). `Connection::check()`: name, harness, login, device not blank; a login longer than 64 characters or with a control character is LoginNotALabel (a token does not fit a label). The harness is any non-blank name (the first version starts only the connectable ones, R-130, but lists any). `pub struct Connections` (Default, Debug, Clone, PartialEq, Eq): `add(&mut self, c: Connection) -> Result<(), ConnectionError>` (check, then refuse a repeated name, then a repeated (harness, login, device)), `list(&self) -> &[Connection]` in order of addition, `get(&self, name) -> Option<&Connection>`. Tests: table of refusals; three claude_code connections with different logins and one of another harness are listed in order; one login on two devices is two connections. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-991"
+item = "P-039"
+title = "kapel-system: the connection list folded from the journal"
+deps = ["U-990"]
+files = ["crates/kapel-system/src/connection.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-system"
+what = """R-140, R-099. In connection.rs add `pub const ADDED: &str = "connection_added"`, `pub fn added_event(c: &Connection) -> kapel_journal::Event` (seq 0, author the owner, data the whole record, device the connection's device; take the project value and the other empty fields the way envlink::link_event does) and `Connections::from_events(events: &[Recorded]) -> Connections`: in journal order every event of kind ADDED with who.role Owner whose data parses as a Connection and is accepted by add (others are skipped). Tests with a real journal file: the folded list equals what was added; a repeated name, a non-owner author and broken data are skipped. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-992"
+item = "P-039"
+title = "kapel-project: a project lists its connections, one of them primary"
+deps = ["U-991"]
+files = ["crates/kapel-project/src/connections.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-140. New module connections.rs in the style of projectsystem.rs. `pub const CONNECTIONS_SET: &str = "project_connections_set"`, data {connections: [names], primary: name}. `pub struct ProjectConnections { pub connections: Vec<String>, pub primary: String }`. `pub enum ConnectionsError` { NotRegistered, NotOwner, NoneListed, Repeated(String), Unknown(String), PrimaryNotListed(String) }. `pub fn set_connections(project: &str, events: &[Recorded], who: Who, connections: &[String], primary: &str) -> Result<Event, ConnectionsError>` (seq 0 event, not appended); known names are those of kapel_system::connection::Connections::from_events(events). `pub fn project_connections(project: &str, events: &[Recorded]) -> Option<ProjectConnections>`: the last event of this project, after its counted registration, by the owner, whose list is not empty and holds the primary. Tests: refusals table; set, then changed primary, read back from a journal; another project and a non-owner event are ignored. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-993"
+item = "P-039"
+title = "kapel-wire: connections and project connections are journaled"
+deps = ["U-992"]
+files = ["crates/kapel-wire/src/connectionlife.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-140, R-099. New module connectionlife.rs. `pub enum ConnectionLifeError` (transparent over ConnectionError, ConnectionsError (give it a Display here if it has none) and CoreError). `pub fn add_connection(core: &mut Core, connection: &Connection) -> Result<(), ConnectionLifeError>`: folds Connections::from_events, tries add on it, and only then records added_event. `pub fn set_project_connections(core: &mut Core, project: &str, who: Who, connections: &[String], primary: &str) -> Result<(), ConnectionLifeError>`. A refusal writes nothing. Test (the first half of the R-140 check): three claude_code connections with different logins and one of a second harness are listed after a reopen of the journal; a registered project with two of them names its primary one; a refusal leaves the journal unchanged. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-994"
+item = "P-039"
+title = "kapel-wire: the loop's session starts record their connection"
+deps = ["U-989", "U-992"]
+files = ["crates/kapel-wire/src/sessionconn.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-140. New module sessionconn.rs: `pub fn connection_for(events: &[Recorded], project: &str, device: &str) -> Option<String>`: among the project's connections (kapel_project::connections::project_connections), the primary first and then the listed order, the first whose record (kapel_system::connection::Connections::from_events) is on `device`; `pub fn on_connection(record: &mut SessionRecord, project: &str, events: &[Recorded])`: sets record.connection from it only when it is None. Small edit of sessionexec.rs: apply on_connection to the record of every start before it is launched and before it is kept or returned (executor admit, reviewer start, sub-center start) and to the record of the rejection event of under_unit_system; if the sub-center path has no events at hand, pass them from Executor::subcenter. Tests: the choice table (primary on the device, other listed one on the device, none on the device, no connections); one test through SessionExecutor that the launched record and the created event name the connection. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-995"
+item = "P-039"
+title = "kapel-wire: environment holders come from the connection record"
+deps = ["U-989", "U-992"]
+files = ["crates/kapel-wire/src/envsessions.rs", "crates/kapel-wire/src/envjournal.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-138, R-140. Today envsessions::open_sessions and envjournal::role_uses put every session and project role on claude_code. Change: an open session's environment is the harness of the connection its record names (Connections::from_events); with no connection or an unknown name it stays claude_code (journals before R-140). role_uses: for a project with connections, one RoleUse per role and per distinct harness of the project's connections, in listed order; with none, claude_code as now. Update the doc comments. Tests: a session on a connection of another harness holds that harness and not claude_code; a project listing two harnesses holds both; the old tests stay. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
