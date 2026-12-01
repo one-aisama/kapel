@@ -1,0 +1,130 @@
+//! The loop's start of a sub-center: its scope is checked against the journalled ones and recorded (R-016).
+
+use crate::buildloop::{StepOutcome, SubcenterAsk};
+use crate::linestart::{Executor, Rejected};
+use crate::session::{record_created, registry_of};
+use kapel_core::core::{Core, CoreError};
+use kapel_journal::Recorded;
+use kapel_model::Role;
+use kapel_sessions::{Scope, SessionState};
+use serde_json::{Value, json};
+
+const SCOPE_KIND: &str = "subcenter_scope";
+
+/// Asks the executor for a sub-center and records how it went; `None`: the executor starts no sub-centers.
+pub(crate) fn start_subcenter_step(
+    core: &mut Core,
+    project: &str,
+    executor: &mut dyn Executor,
+    ask: &SubcenterAsk,
+) -> Result<Option<StepOutcome>, CoreError> {
+    let existing = live_scopes(core, project);
+    let Some(started) = executor.subcenter(ask, &existing, core.events_after(0)) else {
+        return Ok(None);
+    };
+    match started {
+        Ok((record, scope)) => {
+            let data = json!({"owner": scope.owner, "items": scope.items, "areas": scope.areas});
+            let mut event = crate::base::draft(SCOPE_KIND, Role::Program, None, data);
+            event.project = project.into();
+            core.batch(|core| {
+                record_created(core, &record, project)?;
+                core.record(event)?;
+                Ok::<_, CoreError>(())
+            })?;
+            let session = record.number;
+            Ok(Some(StepOutcome::SubcenterStarted { session }))
+        }
+        Err(Rejected { reason, event }) => {
+            if let Some(event) = event {
+                let event = event.into_event(core.next_seq()?);
+                core.append(event)?;
+            }
+            Ok(Some(StepOutcome::SubcenterRejected { reason }))
+        }
+    }
+}
+
+/// The scopes of the project's sub-centers whose sessions have not ended.
+fn live_scopes(core: &Core, project: &str) -> Vec<Scope> {
+    let registry = registry_of(core);
+    let events = core.events_after(0).iter().map(Recorded::event);
+    events
+        .filter(|e| e.kind == SCOPE_KIND && e.project == project)
+        .filter_map(|e| scope_of(e.data.as_ref()?))
+        .filter(|scope| {
+            let state = registry.get(&scope.owner).and_then(|entry| entry.state);
+            !state.is_some_and(SessionState::is_terminal)
+        })
+        .collect()
+}
+
+/// The scope in the data of a `subcenter_scope` event.
+fn scope_of(data: &Value) -> Option<Scope> {
+    let list = |key: &str| {
+        let values = data.get(key)?.as_array()?.iter();
+        Some(values.filter_map(Value::as_str).map(String::from).collect())
+    };
+    Some(Scope {
+        owner: data.get("owner")?.as_str()?.into(),
+        items: list("items")?,
+        areas: list("areas")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buildloop::{Signal, step};
+    use crate::giveout::GiveOutInputs;
+    use crate::pick::LoopContext;
+    use crate::sessionexec::SessionExecutor;
+    use crate::sessionexec::tests::StandIn;
+    use crate::testdir::TestDir;
+    use kapel_env::coderules::CodeRules;
+    use kapel_metrics::settings::Settings;
+    use kapel_plan::{UsageReading, parse_plan};
+
+    #[test]
+    fn a_started_subcenter_is_reported_and_recorded_with_its_scope() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("subcenterstart", "started")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: Vec::new(),
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "p",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let ask = SubcenterAsk {
+            items: vec!["P-001".into()],
+            areas: Vec::new(),
+            worktree_roots: vec![dir.to_path_buf()],
+            line_cap: 2,
+        };
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan.clone(), rules, None);
+        let before = core.events_after(0).len();
+        let signal = Signal::StartSubcenter(ask);
+        let reading = UsageReading { percent: 10 };
+        let outcomes = step(&mut core, &ctx, &mut executor, reading, signal).map_err(|e| format!("{e:?}"))?;
+        let started = StepOutcome::SubcenterStarted { session: "S-1".into() };
+        assert_eq!(outcomes, [started]);
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["session_created", "subcenter_scope"]);
+        Ok(())
+    }
+}
