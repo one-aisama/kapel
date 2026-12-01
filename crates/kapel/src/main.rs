@@ -1,9 +1,10 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
+use kapel::drive::{Driver, TURN, serve_loop};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::protocol::Response;
-use kapel_core::server::{request, serve};
+use kapel_core::server::request;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,8 +72,8 @@ fn unix_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)
     Some((data.join("kapel/journal.jsonl"), runtime.join("kapel/core.sock")))
 }
 
-/// Opens the core on `journal` and serves it on `socket` until `stop` is set.
-fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>) -> Result<(), String> {
+/// Opens the core on `journal` and serves it on `socket` until `stop` is set, turning the driver if there is one.
+fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>, driver: Option<Driver>) -> Result<(), String> {
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -80,7 +81,7 @@ fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>) -> Result<()
         return Err(format!("a core is already running on {}", socket.display()));
     }
     let core = Core::open(journal).map_err(|e| e.to_string())?;
-    serve(core, socket, stop).map_err(|e| e.to_string())
+    serve_loop(core, socket, stop, TURN, driver).map_err(|e| e.to_string())
 }
 
 /// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when no core answers.
@@ -122,7 +123,8 @@ fn main() {
             0
         }
         Command::Serve { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
-            (Some(journal), Some(socket)) => serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)))
+            // No driver: the product has no session launcher yet.
+            (Some(journal), Some(socket)) => serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), None)
                 .map_or_else(
                     |e| {
                         eprintln!("kapel serve: {e}");
@@ -270,7 +272,7 @@ mod tests {
         drop(core);
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
-        let server = std::thread::spawn(move || serve_core(&j, &s, flag));
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
         while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -289,11 +291,11 @@ mod tests {
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
-        let server = std::thread::spawn(move || serve_core(&j, &s, flag));
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
         while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)));
+        let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), None);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let served = server.join().map_err(|_| "server thread panicked")?;
         served?;

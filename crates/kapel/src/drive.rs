@@ -1,12 +1,49 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
 use kapel_core::core::Core;
+use kapel_core::server::{serve, serve_ticking};
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+/// How often the serving command turns the driver.
+pub const TURN: Duration = Duration::from_secs(2);
+
+/// Serves the core until `stop` is set; a driver is also turned every `every`, with or without clients (R-010).
+pub fn serve_loop(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    driver: Option<Driver>,
+) -> io::Result<()> {
+    let Some(mut driver) = driver else {
+        return serve(core, socket, stop);
+    };
+    serve_ticking(core, socket, stop, every, move |core| report(&driver.turn(core)))
+}
+
+/// Prints to stderr, one line each, what a turn could not do or leaves to the center.
+fn report(results: &[Result<Vec<StepOutcome>, LoopError>]) {
+    use StepOutcome::{NeedsCenter, Refused, StartFailed};
+    for result in results {
+        match result {
+            Err(e) => eprintln!("kapel serve: {e:?}"),
+            Ok(outcomes) => outcomes
+                .iter()
+                .filter(|o| matches!(o, StartFailed { .. } | Refused { .. } | NeedsCenter { .. }))
+                .for_each(|o| eprintln!("kapel serve: {o:?}")),
+        }
+    }
+}
 
 /// What a turn reads from outside.
 pub trait Feed: Send {
@@ -92,6 +129,8 @@ mod tests {
     use super::*;
     use kapel_wire::linestart::ExecutorStart;
     use std::collections::VecDeque;
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
 
     const PLAN: &str = r#"
         wave = 1
@@ -172,6 +211,43 @@ mod tests {
         assert_eq!(turn(), ("[]".to_string(), 0));
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "usage_stop").count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_serve_loop_turns_the_driver_with_no_client_connected() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-loop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = dir.join("journal.jsonl");
+        let core = Core::open(&journal).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script([Some(10)].into(), Vec::new())),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let (socket, flag) = (dir.join("core.sock"), stop.clone());
+        let every = Duration::from_millis(10);
+        let server = std::thread::spawn(move || serve_loop(core, &socket, flag, every, Some(driver)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let shows_running = || std::fs::read_to_string(&journal).is_ok_and(|t| t.contains(r#""status":"running""#));
+        while !shows_running() && !server.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(every);
+        }
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap().unwrap();
+        let units = Core::open(&journal).unwrap().units();
+        let unit = units.iter().find(|u| u.id == "U-1").unwrap();
+        assert_eq!(serde_json::to_value(unit.status).unwrap(), "running");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
