@@ -14,8 +14,16 @@ use kapel_code::diff::{DiffError, FileDiff, parse_diff_bytes};
 pub enum UnitDiffError {
     BadRevision(String),
     Io(io::Error),
-    Git { args: String, stderr: String },
+    Git {
+        args: String,
+        stderr: String,
+    },
     Diff(DiffError),
+    /// A touched Rust source whose committed bytes are not UTF-8.
+    SourceNotUtf8 {
+        revision: String,
+        path: String,
+    },
 }
 
 impl fmt::Display for UnitDiffError {
@@ -25,6 +33,9 @@ impl fmt::Display for UnitDiffError {
             Self::Io(error) => write!(f, "cannot run git: {error}"),
             Self::Git { args, stderr } => write!(f, "git {args} failed: {stderr}"),
             Self::Diff(error) => error.fmt(f),
+            Self::SourceNotUtf8 { revision, path } => {
+                write!(f, "source {path:?} at revision {revision} is not valid UTF-8")
+            }
         }
     }
 }
@@ -85,7 +96,11 @@ fn rust_source(repo: &Path, revision: &str, path: Option<&str>) -> Result<Option
     let Some(path) = path.filter(|path| path.ends_with(".rs")) else {
         return Ok(None);
     };
-    let text = git(repo, &["show", &format!("{revision}:{path}")])?;
+    let bytes = git_bytes(repo, &["show", &format!("{revision}:{path}")])?;
+    let text = String::from_utf8(bytes).map_err(|_| UnitDiffError::SourceNotUtf8 {
+        revision: revision.to_string(),
+        path: path.to_string(),
+    })?;
     Ok(Some(SourceFile {
         path: path.to_string(),
         text,
@@ -175,6 +190,28 @@ pub(crate) mod tests {
             return Err("the diff was not rejected".into());
         };
         assert!(error.to_string().contains("diff is not valid UTF-8"));
+        Ok(())
+    }
+
+    #[test]
+    fn rust_source_that_is_not_utf8_outside_the_changed_lines_is_an_error() -> Outcome {
+        let repo = repository("source-bytes")?;
+        let rest = "same\n".repeat(20);
+        let write = |last: &str| {
+            let text = [b"// \xff\xfe\n", rest.as_bytes(), last.as_bytes()].concat();
+            fs::write(repo.join("lib.rs"), text)
+        };
+        write("before\n")?;
+        let base = commit(&repo)?;
+        write("after\n")?;
+        let tip = commit(&repo)?;
+        // The diff itself is UTF-8: the invalid line is outside its context.
+        read_unit_diff(&repo, &base, &tip)?;
+        let Err(error @ UnitDiffError::SourceNotUtf8 { .. }) = read_unit_change(&repo, &base, &tip) else {
+            return Err("the source was not rejected".into());
+        };
+        let expected = format!("source \"lib.rs\" at revision {base} is not valid UTF-8");
+        assert_eq!(error.to_string(), expected);
         Ok(())
     }
 
