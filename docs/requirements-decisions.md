@@ -107,3 +107,7 @@ The base version of the requirements is the tag `requirements-v1`.
 - R-009: a session is "outside" while it is open and its harness id is not one of Kapel's (no id counts as outside); Kapel cannot operate it.
 - The core server polls its clients with non-blocking reads; a transient accept error (aborted, reset, interrupted) does not stop it.
 - The write guard must also stop writes by shell commands and pre-approved writes: a hook that denies before the tool runs is needed (open; it needs a live check that a hook answer can deny).
+- Owner's word in system changes (R-021, U-538..U-540): the reference is "J-<seq>" of an owner_word event of the owner, of a security kind (security ban or class change), verdict yes, about the citing event's project and the system; one word covers one change.
+- Skeleton gate (R-110, U-552): a project registered as new gets no unit before its skeleton step is journaled; the loop answers "awaiting skeleton" and records nothing more.
+- Journal: settings changes (value and list) are journaled whole and replayed per project; rule violations are journaled with the role of who found them; a version moving to stable writes version_released first, and a declined release writes version_declined (every state change is in the journal).
+- Steps of the build loop that write several events write them as one all-or-nothing batch; a check that can refuse a start runs before the session is launched.
