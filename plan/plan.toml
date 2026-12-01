@@ -11745,3 +11745,72 @@ files = ["crates/kapel-wire/src/lifecycle_system_tests.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-135, test only. In lifecycle_system_tests.rs add the R-135 test of the draft: one unit at work, switch the project's system: system_of_unit keeps the old one for it, the next give-out has the new one, the journal has the switch; extend the shared setup only as far as this test needs. Draft: the dropped unit's code is on branch unit/U-849 (git show unit/U-849:crates/kapel-wire/src/lifecycle_system_tests.rs); take only this part. Count the added .rs lines before running the gate: the limit is 150. Do not weaken a check."""
+
+# Item added by a sub-center for the center: SC-75: a new project step by step (R-142)
+[[item]]
+id = "P-040"
+title = "A new project step by step: the backend"
+parent = ["R-142"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-040: SC-75: a new project step by step (R-142)
+
+[[unit]]
+id = "U-998"
+item = "P-040"
+title = "kapel-project: new project draft: name, primary connection, device, folder"
+deps = []
+files = ["crates/kapel-project/src/newproject.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-142. New pure module newproject.rs. `pub enum Step { Name, PrimaryConnection, Device, Folder, MoreConnections, MoreDevices, System, Ready }` declared in the order of the steps (derive PartialOrd, Ord). `pub struct FolderChoice { pub path: String, pub create: bool }` (create: make the folder if it is missing). `pub struct NewProject` (Default, private fields, read accessors): `step()` is the first step not yet answered. `pub enum DraftError` { NotYet(Step) (answering a step later than the current one; earlier ones may be answered again), Blank(field), NameTaken(String), NotAbsolute(String) }. Methods: set_name(name, taken: &[String]); set_primary(name: &str, device: &str) (the primary connection and the device it is on): the device becomes that device unless a device was chosen by hand; choose_device(device) marks it chosen by hand; accept_device() answers the Device step with the default; the Device step is answered only by one of these two, and stays answered when the default later follows a new primary; set_folder(choice): non-blank absolute path (starts with `/`). When the device changes, the folder answer is removed. Tests: the steps come in this order; a changed primary changes the default device until the device is chosen by hand; refusals. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-999"
+item = "P-040"
+title = "kapel-project: new project draft: more connections, more devices, system"
+deps = ["U-998"]
+files = ["crates/kapel-project/src/newproject.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-142. In newproject.rs add set_more_connections(names: &[String]) (may be empty; refuses blank, a repeat and the primary: DraftError gets Repeated(String)), set_more_devices(devices: &[(String, FolderChoice)]) (may be empty; each device not blank, not the primary device and not twice; each folder absolute), set_system(name) (not blank), and `pub fn finish(&self) -> Result<NewProjectPlan, DraftError>` (NotYet(current step) unless step() is Ready). `pub struct NewProjectPlan { pub name: String, pub primary: String, pub connections: Vec<String> (primary first), pub device: String, pub folder: FolderChoice, pub more_devices: Vec<(String, FolderChoice)>, pub system: String }`. If a later change of the primary or the device makes it also one of the additional ones, it is removed from the additional list. Tests: full walk in order, each step refused before its turn, the removal rule. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1000"
+item = "P-040"
+title = "kapel-project: folder browser on this machine"
+deps = []
+files = ["crates/kapel-project/src/folders.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-142 (folder typed or chosen in a folder browser that can create a folder). New module folders.rs, backend only, for the local machine. `pub enum FolderError` { NotAbsolute, Missing, NotAFolder, BadName, Exists, Io(String) } with plain Display. `pub fn list_folders(path: &Path) -> Result<Vec<String>, FolderError>`: names of the direct subfolders, sorted (files left out, names that are not UTF-8 left out). `pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, FolderError>`: name not blank, not `.` or `..`, without path separators; parent must be a folder; an existing entry is Exists. `pub fn ensure_folder(path: &Path, create: bool) -> Result<(), FolderError>`: absolute; an existing folder is fine; a missing one is created with its parents only when create is true, else Missing; a file is NotAFolder. Tests in a temp folder that is removed on drop. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1001"
+item = "P-040"
+title = "kapel-project: the folders of a project on its devices"
+deps = []
+files = ["crates/kapel-project/src/projectfolders.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-142, R-099. New module projectfolders.rs in the style of projectsystem.rs. `pub const FOLDERS_SET: &str = "project_folders_set"`; `pub struct DeviceFolder { pub device: String, pub folder: String }` and `pub struct ProjectFolders { pub primary: DeviceFolder, pub others: Vec<DeviceFolder> }` (serde, deny_unknown_fields). `pub fn folders_event(project: &str, who: Who, folders: &ProjectFolders) -> Result<Event, FoldersError>` (seq 0, device = the primary device): refuses NotOwner, a blank device or folder (Blank), a device listed twice (Repeated(String)). `pub fn project_folders(project: &str, events: &[Recorded]) -> Option<ProjectFolders>`: the last valid owner event of this project after its counted registration. Tests: refusals, read back, ignored events. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1002"
+item = "P-040"
+title = "kapel-wire: a finished new-project draft is recorded"
+deps = ["U-999", "U-1001", "U-992"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(core: &mut Core, plan: &NewProjectPlan, who: Who, default_package: &Package) -> Result<Registration, CreateError>`: author must be the owner; in one Core::batch: registration (kapel_project::registry::register_next over registry(events) with ProjectKind::New, registration_event), then kapel_project::connections::set_connections with plan.connections and plan.primary, then the system switch (kapel_project::projectsystem::switch_system with the store the journal gives, see crate::systemword::systems_from_journal as crate::projectlife does), then kapel_project::projectfolders::folders_event. Any refusal leaves the journal unchanged. CreateError wraps the refusals of each step with a plain Display. It records only; making folders on disk is the caller's part (kapel_project::folders). Tests: success read back after reopen (registry, project_connections, current_system, project_folders); unknown connection and unknown system write nothing; a non-owner writes nothing. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1003"
+item = "P-040"
+title = "kapel-wire: the creation session starts in the primary folder"
+deps = ["U-1002"]
+files = ["crates/kapel-wire/src/creationstart.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-142, R-140. New module creationstart.rs: `pub fn creation_record(events: &[Recorded], project: &str, ask: CreationAsk) -> Result<SessionRecord, CreationError>` where `pub struct CreationAsk { pub number: String, pub model: String, pub effort: Effort, pub permissions: Permissions, pub system: SystemRef }`. The device and folder come from project_folders(project).primary, the connection from project_connections(project).primary, role Center, started_by None, built with SessionRecord::new and then record.connection set. CreationError: NoFolders, NoConnections, Session(SessionError). Test (the R-142 check end to end at library level): walk the draft, create_project, creation_record: the session starts on the primary connection and device in the chosen folder; recorded with session::record_created its event names the connection; refusals. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
