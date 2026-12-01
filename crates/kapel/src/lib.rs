@@ -10,6 +10,7 @@ pub mod harness;
 pub mod host;
 pub mod localconfig;
 pub mod mergejob;
+pub mod projectfiles;
 mod reviewjournal;
 pub mod reviews;
 pub mod sessiontask;
