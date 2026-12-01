@@ -43,18 +43,12 @@ pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Opt
             finding: e.seq.to_string(),
         })
         .collect();
-    if found.len() < 2
-        || of_rule(events, project, "rules_keeper_accepted", rule_id)
-            .next()
-            .is_some()
-    {
+    if found.len() < 2 || of_rule(events, project, "rules_keeper_accepted", rule_id).any(|_| true) {
         return Ok(());
     }
     let id = format!("violations:{rule_id}");
-    let counter = Counter::new(&id, 2, Some("offer to the rules keeper"));
-    let reached = counter
-        .ok()
-        .and_then(|mut c| found.iter().filter_map(|_| c.record()).last());
+    let counter = Counter::new(&id, 2, Some("offer to the rules keeper")).ok();
+    let reached = counter.and_then(|mut c| found.iter().filter_map(|_| c.record()).last());
     let Some(reached) = reached else { return Ok(()) };
     let signaled = events
         .iter()
