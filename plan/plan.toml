@@ -6837,3 +6837,15 @@ files = ["crates/kapel-wire/src/systemgate.rs", "docs/code-map.md"]
 size = 35
 check = "cargo test -p kapel-wire"
 what = """R-050, R-051 (review note on U-530). In crates/kapel-wire/src/systemgate.rs: implement std::fmt::Display and std::error::Error for SystemSettleError (the required-setting case shows the RequiredSettingError text; the move case shows 'cannot record the settle: ' and the Debug text of MoveRecordError, which has no Display); extend the module's `//!` line so it also says that a unit is settled by the mark over all required systems (R-050, R-058, R-133), and rebuild docs/code-map.md. Test: the Display text of the unset-setting error is the RequiredSettingError text."""
+
+# ---------- units added by a sub-center for item P-022: SC-33: review note of U-524 (R-051)
+
+[[unit]]
+id = "U-549"
+item = "P-022"
+title = "kapel-wire: a source without a header is refused with the missing_header record"
+deps = []
+files = ["crates/kapel-wire/src/mergeadmit.rs"]
+size = 35
+check = "cargo test -p kapel-wire"
+what = """R-076, R-051 (review note on U-524). In the tests of crates/kapel-wire/src/mergeadmit.rs add one test on a real journal and a real temp tree: a source file without a `//!` header makes admit_checked refuse, the queue is unchanged, and the one map_refused event has data reason missing_header with that file in modules. Tests only."""
