@@ -4,7 +4,7 @@ use crate::active::{ActiveKind, record_active_started};
 use crate::buildloop::SubcenterAsk;
 use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
 use crate::session::record_created_for;
-use crate::status::{MoveRecordError, record_move, record_move_in};
+use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
@@ -168,6 +168,7 @@ pub fn open_run(events: &[Recorded], unit: &str) -> Option<(RunId, String)> {
 mod tests {
     use super::*;
     use crate::active::active_now;
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
 
