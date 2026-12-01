@@ -22,11 +22,26 @@ pub enum CloneError {
 
 /// Clones `repo` into the new `folder` and puts the clone on branch `unit/<unit>` at `base`.
 /// No hard links: writing in the clone must not change object files of `repo`.
+/// When git fails, the new folder is removed again; one that existed before is never touched.
 pub fn create_unit_folder(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError> {
     check_names(unit, base)?;
-    if folder.try_exists()? {
-        return Err(CloneError::FolderExists);
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
     }
+    // Made here, in one step: only a folder this run created may be removed.
+    std::fs::create_dir(folder).map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => CloneError::FolderExists,
+        _ => CloneError::Io(error),
+    })?;
+    let made = clone_and_checkout(repo, folder, unit, base);
+    if made.is_err() {
+        // A failed removal must not replace the git error.
+        drop(std::fs::remove_dir_all(folder));
+    }
+    made
+}
+
+fn clone_and_checkout(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError> {
     let mut clone = Command::new("git");
     clone.args(["clone", "-q", "--local", "--no-hardlinks", "--no-checkout", "--"]);
     run(clone.arg(repo).arg(folder))?;
@@ -277,8 +292,11 @@ mod tests {
         fs::write(repo.join("lib.rs"), "start\n")?;
         commit(&repo)?;
         let work = TestDir::new("unitclone", "unknown")?;
-        let unknown = create_unit_folder(&repo, &work.join("U-1"), "U-1", "no-such-revision");
+        let folder = work.join("U-1");
+        let unknown = create_unit_folder(&repo, &folder, "U-1", "no-such-revision");
         assert!(matches!(unknown, Err(CloneError::Git { .. })));
+        assert!(!folder.exists());
+        create_unit_folder(&repo, &folder, "U-1", "HEAD")?;
         Ok(())
     }
 
