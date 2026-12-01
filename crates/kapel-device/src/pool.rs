@@ -105,13 +105,29 @@ impl Pool {
         Ok(())
     }
 
-    /// R-062: any device moves to retired, which is final; the entry stays so its id cannot be re-added.
+    /// R-062: any device that is not retired moves to retired; only `reconnect` leaves it. The entry
+    /// stays as history, so its id cannot be added again.
     pub fn retire(&mut self, id: &DeviceId) -> Result<(), PoolError> {
         let entry = self.entry_mut(id)?;
         if entry.state == PoolState::Retired {
             return Err(Pool::illegal(id, entry.state));
         }
         entry.state = PoolState::Retired;
+        Ok(())
+    }
+
+    /// R-137: takes a retired device back with a new card; it must pass the check again (R-062).
+    pub fn reconnect(&mut self, card: DeviceCard, now: u64) -> Result<(), PoolError> {
+        let entry = self.entry_mut(&card.id)?;
+        if entry.state != PoolState::Retired {
+            return Err(Pool::illegal(&card.id, entry.state));
+        }
+        *entry = Entry {
+            card,
+            state: PoolState::Checking,
+            last_seen: now,
+            rejection: Vec::new(),
+        };
         Ok(())
     }
 
@@ -126,8 +142,8 @@ impl Pool {
     }
 
     /// R-062, R-063: sets state and last-seen time from recorded facts; for rebuilding from the
-    /// journal, not for live moves. A retired device stays final; a rejection list is cleared
-    /// only when the state is in the pool.
+    /// journal, not for live moves. A retired device is refused, since only `reconnect` leaves that
+    /// state; a rejection list is cleared only when the state is in the pool.
     pub fn restore(&mut self, id: &DeviceId, state: PoolState, last_seen: u64) -> Result<(), PoolError> {
         let entry = self.entry_mut(id)?;
         if entry.state == PoolState::Retired {
@@ -365,6 +381,53 @@ mod tests {
         assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Retired));
         assert_eq!(pool.last_seen(&id("dev-a")), Some(1));
         assert_eq!(pool.retire(&id("dev-z")), Err(PoolError::UnknownDevice("dev-z".into())));
+    }
+
+    #[test]
+    fn reconnected_device_is_checking_with_the_new_card_and_no_old_reasons() {
+        let mut pool = Pool::new();
+        pool.add(card("dev-a", "p"), 1).unwrap();
+        let rejected = Verdict::Rejected(vec![Mismatch::ClaudeMissing]);
+        pool.apply_check(&id("dev-a"), rejected).unwrap();
+        pool.retire(&id("dev-a")).unwrap();
+        assert_eq!(pool.reconnect(card("dev-a", "q"), 20), Ok(()));
+        assert_eq!(pool.state(&id("dev-a")), Some(PoolState::Checking));
+        assert_eq!(pool.last_seen(&id("dev-a")), Some(20));
+        assert_eq!(pool.card(&id("dev-a")), Some(&card("dev-a", "q")));
+        assert!(pool.last_rejection(&id("dev-a")).is_some_and(|r| r.is_empty()));
+        assert!(pool.in_pool_ids().is_empty());
+        assert_eq!(pool.apply_check(&id("dev-a"), Verdict::Confirmed), Ok(()));
+        assert_eq!(pool.in_pool_ids(), vec!["dev-a"]);
+    }
+
+    #[test]
+    fn reconnect_of_unknown_or_not_retired_device_changes_nothing() {
+        let mut pool = Pool::new();
+        assert_eq!(
+            pool.reconnect(card("dev-z", "q"), 9),
+            Err(PoolError::UnknownDevice("dev-z".into()))
+        );
+        assert_eq!(pool.state(&id("dev-z")), None);
+        pool.add(card("dev-a", "p"), 1).unwrap();
+        let rejected = Verdict::Rejected(vec![Mismatch::ClaudeMissing]);
+        pool.apply_check(&id("dev-a"), rejected).unwrap();
+        pooled(&mut pool, "dev-b");
+        pooled(&mut pool, "dev-c");
+        pool.restore(&id("dev-c"), PoolState::Vanished, 1).unwrap();
+        for (name, from) in [
+            ("dev-a", PoolState::Checking),
+            ("dev-b", PoolState::InPool),
+            ("dev-c", PoolState::Vanished),
+        ] {
+            assert_eq!(
+                pool.reconnect(card(name, "q"), 9),
+                Err(PoolError::IllegalTransition { id: name.into(), from })
+            );
+            assert_eq!(pool.state(&id(name)), Some(from));
+            assert_eq!(pool.last_seen(&id(name)), Some(1));
+            assert_eq!(pool.card(&id(name)), Some(&card(name, "p")));
+        }
+        assert_eq!(pool.last_rejection(&id("dev-a")), Some(&[Mismatch::ClaudeMissing][..]));
     }
 
     #[test]
