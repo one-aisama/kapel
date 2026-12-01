@@ -327,11 +327,12 @@ mod tests {
         let listener = UnixListener::bind(&socket)?;
         owner_only(&socket)?;
         let mut client = connect(&socket)?;
+        client.set_write_timeout(WAIT)?;
+        // The line is already waiting behind the key when admit reads: an admit that reads past the key takes it.
+        writeln!(client, "ping")?;
         let (mut server, _) = listener.accept()?;
         admit(&mut server, &socket)?;
-        client.set_write_timeout(WAIT)?;
         server.set_read_timeout(WAIT)?;
-        writeln!(client, "ping")?;
         assert_eq!(read_line(&server)?, "ping\n");
         Ok(())
     }
