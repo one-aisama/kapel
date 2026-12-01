@@ -9635,3 +9635,15 @@ files = ["crates/kapel-runs/src/prepare.rs"]
 size = 90
 check = "cargo test -p kapel-runs"
 what = """R-077, center decision D: prepare installs the toolchain the project pins (rust-toolchain.toml or rust-toolchain) before the steps; the user's cargo configuration stays hidden. Uses toolchain.rs (read_pin, Pin::install_args). In prepare.rs, after the symlink and manifest checks and before any cargo call: read_pin(folder). Linked pin file: None. Refused pin: a non-zero code (1) with the reason written to the log (it counts as a prepare failure). With a pin: run `rustup <install_args>` looked up on host.path, under the same timeout, current dir "/" (never the project), the same cleared environment, output into the log; non-zero exit is the result of the prepare; timeout or signal is None. Then every cargo call of this prepare gets RUSTUP_TOOLCHAIN=<channel>, so the fetch uses the pinned cargo. No pin: unchanged. Inside the sandbox nothing is needed: the rustup proxy reads the pin in the folder and the rustup home is visible read-only. The whole prepare keeps its single time limit per command. Tests must not download anything: put a fake `rustup` script (and, where needed, a fake or the real cargo) in a temp folder at the front of host.path; the fake records its arguments and its current dir. Assert: the arguments and current dir "/"; the fake cargo sees RUSTUP_TOOLCHAIN; a failing fake rustup gives its code and cargo is not called; a pin with a path key gives code 1, rustup not called; no pin: rustup not called."""
+
+# ---------- units added by a sub-center for item P-019: SC-62 non-blocking review note (R-051)
+
+[[unit]]
+id = "U-799"
+item = "P-019"
+title = "kapel-wire: a failed write in change_core_limit is tested"
+deps = []
+files = ["crates/kapel-wire/src/rulescheck.rs"]
+size = 35
+check = "cargo test -p kapel-wire"
+what = """R-085, R-099, R-051. Review note: no test makes the write fail through change_core_limit in crates/kapel-wire/src/rulescheck.rs. Add one test (tests only): make the journal write fail the way the failed-write tests of settingslog.rs do (append a note with seq u64::MAX); change_core_limit returns an error, the caller's settings stay as before and the journal holds no new event."""
