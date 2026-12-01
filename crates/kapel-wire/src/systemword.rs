@@ -1,7 +1,16 @@
 //! A cited owner word must be an owner word record in the journal, used once (R-021, R-088).
 
+use kapel_core::core::{Core, CoreError};
+use kapel_env::change::{Actor, Change};
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
+use kapel_system::change::ChangeError;
+use kapel_system::edit::Edit;
+use kapel_system::guard::GuardError;
+use kapel_system::record::{Author, SystemEvent};
+use kapel_system::replay::{ReplayError, replay};
+use kapel_system::store::{StoreError, SystemStore};
+use kapel_system::system::System;
 use kapel_word::{OwnerWord, Verdict, WordKind};
 
 /// Why a cited owner word does not allow a change of a system.
@@ -60,6 +69,77 @@ pub fn check_owner_word(
     Ok(())
 }
 
+/// Who asks for a change of a system, and in which project.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    pub project: &'a str,
+    pub actor: &'a Actor,
+    pub author: &'a Author,
+}
+
+/// Why a system was not created or changed.
+#[derive(Debug)]
+pub enum LiveError {
+    Word(CitedWordError),
+    /// The system events already in the journal do not replay.
+    Replay(ReplayError),
+    Create(StoreError),
+    Change(ChangeError),
+    Guard(GuardError),
+    Journal(CoreError),
+}
+
+/// Creates a system and records it (R-012, R-021).
+pub fn create_system(core: &mut Core, asked: Asked, system: System) -> Result<(), LiveError> {
+    let name = system.name.clone();
+    record_checked(core, asked, &name, |store| {
+        let made = store.create_with(system, asked.actor, asked.author);
+        made.map_err(LiveError::Create)
+    })
+}
+
+/// Applies an edit to the named system and records it.
+pub fn change_system(core: &mut Core, asked: Asked, name: &str, edit: &Edit, why: &str) -> Result<(), LiveError> {
+    record_checked(core, asked, name, |store| {
+        let made = store.change(name, edit, asked.actor, why, asked.author);
+        made.map_err(LiveError::Change)
+    })
+}
+
+/// Changes one guard or check of the named system and records it.
+pub fn change_system_guard(
+    core: &mut Core,
+    asked: Asked,
+    name: &str,
+    element_id: &str,
+    change: Change,
+    why: &str,
+) -> Result<(), LiveError> {
+    record_checked(core, asked, name, |store| {
+        let made = store.change_guard(name, element_id, change, asked.actor, why, asked.author);
+        made.map_err(LiveError::Guard)
+    })
+}
+
+/// Checks a cited owner word, runs the call on the replayed store and appends its event;
+/// a refusal records nothing (R-021, R-099).
+fn record_checked(
+    core: &mut Core,
+    asked: Asked,
+    system: &str,
+    call: impl FnOnce(&mut SystemStore) -> Result<SystemEvent, LiveError>,
+) -> Result<(), LiveError> {
+    if let Actor::OwnerWord { reference } = asked.actor {
+        check_owner_word(core.events_after(0), reference, asked.project, system).map_err(LiveError::Word)?;
+    }
+    let events = core.events_after(0).iter().map(Recorded::event);
+    let mut store = replay(events).map_err(LiveError::Replay)?;
+    let draft = call(&mut store)?;
+    let seq = core.next_seq().map_err(LiveError::Journal)?;
+    let event = draft.into_event(seq, asked.project);
+    core.append(event).map(drop).map_err(LiveError::Journal)
+}
+
 /// The word of an `owner_word` event made in the role of the owner.
 fn owner_record(event: &Event) -> Option<OwnerWord> {
     if event.kind != "owner_word" || event.who.role != Role::Owner {
@@ -73,8 +153,9 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use crate::word::word_event;
-    use kapel_core::core::Core;
-    use kapel_system::record::SystemEvent;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
     use kapel_word::Subject;
     use serde_json::json;
 
@@ -105,6 +186,86 @@ mod tests {
             data: json!({"system": "web", "owner_word": reference}),
         };
         event.into_event(0, "kapel")
+    }
+
+    fn system() -> System {
+        System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![Element {
+                    id: "secrets".into(),
+                    kind: ElementKind::Guard,
+                    class: Class::Security,
+                    topic: Topic::Secrets,
+                    enabled: true,
+                    text: "no secrets".into(),
+                }],
+                docs: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn loosening_is_recorded_only_with_a_real_unused_word() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemword", "live")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let center = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, center, system()).map_err(|e| format!("{e:?}"))?;
+        let unrelated = core.record(word(WordKind::Stack, Some(Verdict::Yes), "kapel", "web"))?;
+        let unrelated = format!("J-{}", unrelated.event().seq);
+        let proper = format!("J-{}", core.record(good())?.event().seq);
+        let off = |core: &mut Core, reference: &str| {
+            let actor = Actor::owner_word(reference).unwrap_or(Actor::Center);
+            let asked = Asked {
+                actor: &actor,
+                ..center
+            };
+            change_system_guard(core, asked, "web", "secrets", Change::SwitchOff, "noisy")
+        };
+        let refused = |core: &mut Core, reference: &str, expected| {
+            let before = std::fs::read(&path)?;
+            let got = off(core, reference);
+            assert!(matches!(got, Err(LiveError::Word(e)) if e == expected), "{got:?}");
+            assert_eq!(std::fs::read(&path)?, before);
+            Ok::<_, std::io::Error>(())
+        };
+        refused(&mut core, "J-999", CitedWordError::NoRecord)?;
+        refused(&mut core, &unrelated, CitedWordError::WrongKind)?;
+        off(&mut core, &proper).map_err(|e| format!("{e:?}"))?;
+        let on = change_system_guard(&mut core, center, "web", "secrets", Change::SwitchOn, "back");
+        on.map_err(|e| format!("{e:?}"))?;
+        refused(&mut core, &proper, CitedWordError::AlreadyUsed)?;
+        let edit = Edit::SetLogic("test first".into());
+        change_system(&mut core, center, "web", &edit, "why").map_err(|e| format!("{e:?}"))?;
+        let reopened = Core::open(&path)?;
+        let events = reopened.events_after(0).iter().map(Recorded::event);
+        let store = replay(events).map_err(|e| format!("{e:?}"))?;
+        let entry = store.get("web").ok_or("no system")?;
+        assert_eq!(entry.system().logic, "test first");
+        assert_eq!(entry.history().len(), 4);
+        assert!(!entry.history()[1].system.package.elements[0].enabled);
+        Ok(())
     }
 
     #[test]
