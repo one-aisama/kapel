@@ -6054,3 +6054,82 @@ files = ["crates/kapel-project/src/steplog.rs"]
 size = 80
 check = "cargo test -p kapel-project"
 what = """Serves the R-095 check: create a new project from the template; the rules core has the general code rules and no project-only ones. In steplog::record, the event of the Principles step keeps the core text in data next to step (key core, as the base version step keeps baseline), built by rulescore::RulesCore::build from the evidence. Add pub fn rules_core(project: &str, events: &[Recorded]) -> Option<String>: the core kept by the Principles step event that progress() counts (same fold rules as baseline: after registration, a repeated or out-of-order event changes nothing; a counted event without a string core gives None). Extend the existing fold (replay) instead of writing a second one; keep it readable, for example by returning a small struct instead of a tuple. Test on the sample project with a real kapel_journal::Journal in a temp folder the way the existing tests do: register a new project, record the steps through Principles, read back; rules_core has the principles and the general stand-in rule text and not the project-only id or text; None before the Principles step and for another project."""
+
+# Item added by a sub-center for the center: SC-28: session start wiring, outside sessions, interface closing, executors by plan
+[[item]]
+id = "P-026"
+title = "Session start by the plan, sessions outside Kapel, work that outlives the interface"
+parent = ["R-005", "R-009", "R-010", "R-015", "R-016", "R-095"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-026: SC-28: session start wiring, outside sessions, interface closing, executors by plan
+
+[[unit]]
+id = "U-482"
+item = "P-026"
+title = "Write guard applied to a session's permission requests"
+deps = []
+files = ["crates/kapel-sessions/src/guarded.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """Serves R-016. New module crates/kapel-sessions/src/guarded.rs: check_write (writeguard.rs) has no caller today. pub fn decide_guarded(rules: &[PermRule], req: &PermRequest, write_roots: Option<&[PathBuf]>) -> Decision (types of decision.rs). write_roots None = unrestricted session: exactly decide(rules, req). With Some(roots), for the write tools Edit and Write (path in input.file_path) and NotebookEdit (path in input.notebook_path): a missing or non-string path, or a path check_write refuses, gives Decision::Deny with a reason naming the guard error, whatever the rules say (even an allow rule or a security ask); a path inside the roots falls through to decide(rules, req). An empty roots list refuses every write. Other tools go to decide unchanged. Tests: each of these cases, `..` escaping a root included. Do not change other crates. Declare the new module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions."""
+
+[[unit]]
+id = "U-483"
+item = "P-026"
+title = "An executor's task is a given-out unit; its result is accepted only for that unit"
+deps = ["U-482"]
+files = ["crates/kapel-sessions/src/assigned.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-015. New module crates/kapel-sessions/src/assigned.rs; add the kapel-plan path dependency. pub fn given_out<'a>(plan: &'a kapel_plan::PlanFile, statuses: &HashMap<String, kapel_model::UnitStatus>, unit_id: &str) -> Result<&'a kapel_plan::Unit, TaskRefusal>: TaskRefusal (thiserror) is NotInPlan{unit} or NotGivenOut{unit, status: UnitStatus} (a unit without a status entry counts as InList); only status Running is given out. pub fn hand_in(rec: &SessionRecord, project: &str, assigned_unit: &str, claimed_unit: &str, commit: &str, plan, statuses) -> HandIn, where pub struct HandIn { pub accepted: Result<(), HandInRefusal>, pub event: NewEvent }: HandInRefusal is OtherUnit{assigned, claimed}, Task(TaskRefusal) or BlankCommit. Accepted: event kind result_handed_in with data unit and commit; refused: event kind result_refused with data unit (claimed) and reason (the error's display text). Build events with stream::new_event, so that they carry who, device and package version of the record. Tests: unit not in plan; each non-Running status of a few; other unit than assigned; blank commit; accepted case with the event data. Do not change other crates. Declare the new module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions."""
+
+[[unit]]
+id = "U-484"
+item = "P-026"
+title = "Executor start: checks, the unit as task, code rules in the starting prompt"
+deps = ["U-483"]
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-095, R-015, R-005, R-016. New module crates/kapel-sessions/src/start.rs, a library the build loop calls later; add the kapel-env path dependency. pub struct WorkerRequest { pub session: NewSession, pub system: SystemRef, pub number: String, pub inputs: Vec<WorkerInput>, pub items: Vec<StartItem> }. pub struct Started { pub record: SessionRecord, pub prompt: String, pub write_roots: Vec<PathBuf> } (write_roots is what decide_guarded gets). pub enum StartError (thiserror): Record(SessionError), WrongRole(Role), Input(InputError), Foreign(Vec<StartItem>), RelativeFolder, UnguardedPermissions(Permissions), Task(TaskRefusal), Cap(CapReached). pub struct Refused { pub error: StartError, pub event: Option<NewEvent> }: every refusal carries an event of kind session_start_rejected (stream::new_event) with data reason (display text) and unit; None only when the record itself is invalid. pub fn start_executor(req: WorkerRequest, project: &str, unit_id: &str, plan: &PlanFile, statuses, rules: &kapel_env::coderules::CodeRules, line_cap: Option<&mut RunCap>) -> Result<Started, Box<Refused>>. Checks in order: record valid; role is Executor; check_worker_input; check_start_set; folder is absolute; permissions are Default or Plan (AcceptEdits and Bypass would write without a permission request, past the write guard); given_out; then, last, line_cap.start_line() when Some (the cap of a sub-center whose line this start opens; a refused start never counts). Prompt: lines `Unit <id>: <title>`, the unit's what, `Files: ` joined by comma, `Check: <check>`, then, when codeprompt::prompt_section(rules) is Some, a blank line and that section. No other free text can enter the prompt. write_roots = the folder. Tests: the prompt holds every rule's text and the unit's what; empty rules give no heading; a unit not in the task list is refused with the event; foreign input, foreign item, AcceptEdits, relative folder refused; a reached cap refuses; a refused start leaves the cap uncounted. Do not change other crates. Declare the new module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions."""
+
+[[unit]]
+id = "U-485"
+item = "P-026"
+title = "Reviewer start: the review task is the starting prompt"
+deps = ["U-484"]
+files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-005 and the review task of R-057. Add pub fn start_reviewer(req: WorkerRequest, project: &str, unit_id: &str, plan: &PlanFile, parents: &[kapel_gate::reviewtask::ParentText]) -> Result<Started, Box<Refused>> in a new module crates/kapel-sessions/src/startreview.rs, reusing the types and the common checks of start.rs (make shared private helpers pub(crate); do not duplicate them); add the kapel-gate path dependency. Checks: record valid; role Reviewer; check_worker_input; check_start_set; folder absolute; permissions Default or Plan; the unit is in the plan and its item too; the ids of parents are exactly the item's parent list, same order (new StartError variants UnknownUnit(String) and ParentTexts for these); build_review_task(unit.title, item.title, parents), its NoParents mapped to ParentTexts. prompt = that task unchanged, no code rules added. write_roots is empty: every guarded write is refused. Refusals carry the same event as for the executor. Tests: the prompt equals build_review_task's output; missing, extra and reordered parent texts refused; item without parents refused; unknown unit refused; executor role and an owner conversation input refused; write_roots empty. Do not change other crates. Declare the new module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions."""
+
+[[unit]]
+id = "U-486"
+item = "P-026"
+title = "Sub-center start: its scope overlaps none and its line cap exists"
+deps = ["U-485"]
+files = ["crates/kapel-sessions/src/startsub.rs", "crates/kapel-sessions/src/start.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-016. New module crates/kapel-sessions/src/startsub.rs: check_new_scope and RunCap are not called at sub-center start today. pub struct SubcenterStart { pub record: SessionRecord, pub scope: Scope, pub cap: RunCap, pub write_roots: Vec<PathBuf> }. pub fn start_subcenter(session: NewSession, system: SystemRef, number: String, project: &str, existing: &[Scope], scope: Scope, line_cap: u32, worktree_roots: Vec<PathBuf>) -> Result<SubcenterStart, Box<Refused>> (Refused and StartError of start.rs, add variants NoStarter, Scope(Overlap), ZeroCap(ZeroCap), RelativeRoot(PathBuf), OwnerMismatch). Checks: record valid; role Center; started_by is Some (a sub-center is a session started by the center's session); permissions Default or Plan; scope.owner equals the new session number; check_new_scope(existing, &scope); RunCap::new(line_cap); every worktree root is absolute (an empty list is allowed: it then writes nothing). The refusal event has no unit. Tests: each refusal with its event kind; a good start returns the scope, a cap with nothing started and the roots; a root outside is refused by decide_guarded and a path inside is allowed by an allow rule. Do not change other crates. Declare the new module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions."""
+
+[[unit]]
+id = "U-487"
+item = "P-026"
+title = "The session registry knows the harness session id of its own sessions"
+deps = ["U-486"]
+files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/src/registry.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """Serves R-009: to tell its own sessions from outside ones Kapel must keep the harness's own session id. In stream.rs the session_init event data gets `harness_session`: the session_id of Incoming::Init (left out when empty). In registry.rs Entry gets pub harness_ids: Vec<String>, filled from session_init events of that session (read data.harness_session, no duplicates, journal order; kept even when the state move is an anomaly; old events without the key add nothing). pub fn Registry::by_harness_id(&self, id: &str) -> Option<&Entry>. Keep every other behaviour; no other crate may need a change (check that nothing outside constructs Entry). Tests: init event carries the id and nothing when empty; the registry finds the session by it, also after a second init; old event without the key. Do not change other crates."""
+
+[[unit]]
+id = "U-488"
+item = "P-026"
+title = "Sessions started outside Kapel are listed separately and are never taken over"
+deps = ["U-487"]
+files = ["crates/kapel-sessions/src/outside.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-009. New module crates/kapel-sessions/src/outside.rs. pub fn parse_listing(json: &str) -> Result<Vec<SeenSession>, ListingError>: the JSON array printed by `claude agents --json`; fields per entry: sessionId (string, optional), cwd (string), kind (string, e.g. interactive or background), startedAt (unix ms), pid (optional, present while the process is alive), name, state (optional: working, blocked, done, failed, stopped), status (optional); unknown fields ignored; not an array or a wrong type is an error. pub struct OutsideSession { pub harness_id: Option<String>, pub folder: String, pub kind: String, pub started_at_ms: u64, pub name: Option<String> }: deliberately no Kapel number and no SessionRecord, so no Kapel session operation can take it. pub fn outside_sessions(registry: &Registry, seen: &[SeenSession]) -> Vec<OutsideSession>: only sessions still open (pid present, or state working or blocked) whose harness id no registry entry has (by_harness_id); an entry without a harness id is outside (Kapel cannot prove it is its own); order of the listing kept. No process is run here: the caller supplies the text. Tests with made-up JSON (placeholder folders such as /work/p): own session excluded; foreign interactive one listed; finished background one without pid excluded; blocked one without pid listed; one without sessionId listed; extra fields ignored; bad JSON refused. Do not change other crates. Declare the new module in lib.rs, export its items, rebuild the code map. Pure logic: no files, no processes, no real sessions."""
