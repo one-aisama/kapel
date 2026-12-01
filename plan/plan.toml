@@ -9827,3 +9827,45 @@ files = ["crates/kapel-runs/src/host.rs"]
 size = 50
 check = "cargo test -p kapel-runs"
 what = """R-077. Main is red on Windows: host::tests::variables_are_read_with_defaults_in_home fails (left HOME joined with a Windows separator and .local/share, right /d), because Host::from_vars builds data_home by Unix rules everywhere and /d is not absolute on Windows. Fix the PRODUCT code so that data_home is built per OS: on Unix, XDG_DATA_HOME if absolute, else HOME joined with .local then share as separate components, empty without HOME (as today); on Windows (cfg!(windows)), LOCALAPPDATA if set and absolute (the same folder the program uses for its own data on Windows, see windows_paths in crates/kapel/src/main.rs, read only), else empty; XDG_DATA_HOME and HOME give no data folder there. The test must expect the right value per OS and check both the set-and-absolute and the set-but-relative case with a path that IS absolute on that OS (for Windows one with a drive letter). Do not weaken or skip any existing assertion on either OS. Besides the Linux gate, verify on Windows from the unit worktree: the Windows check tool named in the center note, with the arguments test -p kapel-runs host (it must pass; exit 78 means the laptop is busy, run it again later) and report its result in the summary."""
+
+# ---------- units added by a sub-center for item P-026: SC-58: non-blocking review notes on the local run (R-051)
+
+[[unit]]
+id = "U-816"
+item = "P-026"
+title = "kapel unit folders: a half-made unit folder is removed again"
+deps = []
+files = ["crates/kapel/src/unitdirs.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-015, R-077. In crates/kapel/src/unitdirs.rs ensure_unit_folder: when something fails AFTER create_unit_folder made the folder in this call (a git config call or writing the base file), remove that folder (a failed removal is ignored) and return the first error, so that the next call can make it afresh instead of failing for ever on a folder without a base. A folder that existed before the call is never touched. Also the git config calls capture their output (output(), not status()) and put git's stderr into the error. Tests: make the base file write fail (a directory at the place of <units>/<unit>.base) and check that the unit folder is gone and the call is Err; after removing that directory a second call succeeds; after a successful call the clone's local config has user.name 'Kapel executor'. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+[[unit]]
+id = "U-817"
+item = "P-026"
+title = "kapel device check: a probe that hangs does not block the start"
+deps = []
+files = ["crates/kapel/src/devcheck.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-057, R-083. In crates/kapel/src/devcheck.rs every probed program gets a time limit (30 seconds in the product, a parameter of the private function so a test can pass a short one): a program still running at the limit is killed and waited for, and counts as not present. Use std only (try_wait in a short sleep loop; read the output after exit, or from a thread so that a large output cannot block the child). Test (cfg(unix)): a stand-in that sleeps longer than a limit of a few hundred milliseconds is refused and named, and the check returns in a few seconds. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+[[unit]]
+id = "U-818"
+item = "P-026"
+title = "kapel merge job: tests of the conflict and held paths"
+deps = []
+files = ["crates/kapel/src/mergejob.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-041, R-076, R-077. Tests only, in crates/kapel/src/mergejob.rs: through spawn_merge and settle on a real temp repository (cfg(target_os = "linux"), reuse the existing helpers): a conflict gives Signals with MergeFailed for the unit and main has not moved; a unit branch that moved after the change was queued gives Held with main unmoved; a gate step with timeout 0 (no result) gives Held. Also make the test 'a folder that already exists is kept' bite: use as the existing folder a real git worktree of the repository (git worktree add --detach), as the kapel-wire merge run test does, so that it would fail if the early return before the removal were dropped. No change of product code unless one of these tests shows a defect. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
+
+[[unit]]
+id = "U-819"
+item = "P-026"
+title = "kapel harness: tests of the reviewer launch and the refused launches"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-057. Tests only, in crates/kapel/src/harness.rs (cfg(unix), reuse the existing helpers and the stand-in script): a launch for a session number the harness never asked for is Err naming the number; a reviewer launch without a unit folder is Err naming the folder and makes no folder; after an executor launch made the folder, a reviewer launch (Started from kapel_sessions::start_reviewer with the harness's request, parents and base) runs the stand-in in that folder with the reviewer's model. If the test needs parent requirement texts, give the test plan an item with parent R-001 and the harness a requirements text with that block. Non-blocking review note of the end-to-end integration (R-051). No real agent session and no model call in any test; keep every existing assertion as strong."""
