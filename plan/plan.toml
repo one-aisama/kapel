@@ -5934,3 +5934,15 @@ files = ["crates/kapel-env/src/package.rs"]
 size = 45
 check = "cargo test -p kapel-env"
 what = """Center decision (docs/requirements-decisions.md, 'Element text'). In package.rs add the variant PackageError::EmptyText(String) carrying the element id, and make Package::validate return it for an element whose text is blank by crate::class::is_blank_text (the same function that create_element and apply_change use). Order of the per-element checks: duplicate id, class rule, then blank text. Nothing is renamed or removed. Tests: an empty and a whitespace-only element text fail validate with the element id, also when the blank element is not the first one; plan_install of such a package returns InstallError::Invalid(PackageError::EmptyText(..)); one test shows that a text refused by create_element is refused by validate too and an accepted one (with surrounding whitespace) passes both."""
+
+# ---------- units added by a sub-center for item P-009: center request: the rules core limit has no default in settings (found by SC-22)
+
+[[unit]]
+id = "U-471"
+item = "P-009"
+title = "Setting rules_core_limit with its default of 200 lines"
+deps = ["U-468"]
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 25
+check = "cargo test -p kapel-metrics"
+what = """R-085, R-106. English only. Add the number setting ("rules_core_limit", 200) to DEFAULTS in crates/kapel-metrics/src/settings.rs, with a one-line comment like the others: the longest rules core in lines (R-085). It uses the same get, change and history as every number setting: no new code path. Do not edit crates/kapel-env (its check takes the limit as a parameter). Tests: the default is 200; a recorded change to another value is in the history with was 200."""
