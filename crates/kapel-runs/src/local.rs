@@ -226,7 +226,10 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
             return Err(Unprepared::default());
         }
         // Taken before any prepare: cargo can create the lock.
-        counter = Some((store.root().join("prepare.failures"), failures::fingerprint(folder)));
+        let fingerprint = failures::fingerprint(folder);
+        // One file per fingerprint: gates of other manifests do not touch its row.
+        let file = store.root().join(format!("prepare.failures.{fingerprint}"));
+        counter = Some((file, fingerprint));
     }
     for prepare in &sandbox.prepare {
         let (code, output) = prepare_once(*prepare, folder, &host, store);
@@ -869,13 +872,19 @@ mod tests {
         };
         fails("[package", &[false, false, true, true])?;
         fails("[package\n", &[false, false])?;
-        std::fs::write(&manifest, good)?;
+        // A prepare that fails without its path dependency and is good with it, on one fingerprint.
+        let needing = format!("{good}[dependencies]\ndependency = {{ path = \"dependency\" }}\n");
+        fails(&needing, &[false, false])?;
+        let dependency = folder.0.join("dependency");
+        std::fs::create_dir(&dependency)?;
+        library(&dependency, "dependency", "")?;
         let run = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
         assert_eq!(run.gate.steps[0].exit, Some(0));
         assert_eq!(run.prepare_output, None);
         // Without the lock of the good prepare the fingerprint is the earlier one again.
         std::fs::remove_file(folder.0.join("Cargo.lock"))?;
-        fails("[package\n", &[false, false, true])?;
+        std::fs::remove_dir_all(&dependency)?;
+        fails(&needing, &[false, false, true])?;
         // The logs are removed and the counter is all that the failures leave.
         let real = std::fs::canonicalize(&folder.0)?;
         let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
@@ -884,7 +893,32 @@ mod tests {
             let name = entry?.file_name();
             assert!(!name.to_string_lossy().starts_with("prepare.log"), "{name:?}");
         }
-        assert!(store.root().join("prepare.failures").is_file());
+        let counter = format!("prepare.failures.{}", failures::fingerprint(&folder.0));
+        assert!(store.root().join(counter).is_file());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_manifest_of_the_store_keeps_the_row() -> std::io::Result<()> {
+        let parent = Folder::new("two-rows")?;
+        let homes = Folder::new("homes-two-rows")?;
+        let sandbox = with_homes(&homes)?;
+        let (first, second) = (parent.0.join("first"), parent.0.join("second"));
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder)?;
+        }
+        std::fs::write(first.join("Cargo.toml"), "[package")?;
+        let exit = |folder: &Path| {
+            let gate = run_gate_in(folder, &[step("true", false)], &Limiter::default(), &sandbox);
+            gate.steps[0].exit
+        };
+        assert_eq!([exit(&first), exit(&first)], [None, None]);
+        std::fs::write(second.join("Cargo.toml"), "[package\n")?;
+        assert_eq!(exit(&second), None);
+        library(&second, "sample", "")?;
+        assert_eq!(exit(&second), Some(0));
+        assert_eq!(exit(&first), Some(101));
         Ok(())
     }
 
@@ -933,7 +967,10 @@ mod tests {
         let real = std::fs::canonicalize(&unit.0)?;
         let key = real.parent().ok_or(std::io::ErrorKind::NotFound)?.as_os_str();
         let store = ProjectStore::new(&sandbox.host.data_home, key).ok_or(std::io::ErrorKind::InvalidInput)?;
-        assert!(store.root().is_dir() && !store.root().join("prepare.failures").exists());
+        for entry in std::fs::read_dir(store.root())? {
+            let name = entry?.file_name();
+            assert!(!name.to_string_lossy().starts_with("prepare.failures"), "{name:?}");
+        }
         Ok(())
     }
 
