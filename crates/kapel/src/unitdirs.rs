@@ -34,19 +34,29 @@ pub fn ensure_unit_folder(repo: &Path, units: &Path, unit: &str, main_branch: &s
     }
     let base = main_tip(repo, main_branch).ok_or_else(|| format!("no tip of branch {main_branch}"))?;
     kapel_wire::unitclone::create_unit_folder(repo, &folder, unit, &base).map_err(|error| error.to_string())?;
+    // A half-made folder would fail every later call, so it goes again; the first error is the one told.
+    if let Err(error) = finish_unit_folder(units, unit, &folder, base) {
+        drop(std::fs::remove_dir_all(&folder));
+        return Err(error);
+    }
+    Ok(folder)
+}
+
+/// Sets the git identity of the folder made just now and writes its base file.
+fn finish_unit_folder(units: &Path, unit: &str, folder: &Path, base: String) -> Result<(), String> {
     // Git may run in the folder here only because no agent has had it yet.
     // Never run git in an existing folder: an agent can write its git config (R-077).
     for (key, value) in [("user.name", "Kapel executor"), ("user.email", "kapel@localhost")] {
         let mut git = Command::new("git");
-        git.arg("-C").arg(&folder).args(["config", key, value]);
-        let status = git.status().map_err(|error| format!("cannot run git: {error}"))?;
-        if !status.success() {
-            return Err(format!("git config {key} failed: {status}"));
+        git.arg("-C").arg(folder).args(["config", key, value]);
+        let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("git config {key} failed: {}: {}", output.status, stderr.trim()));
         }
     }
     let file = units.join(format!("{unit}.base"));
-    std::fs::write(&file, base).map_err(|error| format!("cannot write {}: {error}", file.display()))?;
-    Ok(folder)
+    std::fs::write(&file, base).map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
 
 /// The texts of the parent requirements of the unit's plan item, in the item's order.
@@ -156,11 +166,29 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         }
 
         #[test]
+        fn a_half_made_folder_is_removed_and_the_next_call_makes_it() -> Outcome {
+            let (dir, repo) = setup("half-made")?;
+            let units = dir.0.join("units");
+            let blocker = units.join("U-1.base");
+            std::fs::create_dir_all(&blocker)?;
+            assert!(ensure_unit_folder(&repo, &units, "U-1", "main").is_err());
+            assert!(!units.join("U-1").exists());
+            std::fs::remove_dir(&blocker)?;
+            let folder = ensure_unit_folder(&repo, &units, "U-1", "main")?;
+            assert_eq!(base_of(&units, "U-1"), main_tip(&repo, "main"));
+            let mut config = Command::new("git");
+            config.arg("-C").arg(&folder).args(["config", "--local", "user.name"]);
+            assert_eq!(config.output()?.stdout, b"Kapel executor\n");
+            Ok(())
+        }
+
+        #[test]
         fn existing_folder_without_a_base_file_is_an_error() -> Outcome {
             let (dir, repo) = setup("no-base")?;
             let units = dir.0.join("units");
             std::fs::create_dir_all(units.join("U-1"))?;
             assert!(ensure_unit_folder(&repo, &units, "U-1", "main").is_err());
+            assert!(units.join("U-1").exists());
             assert_eq!(base_of(&units, "U-1"), None);
             Ok(())
         }
