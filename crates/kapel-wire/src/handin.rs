@@ -10,6 +10,7 @@ use kapel_sessions::{Registry, hand_in};
 use std::collections::HashMap;
 
 /// Records the answer to a hand-in; an accepted one asks the executor for a reviewer.
+/// A commit this session already handed in for the unit is refused.
 /// A session that is unknown, of another project or given no unit records nothing.
 pub(crate) fn accept_hand_in(
     core: &mut Core,
@@ -31,7 +32,15 @@ pub(crate) fn accept_hand_in(
     let assigned = created.and_then(|e| e.unit.as_deref()).ok_or_else(unknown)?;
     let status = State::from_events(events).status(&unit);
     let statuses: HashMap<_, _> = status.map(|s| (unit.clone(), s)).into_iter().collect();
-    let answer = hand_in(
+    let repeated = events.iter().map(Recorded::event).any(|e| {
+        let field = |name| e.data.as_ref().and_then(|d| d.get(name)).and_then(|v| v.as_str());
+        e.kind == "result_handed_in"
+            && e.project == ctx.project
+            && field("session") == Some(session)
+            && field("unit") == Some(unit.as_str())
+            && field("commit") == Some(commit.as_str())
+    });
+    let mut answer = hand_in(
         &entry.record,
         ctx.project,
         assigned,
@@ -40,11 +49,20 @@ pub(crate) fn accept_hand_in(
         ctx.plan,
         &statuses,
     );
+    let mut refused = answer.accepted.err().map(|refusal| refusal.to_string());
+    if repeated && refused.is_none() {
+        let reason = "the commit is already handed in";
+        answer.event.kind = "result_refused".into();
+        if let Some(data) = answer.event.data.as_object_mut() {
+            data.remove("commit");
+            data.insert("reason".into(), reason.into());
+        }
+        refused = Some(reason.into());
+    }
     let mut event = answer.event.into_event(core.next_seq()?);
     event.unit = Some(unit.clone());
     core.append(event)?;
-    if let Err(refusal) = answer.accepted {
-        let reason = refusal.to_string();
+    if let Some(reason) = refused {
         return Ok(vec![StepOutcome::ResultRefused { unit, reason }]);
     }
     let review = executor.review(&unit, core.events_after(0));
@@ -76,11 +94,12 @@ mod tests {
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, step};
     use crate::giveout::GiveOutInputs;
-    use crate::linestart::Executor;
+    use crate::linestart::{Executor, ExecutorStart};
     use crate::session::{record_created, record_created_for};
     use crate::testdir::TestDir;
     use kapel_metrics::settings::Settings;
     use kapel_plan::{UsageReading, parse_plan};
+    use kapel_sessions::SessionRecord;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -90,8 +109,31 @@ mod tests {
         unit = [{ id = "U-1", item = "P-1", title = "t", files = ["a.rs"], size = 50, check = "c", what = "w" }]
     "#;
 
+    /// Counts the reviewer calls; its executor session works in the given folder.
+    struct Counting {
+        folder: String,
+        reviews: usize,
+    }
+
+    impl Executor for Counting {
+        fn start(&mut self, unit: &str) -> Result<ExecutorStart, String> {
+            let mut started = StandIn(None).start(unit)?;
+            started.session.folder.clone_from(&self.folder);
+            Ok(started)
+        }
+
+        fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+            self.reviews += 1;
+            None
+        }
+    }
+
     /// One step of project "demo"; a started line gets session "S-1".
     fn send(core: &mut Core, signal: Signal) -> Result<Vec<StepOutcome>, String> {
+        send_to(core, &mut StandIn(None), signal)
+    }
+
+    fn send_to(core: &mut Core, executor: &mut dyn Executor, signal: Signal) -> Result<Vec<StepOutcome>, String> {
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let inputs = GiveOutInputs {
             base_tip: Some("abc".into()),
@@ -106,7 +148,46 @@ mod tests {
             running_subcenters: &[],
         };
         let reading = UsageReading { percent: 10 };
-        step(core, &ctx, &mut StandIn(None), reading, signal).map_err(|e| format!("{e:?}"))
+        step(core, &ctx, executor, reading, signal).map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn a_commit_already_handed_in_is_refused_and_starts_no_second_reviewer() -> R {
+        let dir = TestDir::new("handin", "repeated")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut executor = Counting {
+            folder: dir.to_string_lossy().into_owned(),
+            reviews: 0,
+        };
+        send_to(&mut core, &mut executor, Signal::Next)?;
+        let signal = |commit: &str| Signal::HandedIn {
+            session: "S-1".into(),
+            unit: "U-1".into(),
+            commit: commit.into(),
+        };
+        let accepted = |commit: &str| StepOutcome::HandedIn {
+            unit: "U-1".into(),
+            commit: commit.into(),
+        };
+        assert_eq!(send_to(&mut core, &mut executor, signal("c1"))?, [accepted("c1")]);
+        let before = core.events_after(0).len();
+        let refused = StepOutcome::ResultRefused {
+            unit: "U-1".into(),
+            reason: "the commit is already handed in".into(),
+        };
+        assert_eq!(send_to(&mut core, &mut executor, signal("c1"))?, [refused]);
+        assert_eq!(executor.reviews, 1);
+        let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
+        let recorded: Vec<_> = recorded
+            .map(|e| (e.kind.as_str(), e.unit.as_deref(), e.data.clone()))
+            .collect();
+        let data = serde_json::json!({
+            "unit": "U-1", "reason": "the commit is already handed in", "session": "S-1", "device": "dev-a"
+        });
+        assert_eq!(recorded, [("result_refused", Some("U-1"), Some(data))]);
+        assert_eq!(send_to(&mut core, &mut executor, signal("c2"))?, [accepted("c2")]);
+        assert_eq!(executor.reviews, 2);
+        Ok(())
     }
 
     #[test]
