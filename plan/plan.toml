@@ -13224,7 +13224,7 @@ what = """R-054, R-057. codegate::record_weakening_review has no caller, so a ch
 id = "U-1133"
 item = "P-018"
 title = "kapel: a commit that weakens tests waits for its separate review"
-deps = ["U-1132"]
+deps = ["U-1161"]
 files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13514,3 +13514,25 @@ files = ["crates/kapel-tui/src/sample/card.rs"]
 size = 90
 check = "cargo test -p kapel-tui"
 what = """src/sample/card.rs: the template's structure trees of shop-bot, crm-sync and kapel in English with the journal of finished works, implementing the structure methods of CardSource, including set_work_state, set_owner_word and add_remark. Tests: a remark lands in the same section; a state change shows in the structure. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Part, Sub, Work; src/pages/projects.rs derived). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-1132 by the center: SC-80: over the size limit (186 lines). U-1132 dropped; its draft is on unit/U-1132.
+
+[[unit]]
+id = "U-1160"
+item = "P-018"
+title = "kapel-wire: the executor can start a separate review of weakened tests"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-054, R-057. Add to the Executor trait (kapel-wire/src/linestart.rs) fn weakening_review(&mut self, unit, findings: &[String], events) -> Option<Result<SessionRecord, Rejected>> with default None, and implement it in SessionExecutor (sessionexec.rs) like start_review (fresh reviewer, same checks, same journaled rejection; start_review takes an extra prompt section), with this section appended to the reviewer prompt after the ordinary task: a heading saying this is the separate review of weakened tests, one line per finding, the question whether each weakening is justified by the unit and its parent requirements, and that the first line of the answer is exactly VERDICT: pass or VERDICT: fail. Test: the prompt carries the findings and the VERDICT line. Draft: the dropped unit's code is on branch unit/U-1132 (`git show unit/U-1132:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1161"
+item = "P-018"
+title = "kapel-wire: the loop step that starts the separate review of weakened tests"
+deps = ["U-1160"]
+files = ["crates/kapel-wire/src/weakreview.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-054, R-057. Add Signal::WeakeningReview { unit, commit, findings: Vec<String> } to buildloop.rs; keep the step's code in a new module kapel-wire/src/weakreview.rs: it refuses an archived project, calls the executor's weakening_review, on success records the session as created (as handin.rs does) and then a program event weakening_review_started with unit, commit and data {"session": number, "commit": commit}, outcome ReviewStarted; on a rejection (or None) records the rejection event if any and gives ReviewRejected. Tests: a started review records both events; a rejected one records session_start_rejected. Draft: the dropped unit's code is on branch unit/U-1132 (`git show unit/U-1132:<path>`); take only this part."""
