@@ -12,6 +12,9 @@ pub struct Host {
     pub home: PathBuf,
     pub cargo_home: PathBuf,
     pub rustup_home: PathBuf,
+    /// TEST ONLY: lets the fetch of dependencies read local git repositories.
+    #[cfg(test)]
+    pub(crate) file_git: bool,
 }
 
 impl Host {
@@ -30,6 +33,8 @@ impl Host {
             cargo_home: folder("CARGO_HOME", ".cargo"),
             rustup_home: folder("RUSTUP_HOME", ".rustup"),
             home: home.unwrap_or_default(),
+            #[cfg(test)]
+            file_git: false,
         }
     }
 
