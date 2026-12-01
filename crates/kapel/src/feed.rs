@@ -8,18 +8,19 @@ use std::thread::JoinHandle;
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::map_incoming;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
 
 use crate::drive::Feed;
-use crate::gatejob::{gate_steps, spawn_gate};
+use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
@@ -150,7 +151,7 @@ impl LocalFeed {
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
         };
-        let thread = spawn_merge(ask, steps(parts, &unit), parts.limiter.clone());
+        let thread = spawn_merge(ask, steps(parts, &unit, core.events_after(0)), parts.limiter.clone());
         self.merge = Some((unit, thread));
         Vec::new()
     }
@@ -193,9 +194,9 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        signals.extend(self.reviews.advance(core, &ctx, &mut |unit, commit| {
+        signals.extend(self.reviews.advance(core, &ctx, &mut |events, unit, commit| {
             let (repo, units) = (parts.repo.clone(), parts.units.clone());
-            let (steps, limiter) = (steps(parts, unit), parts.limiter.clone());
+            let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
             let (unit, commit) = (unit.to_owned(), commit.to_owned());
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
@@ -217,10 +218,12 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
     }
 }
 
-/// The gate steps of the project with the unit's check from the plan.
-fn steps(parts: &FeedParts, unit: &str) -> Vec<Step> {
-    let check = parts.plan.units.iter().find(|entry| entry.id == unit);
-    gate_steps(&parts.project, check.map_or("", |entry| &entry.check))
+/// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
+fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
+    let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
+    let check = entry.map_or("", |entry| &entry.check);
+    let system = system_checks(&parts.project.name, unit, events);
+    with_system_checks(gate_steps(&parts.project, check), check, system)
 }
 
 fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {

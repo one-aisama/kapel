@@ -8,6 +8,7 @@ use kapel_gate::steps::Gate;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
 /// Time limit of the unit check when the project declares no gate step.
@@ -34,6 +35,43 @@ pub fn gate_steps(project: &LocalProject, unit_check: &str) -> Vec<Step> {
             timeout_secs: longest.unwrap_or(CHECK_TIMEOUT_SECS),
         });
     }
+    steps
+}
+
+/// The steps of [`gate_steps`] with the checks of the unit's system before the unit check.
+/// Checks that cannot be told become a first step that is never run, so the gate is not green.
+pub fn with_system_checks(
+    mut steps: Vec<Step>,
+    unit_check: &str,
+    checks: Result<Vec<SystemCheck>, SystemChecksError>,
+) -> Vec<Step> {
+    let checks = match checks {
+        Ok(checks) => checks,
+        Err(error) => {
+            eprintln!("kapel: no result for the system checks: {error}");
+            let unknown = Step {
+                name: "system checks".to_owned(),
+                run: String::new(),
+                heavy: false,
+                timeout_secs: 0,
+            };
+            steps.insert(0, unknown);
+            return steps;
+        }
+    };
+    let longest = steps.iter().map(|step| step.timeout_secs).max();
+    let own = if unit_check.trim().is_empty() {
+        None
+    } else {
+        steps.pop()
+    };
+    steps.extend(checks.into_iter().map(|check| Step {
+        name: format!("system check {}", check.id),
+        run: check.script,
+        heavy: true,
+        timeout_secs: longest.unwrap_or(CHECK_TIMEOUT_SECS),
+    }));
+    steps.extend(own);
     steps
 }
 
@@ -142,6 +180,45 @@ mod tests {
         Ok(())
     }
 
+    fn checks(ids: &[&str]) -> Vec<SystemCheck> {
+        let check = |id: &&str| SystemCheck {
+            id: (*id).to_owned(),
+            script: format!("script {id}"),
+        };
+        ids.iter().map(check).collect()
+    }
+
+    #[test]
+    fn system_checks_run_between_the_project_steps_and_the_unit_check() -> Result<(), Box<dyn std::error::Error>> {
+        let two = project(&[("fmt", false, 60), ("test", true, 900)])?;
+        let system = |id: &str, timeout| step(&format!("system check {id}"), &format!("script {id}"), true, timeout);
+        for unit_check in ["make check", " "] {
+            let before = gate_steps(&two, unit_check);
+            let mut want = before.clone();
+            want.splice(2..2, [system("a", 900), system("b", 900)]);
+            let got = with_system_checks(before.clone(), unit_check, Ok(checks(&["a", "b"])));
+            assert_eq!(got, want);
+            assert_eq!(with_system_checks(before.clone(), unit_check, Ok(Vec::new())), before);
+        }
+        let none = gate_steps(&project(&[])?, "make check");
+        let got = with_system_checks(none.clone(), "make check", Ok(checks(&["a"])));
+        assert_eq!(got, [system("a", 600), none[0].clone()]);
+        Ok(())
+    }
+
+    fn unknown_system() -> Result<Vec<SystemCheck>, SystemChecksError> {
+        Err(SystemChecksError::Unknown("ghost".to_owned()))
+    }
+
+    #[test]
+    fn unknown_system_checks_become_a_first_step_that_is_never_run() -> Result<(), Box<dyn std::error::Error>> {
+        let before = gate_steps(&project(&[("fmt", false, 60)])?, "make check");
+        let got = with_system_checks(before.clone(), "make check", unknown_system());
+        assert_eq!(got[0], step("system checks", "", false, 0));
+        assert_eq!(got[1..], before);
+        Ok(())
+    }
+
     /// A temp folder with a repository `repo` of one commit that has `a.txt`; removed on drop.
     #[cfg(target_os = "linux")]
     struct Temp(PathBuf);
@@ -172,7 +249,10 @@ mod tests {
         }
 
         fn gate(&self, commit: &str) -> std::thread::Result<Gate> {
-            let steps = vec![step("has a", "test -f a.txt", false, 30)];
+            self.gate_of(commit, vec![step("has a", "test -f a.txt", false, 30)])
+        }
+
+        fn gate_of(&self, commit: &str, steps: Vec<Step>) -> std::thread::Result<Gate> {
             let (repo, units) = (self.0.join("repo"), self.0.join("units"));
             let limiter = Limiter::default();
             let (unit, project) = ("U-1".to_owned(), "demo".to_owned());
@@ -196,6 +276,18 @@ mod tests {
         let outcome = temp.gate(&commit).map(|gate| gate.outcome());
         assert!(matches!(outcome, Ok(RunOutcome::Green)), "{outcome:?}");
         assert_eq!(std::fs::read_dir(temp.0.join("units"))?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gate_with_unknown_system_checks_is_not_green() -> std::io::Result<()> {
+        let temp = Temp::new("system")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let steps = vec![step("has a", "test -f a.txt", false, 30)];
+        let steps = with_system_checks(steps, "", unknown_system());
+        let outcome = temp.gate_of(&commit, steps).map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::NoResult)), "{outcome:?}");
         Ok(())
     }
 

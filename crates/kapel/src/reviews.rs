@@ -9,7 +9,7 @@ use kapel_core::core::Core;
 use kapel_device::card::Os;
 use kapel_gate::reviewtask::parse_verdict;
 use kapel_gate::steps::Gate;
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_runs::local::GateRun;
 use kapel_wire::buildloop::Signal;
@@ -24,6 +24,9 @@ pub struct ReviewCtx<'a> {
     pub env_version: &'a str,
     pub system: Os,
 }
+
+/// Starts the gate of a unit's commit; gets the journal, as the core is borrowed during the call.
+pub type SpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str) -> JoinHandle<GateRun> + 'a;
 
 struct Pending {
     commit: String,
@@ -75,12 +78,7 @@ impl Reviews {
     }
 
     /// Moves every pending review as far as the journal and its gate thread allow.
-    pub fn advance(
-        &mut self,
-        core: &mut Core,
-        ctx: &ReviewCtx,
-        spawn: &mut dyn FnMut(&str, &str) -> JoinHandle<GateRun>,
-    ) -> Vec<Signal> {
+    pub fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SpawnGate<'_>) -> Vec<Signal> {
         let mut signals = Vec::new();
         for (unit, mut review) in take(&mut self.pending) {
             match review.step(core, ctx, &unit, spawn) {
@@ -102,14 +100,14 @@ impl Pending {
         core: &mut Core,
         ctx: &ReviewCtx,
         unit: &str,
-        spawn: &mut dyn FnMut(&str, &str) -> JoinHandle<GateRun>,
+        spawn: &mut SpawnGate<'_>,
     ) -> Result<Option<Signal>, String> {
         if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
             return Ok(None);
         }
         if self.gate.is_none() {
             match self.thread.take() {
-                None => self.thread = Some(spawn(unit, &self.commit)),
+                None => self.thread = Some(spawn(core.events_after(0), unit, &self.commit)),
                 Some(thread) if thread.is_finished() => {
                     let run = thread.join().map_err(|_| "the gate thread panicked")?;
                     if let Some(output) = run.prepare_output {
@@ -193,7 +191,6 @@ fn record(core: &mut Core, event: Event) {
 mod tests {
     use super::*;
     use kapel_gate::steps::StepResult;
-    use kapel_journal::Recorded;
     use serde_json::{Value, json};
     use std::error::Error;
     use std::path::PathBuf;
@@ -262,7 +259,7 @@ mod tests {
     fn the_gate_starts_after_the_journalled_hand_in_and_joins_a_pass() -> R {
         let (mut temp, mut reviews) = (Temp::new("pass")?, handed_in());
         let mut spawned = Vec::new();
-        let mut spawn = |unit: &str, commit: &str| {
+        let mut spawn = |_: &[Recorded], unit: &str, commit: &str| {
             spawned.push(format!("{unit} {commit}"));
             std::thread::spawn(green_run)
         };
@@ -296,7 +293,7 @@ mod tests {
         for (label, output) in [("prepare", Some("no network")), ("silent", None)] {
             let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
             temp.hand_in()?;
-            let mut spawn = |_: &str, _: &str| {
+            let mut spawn = |_: &[Recorded], _: &str, _: &str| {
                 let prepare_output = output.map(str::to_owned);
                 std::thread::spawn(|| GateRun {
                     gate: green(),
@@ -358,7 +355,7 @@ mod tests {
         let (mut temp, mut reviews) = (Temp::new("rejected")?, handed_in());
         temp.hand_in()?;
         temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
-        let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _| std::thread::spawn(green_run));
+        let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _, _| std::thread::spawn(green_run));
         assert_eq!(signals, [Signal::NoHandIn { unit: "U-1".into() }]);
         Ok(())
     }
