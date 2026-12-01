@@ -1,20 +1,24 @@
 //! An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015).
 
 use crate::buildloop::{LoopError, StepOutcome};
+use crate::linestart::{Executor, Rejected};
 use crate::pick::LoopContext;
+use crate::session::record_created;
 use kapel_core::core::Core;
 use kapel_journal::{Recorded, State};
 use kapel_sessions::{Registry, hand_in};
 use std::collections::HashMap;
 
-/// Records the answer to a hand-in. A session that is unknown, of another project or given no unit records nothing.
+/// Records the answer to a hand-in; an accepted one asks the executor for a reviewer.
+/// A session that is unknown, of another project or given no unit records nothing.
 pub(crate) fn accept_hand_in(
     core: &mut Core,
     ctx: &LoopContext,
+    executor: &mut dyn Executor,
     session: &str,
     unit: String,
     commit: String,
-) -> Result<StepOutcome, LoopError> {
+) -> Result<Vec<StepOutcome>, LoopError> {
     let events = core.events_after(0);
     let unknown = || LoopError::UnknownSession(session.to_string());
     let registry = Registry::from_events(events);
@@ -39,13 +43,31 @@ pub(crate) fn accept_hand_in(
     let mut event = answer.event.into_event(core.next_seq()?);
     event.unit = Some(unit.clone());
     core.append(event)?;
-    Ok(match answer.accepted {
-        Ok(()) => StepOutcome::HandedIn { unit, commit },
-        Err(refusal) => StepOutcome::ResultRefused {
-            unit,
-            reason: refusal.to_string(),
-        },
-    })
+    if let Err(refusal) = answer.accepted {
+        let reason = refusal.to_string();
+        return Ok(vec![StepOutcome::ResultRefused { unit, reason }]);
+    }
+    let review = executor.review(&unit, core.events_after(0));
+    let mut outcomes = vec![StepOutcome::HandedIn {
+        unit: unit.clone(),
+        commit,
+    }];
+    match review {
+        None => {}
+        Some(Ok(record)) => {
+            record_created(core, &record, ctx.project)?;
+            let session = record.number;
+            outcomes.push(StepOutcome::ReviewStarted { unit, session });
+        }
+        Some(Err(Rejected { reason, event })) => {
+            if let Some(event) = event {
+                let event = event.into_event(core.next_seq()?);
+                core.append(event)?;
+            }
+            outcomes.push(StepOutcome::ReviewRejected { unit, reason });
+        }
+    }
+    Ok(outcomes)
 }
 
 #[cfg(test)]

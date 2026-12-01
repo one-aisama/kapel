@@ -35,6 +35,11 @@ pub trait Executor {
     }
 
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
+
+    /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
+    fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
 }
 
 /// How the start of a line ended.
