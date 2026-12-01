@@ -57,7 +57,7 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
     while !stop.load(Ordering::Relaxed) {
         // A partial line stays in `line` for the next round.
         let (complete, idle) = match reader.read_until(b'\n', &mut line) {
-            Ok(0) => return Ok(()),
+            Ok(0) => break,
             Ok(_) => (line.ends_with(b"\n"), false),
             Err(e) if timed_out(&e) => (false, true),
             Err(e) => return Err(e),
@@ -86,6 +86,9 @@ fn serve_client(core: &Mutex<Core>, mut stream: UnixStream, socket: &Path, stop:
             std::thread::sleep(POLL);
         }
     }
+    // On Windows a client was seen to get a reset, not the end of the stream, when the handles were only dropped.
+    // The error is ignored: the client may already be gone.
+    drop(out.shutdown(std::net::Shutdown::Write));
     Ok(())
 }
 
