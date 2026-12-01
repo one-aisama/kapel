@@ -803,8 +803,8 @@ dependencies = [
  "kapel-word",
  "serde",
  "serde_json",
- "serde_json",
  "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
