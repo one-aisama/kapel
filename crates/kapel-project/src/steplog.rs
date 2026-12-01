@@ -44,12 +44,18 @@ pub fn rules_core(project: &str, events: &[Recorded]) -> Option<String> {
     replay(project, events).rules_core
 }
 
+/// The principles the rules core was built from, kept by the same event as `rules_core`.
+pub fn principles(project: &str, events: &[Recorded]) -> Option<Vec<String>> {
+    replay(project, events).principles
+}
+
 /// What the step events give: the progress and what its counted events keep.
 #[derive(Default)]
 struct Replay {
     progress: Progress,
     baseline: Option<u32>,
     rules_core: Option<String>,
+    principles: Option<Vec<String>>,
 }
 
 /// Folds the step events of the project.
@@ -79,6 +85,7 @@ fn replay(project: &str, events: &[Recorded]) -> Replay {
             if step == Step::Principles {
                 let core = kept("core").and_then(serde_json::Value::as_str);
                 replayed.rules_core = core.map(str::to_string);
+                replayed.principles = kept("principles").and_then(|list| Vec::deserialize(list).ok());
             }
         }
     }
@@ -118,7 +125,7 @@ pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence)
             } = *evidence
             {
                 let core = RulesCore::build(principles, code_rules);
-                event.data = Some(serde_json::json!({ "step": step, "core": core.text() }));
+                event.data = Some(serde_json::json!({ "step": step, "core": core.text(), "principles": principles }));
             }
             Ok(event)
         }
@@ -334,6 +341,43 @@ mod tests {
         written.splice(3..4, [step_event("p", Step::Principles, who())]);
         let events = journaled("core-missing", written)?;
         assert_eq!(rules_core("p", &events), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_journal_keeps_the_principles_of_the_rules_core() -> Outcome {
+        let mut sample = Sample::sound();
+        sample.principles = vec!["tests first\n\nthen the code".into(), "small units".into()];
+        let [first, second, ..] = sample.evidence();
+        let mut written = vec![registered(1, "p", ProjectKind::New)?];
+        let events = journaled("principles-early", written.clone())?;
+        written.push(record("p", &events, who(), &first).map_err(|e| format!("{e:?}"))?);
+        let events = journaled("principles-before", written.clone())?;
+        assert_eq!(principles("p", &events), None);
+        written.push(record("p", &events, who(), &second).map_err(|e| format!("{e:?}"))?);
+        let events = journaled("principles-kept", written.clone())?;
+        assert_eq!(principles("p", &events), Some(sample.principles.clone()));
+
+        let counted = |data| Event {
+            data: Some(data),
+            ..step_event("p", Step::Principles, who())
+        };
+        written.push(counted(
+            serde_json::json!({ "step": Step::Principles, "principles": ["other"] }),
+        ));
+        let events = journaled("principles-repeated", written.clone())?;
+        assert_eq!(principles("p", &events), Some(sample.principles.clone()));
+
+        for data in [
+            serde_json::json!({ "step": Step::Principles, "core": "x" }),
+            serde_json::json!({ "step": Step::Principles, "principles": ["tests first", 1] }),
+        ] {
+            // The replaced event is the counted one; the repeated one stays after it.
+            written.splice(2..3, [counted(data)]);
+            let events = journaled("principles-broken", written.clone())?;
+            assert_eq!(progress("p", &events).next(), Some(Step::Requirements));
+            assert_eq!(principles("p", &events), None);
+        }
         Ok(())
     }
 
