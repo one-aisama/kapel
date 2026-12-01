@@ -56,9 +56,11 @@ mod tests {
             ("my_api_key", "abcdefgh"),
             ("GH_TOKEN", "short"),
             ("PLAIN", "abcdefghij"),
-            ("KEY_PASSWORD", "/"),
+            ("KEY_PASSWORD", env!("CARGO_MANIFEST_DIR")),
+            ("GONE_PASSWORD", "/no/such/path/here"),
         ]);
-        assert_eq!(secrets(env, ""), Ok(pairs(&[("my_api_key", "abcdefgh")])));
+        let want = pairs(&[("my_api_key", "abcdefgh"), ("GONE_PASSWORD", "/no/such/path/here")]);
+        assert_eq!(secrets(env, ""), Ok(want));
     }
 
     #[test]
