@@ -75,7 +75,9 @@ fn cargo_fetch(folder: &Path, host: &Host, timeout_secs: u64, log: Option<File>)
     };
     if let Some(pin) = &pin {
         let mut install = isolated("rustup", host, timeout_secs, log.as_ref())?;
-        let code = exit_code(install.args(pin.install_args()).status().ok()?)?;
+        // A self-update would rewrite the user's rustup, or fail in a store's cargo home.
+        install.args(pin.install_args()).arg("--no-self-update");
+        let code = exit_code(install.status().ok()?)?;
         if code != 0 {
             return Some(code);
         }
@@ -415,7 +417,7 @@ mod tests {
         assert_eq!(code, Some(0));
         assert_eq!(
             rustup,
-            "/ toolchain install 1.90.0 --profile minimal --component clippy\n"
+            "/ toolchain install 1.90.0 --profile minimal --component clippy --no-self-update\n"
         );
         assert_eq!(cargo, "locate-project 1.90.0\nfetch 1.90.0\n");
         Ok(())
