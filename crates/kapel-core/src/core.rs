@@ -258,6 +258,12 @@ impl Core {
         self.journal_fault.as_deref()
     }
 
+    /// Sets the fault as a failed write does. Only the R-118 experiment of callers uses it.
+    #[doc(hidden)]
+    pub fn fail_journal_for_tests(&mut self, why: &str) {
+        self.journal_fault = Some(why.to_string());
+    }
+
     /// True while the journal is writable.
     pub fn gate_open(&self) -> bool {
         self.journal_fault.is_none()
