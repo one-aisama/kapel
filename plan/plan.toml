@@ -7595,3 +7595,55 @@ files = ["crates/kapel-sessions/src/hardguard.rs"]
 size = 20
 check = "cargo test -p kapel-sessions"
 what = """Serves R-016, R-051 (review note of U-615). First read the test a_started_subcenter_writes_only_inside_its_roots in crates/kapel-sessions/src/hardguard.rs. The worktree root it passes equals the session folder of request(), so it would still pass if the rule took the session folder instead of write_roots. Use a root that differs from the session folder (for example a sibling folder under the temp dir) and also assert that a write inside the session folder but outside the root is refused by the hook. Test code only."""
+
+# ---------- units added by a sub-center for item P-026: SC-46: Bash sandbox for sessions with write roots
+
+[[unit]]
+id = "U-618"
+item = "P-026"
+title = "Hook decision docs: deny is verified by a live run"
+deps = []
+files = ["crates/kapel-claude/src/outgoing.rs"]
+size = 10
+check = "cargo test -p kapel-claude"
+what = """Serves R-057. Only doc comments in outgoing.rs. hook_deny: the shape is verified by a live run (docs/claude-code-stream.md, section Hooks: a PreToolUse deny stops the call before any permission request, also a pre-approved write and a shell command); remove 'not verified'. hook_allow: keep it honest: the allow answer is not verified by a live run (see 'Not verified' in that document). No code change."""
+
+[[unit]]
+id = "U-619"
+item = "P-026"
+title = "Launch arguments of the Bash sandbox"
+deps = []
+files = ["crates/kapel-sessions/src/launchargs.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. Read docs/requirements-decisions.md ('Bash writes') and docs/claude-code-stream.md ('Bash sandbox'). New module launchargs.rs (path dependency kapel-device for card::Os). pub enum BashBoundary { Sandbox, Lexical } with of(os: Os): Linux and Macos give Sandbox, Windows gives Lexical (no sandbox on native Windows). pub fn launch_args(boundary, write_roots: Option<&[PathBuf]>) -> Vec<String>: only for Sandbox with Some(roots), also an empty list (a reviewer): the two arguments --settings and the JSON {"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true}}, then one --add-dir=<root> per root, in order (lossy text of the path). Otherwise (Lexical, or None = unrestricted) an empty list. Re-export both in lib.rs and add R-057 to the requirement list of the crate doc line (rebuild nothing by hand in docs/code-map.md). Tests: Linux and macOS carry exactly these arguments (compare the settings as parsed JSON), Windows and unrestricted carry none, empty roots give the settings without --add-dir."""
+
+[[unit]]
+id = "U-620"
+item = "P-026"
+title = "Guarded decision skips the Bash text check under the sandbox"
+deps = ["U-619"]
+files = ["crates/kapel-sessions/src/guarded.rs", "crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/startsub.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. objection and decide_guarded in guarded.rs get a parameter boundary: BashBoundary (module launchargs). Under Sandbox the guard has no objection to the Bash tool at all (whatever its input): the sandbox is the boundary. Under Lexical the Bash check stays as now. Write, Edit, MultiEdit, NotebookEdit are guarded by path under both. In hardguard.rs only pass BashBoundary::Lexical at the call sites (a later unit passes the real one through); in startsub.rs adapt the test call. Tests in guarded.rs: under Sandbox a command naming an absolute path outside the roots (also with empty roots) falls through to the rules, a Write outside the roots is still denied; the existing Bash refusals hold under Lexical."""
+
+[[unit]]
+id = "U-621"
+item = "P-026"
+title = "A session launch gives arguments, hooks and rule from one device OS"
+deps = ["U-620"]
+files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/tests/guard_session.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057, R-016. In hardguard.rs answer_hook and session_rule get a parameter boundary: BashBoundary and hand it to objection / decide_guarded (no temporary Lexical is left). On Started and SubcenterStart replace the methods hooks() and rule(rules) by one method launch(&self, os: kapel_device::card::Os, rules) -> Launch, with pub struct Launch { args: Vec<String>, hooks: Vec<HookSpec>, rule: Rule }: the boundary is BashBoundary::of(os) once, args = launch_args(boundary, Some(&self.write_roots)), so a caller cannot drop the text check without launching the sandbox. hooks stays guard_hooks() on every OS (under the sandbox the hook answers continue to Bash). Re-export Launch. Adapt the tests in hardguard.rs and tests/guard_session.rs (guard_session uses BashBoundary::Lexical, which keeps its Bash denial). Tests: a started reviewer launched for Linux has the sandbox arguments without --add-dir and its Write is still denied; launched for Windows it has no arguments and a Bash command with an outside path is hook-denied; executor and sub-center carry their write roots as --add-dir on Linux."""
+
+[[unit]]
+id = "U-622"
+item = "P-026"
+title = "Fake harness test: sandbox arguments reach the process, reviewer reads pass"
+deps = ["U-621"]
+files = ["crates/kapel-sessions/tests/sandbox_launch.rs", "crates/kapel-sessions/examples/fake_hooked.rs"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """Serves R-057. Integration test with the stand-in harness examples/fake_hooked.rs (read it and tests/guard_session.rs; change the example only as far as needed so that the test can see the arguments the process was started with, without breaking guard_session). Start a reviewer through start_reviewer (build the request through the public API), take launch(os, allow-all rules), and start the session with the launch's args, hooks and rule. For Os::Linux and Os::Macos: the process receives --settings with the sandbox JSON, and a hook callback for a Bash command that reads an absolute path outside the folder is answered with continue. For Os::Windows: the process receives no sandbox arguments and the same command is hook-denied. The paths in the test are absolute on the system the test runs on. No real agent session."""
