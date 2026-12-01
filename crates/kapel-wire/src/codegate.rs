@@ -4,13 +4,17 @@ use crate::base::draft;
 use crate::unitdiff::UnitChange;
 use kapel_code::types::{TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
-use kapel_gate::steps::StepResult;
+use kapel_gate::mark::{Fingerprint, GateMark};
+use kapel_gate::review::Verdict;
+use kapel_gate::steps::{Gate, StepResult};
 use kapel_gate::weaken::{Weakening, weaken_gate};
-use kapel_model::Role;
+use kapel_model::{Role, RunOutcome};
 use serde_json::json;
 
 const TESTS_STEP: &str = "weakened tests";
 const TYPES_STEP: &str = "weakened types";
+/// The journal kind of the separate review of weakened tests.
+const REVIEW_KIND: &str = "weakening_review";
 
 /// What the two checks found in the change of a unit.
 pub struct CodeFindings {
@@ -64,12 +68,59 @@ pub fn record_code_checks(
     Ok(())
 }
 
+/// Records the separate review of weakened tests by a fresh reviewer; a stale verdict records nothing.
+/// True only for an accepted verdict made for the tip.
+pub fn record_weakening_review(
+    core: &mut Core,
+    unit: &str,
+    verdict: &Verdict,
+    tip: &Fingerprint,
+) -> Result<bool, CoreError> {
+    if !verdict.is_current(tip) {
+        return Ok(false);
+    }
+    let data = json!({"fingerprint": tip.as_str(), "accepted": verdict.accepted(), "text": verdict.text()});
+    core.record(draft(REVIEW_KIND, Role::Reviewer, Some(unit), data))?;
+    Ok(verdict.accepted())
+}
+
+/// True when the latest weakening review of this unit and tip accepted it; the ordinary review never counts.
+pub fn weakening_reviewed(events: &[kapel_journal::Recorded], unit: &str, tip: &Fingerprint) -> bool {
+    let latest = events
+        .iter()
+        .rev()
+        .map(kapel_journal::Recorded::event)
+        .filter(|e| e.kind == REVIEW_KIND && e.who.role == Role::Reviewer && e.unit.as_deref() == Some(unit))
+        .filter_map(|e| e.data.as_ref())
+        .find(|data| data["fingerprint"].as_str() == Some(tip.as_str()));
+    latest.is_some_and(|data| data["accepted"].as_bool() == Some(true))
+}
+
+/// The mark with the code steps added: never better than `mark`. No per-system store keeps it,
+/// so a later review mark can still open the same commit.
+pub fn with_code_steps(mark: &GateMark, steps: &[StepResult]) -> GateMark {
+    let step = |name: &str, exit| StepResult {
+        name: name.to_string(),
+        exit,
+    };
+    let mut all: Vec<StepResult> = mark.failed_steps().iter().map(|n| step(n, Some(1))).collect();
+    let systems = match mark.outcome() {
+        RunOutcome::Green => Some(Some(0)),
+        RunOutcome::NoResult => Some(None),
+        RunOutcome::Red => all.is_empty().then_some(Some(1)),
+    };
+    all.extend(systems.map(|exit| step("systems", exit)));
+    all.extend_from_slice(steps);
+    GateMark::from_gate(&Gate { steps: all }, mark.fingerprint().clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_code::codemap::SourceFile;
     use kapel_code::diff::parse_diff;
+    use kapel_gate::review::ReviewerFacts;
     use serde_json::Value;
     use std::error::Error;
 
@@ -152,6 +203,65 @@ mod tests {
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))]);
         let green = [TESTS_STEP, TYPES_STEP].map(|step| json!({"step": step, "exit": 0, "findings": []}));
         assert_eq!(journal("clean", &change)?, green);
+        Ok(())
+    }
+
+    fn mark(name: &str, exit: Option<i32>) -> GateMark {
+        let name = name.to_string();
+        let steps = vec![StepResult { name, exit }];
+        GateMark::from_gate(&Gate { steps }, Fingerprint::of("abc", "1"))
+    }
+
+    #[test]
+    fn code_steps_only_make_the_mark_worse() {
+        let tip = Fingerprint::of("abc", "1");
+        let code = |exit| {
+            let name = TESTS_STEP.to_string();
+            [StepResult { name, exit }]
+        };
+        let red = with_code_steps(&mark("linux", Some(0)), &code(Some(1)));
+        assert_eq!((red.outcome(), red.fingerprint()), (RunOutcome::Red, &tip));
+        assert_eq!(red.failed_steps(), [TESTS_STEP]);
+        assert!(with_code_steps(&mark("linux", Some(0)), &code(Some(0))).lets_pass(&tip));
+        let waiting = with_code_steps(&mark("linux", None), &code(Some(0)));
+        assert_eq!(waiting.outcome(), RunOutcome::NoResult);
+        let kept = with_code_steps(&mark("windows", Some(1)), &code(Some(0)));
+        assert_eq!(kept.outcome(), RunOutcome::Red);
+        assert_eq!(kept.failed_steps(), ["windows"]);
+    }
+
+    #[test]
+    fn only_the_latest_weakening_review_of_the_unit_and_tip_counts() -> Outcome {
+        let dir = TestDir::new("codegate", "review")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let (old, tip) = (Fingerprint::of("abc", "1"), Fingerprint::of("abd", "1"));
+        let facts = ReviewerFacts {
+            reviewer_session: "r".into(),
+            executor_session: "e".into(),
+            reviewer_started_at: 2,
+            commit_at: 1,
+            history_items: 0,
+        };
+        let verdict = |fp: &Fingerprint, accepted| {
+            Verdict::record(&facts, fp.clone(), accepted, "text").map_err(|e| format!("{e:?}"))
+        };
+        crate::gateresult::record_review(&mut core, "U-1", &verdict(&tip, true)?, &tip)?;
+        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        let before = core.events_after(0).len();
+        assert!(!record_weakening_review(&mut core, "U-1", &verdict(&old, true)?, &tip)?);
+        assert_eq!(core.events_after(0).len(), before);
+        assert!(record_weakening_review(&mut core, "U-1", &verdict(&old, true)?, &old)?);
+        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        assert!(record_weakening_review(&mut core, "U-1", &verdict(&tip, true)?, &tip)?);
+        assert!(weakening_reviewed(core.events_after(0), "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "U-2", &tip));
+        assert!(!record_weakening_review(
+            &mut core,
+            "U-1",
+            &verdict(&tip, false)?,
+            &tip
+        )?);
+        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
         Ok(())
     }
 }
