@@ -12,6 +12,8 @@ pub struct Host {
     pub home: PathBuf,
     pub cargo_home: PathBuf,
     pub rustup_home: PathBuf,
+    /// Where the project stores of this device lie.
+    pub data_home: PathBuf,
     /// TEST ONLY: lets the fetch of dependencies read local git repositories.
     #[cfg(test)]
     pub(crate) file_git: bool,
@@ -27,7 +29,11 @@ impl Host {
             Some(value) => PathBuf::from(value),
             None => home.as_ref().map(|home| home.join(default)).unwrap_or_default(),
         };
+        let data_home = var("XDG_DATA_HOME").map(PathBuf::from);
+        let data_home = data_home.filter(|path| path.is_absolute());
+        let data_home = data_home.or_else(|| home.as_ref().map(|home| home.join(".local/share")));
         Self {
+            data_home: data_home.unwrap_or_default(),
             path: var("PATH").unwrap_or_default(),
             lang: var("LANG"),
             cargo_home: folder("CARGO_HOME", ".cargo"),
@@ -49,8 +55,9 @@ impl Host {
         self.toolchains_with(None)
     }
 
-    /// As `toolchains`; with a project cargo home, its `registry` and `git`, if not symlinks,
-    /// are shown instead of the caller's, and no folder leads to the whole of either cargo home.
+    /// As `toolchains`; with a project cargo home, also its `registry` and `git`, if not
+    /// symlinks (the caller's are never shown), and no folder leads to the whole of either cargo
+    /// home.
     pub(crate) fn toolchains_with(&self, project: Option<&Path>) -> Vec<PathBuf> {
         let Ok(home) = fs::canonicalize(&self.home) else {
             return Vec::new();
@@ -59,9 +66,10 @@ impl Host {
         let cargo_homes = cargo_homes.into_iter().flatten();
         let cargo_homes: Vec<_> = cargo_homes.filter_map(|path| fs::canonicalize(path).ok()).collect();
         let mut folders = vec![self.rustup_home.clone(), self.cargo_home.join("bin")];
-        let packages = project.unwrap_or(&self.cargo_home);
-        let packages = ["registry", "git"].map(|name| packages.join(name)).into_iter();
-        folders.extend(packages.filter(|folder| project.is_none() || !folder.is_symlink()));
+        if let Some(project) = project {
+            let packages = ["registry", "git"].map(|name| project.join(name)).into_iter();
+            folders.extend(packages.filter(|folder| !folder.is_symlink()));
+        }
         folders.retain(|folder| {
             folder.is_absolute()
                 && folder.is_dir()
@@ -115,6 +123,11 @@ mod tests {
         assert_eq!(found.home, home);
         assert_eq!(found.cargo_home, home.join(".cargo"));
         assert_eq!(found.rustup_home, home.join(".rustup"));
+        assert_eq!(found.data_home, home.join(".local/share"));
+        for (set, expected) in [("/d", Path::new("/d")), ("d", &home.join(".local/share"))] {
+            let found = host(&[("HOME", home), ("XDG_DATA_HOME", Path::new(set))]);
+            assert_eq!(found.data_home, expected);
+        }
         let found = host(&[
             ("PATH", Path::new("/p")),
             ("LANG", Path::new("C")),
@@ -130,6 +143,7 @@ mod tests {
         assert_eq!(found.home, empty);
         assert_eq!(found.cargo_home, empty);
         assert_eq!(found.rustup_home, empty);
+        assert_eq!(found.data_home, empty);
     }
 
     #[test]
@@ -137,10 +151,12 @@ mod tests {
         let temp = Temp::new("shown")?;
         let home = temp.0.join("home");
         let cargo = home.join(".cargo");
-        fs::remove_dir(cargo.join("git"))?;
-        fs::write(cargo.join("git"), "a file")?;
-        let expected = [home.join(".rustup"), cargo.join("bin"), cargo.join("registry")];
+        // The caller's `registry` and `git` exist and are not shown.
+        let expected = [home.join(".rustup"), cargo.join("bin")];
         assert_eq!(host(&[("HOME", &home)]).toolchains(), expected);
+        fs::remove_dir(cargo.join("bin"))?;
+        fs::write(cargo.join("bin"), "a file")?;
+        assert_eq!(host(&[("HOME", &home)]).toolchains(), [home.join(".rustup")]);
         Ok(())
     }
 
@@ -152,7 +168,7 @@ mod tests {
         let relative = Path::new("src");
         for rustup in [Path::new("/"), &home, &temp.0, &cargo, relative] {
             let found = host(&[("HOME", &home), ("RUSTUP_HOME", rustup)]).toolchains();
-            assert_eq!(found.len(), 3, "{}", rustup.display());
+            assert_eq!(found.len(), 1, "{}", rustup.display());
             assert!(!found.contains(&rustup.to_path_buf()));
         }
         assert!(host(&[("RUSTUP_HOME", &cargo)]).toolchains().is_empty());
@@ -165,12 +181,13 @@ mod tests {
         let temp = Temp::new("links")?;
         let home = temp.0.join("home");
         let cargo = home.join(".cargo");
-        for (name, target) in [("bin", &home), ("registry", &cargo)] {
-            fs::remove_dir(cargo.join(name))?;
-            std::os::unix::fs::symlink(target, cargo.join(name))?;
+        let bin = cargo.join("bin");
+        fs::remove_dir(&bin)?;
+        for target in [&home, &cargo] {
+            std::os::unix::fs::symlink(target, &bin)?;
+            assert_eq!(host(&[("HOME", &home)]).toolchains(), [home.join(".rustup")]);
+            fs::remove_file(&bin)?;
         }
-        let expected = [home.join(".rustup"), cargo.join("git")];
-        assert_eq!(host(&[("HOME", &home)]).toolchains(), expected);
         Ok(())
     }
 }

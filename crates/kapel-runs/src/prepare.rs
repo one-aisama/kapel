@@ -101,6 +101,7 @@ mod tests {
                 home: self.0.clone(),
                 cargo_home: self.0.join("cargo-home"),
                 rustup_home: caller.rustup_home,
+                data_home: self.0.join("data"),
                 file_git: false,
             };
             Ok(Prepare::CargoFetch.run(&self.0.join("unit"), &host, 60))
