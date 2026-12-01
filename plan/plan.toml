@@ -9050,3 +9050,62 @@ files = ["crates/kapel-wire/src/device.rs"]
 size = 85
 check = "cargo test -p kapel-wire"
 what = """R-137, R-099. In crates/kapel-wire/src/device.rs add `reconnect_device(core: &mut Core, pool: &mut Pool, card: DeviceCard, now: u64) -> Result<(), ReconnectError>` (thiserror: not withdrawn, journal CoreError). Allowed only when pool.state(&card.id) is Some(Retired), otherwise the error and nothing is written. Journal first: record `device_reconnected` with device_event and the owner as author (who.role = Role::Owner), data {}; then Pool::reconnect (kapel-device, pool.rs); a write error leaves the pool as before. rebuild_pool gets the arm "device_reconnected": takes the card of that id from cards (no card: skip, as for device_added) and calls pool.reconnect. List the new kind in the doc comment of device_event. If the crate lacks a thiserror dependency use the one already in its Cargo.toml. Tests: add, confirm, retire, reconnect: live and rebuilt pool both say Checking, and InPool after a later device_confirmed; the event is by the owner and the earlier events stay in the journal (history); reconnect of an unknown or in-pool device is an error that writes nothing. First read the modules named. Every .rs file starts with a `//!` purpose line; declare new modules in lib.rs and run codemap. No unwrap/expect/panic outside what the lints allow."""
+
+# Item added by a sub-center for the center: SC-66 sessions by state
+[[item]]
+id = "P-029"
+title = "Sessions grouped by state and answers to their open requests"
+parent = ["R-139", "R-009"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-029: SC-66 sessions by state
+
+[[unit]]
+id = "U-748"
+item = "P-029"
+title = "kapel-sessions: the overview group of a session"
+deps = []
+files = ["crates/kapel-sessions/src/stategroup.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """R-139. New module stategroup.rs, listed and re-exported in lib.rs. pub enum Group { NeedsOwner, Working, Waiting, Finished } (derive Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord; declared in this order), pub const ALL: [Group; 4] in that order, label(): "needs the owner", "working", "waiting", "finished". pub const QUESTION_TOOL: &str = "AskUserQuestion" (the Claude Code tool by which a model asks a question; it arrives as a can_use_tool request). pub fn group_of(state: Option<SessionState>, role: Role, open_tool: Option<&str>) -> Group, where open_tool is the tool of the session's latest permission request: None (created, not started) is Waiting; Working is Working; Finished, Error and Dropped are Finished; WaitingAnswer, and WaitingPermission whose open_tool is QUESTION_TOOL, are a question: by decision::route_question (a Role::Center session asks as Asker::Center, every other role as Asker::Executor) it is NeedsOwner when the route is Owner and Waiting when it is Center (R-006: an executor's question goes to the center); any other WaitingPermission (also with open_tool None) is NeedsOwner. Pure. Test the whole table, the order of ALL and of Ord, and the labels."""
+
+[[unit]]
+id = "U-749"
+item = "P-029"
+title = "kapel-sessions: sessions by state with name, project and age; outside apart"
+deps = ["U-748"]
+files = ["crates/kapel-sessions/src/overview.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-139, R-009. New module overview.rs, listed and re-exported in lib.rs. pub struct SessionRow { number: String, role: Role, name: String, project: String, age_ms: u64, state: Option<SessionState>, group: Group } (all pub). pub struct Overview { groups: Vec<(Group, Vec<SessionRow>)>, outside: Vec<OutsideSession> }: groups always holds all four of Group::ALL in order, empty ones too; rows inside a group follow Registry::list order. pub fn sessions_by_state(registry: &Registry, events: &[Recorded], seen: &[SeenSession], now_ms: u64) -> Overview: all sessions of the registry, of every project. The record has no name field, so name is the unit of the session's session_created event (event.who.session is the number, event.unit is the unit; the first such event wins), and "session <number>" when it names none. age_ms is now_ms minus at_ms of that same event, saturating at 0. The open_tool given to group_of is data "tool" of the latest permission_request event of that session in events. outside is outside_sessions(registry, seen), kept apart and in no group. Tests build Recorded events through a temp journal file (as registry.rs tests do) with stand-in sessions in the four states, in two projects, created in an order unlike the group order: the result is grouped in the order needs the owner, working, waiting, finished with role, name, project and age; one outside session is only in outside; a now_ms before creation gives age 0."""
+
+[[unit]]
+id = "U-750"
+item = "P-029"
+title = "kapel-sessions: a turn result closes an unanswered request in the overview"
+deps = ["U-749"]
+files = ["crates/kapel-sessions/src/overview.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """R-139. A turn cannot end while a can_use_tool request is unanswered, but the journal may hold no permission_answered for a request that a rule answered; the registry then rejects the later session_result and keeps the state waiting for permission. In sessions_by_state: when the registry state of a session is WaitingPermission or WaitingAnswer and the journal holds a session_result event of that session after its latest permission_request event, the row's state is Finished, or Error when that result's data "is_error" is true, and its group follows that state. The registry is not changed. Tests: such a session with a successful and with a failed result is in the finished group with that state; a session whose result came before its latest permission_request stays in needs the owner; a result of another session changes nothing."""
+
+[[unit]]
+id = "U-751"
+item = "P-029"
+title = "kapel-sessions: the open requests of sessions and the answer to one"
+deps = []
+files = ["crates/kapel-sessions/src/openrequest.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-139, R-006. New module openrequest.rs, listed and re-exported in lib.rs: the requests a session's rule left unanswered (session_rule returned None), kept in memory by session number. pub struct OpenRequests (Default) with hold(&mut self, number: &str, request: &Incoming) -> bool (keeps only Incoming::CanUseTool, oldest first; false for anything else and for a request_id already held for that session), oldest(&self, number) -> Option<&Incoming>, close(&mut self, number, request_id) (removes that one) and forget(&mut self, number) (all of a closed session). pub enum OwnerReply { Allow, Deny(String), Text(String) }. pub enum ReplyError (thiserror, PartialEq): NoOpenRequest, NotAQuestion, NeedsText, EmptyText. pub fn answer_for(request: &Incoming, reply: &OwnerReply) -> Result<kapel_claude::session::Answer, ReplyError>: a permission request (any tool but stategroup::QUESTION_TOOL if that constant exists, otherwise the tool name "AskUserQuestion") takes Allow -> Answer::Allow and Deny(m) -> Answer::Deny(m), while Text gives NotAQuestion. A question takes Text(t) -> Answer::Deny(format!("The owner's answer to your question: {t}")) and Deny(m) -> Answer::Deny(m); Allow gives NeedsText (an allow without an answer would run the question with nothing), a blank t gives EmptyText. A request that is not CanUseTool gives NoOpenRequest. Say in the doc comment why a question is answered by a deny message: it is the stream shape verified in docs/claude-code-stream.md that carries text back to the model; the native answer form of AskUserQuestion is listed there as not verified. Tests: every pair of the table; hold refuses a non-request and a repeated id; oldest first, close of one keeps the others, forget empties only that session."""
+
+[[unit]]
+id = "U-752"
+item = "P-029"
+title = "kapel-sessions: answer a session's open request by its number"
+deps = ["U-751"]
+files = ["crates/kapel-sessions/src/openrequest.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/examples/fake_asking.rs", "crates/kapel-sessions/tests/open_answer.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-139: an answer given from the list reaches the session as the answer to its open request. In openrequest.rs add pub async fn answer_open(open: &mut OpenRequests, number: &str, reply: &OwnerReply, session: &mut kapel_claude::session::Session) -> Result<(), OpenAnswerError> (re-export in lib.rs); pub enum OpenAnswerError (thiserror): Reply(#[from] ReplyError), Session(#[from] kapel_claude::session::SessionError). It takes the oldest open request of that number (none: ReplyError::NoOpenRequest), maps the reply with answer_for, sends it with Session::answer and only after a successful send closes the request, so a refused reply or a failed send leaves it open. The caller passes the live session of that number and records permission_answered itself; say so in the doc comment. New stand-in examples/fake_asking.rs (std only plus serde_json, same pattern as examples/fake_hooked.rs): prints an init line, then one can_use_tool control_request with request_id q1 whose tool name is its first argument and whose input is {"command":"ls"}, then echoes each input line until input closes. Integration test tests/open_answer.rs (same way as tests/guard_session.rs: find the built example, 5 second timeouts, close the session): start a Session with a rule that returns None, skip init and the echoed initialize line, hold the request; Text on a permission request is refused and the request stays open; Allow reaches the process as exactly the line kapel_claude::outgoing::allow_tool("q1", &input) (compare the echoed line after parse_line) and the request is closed; a second answer gives NoOpenRequest. With the tool AskUserQuestion the Text reply reaches the process as the deny_tool line with the owner's text. An unknown session number gives NoOpenRequest."""
