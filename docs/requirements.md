@@ -543,9 +543,9 @@ Marks like u9r17 are blocks of the scheme frames (design notes); R-... are the n
 - Source: frame 12 (u12e50, u12r52, u12r54); end-to-end check 5
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
-### R-088 Class of a guard and of a check
-- What: each guard and each check has a recorded class, "security" or "quality"; the center sets the class when it creates the rule, but a rule that concerns secrets, data deletion, outbound network or access rights is assigned class "security" by the program itself, and the center cannot set it to "quality"; changing, weakening or switching off an element of class "security", and also changing its class to "quality", is done only by the owner's word. This rule is the home of R-089 and R-096.
-- Check: test: creating a guard or check without a class is refused; the center sets the class at creation and it is accepted; an attempt by the center to weaken, switch off or move to "quality" an element of class "security" is rejected; the same by the owner's word (R-021) passes.
+### R-088 Class of a guard, a check and a hook
+- What: each guard, each check and each hook that can block or check work has a recorded class, "security" or "quality"; the center sets the class when it creates the rule, but a rule that concerns secrets, data deletion, outbound network or access rights is assigned class "security" by the program itself, and the center cannot set it to "quality"; changing, weakening or switching off an element of class "security", and also changing its class to "quality", is done only by the owner's word. This rule is the home of R-089 and R-096.
+- Check: test: creating a guard, check or such a hook without a class is refused; the center sets the class at creation and it is accepted; an attempt by the center to weaken, switch off or move to "quality" an element of class "security" is rejected; the same by the owner's word (R-021) passes.
 - Source: frame 12 (u12r60); end-to-end check 9; decision D-R8
 - Origin: derived (technical decision of the center under the owner's rule "technical forks are decided by the center")
 
