@@ -31,21 +31,42 @@ pub enum CenterTurn {
 
 /// The turn of the central session of `project` at `now_secs`.
 pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterTurn {
-    if project_connections(project, events).is_none() {
+    let Some(listing) = project_connections(project, events) else {
         return CenterTurn::NoConnection;
-    }
+    };
     let limited = limited_connections(events, now_secs);
     let registry = Registry::from_events(events);
     let sessions = registry.by_project_role(project, Role::Center);
     let latest = sessions.into_iter().rfind(|e| e.record.started_by.is_none());
-    if let Some(entry) = latest {
+    if let Some(entry) = &latest {
         let open = entry.state.is_none_or(|state| !state.is_terminal());
         let connection = entry.record.connection.as_ref();
         if open && connection.is_none_or(|name| !limited.contains_key(name)) {
             return CenterTurn::Keep(entry.record.number.clone());
         }
     }
-    CenterTurn::Wait { until: None }
+    let after = latest.map(|e| CenterRef {
+        number: e.record.number.clone(),
+        connection: e.record.connection.clone(),
+    });
+    let listed = &listing.connections;
+    let named = after.as_ref().and_then(|a| a.connection.as_ref());
+    // The latest one again, else the primary; then the following ones in listed order, wrapping.
+    let from = |name: &String| listed.iter().position(|c| c == name);
+    let at = named.and_then(from).or_else(|| from(&listing.primary)).unwrap_or(0);
+    let order = listed[at..].iter().chain(&listed[..at]).map(String::as_str);
+    match order.into_iter().find(|name| !limited.contains_key(*name)) {
+        Some(name) => CenterTurn::Start {
+            connection: name.into(),
+            after,
+        },
+        None => CenterTurn::Wait {
+            until: listed
+                .iter()
+                .filter_map(|name| limited.get(name).copied().flatten())
+                .min(),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -98,13 +119,16 @@ mod tests {
         events
     }
 
-    /// The connection "a" is out of its limit, the reset unknown.
-    fn limited() -> Vec<Event> {
-        let data = json!({"connection": "a", "kind": "k", "status": "rejected", "resets_at": null});
-        vec![draft("rate_limit", Role::Program, None, data)]
+    /// The named connections are out of their limit, with the reset (`None` unknown).
+    fn limited(rows: &[(&str, Option<u64>)]) -> Vec<Event> {
+        let reading = |(name, reset): &(&str, Option<u64>)| {
+            let data = json!({"connection": name, "kind": "k", "status": "rejected", "resets_at": reset});
+            draft("rate_limit", Role::Program, None, data)
+        };
+        rows.iter().map(reading).collect()
     }
 
-    /// Project "p" with connections a, b (primary), c if `listed`; x is known but never listed.
+    /// Project "p" with connections a, b (primary), c, each on its own login, if `listed`.
     fn journal(name: &str, listed: bool, events: Vec<Event>) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
         let dir = TestDir::new("centerturn", name)?;
         let path = dir.join("journal.jsonl");
@@ -122,13 +146,16 @@ mod tests {
         };
         let owner = draft("k", Role::Owner, None, json!(null)).who;
         let mut all = vec![registration_event(&Registration { card, package }, owner)?];
-        all.push(added_event(&Connection {
-            name: "a".into(),
-            harness: "h".into(),
-            login: "a".into(),
-            device: "d1".into(),
-        }));
-        let data = json!({"connections": ["a", "b"], "primary": "b"});
+        for name in ["a", "b", "c"] {
+            let (harness, login, device) = ("h".into(), name.into(), "d1".into());
+            all.push(added_event(&Connection {
+                name: name.into(),
+                harness,
+                login,
+                device,
+            }));
+        }
+        let data = json!({"connections": ["a", "b", "c"], "primary": "b"});
         all.extend(listed.then(|| draft_in("p", CONNECTIONS_SET, Role::Owner, None, data)));
         for event in all.into_iter().chain(events) {
             journal.append(event)?;
@@ -139,7 +166,15 @@ mod tests {
     #[test]
     fn the_turn_follows_the_latest_center_and_the_limits() -> Result<(), Box<dyn std::error::Error>> {
         use CenterTurn::{Keep, NoConnection, Wait};
-        let wait = Wait { until: None };
+        let start = |connection: &str, after: Option<(&str, Option<&str>)>| CenterTurn::Start {
+            connection: connection.into(),
+            after: after.map(|(number, c)| CenterRef {
+                number: number.into(),
+                connection: c.map(Into::into),
+            }),
+        };
+        let until = |until| Wait { until };
+        let all = limited(&[("a", Some(90)), ("b", None), ("c", Some(70))]);
         let mut sub = session("11", Some("a"));
         sub.started_by = Some("10".into());
         let mut worker = session("12", Some("a"));
@@ -151,11 +186,45 @@ mod tests {
         ];
         let rows = [
             ("unlisted", NoConnection, ran("1", Some("a"), false)),
-            ("first", wait.clone(), vec![]),
+            ("first", start("b", None), vec![]),
+            ("first-limited", start("c", None), limited(&[("b", None)])),
             ("open", Keep("1".into()), ran("1", Some("b"), false)),
-            ("unnamed", Keep("1".into()), [ran("1", None, false), limited()].concat()),
-            ("out", wait.clone(), [ran("1", Some("a"), false), limited()].concat()),
-            ("finished", wait, ran("1", Some("b"), true)),
+            (
+                "unnamed",
+                Keep("1".into()),
+                [ran("1", None, false), limited(&[("a", None)])].concat(),
+            ),
+            ("again", start("b", Some(("1", Some("b")))), ran("1", Some("b"), true)),
+            (
+                "elsewhere",
+                start("b", Some(("1", Some("x")))),
+                ran("1", Some("x"), true),
+            ),
+            (
+                "out",
+                start("b", Some(("1", Some("a")))),
+                [ran("1", Some("a"), false), limited(&[("a", None)])].concat(),
+            ),
+            (
+                "wrap",
+                start("a", Some(("1", Some("c")))),
+                [ran("1", Some("c"), true), limited(&[("c", None)])].concat(),
+            ),
+            (
+                "skip",
+                start("a", Some(("1", Some("b")))),
+                [ran("1", Some("b"), true), limited(&[("b", None), ("c", None)])].concat(),
+            ),
+            (
+                "all",
+                until(Some(70)),
+                [ran("1", Some("a"), true), all.clone()].concat(),
+            ),
+            (
+                "unknown",
+                until(None),
+                limited(&[("a", None), ("b", None), ("c", None)]),
+            ),
             (
                 "latest",
                 Keep("10".into()),
