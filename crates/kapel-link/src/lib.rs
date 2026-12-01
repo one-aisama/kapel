@@ -2,8 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod projects;
 pub mod query;
 
+pub use projects::{
+    ContextUse, DeviceFolder, FinishedSession, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
+    ProjectState, SessionNode, SessionState, StatusCount,
+};
 pub use query::Query;
 
 /// Version of the client link.
