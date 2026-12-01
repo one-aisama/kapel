@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The work files hold exactly the committed bytes, whatever the user's git config says.
+const BYTE_EXACT: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+
 /// Why the unit folder could not be made; a failing git is never ignored.
 #[derive(Debug, thiserror::Error)]
 pub enum CloneError {
@@ -43,7 +46,9 @@ pub fn create_unit_folder(repo: &Path, folder: &Path, unit: &str, base: &str) ->
 
 fn clone_and_checkout(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError> {
     let mut clone = Command::new("git");
-    clone.args(["clone", "-q", "--local", "--no-hardlinks", "--no-checkout", "--"]);
+    // After `clone`, `-c` also writes into the config of the clone: later git runs there keep it.
+    clone.arg("clone").args(BYTE_EXACT);
+    clone.args(["-q", "--local", "--no-hardlinks", "--no-checkout", "--"]);
     run(clone.arg(repo).arg(folder))?;
     let mut checkout = Command::new("git");
     checkout.arg("-C").arg(folder);
@@ -97,7 +102,8 @@ impl Drop for TempIndex {
 fn is_clean(repo: &Path, folder: &Path, tip: &str) -> Result<bool, CloneError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut ask = Command::new("git");
-    ask.arg("-C").arg(repo).args(["rev-parse", "--absolute-git-dir"]);
+    ask.arg("-C").arg(repo).args(BYTE_EXACT);
+    ask.args(["rev-parse", "--absolute-git-dir"]);
     let git_dir = PathBuf::from(run(&mut ask)?.trim_end_matches(['\r', '\n']));
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let index = TempIndex(git_dir.join(format!("kapel-index-{}-{number}", std::process::id())));
@@ -105,6 +111,7 @@ fn is_clean(repo: &Path, folder: &Path, tip: &str) -> Result<bool, CloneError> {
     let folder = std::path::absolute(folder)?;
     let on_folder = |args: &[&str]| {
         let mut git = Command::new("git");
+        git.args(BYTE_EXACT);
         git.arg("--git-dir").arg(&git_dir).arg("--work-tree").arg(&folder);
         git.args(args).current_dir(&folder);
         git.env("GIT_INDEX_FILE", &index.0).env("GIT_NO_LAZY_FETCH", "1");
@@ -382,6 +389,39 @@ mod tests {
         for entry in fs::read_dir(repo.join(".git"))? {
             assert!(!entry?.file_name().to_string_lossy().starts_with("kapel-index-"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn clone_keeps_byte_exact_config_and_checks_out_the_committed_bytes() -> Outcome {
+        let repo = repository("clone-bytes")?;
+        fs::write(repo.join("lib.rs"), "one\ntwo\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "bytes")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        assert_eq!(
+            read(&folder, &["config", "--local", "--get", "core.autocrlf"])?,
+            "false"
+        );
+        assert_eq!(read(&folder, &["config", "--local", "--get", "core.eol"])?, "lf");
+        assert_eq!(fs::read(folder.join("lib.rs"))?, b"one\ntwo\n");
+        Ok(())
+    }
+
+    #[test]
+    fn crlf_rewrite_is_dirty_even_with_autocrlf_in_the_main_config() -> Outcome {
+        let repo = repository("hand-in-crlf")?;
+        fs::write(repo.join("lib.rs"), "one\ntwo\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "hand-in-crlf")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        commit(&folder)?;
+        read(&repo, &["config", "core.autocrlf", "true"])?;
+        fs::write(folder.join("lib.rs"), "one\r\ntwo\r\n")?;
+        assert_eq!(read_hand_in(&repo, &folder, "U-1", &base)?, HandInRead::Dirty);
         Ok(())
     }
 
