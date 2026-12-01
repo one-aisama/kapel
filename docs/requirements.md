@@ -833,6 +833,44 @@ The TUI structure awaits the owner's review (TUI structure (design notes)); the 
 - Source: the owner's answer "1 yes" to the question "should Kapel itself work on Windows" (2026-12-01; translation of the owner's word)
 - Origin: owner's decision
 
+## Life cycle of objects
+
+### R-134 A project is archived, not erased
+- What: the owner archives a project; an archived project gets no new give-outs, its open sessions are closed and its runs leave the queue; its plan, journal, versions and settings stay readable; the owner can bring it back, and then it gives out units again. The archive and the return are journaled.
+- Check: test: archive a project with a unit in the queue and an open session; no give-out after the archive, the session is closed, the run is out of the queue, the plan and journal read as before; after the return the next unit is given out.
+- Source: the owner's agreement 2026-12-01 with the center's proposals for the TUI structure (translation: "in the rest I agree with your proposals"); TUI structure, frame 14, proposal "To archive"; R-044
+- Origin: owner's decision
+
+### R-135 The project's system
+- What: each project names the system it is built by; the owner switches it in the project settings; the switch is journaled; units given out after the switch follow the new system, units already given out finish under the old one.
+- Check: test: switch the system of a project with one unit at work; that unit finishes under the old system's rules; the next give-out follows the new system; the journal has the switch.
+- Source: as R-134, proposal "The project's system"; R-012
+- Origin: owner's decision
+
+### R-136 Life cycle of a system
+- What: a system is created and changed through a session (R-011); it can be copied into a new system for other work, and the copy names its origin; it is archived only when no project outside the archive is built by it, otherwise the archive is refused and the answer names those projects; an archived system stays readable; the system's history lists every change, copy and archive from the journal; elements of class "security" change only by the owner's word (R-088).
+- Check: test: archive a system used by one project: refused, the answer names the project; switch the project to another system and archive again: done; copy a system: the copy has the same parts and names its origin; the history lists the change, the copy and the archive.
+- Source: as R-134, proposals "Parts", "History", "Copy", "To archive" of a system; the owner's word 2026-12-01 (translation): "a system is an entity that can be created, changed, deleted and so on"
+- Origin: owner's decision
+
+### R-137 A device is withdrawn
+- What: the owner withdraws a device; no new run goes to it; queued runs that waited for it go to other devices allowed for their project or wait with the reason "no device"; runs already going finish; the device stays in the history and can be connected again.
+- Check: test: two devices, a queue of three runs, one run going on device A; withdraw A: the going run finishes, the queued runs go to B, no new run goes to A; with B also withdrawn the queue waits with "no device".
+- Source: as R-134, proposal "Withdraw" of a device; R-065
+- Origin: owner's decision
+
+### R-138 An environment is disconnected
+- What: the owner disconnects an environment (an IDE); the disconnect is refused while a session of it is open or a role of a project outside the archive uses it, and the answer names them; a disconnected environment keeps its history and can be connected again.
+- Check: test: disconnect an environment used by a project role: refused, the answer names the project and role; after the role moves to another environment: done; the history keeps the disconnect.
+- Source: as R-134, proposal "Disconnect" of an environment
+- Origin: owner's decision
+
+### R-139 Sessions by state
+- What: the TUI shows all sessions of Kapel in one list grouped by state: needs the owner, working, waiting, finished, each with role, name, project and age; sessions from outside Kapel (R-009) are shown apart; the owner answers an open permission request or question of a session from the list without opening it; opening a session makes it the work area.
+- Check: test: stand-in sessions in the four states are grouped in that order with role, name, project and age; an answer given from the list reaches the session as the answer to its open request.
+- Source: as R-134, proposal "Sessions — overview by state"; analysis of Grok Build (Agent Dashboard) and Claude Code (Agent view)
+- Origin: owner's decision
+
 ## Not in the first version
 
 - Cloud integration: Kapel does not start cloud devices itself; the owner connects them as ordinary ones (R-073). Decision 10.1: "like an ordinary device - can be done later - not urgent now"; automatic start later, if the journal shows regular queue waiting while the owner's own machines are busy.
