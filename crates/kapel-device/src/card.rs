@@ -65,6 +65,16 @@ pub struct DeviceCard {
     pub kind: Kind,
 }
 
+/// The programs a device needs to run sessions (R-057, R-061): on Linux, what the Bash sandbox uses.
+/// The names are command names, the keys of a card's `programs`, because the probe runs the command;
+/// `bwrap` is the command of bubblewrap.
+pub fn session_programs(os: Os) -> &'static [&'static str] {
+    match os {
+        Os::Linux => &["bwrap", "socat"],
+        Os::Windows | Os::Macos => &[],
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CardError {
     Syntax(String),
