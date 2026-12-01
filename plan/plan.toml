@@ -8209,3 +8209,35 @@ files = ["crates/kapel/src/usage.rs", "crates/kapel/src/lib.rs", "crates/kapel/C
 size = 100
 check = "cargo test -p kapel"
 what = """R-039. New module usage.rs in the kapel crate. fn assumed_percent(config_text: &str) -> Result<Option<u32>, String>: the integer key usage_assumed_percent of the local config (TOML, the text of the file under ~/.config/kapel; the caller reads the file); absent gives None; not an integer, or outside 0..=100, or unreadable TOML is an error, never silently ignored; other keys are ignored. fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Result<UsageReading, CoreError>: look at the journal events of kind rate_limit (data {kind, status}, written from the session stream) recorded after the latest core_started event, take the latest one of each limit kind; if any of those has status "rejected" the reading is 100; otherwise the assumed percent; with neither, 0, and one journal event of kind usage_not_read (who: program, data {"text": "usage not read"}) is recorded only if the journal has none for this project yet. A rejection from before the latest core start is not counted, so restarting the core clears a stale one. Use toml 0.8 as other crates do. Tests for each branch, including a later allowed event of another limit kind not hiding a rejected one, a later allowed event of the same kind clearing it, and the one-time event."""
+
+# ---------- units added by a sub-center for item P-015: SC-51: end-to-end run, group D
+
+[[unit]]
+id = "U-674"
+item = "P-015"
+title = "Merge run: the merge of the unit branch in a merge folder at main's tip"
+deps = []
+files = ["crates/kapel-wire/src/mergerun.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """New module mergerun.rs in kapel-wire (R-041, R-076): `prepare_merge(repo: &Path, merge_folder: &Path, main_branch: &str, unit: &str) -> Result<Prepared, MergeRunError>` with `enum Prepared { Merged { old: String, new: String }, Conflict { old: String } }`. old = `git -C repo rev-parse --verify refs/heads/<main_branch>^{commit}`; merge_folder must not exist; `git -C repo worktree add -q --detach <merge_folder> <old>` (program-owned folder, not writable by agents); in it `git -c user.name=Kapel -c user.email=kapel@localhost -c commit.gpgsign=false -c core.hooksPath=<an empty or non-existing path> merge -q --no-ff -m "Merge <unit>" refs/heads/unit/<unit>`; new = its HEAD. A merge that stops with unmerged paths (`git ls-files -u` not empty) is Conflict; any other git failure is MergeRunError::Git { args, stderr }. Also `remove_merge_folder(repo, merge_folder)` (`git worktree remove --force`). main is never moved here. Names are refused when empty or starting with '-'. Tests with real git (testdir::TestDir for the repo and the merge folder; helpers of unitdiff.rs tests; start the repo with `init -b main` or `symbolic-ref HEAD refs/heads/main`): clean merge gives a two-parent commit with message Merge U-1 and main unchanged; conflicting change gives Conflict; unknown unit branch is a git error; remove leaves no worktree."""
+
+[[unit]]
+id = "U-675"
+item = "P-015"
+title = "Merge run: main moves by compare-and-swap"
+deps = ["U-674"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """In mergerun.rs (R-077, R-041): `move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(), MergeRunError>`. First find whether some worktree of repo has refs/heads/<main_branch> checked out (`git worktree list --porcelain`). If one has and `git -C <it> status --porcelain --untracked-files=no` is not empty -> MergeRunError::DirtyMain, main untouched. Then `git -C repo update-ref refs/heads/<main_branch> <new> <old>`; a failure of it -> MergeRunError::MainMoved (compare and swap: main is not where the check ran). After a successful move, if a worktree has main checked out, bring its index and files to new with `git -C <it> read-tree -m -u <old> <new>` so it does not look modified afterwards; if that fails (an untracked file in the way) move main back with `update-ref <ref> <old> <new>` and return DirtyMain. Tests with real git: moves when main is checked out clean and the checkout then has the new file and clean status; not checked out: moves; stale old -> MainMoved and main unchanged; uncommitted change -> DirtyMain and unchanged; untracked file in the way -> DirtyMain, main back at old, the file kept."""
+
+[[unit]]
+id = "U-676"
+item = "P-015"
+title = "Merge run: gate on the merged tree, admission and the queue"
+deps = ["U-675"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """In mergerun.rs (R-041, R-049, R-076, R-077): `run_merge(core: &mut Core, queue: &mut Queue, job: &MergeJob, gate: impl FnOnce(&Path) -> kapel_gate::steps::Gate) -> Result<MergeOutcome, MergeRunError>` where `MergeJob { repo, merge_folder: PathBuf, main_branch, unit, change: String, code_map: Option<PathBuf> }` (change = the unit commit held in the queue entry) and `enum MergeOutcome { Admitted { admitted: Admitted, merge_commit: String }, Failed(kapel_merge::queue::Failed), NoResult }`. Steps: prepare_merge; Check { base: old, stack: [change] } (the caller keeps queue.head equal to main's tip, so a stale head is the queue's StaleBase error); refs/heads/unit/<unit> must resolve to change, else an error. Conflict -> queue.fail(&check, &change) -> Failed. Otherwise run gate(merge_folder): Red -> queue.fail -> Failed; NoResult -> NoResult with the queue unchanged; Green -> admit through mergeadmit::admit_checked on a CLONE of the queue with a CheckedTree::read(merge_folder, code_map) tree - a project with no code_map has no map to check, so use a tree whose committed and rebuilt texts are both empty; then move_main(old, new); only after it succeeds assign the clone to *queue and set queue.head = merge commit. A refusal or a move error leaves the queue and main unchanged. The merge folder is removed on every path, errors too. run_merge records only what admit_checked records (map_refused); merged / merge_failed events are the caller's. Tests with real git and a closure gate: green moves main to a Merge U-1 commit and the gate saw the merged files; red gives Failed, main unchanged, folder removed; no result keeps the queue; a stale committed code map (code_map set) is refused with main unchanged; main moved while the gate ran -> error and queue unchanged. If this does not fit in about 100 lines of code plus compact tests, keep the tests compact."""
