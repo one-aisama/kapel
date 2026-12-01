@@ -6267,3 +6267,35 @@ files = ["crates/kapel-sessions/src/assigned.rs", "crates/kapel-sessions/src/lib
 size = 95
 check = "cargo test -p kapel-sessions"
 what = """Serves R-015. Add to assigned.rs: HandInRefusal, HandIn, hand_in (and its private check) with their tests (other unit, blank commit, a unit that is not running, accepted case with the event data). Export them."""
+
+# ---------- units added by a sub-center for item P-016: SC-17b: non-blocking review notes as their own units (R-051)
+
+[[unit]]
+id = "U-501"
+item = "P-016"
+title = "The diff size counts files whose names git quotes"
+deps = []
+files = ["crates/kapel-wire/src/diffcheck.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """R-035, R-051, review note of U-324. git quotes a file name with non-ASCII characters (core.quotePath): the '+++ ' header then carries the whole path in double quotes, with the non-ASCII bytes written as octal escapes. Today such a name ends in 'rs"', gets no language and its added lines are not counted, so the size is understated. In crates/kapel-wire/src/diffcheck.rs the reading of the '+++ ' header strips a surrounding pair of double quotes before the 'b/' prefix (only the extension matters; no unescaping needed). Tests: a quoted .rs header counts its added code lines; a quoted .md header counts 0; a hunk before any '+++ ' header counts 0."""
+
+[[unit]]
+id = "U-502"
+item = "P-016"
+title = "Build loop: missing step tests and the module doc line"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-051, review notes of U-351 to U-355. In crates/kapel-wire/src/buildloop.rs: the module doc on line 1 still says the loop only gives out and starts lines; make it name what the step answers now (give-out and line start, gate and review result, rework, merge outcome, full run). Add tests: Rework for a unit that is in the merge queue is NotRunning and records nothing; FullRun for a unit that is not merged is NotMerged and records nothing; extend the existing full-run tests so the green case checks that U-1's journal status is done and the usage-99 case checks that the refusal kind is UsageThreshold. Keep fixtures shared with the existing tests. Change only the doc line and test code unless a test shows a defect (then name it in the summary)."""
+
+[[unit]]
+id = "U-503"
+item = "P-016"
+title = "Tests: a refused unit before a given one, the device of run_started, a failed device_vanished write"
+deps = []
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/run.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-051, review notes of U-348, U-400 and U-431. Test code only. (1) crates/kapel-wire/src/pick.rs: a plan with two independent ready units where the first is refused for an ordinary reason (not the usage threshold; for example a parent requirement missing from known_requirements, give it a different parent item) and the second is given out: Picked.unit is the second and refused names the first. (2) crates/kapel-wire/src/linestart.rs: the successful start test also checks that the run_started event carries the device dev-a. (3) crates/kapel-wire/src/run.rs: sweep_and_return failing on the first write (a device_vanished event; force it with a draft event whose seq is u64::MAX - n given to core.append, as the existing tests do) leaves the device in the pool and all runs started; the existing failure tests also check that no run has excluded devices. Change no product code unless a test shows a defect (then name it in the summary)."""
