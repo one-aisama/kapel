@@ -4,7 +4,9 @@ use kapel_core::core::Core;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::{ReviewerFacts, Verdict};
 use kapel_gate::steps::{Gate, StepResult};
+use kapel_journal::Recorded;
 use kapel_merge::queue::{Admitted, Entry};
+use kapel_metrics::MetricValue;
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{UsageReading, parse_plan};
@@ -94,7 +96,8 @@ fn statuses(core: &Core) -> Vec<(String, Option<UnitStatus>)> {
 fn two_dependent_units_go_from_give_out_to_done_without_the_center() -> R {
     let dir = Folder(std::env::temp_dir().join(format!("kapel-wire-loop-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0)?;
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let journal = dir.0.join("journal.jsonl");
+    let mut core = Core::open(&journal)?;
     let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
     let inputs = GiveOutInputs {
         base_tip: Some("abc".into()),
@@ -141,6 +144,24 @@ fn two_dependent_units_go_from_give_out_to_done_without_the_center() -> R {
         assert_eq!(send(full)?, want);
     }
     let done = ["U-1", "U-2"].map(|u| (u.to_string(), Some(UnitStatus::Done)));
+    assert_eq!(statuses(&core), done);
+
+    let events = core.events_after(0);
+    let times = kapel_metrics::run_times(events);
+    assert_eq!(times.len(), 2);
+    assert!(times.iter().all(|t| t.started_ms.is_some() && t.finished_ms.is_some()));
+    let spans = kapel_metrics::run_spans(events);
+    assert_eq!(spans.len(), 2);
+    assert!(spans.iter().all(|s| s.device == "dev-a" && s.finished_ms.is_some()));
+    let map = kapel_metrics::codemap_times(events, "demo");
+    assert_eq!((map.built_ms.len(), map.merged_ms.len()), (2, 2));
+    let now = events.last().map(Recorded::at_ms).ok_or("no event")?;
+    let stale = kapel_metrics::code_map_staleness(&map.built_ms, &map.merged_ms, now);
+    assert_eq!(stale, MetricValue::Number(0.0));
+    assert_eq!(kapel_metrics::finished_runs(events), ["demo", "demo"]);
+
+    drop(core);
+    let core = Core::open(&journal)?;
     assert_eq!(statuses(&core), done);
     Ok(())
 }
