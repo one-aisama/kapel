@@ -12367,7 +12367,7 @@ what = """R-140. New module connections.rs in the style of projectsystem.rs. `pu
 id = "U-1054"
 item = "P-039"
 title = "kapel-project: a project's connections folded from the journal"
-deps = ["U-1053"]
+deps = ["U-1068"]
 files = ["crates/kapel-project/src/connections.rs"]
 size = 85
 check = "cargo test -p kapel-project"
@@ -12504,3 +12504,25 @@ files = ["crates/kapel-tui/src/draw/window.rs"]
 size = 80
 check = "cargo test -p kapel-tui"
 what = """In draw/window.rs: simple_row drawing of Blank, Head (with a rule to the right edge), Text and Keys rows, and draw_keys returning the rect and key character of each answer. Tests with a ratatui Buffer. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/table.rs, upper half). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-1053 by the center: over the size limit (191 added lines). U-1053 dropped; its draft is on unit/U-1053.
+
+[[unit]]
+id = "U-1067"
+item = "P-039"
+title = "kapel-project: the checks of a project's list of connections"
+deps = ["U-991"]
+files = ["crates/kapel-project/src/connections.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-project"
+what = """R-140. New module connections.rs. `pub struct ProjectConnections { pub connections: Vec<String>, pub primary: String }`. `pub enum ConnectionsError` { NotRegistered, NotOwner, NoneListed, Repeated(String), Unknown(String), PrimaryNotListed(String) } with a Display in plain words and std::error::Error. `pub fn check_list(known: &[&str], connections: &[String], primary: &str) -> Result<(), ConnectionsError>`: NoneListed, then the first Repeated or Unknown name in list order, then PrimaryNotListed. No event and no fold in this part. Tests: one refusals table, with the Display text checked in it, and one accepted list. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1068"
+item = "P-039"
+title = "kapel-project: the event that sets a project's connections and its primary"
+deps = ["U-1067"]
+files = ["crates/kapel-project/src/connections.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-140. In connections.rs: `pub const CONNECTIONS_SET: &str = "project_connections_set"`, data {connections: [names], primary: name}. `pub fn set_connections(project: &str, events: &[Recorded], who: Who, connections: &[String], primary: &str) -> Result<Event, ConnectionsError>` (seq 0 event, not appended, in the style of projectsystem::switch_system): NotRegistered, then NotOwner, then check_list with the names of kapel_system::connection::Connections::from_events(events). Tests with a real journal: the two refusals that need events and the event's fields; keep the setup small. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, one test per behaviour group, shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
