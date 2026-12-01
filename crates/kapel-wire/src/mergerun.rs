@@ -188,10 +188,29 @@ pub enum MergeOutcome {
     NoResult,
 }
 
+/// Runs the merge of `job`: merges in the merge folder, checks the result with `gate`, settles the
+/// queue and the main branch, and removes the folder however the run ended. A folder that was there
+/// before is refused and kept. Recording the `merged` and `merge_failed` events is the caller's.
+pub fn run_merge(
+    core: &mut Core,
+    queue: &mut Queue,
+    job: &MergeJob,
+    gate: impl FnOnce(&Path) -> Gate,
+) -> Result<MergeOutcome, MergeRunError> {
+    let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit);
+    let outcome = match prepared {
+        // Refused before any folder was made: what is at that path is not this run's.
+        Err(error @ (MergeRunError::BadName(_) | MergeRunError::FolderExists)) => return Err(error),
+        prepared => prepared.and_then(|prepared| check_merge(core, queue, job, prepared, gate)),
+    };
+    // A failed removal must not hide how the merge ended.
+    remove_merge_folder(&job.repo, &job.merge_folder).ok();
+    outcome
+}
+
 /// Settles the queue and the main branch for `prepared`, the merge of `job`: a clean merge by the
-/// result of `gate` on the merged tree, a conflict as a failure. The merge folder stays. Recording
-/// the `merged` and `merge_failed` events is the caller's.
-pub fn check_merge(
+/// result of `gate` on the merged tree, a conflict as a failure.
+fn check_merge(
     core: &mut Core,
     queue: &mut Queue,
     job: &MergeJob,
@@ -496,10 +515,9 @@ mod tests {
     }
 
     #[test]
-    fn green_check_moves_main_to_the_merge_and_drains_the_queue() -> Outcome {
-        let (repo, _holder, mut core, mut queue, job, _) = queued("check-green", "unit.rs")?;
-        let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit)?;
-        let ran = check_merge(&mut core, &mut queue, &job, prepared, |tree| {
+    fn green_run_sees_the_merge_moves_main_and_removes_the_folder() -> Outcome {
+        let (repo, _holder, mut core, mut queue, job, _) = queued("run-green", "unit.rs")?;
+        let ran = run_merge(&mut core, &mut queue, &job, |tree| {
             let both = tree.join("unit.rs").is_file() && tree.join("shared").is_file();
             gate(Some(i32::from(!both)))
         })?;
@@ -509,6 +527,41 @@ mod tests {
         assert_eq!(admitted.merged.len(), 1);
         assert_eq!(git(&repo, &["rev-parse", "main"])?, merge_commit);
         assert_eq!((queue.head, queue.entries.len()), (merge_commit, 0));
+        assert!(!job.merge_folder.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn conflict_fails_the_unit_with_main_unchanged_and_no_folder() -> Outcome {
+        let (repo, _holder, mut core, mut queue, job, main) = queued("run-conflict", "shared")?;
+        let ran = run_merge(&mut core, &mut queue, &job, |_| gate(Some(0)))?;
+        assert!(matches!(ran, MergeOutcome::Failed(failed) if failed.removed.unit == "U-1"));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        assert!(!job.merge_folder.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn branch_not_at_the_change_keeps_queue_and_main_and_leaves_no_folder() -> Outcome {
+        let (repo, _holder, mut core, mut queue, job, main) = queued("run-moved", "unit.rs")?;
+        let before = queue.clone();
+        git(&repo, &["branch", "-f", "unit/U-1", "main~1"])?;
+        let ran = run_merge(&mut core, &mut queue, &job, |_| gate(Some(0)));
+        assert!(matches!(ran, Err(MergeRunError::ChangeMoved)));
+        assert_eq!(queue, before);
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
+        assert!(!job.merge_folder.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn existing_merge_folder_is_refused_and_kept() -> Outcome {
+        let (_repo, _holder, mut core, mut queue, job, _) = queued("run-taken", "unit.rs")?;
+        // A real worktree: removing it would succeed, so only the early return keeps it.
+        prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit)?;
+        let ran = run_merge(&mut core, &mut queue, &job, |_| gate(Some(0)));
+        assert!(matches!(ran, Err(MergeRunError::FolderExists)));
+        assert!(job.merge_folder.join("unit.rs").is_file());
         Ok(())
     }
 
