@@ -2,7 +2,12 @@
 
 use std::fmt;
 
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
 use serde::{Deserialize, Serialize};
+
+/// Journal event kind: the owner added a connection.
+pub const ADDED: &str = "connection_added";
 
 /// The longest login accepted: a label fits, a token does not.
 const MAX_LOGIN_CHARS: usize = 64;
@@ -66,6 +71,31 @@ impl Connection {
     }
 }
 
+/// The journal event of an added connection, by the owner; the writer sets `seq`.
+pub fn added_event(c: &Connection) -> Event {
+    Event {
+        seq: 0,
+        kind: ADDED.to_string(),
+        project: "kapel".to_string(),
+        who: Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: None,
+        attempt: None,
+        run: None,
+        device: Some(c.device.clone()),
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        // A record of strings always serializes.
+        data: serde_json::to_value(c).ok(),
+    }
+}
+
 /// The connections of the owner, in order of addition.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Connections {
@@ -73,6 +103,20 @@ pub struct Connections {
 }
 
 impl Connections {
+    /// Folds the journal; non-owner, unreadable and refused additions are skipped.
+    pub fn from_events(events: &[Recorded]) -> Self {
+        let mut folded = Self::default();
+        let added = events
+            .iter()
+            .map(Recorded::event)
+            .filter(|event| event.kind == ADDED && event.who.role == Role::Owner);
+        for c in added.filter_map(|event| event.data.as_ref().and_then(|data| Connection::deserialize(data).ok())) {
+            // A refused addition changes nothing.
+            let _ = folded.add(c);
+        }
+        folded
+    }
+
     /// Adds a checked connection whose name and (harness, login, device) are both new.
     pub fn add(&mut self, c: Connection) -> Result<(), ConnectionError> {
         c.check()?;
@@ -155,6 +199,62 @@ mod tests {
         assert_eq!(connections.list(), added);
         assert_eq!(connections.get("b"), Some(&added[2]));
         assert_eq!(connections.get("e"), None);
+    }
+
+    /// Writes the events to a journal in a temporary folder and reads the file back.
+    fn journaled(test: &str, events: Vec<Event>) -> Vec<Recorded> {
+        let dir = std::env::temp_dir().join(format!("kapel-connection-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("journal.jsonl");
+        let mut journal = kapel_journal::Journal::open(&path).unwrap();
+        for event in events {
+            journal.append(event).unwrap();
+        }
+        let read = kapel_journal::read_all(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        read.events
+    }
+
+    #[test]
+    fn the_folded_list_equals_what_was_added() {
+        let added = [
+            ["c", "claude_code", "work", "d1"],
+            ["a", "claude_code", "home", "d2"],
+            ["b", "other", "work", "d1"],
+        ]
+        .map(connection);
+        let events = journaled("added", added.iter().map(added_event).collect());
+        assert_eq!(Connections::from_events(&events).list(), added);
+        let first = events[0].event();
+        assert_eq!((first.kind.as_str(), first.who.role), (ADDED, Role::Owner));
+        assert_eq!(first.device.as_deref(), Some("d1"));
+    }
+
+    #[test]
+    fn the_fold_skips_what_it_cannot_accept() {
+        let event = |name: &str, login: &str| added_event(&connection([name, "h", login, "d"]));
+        let mut other_kind = event("k", "l1");
+        other_kind.kind = "other".into();
+        let mut not_owner = event("n", "l2");
+        not_owner.who.role = Role::Executor;
+        let mut no_data = event("m", "l3");
+        no_data.data = None;
+        let mut broken = event("x", "l4");
+        broken.data = Some(serde_json::json!({ "name": "x" }));
+        let events = vec![
+            event("a", "work"),
+            other_kind,
+            not_owner,
+            no_data,
+            broken,
+            event("a", "home"),
+            event("s", "work"),
+            event(" ", "l5"),
+            event("b", "spare"),
+        ];
+        let folded = Connections::from_events(&journaled("skipped", events));
+        let kept = [["a", "h", "work", "d"], ["b", "h", "spare", "d"]].map(connection);
+        assert_eq!(folded.list(), kept);
     }
 
     #[test]
