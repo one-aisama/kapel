@@ -81,8 +81,9 @@ mod tests {
     use crate::replay::{Fault, ReplayError, replay};
     use crate::store::SystemStore;
     use crate::store::tests::{author, system};
-    use crate::system::System;
+    use crate::system::{System, SystemError};
     use kapel_env::class::{Element, ElementKind, Topic};
+    use kapel_env::package::PackageError;
     use kapel_journal::Event;
     use serde_json::json;
 
@@ -176,12 +177,14 @@ mod tests {
 
     #[test]
     fn added_element_must_be_switched_on_and_have_text() {
-        let empty = Rule::Create(CreateError::EmptyText);
         for word in [false, true] {
             let disabled = forged(word, |all| all.push(added(false, "rule")));
             refused(&disabled, "extra", Rule::AddedDisabled);
             let blank = forged(word, |all| all.push(added(true, "")));
-            refused(&blank, "extra", empty.clone());
+            // Validation runs before the recheck, so it is the one that refuses a blank text.
+            let error = PackageError::EmptyText("extra".into());
+            let fault = Fault::Invalid(SystemError::Package(error));
+            assert_eq!(replay(&blank), Err(ReplayError { seq: 2, fault }));
         }
     }
 
