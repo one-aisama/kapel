@@ -380,7 +380,7 @@
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
-| `crates/kapel/src/localconfig.rs` | The text of the local machine config of `kapel serve` (R-053, R-106). |
+| `crates/kapel/src/localconfig.rs` | The local machine config of `kapel serve`: its text and the Claude Code pin (R-008, R-053, R-106). |
 | `crates/kapel/src/localos.rs` | The operating system of this device (R-007, R-061). |
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |
 | `crates/kapel/src/mergejob.rs` | The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077). |
