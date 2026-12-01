@@ -7209,3 +7209,35 @@ files = ["crates/kapel/src/drive.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """Serves R-091, R-039. In crates/kapel/src/drive.rs: a usage stop makes buildloop::step record journal events on every call, and the driver runs on a schedule. Driver remembers (last journal seq after the call, reading) of a Next whose outcomes held no Started and no StartFailed, and skips Next while both are unchanged; after a started unit or a Next that returned an error nothing is remembered, so Next runs again. Test: at a reading of 99 the first turn records the stop and the next turns add no event; after the reading drops to 10 the unit starts; adjust the earlier tests to the skip."""
+
+# ---------- units added by a sub-center for item P-015: SC-42: build loop steps write several events as one batch (R-091, R-099)
+
+[[unit]]
+id = "U-583"
+item = "P-015"
+title = "kapel-wire: a line start writes its events in all-or-nothing batches"
+deps = ["U-580", "U-574"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/buildloop_faults.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Serves R-091, R-099. Use kapel_core Core::batch(closure) in linestart.rs start_line. The events written before a session is launched and those written after it cannot be one batch (the launch lies between), so: after a successful launch session_created, run_started and active_started are one batch; a failed launch writes run_finished and the Stuck move as one batch; a refusal before launch writes the rejected event and the Stuck move as one batch. Update buildloop_faults.rs: a write that fails inside a batch leaves none of that batch's events (the expected written events are then a whole number of batches, a prefix of the full list that ends on a batch boundary), still no session is launched without its run_queued. Keep the checks strict: for every failure position assert exactly which events remain."""
+
+[[unit]]
+id = "U-584"
+item = "P-015"
+title = "kapel-wire: the Worked, Merged and MergeFailed steps are all-or-nothing"
+deps = ["U-583"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/buildloop_faults.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Serves R-091, R-099. In buildloop.rs wrap each of these whole steps in Core::batch, including the checks that read the journal: Worked (run_finished, active_ended, the AtGate move, gate result, review verdict, final move), Merged (merge events, moves, merge_finished, codemap_built) and MergeFailed (merge_failed and the moves). Do not change gateresult.rs, merge.rs or mergeapply.rs: their record calls join the batch by themselves. Update buildloop_faults.rs so that for these three steps every failure position leaves none of the step's events in memory and none after reopening the journal."""
+
+[[unit]]
+id = "U-585"
+item = "P-015"
+title = "kapel-wire: give-out, full run, hand-in and sub-center steps write in all-or-nothing batches"
+deps = ["U-584"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/buildloop_faults.rs", "crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/subcenterstart.rs", "crates/kapel-wire/src/pick.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Serves R-091, R-099. Use Core::batch for every remaining build loop write of several events (buildloop.rs, handin.rs, subcenterstart.rs). Signal::Next: everything pick::give_out_ready writes (enlisting, usage events, the Running move) is one batch, then start_line makes its own batches. Rework: the usage check's two events are one batch. FullRun: the status check, enlist and finish_and_give_out (Done move and all give-outs) are one batch; if one give-out returns a Move or Core error in its per-unit result, the others and Done stay as now (behaviour unchanged); the line starts come after the batch. HandedIn with an accepted result writes one event before the reviewer launch; the sub-center success writes session_created and subcenter_scope as one batch. Do not change mergeapply.rs, gateresult.rs or merge.rs. Update buildloop_faults.rs expectations for next and fullrun and add a test that a write failing between session_created and subcenter_scope leaves neither."""
