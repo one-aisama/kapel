@@ -1,6 +1,6 @@
 //! Setting changes, lists included, are journaled and replayed (R-106).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_metrics::settings::{DEFAULTS, Settings, SettingsError};
@@ -27,9 +27,8 @@ pub enum SettingsLogError {
 }
 
 fn append(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), CoreError> {
-    let mut event = draft(kind, Role::Program, None, data);
-    event.project = project.to_string();
-    core.record(event).map(drop)
+    core.record(draft_in(project, kind, Role::Program, None, data))
+        .map(drop)
 }
 
 /// Changes one value and journals it; the caller's settings change only after the write succeeded.
@@ -107,6 +106,7 @@ pub fn settings_from_events(events: &[Recorded], project: &str) -> Result<Settin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::testdir::TestDir;
     use serde_json::json;
 

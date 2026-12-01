@@ -1,6 +1,6 @@
 //! A version moving to stable is recorded in the journal (R-042).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_merge::version::{Channels, ReleaseEvent, Version, VersionError, Word};
@@ -112,9 +112,7 @@ pub fn release_version(
             json!({"project": project, "version": version.to_string(), "reason": reason}),
         ),
     };
-    let mut event = draft(kind, Role::Program, None, data);
-    event.project = project.to_string();
-    core.record(event)?;
+    core.record(draft_in(project, kind, Role::Program, None, data))?;
     *channels = next;
     Ok(match outcome {
         ReleaseEvent::Released { version } => ReleaseAnswer::Ready(version_ready(core, project, version)?),
@@ -174,6 +172,7 @@ pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorde
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft;
     use crate::testdir::TestDir;
     use crate::word::record_word;
     use kapel_word::{OwnerWord, Subject, WordKind};
