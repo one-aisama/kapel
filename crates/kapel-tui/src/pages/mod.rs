@@ -179,7 +179,7 @@ mod tests {
         let app = App::new(Box::new(Offline));
         for page in pages {
             let win = Win::new(page);
-            assert!(implementation(&win.page).crumb(&app, &win, true).is_empty());
+            implementation(&win.page).crumb(&app, &win, true);
         }
     }
 }

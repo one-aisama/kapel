@@ -319,7 +319,7 @@
 | `crates/kapel-tui/src/pages/notices.rs` | Stub of the notices page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/pick.rs` | Stub of the link and device pick pages; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/processes.rs` | Stub of the processes page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/projects.rs` | Stub of the projects page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/projects.rs` | The projects page: the list of projects and the row of a new one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/quit.rs` | Stub of the quit page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/sessions.rs` | Stub of the sessions page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/settings.rs` | Stub of the settings page; its content comes in a later unit. |
