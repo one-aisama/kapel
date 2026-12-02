@@ -13079,7 +13079,7 @@ what = """R-096, R-117. In crates/kapel (wire_help.rs or a new wire_guard.rs): w
 id = "U-1120"
 item = "P-044"
 title = "kapel serve: a write guard that panics blocks the action and its crash is journaled"
-deps = ["U-1119"]
+deps = ["U-1253"]
 files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
@@ -14513,3 +14513,25 @@ files = ["crates/kapel/tests/device_desk.rs"]
 size = 100
 check = "cargo test -p kapel --test device_desk"
 what = """R-063, R-064, R-067, R-068, R-115. New test file crates/kapel/tests/device_desk.rs built like crates/kapel/tests/local_run.rs (stand-in claude, real serve loop pieces, a temp project folder and journal, removed on drop). Cases: (1) a unit is given out with the only device loaded to the memory limit: the journal gets one `run_waits` event with reason busy and no session starts; after the load is gone the line starts and a `run_started` event follows; (2) a device-lost case with a stand-in Alive that stops answering: after the threshold a `device_vanished` event is journaled, the running run's finish is `no_result` and the unit status is not stuck or failed; (3) a restart on the same journal rebuilds the pool: the vanished device is still vanished. Use the smallest thresholds the settings allow. Never a constant in place of a check: each case asserts on journal events read back, not on the desk's own return values only."""
+
+# ---------- cut of U-1119 by the center: review failed twice: nothing tests the reviews.rs wiring; cut into the module with its test and the wiring with its test. U-1119 dropped; its draft is on unit/U-1119.
+
+[[unit]]
+id = "U-1252"
+item = "P-044"
+title = "kapel serve: crashed gate steps are recorded and a crashed system check rolls its system back (module)"
+deps = ["U-1118", "U-1112", "U-1113"]
+files = ["crates/kapel/src/wire_guard.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-096, R-117. New module crates/kapel/src/wire_guard.rs with package_version (the unit's system package version from the journal) and record_crashes (for each crashed gate step named `system check <id>` call kapel_wire::guardcrash::check_crashed with the unit's system and the version; any other crashed step records guardcrash::guard_crashed_without_package). Register it in lib.rs. Test in the module: a real journal and crashed entries give guard_crashed records and the rollback record. Do NOT touch reviews.rs in this part. Draft: the dropped unit's code is on branch unit/U-1119 (`git show unit/U-1119:crates/kapel/src/wire_guard.rs`); take only this part."""
+
+[[unit]]
+id = "U-1253"
+item = "P-044"
+title = "kapel serve: the gate in reviews.rs saves the package version at spawn and records crashes at gate end"
+deps = ["U-1252"]
+files = ["crates/kapel/src/reviews.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-096, R-117. In crates/kapel/src/reviews.rs add Pending.version (set with wire_guard::package_version when the gate thread is spawned, before the run) and call wire_guard::record_crashes(core, ctx.project, unit, self.version, &run.crashed) when the gate thread is joined; the gate result stays not green. Keep the edit small. Test in reviews.rs (required, the reviewers asked for it): with a real journal holding a system and a unit given out in it, a spawn closure returning a GateRun with a crashed step named `system check <id>` makes advance leave a guard_crashed record and a package_restored record in the journal, and the unit is not passed. Draft: the dropped unit's reviews.rs edit is on branch unit/U-1119 (`git diff main...unit/U-1119 -- crates/kapel/src/reviews.rs`); take it and add the test."""
