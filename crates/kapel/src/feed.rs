@@ -32,6 +32,7 @@ use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
+use kapel_metrics::settings::Settings;
 
 /// What the feed of one project is made from.
 pub struct FeedParts {
@@ -270,7 +271,8 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
     let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
     let check = entry.map_or("", |entry| &entry.check);
     let system = system_checks(&parts.project.name, unit, events);
-    with_system_checks(gate_steps(&parts.project, check), check, system)
+    let limit = Settings::default().get("gate_check_timeout_secs").unwrap_or_default();
+    with_system_checks(gate_steps(&parts.project, check, limit), check, system, limit)
 }
 
 fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
