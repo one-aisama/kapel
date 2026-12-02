@@ -31,6 +31,7 @@ mod localos;
 pub mod lostline;
 pub mod mergejob;
 pub mod ownerstops;
+pub mod pagesdevices;
 pub mod pagesfolders;
 pub mod pageslive;
 pub mod pagessshfolders;
