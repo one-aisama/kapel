@@ -6,13 +6,17 @@ pub mod help;
 pub mod home;
 pub mod input;
 pub mod slash;
+pub mod top;
 
 use crate::app::App;
-use crate::draw::modal::Marks;
+use crate::draw::modal::{self, Extra, Marks};
+use crate::draw::view::fit;
 use crate::draw::widgets::{fill, hint_spans, put, put_spans};
+use crate::pages::{Win, implementation};
 use crate::text::t;
 use crate::theme;
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 /// Rows and columns of the screen. The top line, input box and footer span the same columns.
@@ -59,6 +63,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         return;
     }
     let l = layout(area);
+    top::draw(buf, &l, app);
     if !app.home {
         conversation::draw(buf, &l, app);
     } else if app.win().is_none() {
@@ -68,7 +73,27 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     slash::draw(buf, &l, app);
     let hints = hint_spans(&footer::hints(app), true, "  │  ");
     put_spans(buf, l.x0, l.foot, &hints, l.input.width);
+    if let Some(win) = app.win().cloned() {
+        window(buf, area, app, &win);
+    }
     help::draw(buf, area, app);
+}
+
+/// The window of the top page, with the confirm text or the toast as its message line.
+fn window(buf: &mut Buffer, area: Rect, app: &mut App, win: &Win) {
+    let mut view = implementation(&win.page).view(app, win);
+    fit(&mut view.rows);
+    fit(&mut view.panel);
+    let confirm = app.confirm.clone().map(|text| (text, theme::accent()));
+    let toast = app.toast.clone().map(|text| (text, theme::bright()));
+    let extra = Extra {
+        sel: win.sel,
+        search: (win.query.clone(), win.searching),
+        msg: confirm.or(toast),
+        edit: app.edit.as_ref().map(|e| (t(&e.label), e.text.clone())),
+    };
+    let title = app.title();
+    modal::render(buf, area, &title, &view, &extra, &mut app.hits, &mut app.marks);
 }
 
 #[cfg(test)]
@@ -78,6 +103,20 @@ mod tests {
     use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+
+    #[test]
+    fn the_top_line_ends_at_the_input_box_edge() {
+        let mut app = App::new(Box::new(Offline));
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).expect("terminal");
+        terminal.draw(|f| draw(f, &mut app)).expect("frame");
+        let l = layout(Rect::new(0, 0, 160, 48));
+        let buf = terminal.backend().buffer();
+        let line: String = (0..l.input.right()).map(|x| buf[(x, l.top)].symbol()).collect();
+        assert!(line.contains(&t("shell.no_session")) && line.ends_with(&t("shell.menu")));
+        let menu = app.hits.iter().find(|(_, hit)| *hit == Hit::Menu).expect("hit").0;
+        assert_eq!(menu.right(), l.input.right());
+        assert!((l.input.right()..160).all(|x| buf[(x, l.top)].symbol() == " "));
+    }
 
     #[test]
     fn a_small_terminal_shows_only_the_message() {

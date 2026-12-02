@@ -1,1 +1,4 @@
 # TUI texts of the area `shell` (Russian).
+notices = "Уведомления: "
+menu = "[Меню]"
+no_session = "нет сессии"
