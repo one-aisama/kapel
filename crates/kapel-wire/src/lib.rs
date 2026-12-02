@@ -33,6 +33,7 @@ pub mod gateresult;
 pub mod giveout;
 pub mod guardcrash;
 mod handin;
+pub mod helpwire;
 pub mod inbox;
 pub mod keeperwire;
 #[cfg(test)]
