@@ -415,7 +415,7 @@ fn full_run(
         if !green {
             return Ok(None);
         }
-        enlist(core, ctx.plan)?;
+        enlist(core, ctx.project, ctx.plan)?;
         if !gives_out(ctx.project, core.events_after(0)) {
             let proof = MoveProof {
                 merged: true,
@@ -426,6 +426,7 @@ fn full_run(
         }
         let results = finish_and_give_out(
             core,
+            ctx.project,
             ctx.plan,
             &unit,
             green,

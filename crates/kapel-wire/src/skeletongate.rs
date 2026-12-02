@@ -111,7 +111,7 @@ mod tests {
         for passed in Step::all().into_iter().take_while(|s| *s != Step::Skeleton) {
             core.record(step_event("demo", passed, who()))?;
         }
-        enlist(&mut core, &plan).map_err(|e| format!("{e:?}"))?;
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
         let recorded = core.events_after(0).len();
         let project = "demo".into();
         assert_eq!(next(&mut core, &plan)?, [StepOutcome::AwaitingSkeleton { project }]);
@@ -132,7 +132,7 @@ mod tests {
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
             register(&mut core, ProjectKind::New)?;
-            enlist(&mut core, &plan).map_err(|e| format!("{e:?}"))?;
+            enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
             let proof = MoveProof {
                 merged: false,
                 full_run_green: false,
