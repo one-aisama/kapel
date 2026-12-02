@@ -13296,7 +13296,7 @@ what = """R-079, R-041. New module crates/kapel/src/rollbackjob.rs, not yet hook
 id = "U-1140"
 item = "P-008"
 title = "kapel: a red full run stops the merge queue and rolls the guilty unit back"
-deps = ["U-1139"]
+deps = ["U-1255"]
 files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/red_full_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -14535,3 +14535,25 @@ files = ["crates/kapel/src/reviews.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-096, R-117. In crates/kapel/src/reviews.rs add Pending.version (set with wire_guard::package_version when the gate thread is spawned, before the run) and call wire_guard::record_crashes(core, ctx.project, unit, self.version, &run.crashed) when the gate thread is joined; the gate result stays not green. Keep the edit small. Test in reviews.rs (required, the reviewers asked for it): with a real journal holding a system and a unit given out in it, a spawn closure returning a GateRun with a crashed step named `system check <id>` makes advance leave a guard_crashed record and a package_restored record in the journal, and the unit is not passed. Draft: the dropped unit's reviews.rs edit is on branch unit/U-1119 (`git diff main...unit/U-1119 -- crates/kapel/src/reviews.rs`); take it and add the test."""
+
+# ---------- cut of U-1139 by the center: SC-80B: over the size limit (about 241 counted lines). U-1139 dropped; its draft is on unit/U-1139.
+
+[[unit]]
+id = "U-1254"
+item = "P-008"
+title = "kapel: the revert of a guilty merge is made and checked in a fresh clone"
+deps = ["U-1138"]
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-079, R-041. New module crates/kapel/src/rollbackjob.rs, not yet hooked in: the small git helper and spawn_rollback, which reverts the guilty merge in a fresh clone, fetches the branch into the repository, and checks it with mergejob::check (make it pub(crate)). A conflict, a red gate or a gate with no result is an error result, never a pass. Tests on a small repository: a green revert gives a checked result; a red revert and a conflict give errors. Draft: the dropped unit's code is on branch unit/U-1139 (`git show unit/U-1139:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1255"
+item = "P-008"
+title = "kapel: the reverted main is moved through the merge gate and the unit is rolled back"
+deps = ["U-1254"]
+files = ["crates/kapel/src/rollbackjob.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-079, R-041, R-118. In crates/kapel/src/rollbackjob.rs add move_main, the event note helper and settle_rollback: it moves main through admit_and_move, then moves the unit to RolledBack from Merged or from Done and records the unit_rolled_back and fix_unit_needed events; an error result, a moved main or a faulted journal records rollback_failed and leaves main and the status. Tests: a green revert moves main and rolls the unit back from merged and from done; a red revert leaves main and the status; a journal that is closed to writing leaves main. Draft: the dropped unit's code is on branch unit/U-1139 (`git show unit/U-1139:<path>`); take only this part."""
