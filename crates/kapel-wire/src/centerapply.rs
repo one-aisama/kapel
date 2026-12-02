@@ -3,7 +3,7 @@
 use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centercase::Case;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_core::failures::stuck_analysis;
 use kapel_gate::counter::CounterSettings;
@@ -58,7 +58,7 @@ pub fn apply_rework(
             let reason = format!("unit {unit} had {limit} reworks: cut it finer, withdraw it or ask");
             return Err(ApplyError::Refused(reason));
         }
-        let status = State::from_events(events).status(unit);
+        let status = State::from_events(events).status_in(project, unit);
         let data = json!({"outcome": "rework", "note": note});
         record_decision(core, project, session, case, data)?;
         let (to, run_again) = match status {
@@ -77,7 +77,7 @@ pub fn apply_rework(
                 merged: false,
                 full_run_green: false,
             };
-            let moved = record_move(core, unit, to, Role::Program, &proof);
+            let moved = record_move_in(core, project, unit, to, Role::Program, &proof);
             moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         let signal = || Signal::Rework { unit: unit.to_string() };
@@ -99,7 +99,7 @@ pub(crate) fn record_decision(
     fields.insert("case".to_string(), json!(case.kind.name()));
     let mut texts = ["note", "reason", "question"].iter().filter_map(|key| fields.get(*key));
     let text = texts.find_map(Value::as_str).unwrap_or_default().to_string();
-    let stuck = State::from_events(core.events_after(0)).status(&case.unit) == Some(UnitStatus::Stuck);
+    let stuck = State::from_events(core.events_after(0)).status_in(project, &case.unit) == Some(UnitStatus::Stuck);
     let mut decision = draft_in(project, "center_decision", Role::Center, Some(&case.unit), data);
     decision.who.session = Some(session.to_string());
     decision.cause = Some(case.seq);
@@ -126,6 +126,7 @@ pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reaso
 mod tests {
     use super::*;
     use crate::centercase::open_cases;
+    use crate::status;
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
     use kapel_journal::Event;
@@ -141,7 +142,7 @@ mod tests {
             full_run_green: false,
         };
         for to in path {
-            record_move(core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         Ok(())
     }
@@ -211,6 +212,30 @@ mod tests {
             }
             assert_eq!(events.iter().map(seen).collect::<Vec<_>>(), want, "row {row}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_decision_reads_the_status_of_its_own_project() -> R {
+        let (_dir, mut core, case) = with_case("two-projects", &[InList, Running, Stuck])?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let first = status::status_event_in("app", "U-1", None, InList, Role::Program, &proof);
+        core.record(first.map_err(|e| format!("{e:?}"))?)?;
+        let before = core.events_after(0).len();
+        record_decision(&mut core, "web", "s-1", &case, json!({"note": "n"})).map_err(|e| format!("{e:?}"))?;
+        let kinds: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .skip(before)
+            .map(|e| e.event().kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["center_decision", "stuck_analysis"]);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("app", "U-1"), Some(InList));
+        assert_eq!(state.status_in("web", "U-1"), Some(Stuck));
         Ok(())
     }
 
@@ -286,7 +311,7 @@ mod tests {
             let data = json!({"outcome": "rework", "note": "n", "case": "stuck"});
             assert_eq!(new.first().and_then(|e| e.data.clone()), Some(data), "row {row}");
             let state = State::from_events(core.events_after(0));
-            assert_eq!(state.status("U-1"), Some(status), "row {row}");
+            assert_eq!(state.status_in("web", "U-1"), Some(status), "row {row}");
         }
         Ok(())
     }

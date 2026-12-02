@@ -84,7 +84,7 @@ mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::centercase::CaseKind;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::word::word_event;
     use kapel_journal::{Event, KAPEL_WIDE};
@@ -130,7 +130,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
-            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "web", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let text = format!(
             "wave=1\n[[item]]\nid='P'\ntitle='t'\nwave=1\nview={view}\n\
