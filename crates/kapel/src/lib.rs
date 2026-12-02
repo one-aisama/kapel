@@ -23,6 +23,7 @@ pub mod queued;
 pub mod recover;
 pub mod remoteclone;
 pub mod remoteconnect;
+pub mod remotefeed;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
