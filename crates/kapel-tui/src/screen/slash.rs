@@ -207,7 +207,7 @@ mod tests {
     use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::KeyEvent;
+    use ratatui::crossterm::event::{KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     /// Types the text in the work area of a sample session, moves down and presses Enter.
     fn entered(text: &str, down: usize) -> App {
@@ -253,6 +253,35 @@ mod tests {
     fn a_project_command_with_a_name_opens_the_tab() {
         let app = entered("/project shop-bot structure", 0);
         assert_eq!(top(&app), Some((Page::Project("shop-bot".to_owned()), 2)));
+    }
+
+    #[test]
+    fn a_project_command_with_a_tab_and_no_name_opens_the_current_project() {
+        let mut app = App::new(Box::new(Sample::default()));
+        app.open_session("crm-sync");
+        app.input = "/project structure".to_owned();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.input.is_empty());
+        assert_eq!(top(&app), Some((Page::Project("crm-sync".to_owned()), 2)));
+    }
+
+    #[test]
+    fn a_click_on_a_row_of_the_drawn_list_runs_its_command() {
+        let mut app = App::new(Box::new(Sample::default()));
+        app.open_session("shop-bot");
+        app.input = "/".to_owned();
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).expect("terminal");
+        terminal.draw(|f| crate::screen::draw(f, &mut app)).expect("frame");
+        let sessions = |(_, hit): &&(Rect, Hit)| matches!(hit, Hit::Slash(4));
+        let (row, _) = *app.hits.iter().find(sessions).expect("the row of /sessions");
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: row.x + 4,
+            row: row.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(app.input.is_empty());
+        assert_eq!(top(&app), Some((Page::Sessions, 0)));
     }
 
     #[test]
