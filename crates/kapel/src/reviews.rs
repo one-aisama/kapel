@@ -469,6 +469,7 @@ mod tests {
                     step: "system check style".into(),
                     exit: -9,
                 }],
+                limiter_busy: false,
             })
         };
         while reviews.pending["U-1"].gate.is_none() {
