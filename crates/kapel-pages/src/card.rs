@@ -136,7 +136,7 @@ mod tests {
                 json!({"status": status}),
             )?;
         }
-        let state = project_state(&core.events_after(0), "p", 0);
+        let state = project_state(core.events_after(0), "p", 0);
         let tokens = |model: &str, tokens| ModelTokens {
             model: model.into(),
             tokens,
