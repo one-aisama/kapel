@@ -184,7 +184,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         return Err("the merge commit does not hold the queued change".to_owned());
     }
     let (repo, main) = (&ask.repo, &ask.main_branch);
-    match admit_and_move(core, &mut queue, &check, &tree, repo, main, &new) {
+    match admit_and_move(core, &ask.project, &mut queue, &check, &tree, repo, main, &new) {
         Ok(admitted) => {
             crate::wire_versions::published(core, &ask.project, &new);
             let codemap_built = ask.code_map.is_some();
