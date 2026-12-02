@@ -137,6 +137,7 @@ impl Pending {
                         event.commit = Some(self.commit.clone());
                         record(core, event);
                     }
+                    crate::wire_help::record_triggers(core, ctx.project, &run.gate);
                     self.gate = Some(run.gate);
                 }
                 running => self.thread = running,

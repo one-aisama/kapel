@@ -294,6 +294,7 @@ impl Feed for LocalFeed {
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
+        crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
         self.rollbacks
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);

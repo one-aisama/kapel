@@ -445,6 +445,7 @@
 | `crates/kapel/src/wire_basereview.rs` | The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057). |
 | `crates/kapel/src/wire_devices.rs` | The local device joins the event journal as a device_added event (R-098). |
 | `crates/kapel/src/wire_health.rs` | The top line of `kapel status` that shows a journal write failure, and the serving loop's retry of it (R-103). |
+| `crates/kapel/src/wire_help.rs` | Red system checks count as triggers; "did not help" commands of the owner become marks (R-089, R-097). |
 | `crates/kapel/src/wire_projectcli.rs` | Program commands that register a project and record its template steps on the journal of a stopped core (R-108, R-109, R-110). |
 | `crates/kapel/src/wire_register.rs` | Registration of a project in the common journal, with the default environment package (R-108). |
 | `crates/kapel/src/wire_rollback.rs` | A rollback of a version goes through the merge gate and the queue like a unit (R-082). |
