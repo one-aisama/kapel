@@ -7,17 +7,7 @@ use serde_json::{Value, json};
 
 /// Records what the check of the local device said about its card; what the journal already says is not repeated.
 pub fn record_local_check(core: &mut Core, card: &DeviceCard, verdict: &Verdict) -> Result<(), CoreError> {
-    let data = json!({
-        "os": format!("{:?}", card.os).to_lowercase(),
-        "os_version": card.os_version,
-        "memory_mib": card.memory_mib,
-        "cores": card.processor.cores,
-        "cpu_model": card.processor.model,
-        "programs": card.programs,
-        "env_version": card.env_version,
-        "projects": card.projects,
-        "kind": if card.kind == Kind::Cloud { "cloud" } else { "own" },
-    });
+    let data = card_data(card);
     let added = latest(core, card, &["device_added"]).is_none_or(|(_, old)| old.as_ref() != Some(&data));
     if added {
         core.record(device_event("device_added", &card.id, data))?;
@@ -39,6 +29,21 @@ pub fn record_local_check(core: &mut Core, card: &DeviceCard, verdict: &Verdict)
     Ok(())
 }
 
+/// The data of the `device_added` event that describes the card.
+pub(crate) fn card_data(card: &DeviceCard) -> Value {
+    json!({
+        "os": format!("{:?}", card.os).to_lowercase(),
+        "os_version": card.os_version,
+        "memory_mib": card.memory_mib,
+        "cores": card.processor.cores,
+        "cpu_model": card.processor.model,
+        "programs": card.programs,
+        "env_version": card.env_version,
+        "projects": card.projects,
+        "kind": if card.kind == Kind::Cloud { "cloud" } else { "own" },
+    })
+}
+
 /// The kind and data of the latest event of the card's device that has one of the kinds.
 fn latest(core: &Core, card: &DeviceCard, kinds: &[&str]) -> Option<(String, Option<Value>)> {
     let mut events = core.events_after(0).iter().map(|r| r.event());
@@ -54,11 +59,21 @@ mod tests {
     use kapel_device::{DeviceId, Os, Processor};
     use std::collections::BTreeMap;
 
+    /// A temp folder, removed on drop, also when an assert fails.
+    struct Folder(std::path::PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn a_confirmation_is_recorded_once_and_a_rejection_takes_local_out() -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-devjournal-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
-        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let folder = Folder(dir);
+        let mut core = Core::open(&folder.0.join("journal.jsonl"))?;
         let card = DeviceCard {
             id: DeviceId::new("local").map_err(|e| e.to_string())?,
             os: Os::Linux,
@@ -92,7 +107,6 @@ mod tests {
         assert!(views.is_empty());
         let reason = latest(&core, &card, &["device_rejected"]).and_then(|(_, data)| data);
         assert_eq!(reason, Some(json!({"reason": "memory_overstated,claude_missing"})));
-        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
