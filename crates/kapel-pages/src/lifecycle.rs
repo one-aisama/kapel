@@ -36,6 +36,7 @@ fn done(core: &Core, project: &str, kind: &str) -> Done {
 pub fn archive(core: &mut Core, list: &mut RunList, live: &mut dyn Live, project: &str) -> Result<Done, Refusal> {
     let archived = archive_project(core, list, project, owner()).map_err(refusal)?;
     live.close_sessions(&archived.closed_sessions);
+    live.left_queue(&archived.left_queue);
     Ok(done(core, project, "project_archived"))
 }
 
@@ -56,8 +57,11 @@ mod tests {
     use super::*;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
+    use kapel_model::UnitStatus;
+    use kapel_plan::MoveProof;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
+    use kapel_wire::status::record_move_in;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -73,11 +77,14 @@ mod tests {
     }
 
     /// Remembers which sessions it was told to close.
-    struct Spy(Vec<String>);
+    struct Spy(Vec<String>, Vec<String>);
 
     impl Live for Spy {
         fn close_sessions(&mut self, numbers: &[String]) {
             self.0.extend(numbers.iter().cloned());
+        }
+        fn left_queue(&mut self, units: &[String]) {
+            self.1.extend(units.iter().cloned());
         }
     }
 
@@ -114,10 +121,34 @@ mod tests {
     }
 
     #[test]
+    fn archive_tells_live_which_units_left_the_merge_queue() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-leftqueue-{}", std::process::id())));
+        let mut core = journal(&dir)?;
+        let queued = json!({"seq": 0, "kind": "run_queued", "project": "p", "unit": "U-1", "who": {"role": "program"}, "data": {}});
+        core.record(serde_json::from_value(queued)?)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [
+            UnitStatus::InList,
+            UnitStatus::Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+        ] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let mut spy = Spy(Vec::new(), Vec::new());
+        archive(&mut core, &mut RunList::default(), &mut spy, "p").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(spy.1, ["U-1"]);
+        Ok(())
+    }
+
+    #[test]
     fn archive_and_return_follow_the_owner_and_a_bad_switch_journals_nothing() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-lifecycle-{}", std::process::id())));
         let mut core = journal(&dir)?;
-        let (mut list, mut spy) = (RunList::default(), Spy(Vec::new()));
+        let (mut list, mut spy) = (RunList::default(), Spy(Vec::new(), Vec::new()));
         let archived = archive(&mut core, &mut list, &mut spy, "p").map_err(|e| format!("{e:?}"))?;
         assert_eq!(spy.0, ["1"]);
         assert!(archived.seq.is_some_and(|s| s > 0));
