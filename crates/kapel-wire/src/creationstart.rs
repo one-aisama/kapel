@@ -25,12 +25,6 @@ pub enum CreationError {
     Session(SessionError),
 }
 
-impl From<SessionError> for CreationError {
-    fn from(why: SessionError) -> Self {
-        Self::Session(why)
-    }
-}
-
 /// The center session that creates the project: in its primary folder, on its primary connection.
 pub fn creation_record(events: &[Recorded], project: &str, ask: CreationAsk) -> Result<SessionRecord, CreationError> {
     let primary = project_folders(project, events)
@@ -48,7 +42,7 @@ pub fn creation_record(events: &[Recorded], project: &str, ask: CreationAsk) -> 
         permissions: ask.permissions,
         started_by: None,
     };
-    let mut record = SessionRecord::new(place, ask.system, ask.number)?;
+    let mut record = SessionRecord::new(place, ask.system, ask.number).map_err(CreationError::Session)?;
     record.connection = Some(connection);
     Ok(record)
 }
@@ -68,8 +62,6 @@ mod tests {
     use kapel_project::newproject::{FolderChoice, NewProject};
     use kapel_system::connection::Connection;
     use kapel_system::record::Author;
-
-    type Failure = Box<dyn std::error::Error>;
 
     fn who(role: Role) -> Who {
         Who {
@@ -94,7 +86,7 @@ mod tests {
     }
 
     /// A journal with the connection and system, then the project walked through the draft and created.
-    fn created(dir: &TestDir) -> Result<Core, Failure> {
+    fn created(dir: &TestDir) -> Result<Core, Box<dyn std::error::Error>> {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let connection = Connection {
             name: "a".into(),
@@ -128,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn the_session_starts_in_the_primary_folder_on_the_primary_connection() -> Result<(), Failure> {
+    fn the_session_starts_in_the_primary_folder_on_the_primary_connection() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("creationstart", "start")?;
         let mut core = created(&dir)?;
         let record = creation_record(core.events_after(0), "p", ask("m")).map_err(|e| format!("{e:?}"))?;
@@ -148,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_place_or_blank_model_is_refused() -> Result<(), Failure> {
+    fn a_missing_place_or_blank_model_is_refused() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("creationstart", "refused")?;
         let core = created(&dir)?;
         let events = core.events_after(0);
