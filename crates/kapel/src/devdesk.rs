@@ -1,0 +1,173 @@
+//! The device desk: the pool, the run list and the upkeep tick of the loop (R-060, R-063, R-115).
+
+use crate::devbeat::{Alive, Beater};
+use crate::devloss::sweep;
+use crate::devpool::DevicePool;
+use crate::runmirror::RunMirror;
+use crate::runwait::Waits;
+use kapel_core::core::{Core, CoreError};
+use kapel_device::DeviceId;
+use kapel_device::silent::heartbeat_withdrawn;
+use kapel_device::waitreason::WaitReason;
+use kapel_metrics::settings::Settings;
+use kapel_wire::inbox::waiting_from_events;
+use kapel_word::{Inbox, InboxItem};
+
+/// What the desk says about the next start: go ahead, or hold it back for a reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Free,
+    Waits(WaitReason),
+}
+
+pub struct DeviceDesk {
+    pub pool: DevicePool,
+    pub mirror: RunMirror,
+    pub inbox: Inbox,
+    beater: Beater,
+    #[expect(dead_code, reason = "the decision step, built next, notes the waits")]
+    waits: Waits,
+    alive: Box<dyn Alive + Send>,
+    project: String,
+}
+
+impl DeviceDesk {
+    /// Confirms the local device, then takes the pool, the run list and the open questions from the journal.
+    pub fn open(core: &mut Core, project: &str, alive: Box<dyn Alive + Send>) -> Result<Self, CoreError> {
+        DevicePool::confirm_local(core)?;
+        let events = core.events_after(0);
+        let mut inbox = Inbox::default();
+        for item in waiting_from_events(events).iter().filter(|w| w.project == project) {
+            let kind = serde_json::from_value(serde_json::Value::String(item.kind.clone())).ok();
+            let subject = item.waits_unit.as_deref().unwrap_or("-");
+            if let Some(Ok(item)) = kind.map(|k| InboxItem::new(&item.id, project, k, &item.title, subject)) {
+                let _duplicate = inbox.add(item);
+            }
+        }
+        Ok(Self {
+            pool: DevicePool::rebuild(events, project),
+            mirror: RunMirror::from_events(events, project),
+            inbox,
+            beater: Beater::default(),
+            waits: Waits::default(),
+            alive,
+            project: project.to_owned(),
+        })
+    }
+
+    /// One round of upkeep: the pool from the journal, the run list, the sign of life and the device loss.
+    pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+        let silent = settings.get("device_silent_secs").unwrap_or(120);
+        if silent == 0 {
+            let fault = "device_silent_secs must not be zero".to_owned();
+            return Err(CoreError::JournalFault(fault));
+        }
+        self.rebuild_pool(core);
+        self.mirror.follow(core, &self.pool.pool)?;
+        let probe = settings.get("device_probe_secs").unwrap_or(30);
+        self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
+        sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
+        // The decision for the next start goes here; until then the desk holds nothing back.
+        Ok(Verdict::Free)
+    }
+
+    /// The pool from the journal again, keeping each later sign of life: a rebuild knows only journal times.
+    fn rebuild_pool(&mut self, core: &Core) {
+        let mut fresh = DevicePool::rebuild(core.events_after(0), &self.project);
+        for name in self.pool.pool.all_ids() {
+            let Ok(id) = DeviceId::new(name) else { continue };
+            let Some(at) = self.pool.pool.last_seen(&id).max(fresh.pool.last_seen(&id)) else {
+                continue;
+            };
+            let _unknown = fresh
+                .pool
+                .touch(&id, at)
+                .or_else(|_retired| heartbeat_withdrawn(&mut fresh.pool, &id, at));
+        }
+        self.pool = fresh;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_runs::run::RunId;
+    use kapel_wire::device::device_event;
+    use kapel_wire::runevents::{record_run_queued, record_run_started};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    struct Answers(bool);
+
+    impl Alive for Answers {
+        fn alive(&mut self, _device: &str) -> bool {
+            self.0
+        }
+    }
+
+    /// A time far after every journal time.
+    const LATE: u64 = u64::MAX / 4;
+
+    /// A journal with the device `a` in the pool and run 1 going on it.
+    fn journal(tag: &str) -> Result<Core, Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-devdesk-{tag}-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        let id = DeviceId::new("a").map_err(|e| e.to_string())?;
+        let data = json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, data))?;
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
+        Ok(core)
+    }
+
+    fn vanished(core: &Core) -> usize {
+        let events = core.events_after(0).iter();
+        events.filter(|r| r.event().kind == "device_vanished").count()
+    }
+
+    #[test]
+    fn a_fresh_desk_is_free_and_keeps_the_sign_of_life_between_probes() -> R {
+        let mut core = journal("fresh")?;
+        let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let settings = Settings::default();
+        assert_eq!(desk.tick(&mut core, &settings, LATE)?, Verdict::Free);
+        assert_eq!(desk.tick(&mut core, &settings, LATE + 10)?, Verdict::Free);
+        assert_eq!(vanished(&core), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_silent_device_is_lost_and_its_run_waits_again() -> R {
+        let mut core = journal("lost")?;
+        let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(false)))?;
+        let settings = Settings::default();
+        desk.tick(&mut core, &settings, 5)?;
+        assert_eq!((vanished(&core), desk.mirror.list.runs().len()), (0, 0));
+        desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!((vanished(&core), desk.mirror.list.runs().len()), (1, 1));
+        assert!(desk.mirror.list.running_on("a").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_restart_gives_the_same_pool_and_list() -> R {
+        let mut core = journal("restart")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let shape = |d: DeviceDesk| {
+            let runs = (d.mirror.list.runs().to_vec(), d.mirror.list.running_on("a"));
+            (d.pool.views(&BTreeMap::new()), runs)
+        };
+        let first = shape(DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?);
+        let again = shape(DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?);
+        assert_eq!((first.0.len(), first.1.0.len()), (1, 1));
+        assert_eq!(first, again);
+        Ok(())
+    }
+}
