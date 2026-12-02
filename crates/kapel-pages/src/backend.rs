@@ -1,7 +1,7 @@
 //! The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127).
 
 use crate::live::Live;
-use crate::{card, connect, jobs, notices, projects, structure, tree, tuisettings};
+use crate::{card, connect, create, jobs, notices, projects, structure, tree, tuisettings};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_link::{DeviceRow, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings, Query};
@@ -96,6 +96,7 @@ impl<L: Live> Backend<L> {
             (Query::Devices, _) => Page::Devices(connect::devices(events)),
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
+            (Query::NewProjectChoices, _) => Page::NewProjectChoices(create::choices(events)),
             (Query::Notifications, _) => {
                 let mut items = notices::notifications(events, now_ms);
                 for item in &mut items {

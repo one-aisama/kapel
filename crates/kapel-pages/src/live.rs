@@ -18,6 +18,9 @@ pub trait Live: Send {
     fn folders(&mut self, _device: &str, _path: &str) -> Result<Folders, Refusal> {
         Err(Refusal::Unavailable("no folder browser here".to_string()))
     }
+    fn create_folder(&mut self, _device: &str, _path: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no folder browser here".to_string()))
+    }
     fn device_cards(&mut self) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
