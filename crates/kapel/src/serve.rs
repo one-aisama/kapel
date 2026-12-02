@@ -10,6 +10,7 @@ use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
 use kapel_journal::Who;
@@ -76,6 +77,7 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
     let pin = local_pin(&config_text, probed)?;
     let name = file.name.clone();
     register_existing(core, &name)?;
+    local_device_added(core).map_err(named("the record of the local device"))?;
     let mut settings = settings_from_events(core.events_after(0), &name).map_err(named("the journal's settings"))?;
     if settings.get_list(LIST) != Some(file.required_systems.as_slice()) {
         let since = SystemTime::now()
