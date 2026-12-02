@@ -114,7 +114,9 @@ fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
     let units_of = |kind: &str, status: Option<&str>| -> Vec<String> {
         let of_kind = views.iter().filter(|e| e.kind == kind);
         let of_status = of_kind.filter(|e| status.is_none_or(|s| e.data.as_ref().is_some_and(|d| d["status"] == s)));
-        of_status.filter_map(|e| e.unit.clone()).collect()
+        of_status
+            .filter_map(|e| Some(format!("{}/{}", e.project, e.unit.as_ref()?)))
+            .collect()
     };
     let merged: BTreeSet<String> = units_of("status", Some("merged")).into_iter().collect();
     let subcenters = views
@@ -128,7 +130,7 @@ fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
         .filter_map(|e| {
             let tokens = e.data.as_ref()?.get("tokens")?.as_u64()?;
             Some(TokenRecord {
-                unit: e.unit.clone()?,
+                unit: format!("{}/{}", e.project, e.unit.as_ref()?),
                 role: e.who.role,
                 tokens,
                 session: e.who.session.clone(),
@@ -418,6 +420,27 @@ mod tests {
         assert_eq!(value(&rows, MetricId::UnitCost, "unmerged_runs"), share);
         let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
         assert_eq!(ids, MetricId::ALL);
+        Ok(())
+    }
+
+    #[test]
+    fn same_unit_id_in_two_projects_does_not_mix() -> Result<(), Box<dyn Error>> {
+        let in_project = |project: &str, mut e: Value| {
+            e["project"] = project.into();
+            e
+        };
+        let tokens = ev("tokens_used", json!({"unit": "U-1", "data": {"tokens": 100}}));
+        let run = ev("run_finished", json!({"unit": "U-1", "run": "r"}));
+        let merged = ev("status", json!({"unit": "U-1", "data": {"status": "merged"}}));
+        let mut events = vec![in_project("q", merged)];
+        for e in [tokens, run] {
+            events.extend([in_project("p", e.clone()), in_project("q", e)]);
+        }
+        let rows = report(&written("mix", events)?, "p", 1000, 3600, ALL, &[]);
+        let num = Some(MetricValue::Number(100.0));
+        assert_eq!(value(&rows, MetricId::UnitCost, "other"), num);
+        let share = Some(MetricValue::Share { part: 1, whole: 2 });
+        assert_eq!(value(&rows, MetricId::UnitCost, "unmerged_runs"), share);
         Ok(())
     }
 
