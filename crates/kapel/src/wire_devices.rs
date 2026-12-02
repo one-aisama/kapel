@@ -5,7 +5,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_gate::required::system_name;
 use kapel_wire::device::device_event;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// MemTotal of /proc/meminfo in MiB; `None` where the file is absent or cannot be read.
 fn memory_mib() -> Option<u64> {
@@ -13,6 +13,18 @@ fn memory_mib() -> Option<u64> {
     let total = text.lines().find_map(|line| line.strip_prefix("MemTotal:"))?;
     let kib: u64 = total.split_whitespace().next()?.parse().ok()?;
     Some(kib / 1024)
+}
+
+/// The data of the local `device_added` event: what can be read of this device now.
+pub fn local_device_data() -> Value {
+    let mut data = json!({"os": system_name(local_os())});
+    if let Some(memory) = memory_mib() {
+        data["memory_mib"] = json!(memory);
+    }
+    if let Ok(cores) = std::thread::available_parallelism() {
+        data["cores"] = json!(cores.get());
+    }
+    data
 }
 
 /// Records `device_added` for the local device unless it is already added and not retired since;
@@ -23,17 +35,11 @@ pub fn local_device_added(core: &mut Core) -> Result<bool, CoreError> {
     let events = core.events_after(0).iter().map(|r| r.event());
     let mut ours = events.filter(|e| e.device.as_deref() == Some(id.as_str()));
     let last = ours.rfind(|e| matches!(e.kind.as_str(), "device_added" | "device_retired"));
-    let memory = memory_mib();
-    let known = |data: &serde_json::Value| memory.is_none() || data.get("memory_mib").is_some();
+    let data = local_device_data();
+    let readable = data.get("memory_mib").is_some();
+    let known = |old: &Value| !readable || old.get("memory_mib").is_some();
     if last.is_some_and(|e| e.kind == "device_added" && e.data.as_ref().is_some_and(known)) {
         return Ok(false);
-    }
-    let mut data = json!({"os": system_name(local_os())});
-    if let Some(memory) = memory {
-        data["memory_mib"] = json!(memory);
-    }
-    if let Ok(cores) = std::thread::available_parallelism() {
-        data["cores"] = json!(cores.get());
     }
     core.record(device_event("device_added", &id, data))?;
     Ok(true)
