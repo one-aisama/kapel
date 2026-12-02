@@ -1,6 +1,7 @@
 //! Keys of the interface: the global ones and those of the open window (R-121).
 
 use crate::app::App;
+use crate::layout::latin;
 use crate::pages::{Page, Win, implementation};
 use crate::screen::input;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -16,7 +17,12 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
-        match key.code {
+        // A Ctrl combination is a command, so it is read by the place of its key (R-128).
+        let code = match key.code {
+            KeyCode::Char(c) if ctrl => KeyCode::Char(latin(c)),
+            code => code,
+        };
+        match code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('k') if ctrl => self.go_home(),
             KeyCode::Char('w') if ctrl => self.go(Page::Notices),
@@ -81,7 +87,7 @@ impl App {
                 }
             }
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c) => page.action(self, &win, c),
+            KeyCode::Char(c) => page.action(self, &win, latin(c)),
             _ => {}
         }
     }
@@ -125,9 +131,66 @@ fn search_key(win: &mut Win, code: KeyCode) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::shot::{ctrl, press as press_all, render_text, sample_app, typed};
     use crate::source::Offline;
+    use crate::text::t;
+
+    /// The text as the same keys type it in the Russian layout.
+    pub(crate) fn russian(text: &str) -> String {
+        let (russian, keys) = (t("keys.ru_row"), t("keys.latin_row"));
+        let of = |c| keys.chars().zip(russian.chars()).find(|&(key, _)| key == c);
+        text.chars().map(|c| of(c).map_or(c, |(_, r)| r)).collect()
+    }
+
+    /// The frame and the quit flag after the page's keys.
+    fn outcome(open: fn(&mut App), keys: &str, with_ctrl: bool) -> (String, bool) {
+        let mut app = sample_app();
+        open(&mut app);
+        if with_ctrl {
+            keys.chars().for_each(|c| ctrl(&mut app, c));
+        } else {
+            typed(&mut app, keys);
+        }
+        (render_text(&mut app, 160, 48), app.quit)
+    }
+
+    #[test]
+    fn the_letter_keys_of_five_pages_work_in_the_russian_layout() {
+        let release: fn(&mut App) = |app| {
+            app.go(Page::Notices);
+            press_all(app, &[KeyCode::Down]);
+        };
+        let cases: [(fn(&mut App), &str, bool); 8] = [
+            (|app| app.go(Page::Projects), "f", false),
+            (release, "y", false),
+            (release, "n", false),
+            (|app| app.project_page("crm-sync", 0), "a", false),
+            (|app| app.project_page("crm-sync", 0), "aa", false),
+            (|app| app.go(Page::Sessions), "w", true),
+            (|app| app.go(Page::Settings), "k", true),
+            (|app| app.go(Page::Settings), "s", true),
+        ];
+        for (open, keys, with_ctrl) in cases {
+            let expected = outcome(open, keys, with_ctrl);
+            assert_ne!(expected, outcome(open, "", false), "{keys} does nothing");
+            assert_eq!(outcome(open, &russian(keys), with_ctrl), expected, "{keys}");
+        }
+        assert!(outcome(|_| {}, &russian("c"), true).1);
+    }
+
+    #[test]
+    fn typed_text_keeps_its_characters() {
+        let text = russian("fyna");
+        let mut app = sample_app();
+        typed(&mut app, &text);
+        assert_eq!(app.input, text);
+        app.go(Page::Projects);
+        typed(&mut app, "/");
+        typed(&mut app, &text);
+        assert_eq!(app.win().map(|w| w.query.clone()), Some(text));
+    }
 
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::from(code));
