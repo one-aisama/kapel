@@ -155,6 +155,18 @@ impl CardSource for Sample {
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         self.card.info.systems.clone()
     }
+
+    fn set_project_system(&mut self, project: &str, system: &str) -> Result<(), Refusal> {
+        self.card.info.set_system(project, system)
+    }
+
+    fn cycle_link_model(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
+        self.card.info.cycle(project, link, true)
+    }
+
+    fn cycle_link_effort(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
+        self.card.info.cycle(project, link, false)
+    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::data::Refusal;
 use crate::data::card::{CardInfo, Folder, Link, LinkState, TokenUse};
+
+const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
+const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
 /// Sample state: the information of every project and the systems to choose.
 pub struct State {
@@ -61,5 +65,64 @@ impl Default for State {
                 .into(),
             systems: vec![pair("Standard build", "Full cycle"), pair("Light build", "Short cycle")],
         }
+    }
+}
+
+/// The value after `current` in `order`, wrapping; the first one for an unknown value.
+fn next(order: &[&str], current: &str) -> String {
+    let at = order.iter().position(|v| *v == current).map_or(0, |i| i + 1);
+    order[at % order.len()].to_owned()
+}
+
+impl State {
+    pub fn set_system(&mut self, project: &str, system: &str) -> Result<(), Refusal> {
+        if !self.systems.iter().any(|(n, _)| n == system) {
+            return Err(Refusal::NotFound);
+        }
+        self.infos.get_mut(project).ok_or(Refusal::NotFound)?.system = system.to_owned();
+        Ok(())
+    }
+
+    /// Moves the model of the link when `model` is set, its effort otherwise.
+    pub fn cycle(&mut self, project: &str, link: &str, model: bool) -> Result<(), Refusal> {
+        let links = &mut self.infos.get_mut(project).ok_or(Refusal::NotFound)?.links;
+        let l = links.iter_mut().find(|l| l.id == link).ok_or(Refusal::NotFound)?;
+        if model {
+            l.model = next(&MODELS, &l.model);
+        } else {
+            l.effort = next(&EFFORTS, &l.effort);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::card::CardSource;
+    use crate::sample::Sample;
+
+    #[test]
+    fn the_model_cycles_opus_sonnet_haiku() {
+        let mut sample = Sample::default();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(sample.cycle_link_model("shop-bot", "claude-main"), Ok(()));
+            seen.push(sample.card_info("shop-bot").map(|i| i.links[0].model.clone()));
+        }
+        assert_eq!(seen, ["sonnet", "haiku", "opus"].map(|m| Some(m.to_owned())));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-main"), Ok(()));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "nope"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn an_unknown_system_is_not_found() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.set_project_system("shop-bot", "Nothing"), Err(Refusal::NotFound));
+        assert_eq!(sample.set_project_system("shop-bot", "Light build"), Ok(()));
+        assert_eq!(
+            sample.card_info("shop-bot").map(|i| i.system),
+            Some("Light build".to_owned())
+        );
     }
 }
