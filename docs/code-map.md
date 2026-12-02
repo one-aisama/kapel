@@ -23,6 +23,7 @@
 | `crates/kapel-code/src/types.rs` | Weakened types in a diff, found by recorded signs (R-052). |
 | `crates/kapel-core/src/channel.rs` | Local channel layer: one socket API on Linux and Windows, the one place of the core that knows the OS. |
 | `crates/kapel-core/src/channel_acl.rs` | Windows access lists: restrict a file to the current user. |
+| `crates/kapel-core/src/client.rs` | CoreLink: the TUI's link to the core over its local socket (R-010, R-125). |
 | `crates/kapel-core/src/codec.rs` | Line codec of the client protocol: one JSON object per line. |
 | `crates/kapel-core/src/core.rs` | Core state: the journal opened, its events read, and the unit list rebuilt from them. |
 | `crates/kapel-core/src/failures.rs` | Records of the core's own failures: start, clean stop, guard crash, stuck-unit analysis (R-116, R-117, R-119). |
@@ -301,6 +302,7 @@
 | `crates/kapel-wire/src/centerapply.rs` | The center's decision on a case, or its give-up, written to the journal (R-119, R-091, R-099). |
 | `crates/kapel-wire/src/centerask.rs` | The center asks the owner about a unit: the decision, the inbox item and the wait (R-018, R-019, R-017). |
 | `crates/kapel-wire/src/centercase.rs` | The units that wait for the center, read from the journal (R-014, R-091, R-119). |
+| `crates/kapel-wire/src/centercutapply.rs` | The center's cut of a unit into finer ones, carried out in the journal (R-035, R-043, R-048, R-031). |
 | `crates/kapel-wire/src/centerfacts.rs` | The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091). |
 | `crates/kapel-wire/src/centerplan.rs` | The plan with the center's cuts applied: a view of the plan from the journal (R-031). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
@@ -334,6 +336,7 @@
 | `crates/kapel-wire/src/mergeapply.rs` | A merge outcome moves the merged units to Merged and the failed one to RolledBack (R-041, R-075, R-099). |
 | `crates/kapel-wire/src/mergerun.rs` | Merge run: the merge of the unit branch in a merge folder at main's tip (R-041, R-076, R-077). |
 | `crates/kapel-wire/src/mergetestmap.rs` | Test fake of a checked tree whose code map is fresh, shared by the merge tests (R-076). |
+| `crates/kapel-wire/src/metricsreport.rs` | Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/planjournal.rs` | Changes of the plan file recorded in the journal as program events (R-098). |
@@ -379,6 +382,7 @@
 | `crates/kapel-word/src/reason.rs` | The four reasons to call the owner, the triggers that raise them and a call counter (R-018). |
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
+| `crates/kapel/src/centerlaunch.rs` | The launch of a center session on this device (R-014, R-091, R-005, R-016). |
 | `crates/kapel/src/claudeargs.rs` | The command line of a Claude Code session: its flags and the local launch (R-005, R-013, R-057). |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-057, R-061, R-083). |

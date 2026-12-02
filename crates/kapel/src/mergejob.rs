@@ -87,9 +87,12 @@ fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, M
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
                         prepare_output: None,
+                        crashed: Vec::new(),
                     },
                 };
-                let GateRun { gate, prepare_output } = run;
+                let GateRun {
+                    gate, prepare_output, ..
+                } = run;
                 Ok(Checked::Merged {
                     old,
                     new,
