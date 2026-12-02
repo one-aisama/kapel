@@ -114,11 +114,14 @@ fn a_faulted_journal_stops_the_turn_and_the_gate_works_after_recovery() -> R {
     }
     core.fail_journal_for_tests("disk full");
     let main = git(&repo, &["rev-parse", "main"])?;
-    for _ in 0..10 {
+    // Long enough for an unfaulted merge with the stand-in to finish.
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
         assert!(driver.turn(&mut core).is_empty());
+        std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
-    assert_ne!(status(&core), Some(UnitStatus::Done));
+    assert_eq!(status(&core), Some(UnitStatus::InMergeQueue));
 
     fs::set_permissions(&journal, Permissions::from_mode(0o600))?;
     assert!(turn_until(&mut driver, &mut core, |c| status(c) == Some(UnitStatus::Done)));
