@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use super::{Sample, sessions};
+use super::{Sample, processes, sessions};
 use crate::data::Refusal;
 use crate::data::sessions::Question;
-use crate::data::work::{Message, WorkSource};
+use crate::data::work::{Background, Message, WorkSource};
 
 /// The agent's canned reply to every message of the owner.
 const REPLY: &str = "Accepted. The work is running; the result will be here when the job ends.";
@@ -69,6 +69,10 @@ impl WorkSource for Sample {
     fn conversation(&self, id: &str) -> Vec<Message> {
         let found = self.work.conversations.get(id);
         found.cloned().unwrap_or_default()
+    }
+
+    fn background(&self) -> Background {
+        processes::background(&self.processes.jobs)
     }
 
     fn send(&mut self, id: &str, text: &str) -> Result<(), Refusal> {

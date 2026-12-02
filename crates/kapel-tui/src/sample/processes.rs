@@ -2,6 +2,7 @@
 
 use super::Sample;
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
+use crate::data::work::{Background, WorkSource};
 
 use JobState::{Active, Done, Failed, Queued};
 
@@ -28,7 +29,7 @@ fn job(id: &str, project: &str, what: &str, device: &str, state: JobState, time:
 
 /// Sample state of the Processes page.
 pub struct State {
-    jobs: Vec<Job>,
+    pub(super) jobs: Vec<Job>,
 }
 
 impl Default for State {
@@ -73,6 +74,16 @@ impl ProcessSource for Sample {
     }
 }
 
+/// The jobs and merges that run or wait, as the work area shows them.
+pub fn background(jobs: &[Job]) -> Background {
+    let count = |state, merge| jobs.iter().filter(|j| j.state == state && j.merge == merge).count();
+    Background {
+        jobs: count(Active, false),
+        queued: count(Queued, false),
+        merges: count(Active, true) + count(Queued, true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +95,18 @@ mod tests {
         let expected = [("desk-linux", 2), ("console-linux", 2), ("laptop-windows", 0)];
         assert_eq!(busy, expected.map(|(n, b)| (n.to_owned(), b)));
         assert!(sample.jobs().iter().any(|j| !j.state.live()));
+    }
+
+    #[test]
+    fn background_counts_merges_apart_from_jobs() {
+        let background = Sample::default().background();
+        assert_eq!(
+            background,
+            Background {
+                jobs: 3,
+                queued: 3,
+                merges: 1
+            }
+        );
     }
 }
