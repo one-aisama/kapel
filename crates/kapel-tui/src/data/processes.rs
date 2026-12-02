@@ -1,4 +1,87 @@
 //! Data and actions of the Processes page (R-125).
 
+use crate::text::t;
+
+/// Where a job stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum JobState {
+    Active,
+    Queued,
+    Done,
+    Failed,
+}
+
+impl JobState {
+    /// The visible name of the state.
+    pub fn label(self) -> String {
+        t(match self {
+            Self::Active => "common.job_active",
+            Self::Queued => "common.job_queued",
+            Self::Done => "common.job_done",
+            Self::Failed => "common.job_failed",
+        })
+    }
+
+    /// Whether the job still runs or waits.
+    pub fn live(self) -> bool {
+        matches!(self, Self::Active | Self::Queued)
+    }
+}
+
+/// A job on a machine: tests, a build or a merge.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Job {
+    pub id: String,
+    pub project: String,
+    pub what: String,
+    pub device: String,
+    pub state: JobState,
+    /// Running time, or the finish time of a finished job.
+    pub time: String,
+    /// Id of the session that started the job.
+    pub session: Option<String>,
+    pub merge: bool,
+}
+
+/// A machine that runs jobs.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Machine {
+    pub name: String,
+    /// Slots taken by active jobs.
+    pub busy: usize,
+    pub slots: usize,
+    pub mem_used_gb: u32,
+    pub mem_total_gb: u32,
+    pub cpu_percent: u32,
+    pub withdrawn: bool,
+}
+
 /// What the Processes page reads and does.
-pub trait ProcessSource {}
+pub trait ProcessSource {
+    fn machines(&self) -> Vec<Machine> {
+        Vec::new()
+    }
+
+    fn jobs(&self) -> Vec<Job> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Empty;
+    impl ProcessSource for Empty {}
+
+    #[test]
+    fn states_have_labels_and_only_unfinished_ones_are_live() {
+        let states = [JobState::Active, JobState::Queued, JobState::Done, JobState::Failed];
+        let keys = ["active", "queued", "done", "failed"];
+        for (state, key) in states.into_iter().zip(keys) {
+            assert_eq!(state.label(), t(&format!("common.job_{key}")));
+        }
+        assert_eq!(states.map(JobState::live), [true, true, false, false]);
+        assert!(Empty.machines().is_empty() && Empty.jobs().is_empty());
+    }
+}
