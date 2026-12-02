@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::projectfiles::load_project;
+use crate::wire_skeleton::run_skeleton;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
@@ -14,6 +15,7 @@ use kapel_project::steplog;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
+use kapel_runs::local::Limiter;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::word::words_from_events;
 
@@ -26,7 +28,14 @@ fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::
 }
 
 /// Checks the step against the files of the project folder; returns the event for the caller to append.
-pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step) -> Result<Event, String> {
+/// The Skeleton step runs its parts through `limiter`.
+pub fn record_step(
+    project_dir: &Path,
+    events: &[Recorded],
+    who: Who,
+    step: Step,
+    limiter: &Limiter,
+) -> Result<Event, String> {
     let files = load_project(project_dir)?;
     let project = files.file.name.as_str();
     let record = |evidence: Evidence| {
@@ -88,6 +97,10 @@ pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step
                 baseline,
             })
         }
+        Step::Skeleton => {
+            let skeleton = run_skeleton(&files, limiter)?;
+            record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))
+        }
         Step::Plan => record(Evidence::Plan {
             items: files.plan.items.len(),
         }),
@@ -96,7 +109,7 @@ pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::wire_register::register_event;
     use kapel_journal::{Journal, read_all};
@@ -165,10 +178,10 @@ decision = { owner = { option = 0 } }"#,
     }
 
     /// A temp project folder with a journal of its registration; removed when dropped.
-    struct Dir(PathBuf, Journal);
+    pub(crate) struct Dir(pub(crate) PathBuf, Journal);
 
     impl Dir {
-        fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        pub(crate) fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
             let root = std::env::temp_dir().join(format!("kapel-wire-steps-{tag}-{}", std::process::id()));
             std::fs::create_dir_all(root.join(".kapel/template"))?;
             for (name, text) in FILES {
@@ -197,7 +210,7 @@ decision = { owner = { option = 0 } }"#,
         for step in Step::all().into_iter().take_while(|step| *step != upto) {
             let event = match step {
                 Step::Description | Step::Principles | Step::Requirements => {
-                    record_step(&dir.0, &dir.events()?, who(), step)?
+                    record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default())?
                 }
                 Step::BaseVersion => Event {
                     data: Some(serde_json::json!({ "step": step, "baseline": 1 })),
@@ -214,7 +227,7 @@ decision = { owner = { option = 0 } }"#,
     fn description_then_principles_are_recorded_in_order() -> Outcome {
         let mut dir = Dir::new("order")?;
         for step in [Step::Description, Step::Principles] {
-            let event = record_step(&dir.0, &dir.events()?, who(), step)?;
+            let event = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default())?;
             dir.1.append(event)?;
         }
         assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Requirements));
@@ -227,7 +240,8 @@ decision = { owner = { option = 0 } }"#,
         let incomplete = "task='t'\ngoal=''\nin_scope=[]\nout_of_scope=[]\nscenarios=[]\nconstraints=[]\nunclear=[]";
         let cases = [
             (FILES[4].0, Some(FILES[4].1), Step::Principles, "Skipped"),
-            (FILES[4].0, Some(FILES[4].1), Step::Skeleton, "not supported yet"),
+            (FILES[4].0, Some(FILES[4].1), Step::BaseVersion, "not supported yet"),
+            (FILES[4].0, Some(FILES[4].1), Step::Skeleton, "skeleton.toml: "),
             (FILES[3].0, None, Step::Description, "description.toml: "),
             (
                 FILES[3].0,
@@ -242,7 +256,7 @@ decision = { owner = { option = 0 } }"#,
                 Some(text) => std::fs::write(dir.0.join(file), text)?,
                 None => std::fs::remove_file(dir.0.join(file))?,
             }
-            let error = record_step(&dir.0, &dir.events()?, who(), step).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default()).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
         Ok(())
@@ -253,7 +267,7 @@ decision = { owner = { option = 0 } }"#,
         let mut dir = Dir::new("walk")?;
         walk(&mut dir, Step::Plan)?;
         assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Plan));
-        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan)?;
+        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &Limiter::default())?;
         dir.1.append(event)?;
         assert_eq!(progress("demo", &dir.events()?).next(), None);
         Ok(())
@@ -275,7 +289,7 @@ decision = { owner = { option = 0 } }"#,
             let mut dir = Dir::new(&format!("defect-{index}"))?;
             walk(&mut dir, step)?;
             std::fs::write(dir.0.join(file), text)?;
-            let error = record_step(&dir.0, &dir.events()?, who(), step).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default()).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
         Ok(())
@@ -307,7 +321,7 @@ decision = { owner = { option = 0 } }"#,
                 if let Some(verdict) = verdict {
                     say(&mut dir, kind, target.clone(), verdict)?;
                 }
-                let error = record_step(&dir.0, &dir.events()?, who(), step).err();
+                let error = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default()).err();
                 assert_eq!(error.is_none(), verdict == Some(Verdict::Yes), "{verdict:?}: {error:?}");
                 assert!(error.is_none_or(|error| error.contains("CheckFailed")));
             }
@@ -330,7 +344,24 @@ decision = { owner = { option = 0 } }"#,
                 walk(&mut dir, Step::Structure)?;
             }
             std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &Limiter::default()).err();
+            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
+            assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_skeleton_step_is_recorded_when_green_and_lists_its_problems_when_not() -> Outcome {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        // The linter command, and what the error holds.
+        let cases = [("true", ""), ("exit 3", "Red(Linter)")];
+        for (index, (linter, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("step-skeleton-{index}"))?;
+            walk(&mut dir, Step::Skeleton)?;
+            commit_skeleton(&dir.0, ["true", linter, "true"])?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &Limiter::default()).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }
