@@ -31,8 +31,13 @@ pub fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, wind
     let views: Vec<EventView> = events.iter().map(EventView::from).collect();
     let count = |n: u64| MetricValue::Number(n as f64);
     let per_unit = |id, map: BTreeMap<String, f64>| row(id, map.into_iter().map(|(k, v)| (k, MetricValue::Number(v))));
-    let waits = waiting_per_unit(&views, now_ms).into_iter().map(|(k, v)| (k, v as f64));
-    let repeats = attempts_per_unit(&views).into_iter().map(|(k, v)| (k, f64::from(v)));
+    let key = |(project, unit): (String, String)| format!("{project}/{unit}");
+    let waits = waiting_per_unit(&views, now_ms)
+        .into_iter()
+        .map(|(k, v)| (key(k), v as f64));
+    let repeats = attempts_per_unit(&views)
+        .into_iter()
+        .map(|(k, v)| (key(k), f64::from(v)));
     let short = short_run_waiting(&run_times(events), short_limit_secs.saturating_mul(1000));
     let rows = vec![
         per_unit(MetricId::UnitWaiting, waits.collect()),
@@ -106,6 +111,41 @@ mod tests {
             value(&rows, MetricId::MainGreenShare, ""),
             Some(MetricValue::NotChecked)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn projects_sharing_a_unit_id_get_separate_rows() -> Result<(), Box<dyn Error>> {
+        let unit = |project: &str, status: &str| {
+            ev(
+                "status",
+                json!({"project": project, "unit": "U-1", "data": {"status": status}}),
+            )
+        };
+        let run = |project: &str| {
+            ev(
+                "run_finished",
+                json!({"project": project, "unit": "U-1", "outcome": "green"}),
+            )
+        };
+        let events = vec![
+            unit("a", "waits_slot"),
+            unit("b", "running"),
+            run("a"),
+            run("b"),
+            run("b"),
+        ];
+        let recs = written("sameunit", events)?;
+        let rows = report_core(&recs, recs.last().map_or(0, Recorded::at_ms) + 1000, 3600, ALL);
+        let number = |id, key: &str| match value(&rows, id, key) {
+            Some(MetricValue::Number(n)) => Some(n),
+            _ => None,
+        };
+        assert_eq!(number(MetricId::Repeats, "a/U-1"), Some(1.0));
+        assert_eq!(number(MetricId::Repeats, "b/U-1"), Some(2.0));
+        assert!(number(MetricId::UnitWaiting, "a/U-1").is_some_and(|n| n > 0.0));
+        assert_eq!(number(MetricId::UnitWaiting, "b/U-1"), None);
+        assert_eq!(number(MetricId::Repeats, "U-1"), None);
         Ok(())
     }
 
