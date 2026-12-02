@@ -93,7 +93,7 @@ pub fn archive_project(
         let mut left_queue = Vec::new();
         let state = State::from_events(core.events_after(0));
         for unit in project_units(core.events_after(0), project) {
-            if state.status(&unit) == Some(UnitStatus::InMergeQueue) {
+            if state.status_in(project, &unit) == Some(UnitStatus::InMergeQueue) {
                 leave_merge_queue(core, project, &unit)?;
                 left_queue.push(unit);
             }
@@ -133,7 +133,13 @@ fn project_units(events: &[Recorded], project: &str) -> BTreeSet<String> {
 /// started: the run has no result and the unit stays running, so that it can be reworked after a return (R-091, R-016).
 fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeError> {
     for unit in project_units(core.events_after(0), project) {
-        let events = core.events_after(0);
+        let of_project: Vec<Recorded> = core
+            .events_after(0)
+            .iter()
+            .filter(|r| r.event().project == project)
+            .cloned()
+            .collect();
+        let events = of_project.as_slice();
         let Some((run, device)) = open_run(events, &unit) else {
             continue;
         };
@@ -152,7 +158,7 @@ fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeEr
         if since_start.any(of_unit) {
             continue;
         }
-        let waits = State::from_events(events).status(&unit) == Some(UnitStatus::WaitsAnswer);
+        let waits = State::from_events(core.events_after(0)).status_in(project, &unit) == Some(UnitStatus::WaitsAnswer);
         record_run_finished(core, project, run, &unit, Some(&device), RunOutcome::NoResult)?;
         record_active_ended(core, project, ActiveKind::Line, &id)?;
         if waits {
@@ -197,7 +203,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::start_line;
     use crate::pick::LoopContext;
-    use crate::status::record_move;
+    use crate::status::status_event_in;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
@@ -432,9 +438,10 @@ mod tests {
             full_run_green: false,
         };
         // U-1 hands its result in; U-2 is working; U-3 waits for an answer.
+        let project = "demo";
         for unit in ["U-1", "U-2", "U-3"] {
             for to in [UnitStatus::InList, UnitStatus::Running] {
-                record_move(&mut core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, project, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             start_line(&mut core, "demo", &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
             if unit == "U-1" {
@@ -446,7 +453,8 @@ mod tests {
                 step(&mut core, &ctx, &mut StandIn(None), reading(), signal).map_err(|e| format!("{e:?}"))?;
             }
         }
-        record_move(&mut core, "U-3", UnitStatus::WaitsAnswer, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        record_move_in(&mut core, "demo", "U-3", UnitStatus::WaitsAnswer, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
 
         archive_project(&mut core, &mut RunList::default(), "demo", who(Role::Owner))?;
         return_project(&mut core, "demo", who(Role::Owner))?;
@@ -466,7 +474,7 @@ mod tests {
         assert_eq!(finished, [ended("U-2"), ended("U-3")]);
         let state = State::from_events(events);
         for unit in ["U-1", "U-2", "U-3"] {
-            assert_eq!(state.status(unit), Some(UnitStatus::Running), "{unit}");
+            assert_eq!(state.status_in("demo", unit), Some(UnitStatus::Running), "{unit}");
         }
         for unit in ["U-2", "U-3"] {
             let signal = Signal::Rework { unit: unit.into() };
@@ -500,12 +508,19 @@ mod tests {
         };
         for (project, unit) in [("p", "U-1"), ("q", "U-2")] {
             for to in [UnitStatus::InList, UnitStatus::Running] {
-                record_move(&mut core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, project, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             start_line(&mut core, project, &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
             end_run(&mut core, project, unit, RunOutcome::Green, UnitStatus::AtGate).map_err(|e| format!("{e:?}"))?;
-            record_move(&mut core, unit, UnitStatus::InMergeQueue, Role::Program, &proof)
-                .map_err(|e| format!("{e:?}"))?;
+            record_move_in(
+                &mut core,
+                project,
+                unit,
+                UnitStatus::InMergeQueue,
+                Role::Program,
+                &proof,
+            )
+            .map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
 
@@ -521,8 +536,60 @@ mod tests {
         assert_eq!(left, [("p", Some("U-1"))]);
         assert!(open_run(events, "U-1").is_none());
         let state = State::from_events(events);
-        assert_eq!(state.status("U-1"), Some(UnitStatus::Running));
-        assert_eq!(state.status("U-2"), Some(UnitStatus::InMergeQueue));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Running));
+        assert_eq!(state.status_in("q", "U-2"), Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
+    fn an_archive_does_not_mix_projects_that_share_a_unit_id() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("projectlife", "sharedid")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        start_line(&mut core, "p", &mut StandIn(None), "U-1").map_err(|e| format!("{e:?}"))?;
+        end_run(&mut core, "p", "U-1", RunOutcome::Green, UnitStatus::AtGate).map_err(|e| format!("{e:?}"))?;
+        record_move_in(&mut core, "p", "U-1", UnitStatus::InMergeQueue, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
+        // The same id in q: its chain is written with the current status given explicitly.
+        let mut current = None;
+        for to in [
+            UnitStatus::InList,
+            UnitStatus::Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+        ] {
+            core.record(
+                status_event_in("q", "U-1", current, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?,
+            )?;
+            current = Some(to);
+        }
+
+        let done = archive_project(&mut core, &mut RunList::default(), "p", who(Role::Owner))?;
+
+        assert_eq!(done.left_queue, ["U-1"]);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Running));
+        assert_eq!(state.status_in("q", "U-1"), Some(UnitStatus::InMergeQueue));
         Ok(())
     }
 }
