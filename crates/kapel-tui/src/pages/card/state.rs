@@ -1,12 +1,13 @@
-//! The State tab of the project card: sessions by state and token use by model (R-127).
+//! The State tab of the project card: sessions by state, token use by model and the project block (R-127).
 
 use crate::app::App;
-use crate::data::card::TokenUse;
+use crate::data::card::{Section, TokenUse, WorkState};
+use crate::data::processes::{Job, JobState};
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, kv, kv_styled};
 use crate::draw::view::{View, bar};
 use crate::pages::{Page, PageImpl, Win};
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 use crate::tree::tree;
 
@@ -48,6 +49,45 @@ fn token_rows(tokens: &[TokenUse]) -> Vec<Row> {
     rows
 }
 
+/// How many works of the sections and their sub-sections are in this state.
+fn works_in(sections: &[Section], state: WorkState) -> usize {
+    let of = |s: &Section| {
+        let own = s.works.iter().filter(|w| w.state == state).count();
+        own + works_in(&s.sections, state)
+    };
+    sections.iter().map(of).sum()
+}
+
+/// The main branch of the project, the works of its structure and its jobs.
+fn project_rows(main_green: Option<bool>, parts: &[Section], jobs: &[Job], project: &str) -> Vec<Row> {
+    let mut rows = vec![blank(), head(t("card.head_project"))];
+    if let Some(green) = main_green {
+        let key = if green {
+            "projects.main_green"
+        } else {
+            "projects.main_red"
+        };
+        rows.push(kv(&t("card.main_branch"), t(key)));
+    }
+    let works = |state| works_in(parts, state).to_string();
+    let (active, waiting) = (works(WorkState::Active), works(WorkState::Waiting));
+    let values = [("active", active.as_str()), ("waiting", waiting.as_str())];
+    rows.push(kv(&t("card.works"), fill("card.works_value", &values)));
+    let count = |state: JobState| {
+        let own = jobs.iter().filter(|j| j.project == project);
+        own.filter(|j| j.state == state).count().to_string()
+    };
+    let (active, queued) = (count(JobState::Active), count(JobState::Queued));
+    let failed = count(JobState::Failed);
+    let values = [
+        ("active", active.as_str()),
+        ("queued", queued.as_str()),
+        ("failed", failed.as_str()),
+    ];
+    rows.push(kv(&t("card.jobs"), fill("card.jobs_value", &values)));
+    rows
+}
+
 /// The tab.
 pub struct State;
 
@@ -59,6 +99,10 @@ impl PageImpl for State {
         let mut rows = session_rows(&app.source.sessions(), name);
         let card = app.source.card_info(name);
         rows.extend(token_rows(&card.map(|i| i.tokens).unwrap_or_default()));
+        let found = app.source.projects().into_iter().find(|p| p.name == *name);
+        let main_green = found.map(|p| p.main_green);
+        let parts = app.source.structure(name).parts;
+        rows.extend(project_rows(main_green, &parts, &app.source.jobs(), name));
         View {
             rows,
             ..View::default()
@@ -99,5 +143,25 @@ mod tests {
         assert_eq!(texts(&rows[8]), [t("card.head_tokens")]);
         let share = format!("{}{}", "█".repeat(10), "░".repeat(14));
         assert_eq!(texts(&rows[9]), ["opus", share.as_str(), "1300k"]);
+    }
+
+    #[test]
+    fn the_project_block_follows_the_sample_structure_and_jobs() {
+        for (project, main, works, jobs) in [
+            ("shop-bot", "projects.main_green", ["3", "2"], ["3", "2", "1"]),
+            ("crm-sync", "projects.main_green", ["1", "1"], ["1", "1", "0"]),
+            ("kapel", "projects.main_red", ["1", "1"], ["0", "0", "0"]),
+        ] {
+            let rows = rows_of(project);
+            let block = &rows[rows.len() - 4..];
+            assert_eq!(texts(&block[0]), [t("card.head_project")]);
+            assert_eq!(texts(&block[1]), [t("card.main_branch"), t(main)]);
+            let values = [("active", works[0]), ("waiting", works[1])];
+            let expected = fill("card.works_value", &values);
+            assert_eq!(texts(&block[2]), [t("card.works"), expected]);
+            let values = [("active", jobs[0]), ("queued", jobs[1]), ("failed", jobs[2])];
+            let expected = fill("card.jobs_value", &values);
+            assert_eq!(texts(&block[3]), [t("card.jobs"), expected]);
+        }
     }
 }
