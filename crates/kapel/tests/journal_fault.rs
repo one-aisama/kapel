@@ -109,9 +109,8 @@ fn a_faulted_journal_stops_the_turn_and_the_gate_works_after_recovery() -> R {
 
     fs::set_permissions(&journal, Permissions::from_mode(0o400))?;
     if fs::OpenOptions::new().append(true).open(&journal).is_ok() {
-        return Ok(eprintln!(
-            "skipped: the journal can be written although it is read-only (root?)"
-        ));
+        eprintln!("skipped: the journal can be written although it is read-only (root?)");
+        return Ok(());
     }
     core.fail_journal_for_tests("disk full");
     let main = git(&repo, &["rev-parse", "main"])?;
