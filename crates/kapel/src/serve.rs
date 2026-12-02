@@ -10,6 +10,8 @@ use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::remoteclone::RemoteRepo;
+use crate::remoteserve::executor;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -19,7 +21,6 @@ use kapel_project::card::ProjectKind;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
-use kapel_wire::sessionexec::SessionExecutor;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -37,7 +38,10 @@ pub struct ServeOptions {
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
-pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String> {
+pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -> Result<Driver, String> {
+    if let Some(device) = device {
+        return crate::remoteserve::remote_driver(core, project, &device);
+    }
     if cfg!(windows) {
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
@@ -48,18 +52,24 @@ pub fn local_driver(core: &mut Core, project: PathBuf) -> Result<Driver, String>
         config_text: local_config_text(&|name| std::env::var(name).ok())?,
         claude: claude.to_string(),
     };
-    let driver = pinned_driver(core, options, Some(version))?;
+    let driver = build_with(core, options, Some(version), None)?;
     Ok(driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home))
 }
 
 /// Builds the driver of the project folder; journals the registration of an unregistered project (R-108),
 /// the file's required systems when the journal's differ, and the first connected environments.
 pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, String> {
-    pinned_driver(core, options, None)
+    build_with(core, options, None, None)
 }
 
-/// [`build_driver`] with the version the device check read; a `claude_version` of the local config wins over it.
-fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>) -> Result<Driver, String> {
+/// [`build_driver`] with the version the device check read (a `claude_version` of the local config wins over it)
+/// and the repository of the ssh device the sessions run on.
+pub fn build_with(
+    core: &mut Core,
+    options: ServeOptions,
+    probed: Option<String>,
+    remote: Option<RemoteRepo>,
+) -> Result<Driver, String> {
     let ServeOptions {
         project,
         config_text,
@@ -123,7 +133,8 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
     let harness = LocalHarness::new(parts, next);
-    let executor = SessionExecutor::new(harness, name.clone(), plan.clone(), rules, None);
+    let remote = remote.map(Arc::new);
+    let executor = executor(harness, remote.clone(), (name.clone(), plan.clone(), rules));
     let mut feed = LocalFeed::new(FeedParts {
         repo,
         units,
@@ -134,6 +145,9 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         assumed,
     });
     feed = feed.with_rules(known);
+    if let Some(remote) = remote {
+        feed = feed.with_remote(remote);
+    }
     if let Some(desk) = desk {
         feed = feed.with_center(desk);
     }
@@ -144,7 +158,7 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         env_version_checked: true,
         known_requirements,
     };
-    let (executor, feed) = (Box::new(executor), Box::new(feed));
+    let (executor, feed) = (executor, Box::new(feed));
     Ok(Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed))
 }
 
@@ -225,6 +239,22 @@ what = "w"
             .status()?;
         assert!(git.success());
         Ok((dir, repo))
+    }
+
+    #[test]
+    fn a_remote_driver_journals_the_required_systems_as_the_local_one() -> Outcome {
+        let (dir, repo) = sample("remote")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("serve", "exit 0");
+        let options = ServeOptions {
+            project: repo,
+            config_text: String::new(),
+            claude: "claude".into(),
+        };
+        build_with(&mut core, options, None, Some(stand.remote()))?;
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "list_setting_changed").count(), 1);
+        Ok(())
     }
 
     #[test]
