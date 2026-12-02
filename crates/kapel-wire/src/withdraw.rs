@@ -61,7 +61,7 @@ pub fn apply_withdraw(
         full_run_green: false,
     };
     // The plan trusts the facts; the journal's status must allow the move too.
-    let current = State::from_events(core.events_after(0)).status(&plan.unit);
+    let current = State::from_events(core.events_after(0)).status_in(project, &plan.unit);
     status_event_in(project, &plan.unit, current, UnitStatus::Dropped, who, &proof).map_err(MoveRecordError::from)?;
     let ids = record_effects(core, project, &plan)?;
     let unit = Some(plan.unit.as_str());
@@ -130,7 +130,7 @@ fn change_effects(list: &mut RunList, queue: &mut Queue, plan: &WithdrawPlan, id
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_merge::queue::Entry;
     use kapel_plan::MoveError;
@@ -231,7 +231,7 @@ mod tests {
             full_run_green: false,
         };
         for &to in path {
-            record_move(core, "U-2", to, Role::Center, &proof)?;
+            record_move_in(core, P, "U-2", to, Role::Center, &proof)?;
         }
         Ok(())
     }
@@ -276,7 +276,36 @@ mod tests {
         assert_eq!(added[3].event().who.role, Role::Center);
         assert_eq!(added[4].event().who.role, Role::Center);
         let state = State::from_events(core.events_after(0));
-        assert_eq!(state.status("U-2"), Some(UnitStatus::Dropped));
+        assert_eq!(state.status_in(P, "U-2"), Some(UnitStatus::Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_id_shared_with_another_project_is_not_mixed() -> R {
+        let (_dir, mut core, mut list, mut queue) = setup("shared")?;
+        move_to(&mut core, &TO_GATE)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let first = status_event_in("beta", "U-2", None, UnitStatus::InList, Role::Center, &proof)
+            .map_err(MoveRecordError::from)?;
+        core.record(first)?;
+        let drop = status_event_in(
+            "beta",
+            "U-2",
+            Some(UnitStatus::InList),
+            UnitStatus::Dropped,
+            Role::Center,
+            &proof,
+        )
+        .map_err(MoveRecordError::from)?;
+        core.record(drop)?;
+        let at_gate = facts(UnitStatus::AtGate);
+        apply_withdraw(&mut core, P, &mut list, &mut queue, &at_gate, Role::Center, "late")?;
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in(P, "U-2"), Some(UnitStatus::Dropped));
+        assert_eq!(state.status_in("beta", "U-2"), Some(UnitStatus::Dropped));
         Ok(())
     }
 
@@ -304,7 +333,7 @@ mod tests {
             assert_eq!(r.is_ok(), ok, "n = {n}");
             assert_eq!(list.runs().len(), left, "n = {n}");
             assert_eq!(queue.entries.len(), left, "n = {n}");
-            assert_eq!(state.status("U-2"), Some(status), "n = {n}");
+            assert_eq!(state.status_in(P, "U-2"), Some(status), "n = {n}");
         }
         Ok(())
     }
