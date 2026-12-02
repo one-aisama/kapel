@@ -143,6 +143,6 @@ esac"#;
         let config = stand.config("'proj-a'", &stand.ssh());
         let error = connect_device(&mut core, &config, "dev-a", "proj-a").unwrap_err();
         assert!(error.contains("rejected"), "{error}");
-        assert_eq!(kinds(&core), ["device_rejected"]);
+        assert_eq!(kinds(&core), ["device_added", "device_rejected"]);
     }
 }

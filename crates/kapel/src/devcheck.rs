@@ -1,9 +1,9 @@
 //! The local device check before the build loop starts (R-008, R-062, R-083).
 
 use crate::devprobe::probe_this_device;
-use crate::localconfig::local_pin;
+use crate::remoteconnect::judge;
 use kapel_device::card::{DeviceCard, DeviceId, Kind};
-use kapel_device::confirm::{ClaudePin, Mismatch, Verdict, confirm};
+use kapel_device::confirm::{Mismatch, Verdict};
 use kapel_device::probecard::{card_from_probe, missing_for_sessions};
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -124,26 +124,7 @@ fn check_commands(
     probed.claude_version = probed.programs.remove("claude");
     let id = DeviceId::new("local").map_err(|e| e.to_string())?;
     let card = card_from_probe(id, &probed, env_version, &[project.to_string()], Kind::Own);
-    let pin = local_pin(config, probed.claude_version.clone())?.and_then(|pin| pin.version);
-    // With no version to pin there is no claude either, which is a mismatch of its own.
-    let mut found = match confirm(&card, &probed, &ClaudePin(pin.unwrap_or_default())) {
-        Verdict::Confirmed => Vec::new(),
-        Verdict::Rejected(found) => found,
-    };
-    for name in missing_for_sessions(&card) {
-        let mismatch = match name {
-            "claude" => Mismatch::ClaudeMissing,
-            _ => Mismatch::ProgramMissing(name.to_string()),
-        };
-        if !found.contains(&mismatch) {
-            found.push(mismatch);
-        }
-    }
-    let verdict = if found.is_empty() {
-        Verdict::Confirmed
-    } else {
-        Verdict::Rejected(found)
-    };
+    let verdict = judge(&card, &probed, config)?;
     Ok(LocalCheck {
         claude_version: probed.claude_version,
         card,
