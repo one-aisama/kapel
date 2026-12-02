@@ -208,6 +208,18 @@ mod tests {
         assert_eq!(set, Ok(()));
         assert_eq!(sample.structure("crm-sync").parts[0].state(), PartState::Empty);
         assert_eq!(sample.set_owner_word("crm-sync", "deals-report", "keep"), Ok(()));
+        let report = &sample.structure("crm-sync").parts[1].works[0];
+        assert_eq!(report.id, "deals-report");
+        assert_eq!(report.note, Some("keep".to_owned()));
+    }
+
+    #[test]
+    fn cycling_the_effort_changes_medium_to_high() {
+        let mut sample = Sample::default();
+        let effort = |s: &Sample| s.card_info("shop-bot").map(|i| i.links[0].effort.clone());
+        assert_eq!(effort(&sample), Some("medium".to_owned()));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-main"), Ok(()));
+        assert_eq!(effort(&sample), Some("high".to_owned()));
     }
 
     #[test]
