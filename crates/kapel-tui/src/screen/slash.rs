@@ -1,12 +1,14 @@
-//! The command list above the input: the command table, its matching and its drawing (R-120, R-121).
+//! The command list above the input: the commands, their matching, keys, run and drawing (R-120, R-121).
 
-use super::Lay;
+use super::{Lay, home};
 use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::draw::widgets::{fill, put, rule, width};
+use crate::pages::Page;
 use crate::text::t;
 use crate::theme;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
@@ -30,6 +32,9 @@ const CMDS: [(&str, &str, &str, bool); 15] = [
     ("/model", "shell.arg_model", "shell.cmd_model", true),
 ];
 
+/// The words that name the card tabs after the first one, in their order.
+const TABS: [&str; 5] = ["sessions", "structure", "jobs", "info", "settings"];
+
 /// The list is open: no window, and the input starts with a slash.
 pub fn active(app: &App) -> bool {
     app.stack.is_empty() && app.input.starts_with('/')
@@ -42,6 +47,79 @@ fn matches(input: &str) -> Vec<usize> {
     let more = typed.contains(' ');
     let fits = |&i: &usize| CMDS[i].0[1..].starts_with(first) && (!more || !CMDS[i].1.is_empty());
     (0..CMDS.len()).filter(fits).collect()
+}
+
+/// A key of the open list; false when the list has no use for it.
+pub fn key(app: &mut App, code: KeyCode) -> bool {
+    let count = matches(&app.input).len().max(1);
+    match code {
+        KeyCode::Up => app.slash_sel = (app.slash_sel + count - 1) % count,
+        KeyCode::Down | KeyCode::Tab => app.slash_sel = (app.slash_sel + 1) % count,
+        KeyCode::Enter => run(app),
+        KeyCode::Esc => close(app),
+        _ => return false,
+    }
+    true
+}
+
+/// Empties the input line, which closes the list.
+fn close(app: &mut App) {
+    app.input.clear();
+    app.slash_sel = 0;
+}
+
+/// The place of the card tab with this name.
+fn tab_of(word: &str) -> Option<usize> {
+    TABS.iter().position(|tab| *tab == word).map(|i| i + 1)
+}
+
+/// Runs the typed project command, else the selected one.
+pub fn run(app: &mut App) {
+    let typed = app.input.trim_start_matches('/').to_lowercase();
+    let mut words = typed.split_whitespace();
+    if let (Some("project"), Some(word)) = (words.next(), words.next()) {
+        let mut projects = app.source.projects().into_iter();
+        if let Some(project) = projects.find(|p| p.name.to_lowercase() == word) {
+            close(app);
+            app.project_page(&project.name, words.next().and_then(tab_of).unwrap_or(0));
+            return;
+        }
+        if let Some(tab) = tab_of(word) {
+            close(app);
+            current_card(app, tab);
+            return;
+        }
+    }
+    let found = matches(&app.input);
+    let Some(&at) = found.get(app.slash_sel.min(found.len().saturating_sub(1))) else {
+        app.say(t("shell.no_command"));
+        return;
+    };
+    let (name, args, _, harness) = CMDS[at];
+    // The commands of the harness do nothing yet.
+    if harness {
+        return;
+    }
+    close(app);
+    match (name, args) {
+        ("/menu", _) => app.go_home(),
+        ("/project", "shell.arg_structure") => current_card(app, 2),
+        ("/project", "shell.arg_jobs") => current_card(app, 3),
+        ("/notifications", _) => app.go(Page::Notices),
+        _ => {
+            if let Some(item) = home::MENU.iter().position(|(_, command, _)| *command == name) {
+                home::open_item(app, item);
+            }
+        }
+    }
+}
+
+/// This tab of the card of the current session's project; without one, the list of projects.
+fn current_card(app: &mut App, tab: usize) {
+    app.go(Page::Projects);
+    if let Some(project) = app.cur_session().and_then(|s| s.project) {
+        app.project_page(&project, tab);
+    }
 }
 
 /// Draws the list above the input: a rule with the count, the rows and a rule.
@@ -106,9 +184,64 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample::Sample;
     use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyEvent;
+
+    /// Types the text in the work area of a sample session, moves down and presses Enter.
+    fn entered(text: &str, down: usize) -> App {
+        let mut app = App::new(Box::new(Sample::default()));
+        app.open_session("shop-bot");
+        let typed = text.chars().map(KeyCode::Char);
+        let moves = std::iter::repeat_n(KeyCode::Down, down);
+        for code in typed.chain(moves).chain([KeyCode::Enter]) {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app
+    }
+
+    fn top(app: &App) -> Option<(Page, usize)> {
+        app.win().map(|w| (w.page.clone(), w.tab))
+    }
+
+    #[test]
+    fn each_kapel_command_opens_its_page() {
+        let card = |tab| (Page::Project("shop-bot".to_owned()), tab);
+        let pages = [
+            (Page::Projects, 0),
+            card(2),
+            card(3),
+            (Page::Sessions, 0),
+            (Page::Processes, 0),
+            (Page::Connect, 0),
+            (Page::Systems, 0),
+            (Page::Notices, 0),
+            (Page::Settings, 0),
+            (Page::Quit, 0),
+        ];
+        let menu = entered("/", 0);
+        assert!(menu.home && menu.stack.is_empty() && menu.input.is_empty());
+        for (down, page) in (1..).zip(pages) {
+            let app = entered("/", down);
+            assert!(app.input.is_empty());
+            assert_eq!(top(&app), Some(page));
+        }
+    }
+
+    #[test]
+    fn a_project_command_with_a_name_opens_the_tab() {
+        let app = entered("/project shop-bot structure", 0);
+        assert_eq!(top(&app), Some((Page::Project("shop-bot".to_owned()), 2)));
+    }
+
+    #[test]
+    fn an_unknown_command_says_so() {
+        let app = entered("/nothing", 0);
+        assert_eq!(app.toast, Some(t("shell.no_command")));
+        assert!(app.stack.is_empty());
+    }
 
     #[test]
     fn the_list_is_drawn_for_a_typed_prefix() {
