@@ -100,9 +100,11 @@ fn window(buf: &mut Buffer, area: Rect, app: &mut App, win: &Win) {
 mod tests {
     use super::*;
     use crate::draw::hit::Hit;
+    use crate::pages::Page;
     use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     #[test]
     fn the_top_line_ends_at_the_input_box_edge() {
@@ -116,6 +118,21 @@ mod tests {
         let menu = app.hits.iter().find(|(_, hit)| *hit == Hit::Menu).expect("hit").0;
         assert_eq!(menu.right(), l.input.right());
         assert!((l.input.right()..160).all(|x| buf[(x, l.top)].symbol() == " "));
+    }
+
+    #[test]
+    fn a_click_on_the_notifications_counter_opens_notices() {
+        let mut app = App::new(Box::new(Offline));
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).expect("terminal");
+        terminal.draw(|f| draw(f, &mut app)).expect("frame");
+        let counter = app.hits.iter().find(|(_, hit)| *hit == Hit::Notices).expect("hit").0;
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: counter.right() - 1,
+            row: counter.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Notices));
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod app;
 pub mod data;
 pub mod draw;
 pub mod keys;
+pub mod mouse;
 pub mod pages;
 pub mod sample;
 pub mod screen;
