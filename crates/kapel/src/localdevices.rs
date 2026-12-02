@@ -62,7 +62,7 @@ esac"#;
 
     impl Stand {
         fn new(name: &str, claude: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("kapel-devicecli-{}-{name}", std::process::id()));
+            let folder = std::env::temp_dir().join(format!("kapel-localdevices-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&folder).unwrap();
             let script = format!("#!/bin/sh\nfor last; do :; done\n{}", CANNED.replace("CLAUDE", claude));
             let write = r#"printf '%s\n' "$2" > "$1" && chmod +x "$1""#;
