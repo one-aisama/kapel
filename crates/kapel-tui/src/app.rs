@@ -6,7 +6,7 @@ use crate::draw::modal::Marks;
 use crate::pages::device_new::DeviceForm;
 use crate::pages::folders::Browse;
 use crate::pages::newproject::NewProjectDraft;
-use crate::pages::{Page, Win, implementation};
+use crate::pages::{Page, Win, implementation, switch};
 use crate::source::Source;
 use crate::text::t;
 use ratatui::layout::Rect;
@@ -133,9 +133,13 @@ impl App {
         self.source.sessions().into_iter().find(|s| s.id == id)
     }
 
-    /// The session picker.
+    /// The session picker, with the selection on the current session.
     pub fn open_switch(&mut self) {
+        let sel = switch::position(self);
         self.go(Page::Switch);
+        if let Some(w) = self.win_mut() {
+            w.sel = sel;
+        }
     }
 
     /// Steps to the next or previous session of the source, round its ends.
