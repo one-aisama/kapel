@@ -147,9 +147,9 @@ mod tests {
         let get = |id| value(&rows, id, "");
         let num = |n: u64| Some(MetricValue::Number(n as f64));
         let share = |part, whole| Some(MetricValue::Share { part, whole });
-        assert_eq!(value(&rows, MetricId::UnitWaiting, "U-1"), num(at(1) - at(0)));
+        assert_eq!(value(&rows, MetricId::UnitWaiting, "p/U-1"), num(at(1) - at(0)));
         assert_eq!(get(MetricId::ShortRunWaiting), num(at(3) - at(2)));
-        assert_eq!(value(&rows, MetricId::Repeats, "U-1"), num(2));
+        assert_eq!(value(&rows, MetricId::Repeats, "p/U-1"), num(2));
         assert_eq!(get(MetricId::ReworkShare), share(1, 1));
         let green = (at(9) - at(8)) + (now - at(10));
         assert_eq!(get(MetricId::MainGreenShare), share(green, green + at(10) - at(9)));
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(number(MetricId::Repeats, "b/U-1"), Some(2.0));
         assert!(number(MetricId::UnitWaiting, "a/U-1").is_some_and(|n| n > 0.0));
         assert_eq!(number(MetricId::UnitWaiting, "b/U-1"), None);
-        assert_eq!(number(MetricId::Repeats, "U-1"), None);
+        assert_eq!(number(MetricId::Repeats, "p/U-1"), None);
         Ok(())
     }
 
