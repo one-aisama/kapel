@@ -335,8 +335,13 @@
 | `crates/kapel-tui/src/sample/sessions.rs` | Sample data of the Sessions page. |
 | `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
+| `crates/kapel-tui/src/screen/conversation.rs` | Stub of the conversation of the work area; its content comes in a later unit. |
+| `crates/kapel-tui/src/screen/footer.rs` | Stub of the footer hints; their content comes in a later unit. |
+| `crates/kapel-tui/src/screen/help.rs` | Stub of the help window; its content comes in a later unit. |
+| `crates/kapel-tui/src/screen/home.rs` | Stub of the home screen; its content comes in a later unit. |
 | `crates/kapel-tui/src/screen/input.rs` | Keys of the screen when no window is open (R-121). |
 | `crates/kapel-tui/src/screen/mod.rs` | The screen under the windows: the home screen and the work area (R-120, R-129). |
+| `crates/kapel-tui/src/screen/slash.rs` | Stub of the command list; its content comes in a later unit. |
 | `crates/kapel-tui/src/source.rs` | The data source of the pages: all area traits in one, and the offline source (R-125). |
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
