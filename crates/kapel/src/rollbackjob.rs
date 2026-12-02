@@ -4,9 +4,16 @@ use std::path::Path;
 use std::process::Command;
 use std::thread::JoinHandle;
 
-use crate::mergejob::{Checked, MergeAsk, Ran, check};
-use kapel_model::RunOutcome;
+use crate::mergejob::{Checked, MergeAsk, Ran, Settled, check};
+use kapel_core::core::Core;
+use kapel_journal::{Event, State};
+use kapel_merge::queue::{Check, Entry, Queue};
+use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_plan::MoveProof;
 use kapel_runs::local::{Limiter, Step};
+use kapel_wire::mergerun::{MergeRunError, admit_and_move};
+use kapel_wire::status::record_move_in;
+use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut git = Command::new("git");
@@ -65,10 +72,83 @@ pub fn spawn_rollback(
     })
 }
 
+/// Moves main to the green merge of the revert through the journal gate.
+fn move_main(core: &mut Core, ask: &MergeAsk, result: Result<Checked, String>) -> Result<(), Settled> {
+    let Checked::Merged {
+        old, new, tree, gate, ..
+    } = result.map_err(Settled::Held)?
+    else {
+        return Err(Settled::Held("the revert conflicts with main".to_owned()));
+    };
+    if gate.outcome() != RunOutcome::Green {
+        return Err(Settled::Held("the merge gate is red or gave no result".to_owned()));
+    }
+    let mut queue = Queue::new(&old);
+    let entry = Entry {
+        unit: ask.unit.clone(),
+        change: ask.change.clone(),
+    };
+    queue.push(entry).map_err(|error| Settled::Held(format!("{error:?}")))?;
+    let check = Check {
+        base: old,
+        stack: vec![ask.change.clone()],
+    };
+    let (repo, main) = (&ask.repo, &ask.main_branch);
+    match admit_and_move(core, &ask.project, &mut queue, &check, &tree, repo, main, &new) {
+        Ok(_) => Ok(()),
+        Err(MergeRunError::MainMoved) => Err(Settled::Retry("the main branch moved".to_owned())),
+        Err(MergeRunError::JournalFault(why)) => Err(Settled::Retry(why)),
+        Err(error) => Err(Settled::Held(error.to_string())),
+    }
+}
+
+/// Records the program event `kind` of `unit`; a failed write is only printed.
+fn note(core: &mut Core, project: &str, unit: &str, kind: &str, data: Value) {
+    let who = json!({"role": "program"});
+    let event = json!({"seq": 0, "kind": kind, "project": project, "who": who, "unit": unit, "data": data});
+    let recorded = serde_json::from_value::<Event>(event).map_err(|error| error.to_string());
+    if let Err(error) = recorded.and_then(|event| core.record(event).map(drop).map_err(|e| e.to_string())) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
+}
+
+/// Settles a checked revert of `unit` on the thread of the core: only a green gate moves main; the
+/// unit then leaves Merged or Done for RolledBack and the center is told to plan the fix. A failure,
+/// a moved main or a faulted journal records `rollback_failed` and leaves main and the status.
+pub fn settle_rollback(core: &mut Core, ran: Ran, unit: &str) -> Settled {
+    let Ran { ask, result } = ran;
+    let project = ask.project.as_str();
+    let was_done = State::from_events(core.events_after(0)).status_in(project, unit) == Some(UnitStatus::Done);
+    let failed = match move_main(core, &ask, result) {
+        Ok(()) => {
+            let proof = MoveProof {
+                merged: true,
+                full_run_green: false,
+            };
+            match record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, &proof) {
+                Ok(_) => {
+                    note(core, project, unit, "unit_rolled_back", json!({"revert": ask.change}));
+                    let needed = json!({"fix": format!("{unit}-fix"), "was_done": was_done});
+                    note(core, project, unit, "fix_unit_needed", needed);
+                    return Settled::Signals(Vec::new());
+                }
+                Err(error) => Settled::Held(format!("{error:?}")),
+            }
+        }
+        Err(settled) => settled,
+    };
+    let (Settled::Held(reason) | Settled::Retry(reason)) = &failed else {
+        return failed;
+    };
+    note(core, project, unit, "rollback_failed", json!({"reason": reason}));
+    failed
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::mergejob::tests::Temp;
+    use kapel_journal::state::STATUS_KIND;
     use std::error::Error;
 
     /// Merges `U-1` into main, optionally edits its file on main, then reverts the merge with the gate step `test`.
@@ -80,6 +160,11 @@ mod tests {
             std::fs::write(temp.0.join("repo/unit.rs"), "edited")?;
             temp.git(&["commit", "-q", "-am", "edit"])?;
         }
+        rollback_of(&temp, &guilty, test)
+    }
+
+    /// Reverts the merge commit `guilty` of `U-1` in `temp` with the gate step `test`.
+    fn rollback_of(temp: &Temp, guilty: &str, test: &str) -> Result<Ran, Box<dyn Error>> {
         let ask = MergeAsk {
             project: "demo".to_owned(),
             repo: temp.0.join("repo"),
@@ -87,7 +172,7 @@ mod tests {
             main_branch: "main".to_owned(),
             env_version: "1".to_owned(),
             unit: String::new(),
-            change: guilty.clone(),
+            change: guilty.to_owned(),
             code_map: None,
         };
         let step = Step {
@@ -96,7 +181,7 @@ mod tests {
             heavy: false,
             timeout_secs: 30,
         };
-        let ran = spawn_rollback(ask, "U-1", &guilty, vec![step], Limiter::default()).join();
+        let ran = spawn_rollback(ask, "U-1", guilty, vec![step], Limiter::default()).join();
         ran.map_err(|_| "the thread panicked".into())
     }
 
@@ -112,6 +197,67 @@ mod tests {
     fn a_red_revert_and_a_conflict_give_errors() -> Result<(), Box<dyn Error>> {
         assert!(rollback("rb-red", false, "test -f unit.rs")?.result.is_err());
         assert!(rollback("rb-conflict", true, "true")?.result.is_err());
+        Ok(())
+    }
+
+    /// Merges `U-1` into main, marks it `status`, reverts it with the gate step `test` and settles it;
+    /// returns the main commit before, the temp folder, the core and what the settle said.
+    fn settled(
+        label: &str,
+        status: UnitStatus,
+        test: &str,
+        fault: bool,
+    ) -> Result<(String, Temp, Core, Settled), Box<dyn Error>> {
+        let temp = Temp::forked(label, "unit.rs")?;
+        temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let who = json!({"role": "program"});
+        let data = json!({"status": status});
+        let event = json!({"seq": 0, "kind": STATUS_KIND, "project": "demo", "who": who, "unit": "U-1", "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        let ran = rollback_of(&temp, &main, test)?;
+        if fault {
+            core.fail_journal_for_tests("disk full");
+        }
+        let settled = settle_rollback(&mut core, ran, "U-1");
+        Ok((main, temp, core, settled))
+    }
+
+    fn kinds(core: &Core) -> Vec<String> {
+        core.events_after(0).iter().map(|r| r.event().kind.clone()).collect()
+    }
+
+    #[test]
+    fn a_green_revert_moves_main_and_rolls_the_unit_back_from_merged_and_from_done() -> Result<(), Box<dyn Error>> {
+        for (status, name) in [(UnitStatus::Merged, "merged"), (UnitStatus::Done, "done")] {
+            let (main, temp, core, settled) = settled(name, status, "test ! -f unit.rs", false)?;
+            assert!(matches!(settled, Settled::Signals(_)));
+            assert_ne!(temp.git(&["rev-parse", "main"])?, main);
+            let state = State::from_events(core.events_after(0));
+            assert_eq!(state.status_in("demo", "U-1"), Some(UnitStatus::RolledBack));
+            assert!(kinds(&core).ends_with(&["unit_rolled_back".to_owned(), "fix_unit_needed".to_owned()]));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_revert_leaves_main_and_the_status() -> Result<(), Box<dyn Error>> {
+        let (main, temp, core, _) = settled("red", UnitStatus::Merged, "test -f unit.rs", false)?;
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        assert_eq!(
+            State::from_events(core.events_after(0)).status_in("demo", "U-1"),
+            Some(UnitStatus::Merged)
+        );
+        assert!(kinds(&core).contains(&"rollback_failed".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_journal_leaves_main() -> Result<(), Box<dyn Error>> {
+        let (main, temp, _, settled) = settled("fault", UnitStatus::Merged, "test ! -f unit.rs", true)?;
+        assert!(matches!(settled, Settled::Retry(_)));
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         Ok(())
     }
 }
