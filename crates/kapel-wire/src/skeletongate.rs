@@ -22,7 +22,7 @@ mod tests {
     use crate::buildloop::{Signal, StepOutcome, step};
     use crate::giveout::GiveOutInputs;
     use crate::pick::{LoopContext, enlist, give_out_ready};
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -138,7 +138,7 @@ mod tests {
                 full_run_green: false,
             };
             for to in path {
-                record_move(&mut core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, "demo", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             // The gate is closed, so only the lack of a ready unit keeps it silent.
             assert!(awaits_skeleton("demo", core.events_after(0)), "{name}");
