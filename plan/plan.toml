@@ -14941,3 +14941,135 @@ files = ["crates/kapel-pages/src/metrics.rs", "crates/kapel-pages/src/lib.rs", "
 size = 100
 check = "cargo test -p kapel-pages"
 what = """R-105: new file crates/kapel-pages/src/metrics.rs (module in lib.rs): `fn lines(events, project, now_ms, all_rules: &[String]) -> Vec<MetricLine>` calls kapel_wire::metricsreport::report with the setting short_run_seconds of the project (kapel_wire::settingslog::settings_from_events, the default when the replay fails) and a window over the whole journal, and maps each row to a MetricLine (name and definition from MetricId, NotChecked stays NotChecked, a Number becomes thousandths, rounded). Events of other projects must not count: pass report only the events of the project plus the Kapel-wide ones (kapel_journal::KAPEL_WIDE). Hook-ins: crates/kapel-pages/src/live.rs gets `fn rules(&mut self, _project: &str) -> Vec<String>` (default empty: the ids of the project's code rules), backend.rs answers Query::ProjectMetrics. Tests: through Backend on a temp journal: one line per metric of MetricId::ALL in order; a known event set gives a known value; an empty journal gives NoData lines; an event of another project does not count."""
+
+# ---------- units added by a sub-center for item P-037: SC-74d: the live hook of the served core reads and acts on the real program state (R-009, R-105, R-134, R-137, R-142)
+
+[[unit]]
+id = "U-1292"
+item = "P-037"
+title = "kapel serve: the folder browser of this device on the served core"
+deps = []
+files = ["crates/kapel/src/pagesfolders.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_folders.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: HostLive keeps the Live default for folders and create_folder, so a served core has no folder browser. New file crates/kapel/src/pagesfolders.rs (module in lib.rs) over kapel_project::folders: list the subfolders of a path of this device (an empty path means the home folder of the user, read from the environment; the answer names the path listed) and create the folder named by a full path (its parent must exist); a FolderError becomes Refusal::Refused with its text. pageslive.rs overrides both: device `local` is served, any other device answers Refusal::Unavailable saying there is no folder browser for it. Test in a new file crates/kapel/tests/page_folders.rs through the real socket: Query::Folders lists a temp folder, Action::CreateFolder makes one that the next query lists, a relative path and an unknown device are refused. The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+[[unit]]
+id = "U-1293"
+item = "P-037"
+title = "kapel serve: the folder browser of an ssh device"
+deps = ["U-1292"]
+files = ["crates/kapel/src/pagessshfolders.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142 additional devices each with a folder: the served core browses folders of the ssh devices of the local config. New file crates/kapel/src/pagessshfolders.rs (module in lib.rs): list and create over kapel_device::sshrun::run with a time limit, with the path safely single-quoted for a POSIX shell (list the direct subfolders, sorted; the path must be absolute; an empty path means the root folder of the device config); a non-zero exit or an unreachable device is Refused or Unavailable with the reason, never with the address, user or key. The Driver keeps the parsed ssh devices (kapel_device::parse_ssh_devices of the config text, set where serve.rs builds it), serve::pages gives them to HostLive, and HostLive sends a device id found among them to the ssh browser. Tests with a stand-in ssh program (the `ssh` key of the device table, as kapel-device sshrun tests do): list, create, a quote character in a folder name, an unreachable device."""
+
+[[unit]]
+id = "U-1294"
+item = "P-037"
+title = "kapel serve: an archive tells the build loop which units and sessions it stopped"
+deps = ["U-1293"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/page_archive.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-134: HostLive keeps the default left_queue, and its close_sessions closes the processes without telling the feed, which then treats the end as a lost session. The Driver keeps the OwnerStops of its feed (feed.stops(), set in serve.rs build_with before the feed is boxed; accessor on Driver), serve::pages gives it to HostLive with a builder method, and HostLive then writes close_sessions and left_queue into it (the feed applies them at its next turn); without stops close_sessions stays as today. Tests: a unit test that left_queue and close_sessions land in the stops; an end-to-end test in a new file crates/kapel/tests/page_archive.rs: with a hosted stand-in session in the served project, Action::ArchiveProject through the socket ends the session and the journal gets no session_dropped and no executor_gave_up event for it. The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+[[unit]]
+id = "U-1295"
+item = "P-037"
+title = "Pages: the live hook reads devices with the journal events"
+deps = ["U-1291"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/deviceactions.rs", "crates/kapel-pages/src/backend.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-120, R-137: the Live hook methods device_cards and machines get the journal, which a live implementation needs: `device_cards(&mut self, events: &[Recorded])` and `machines(&mut self, events: &[Recorded])` in crates/kapel-pages/src/live.rs; update the callers (deviceactions.rs withdraw and reconnect, backend.rs processes page, which keeps its fallback to the journal device rows when the hook gives none) and the stand-ins of the tests. One test that the events handed to the hook are those of the core."""
+
+[[unit]]
+id = "U-1296"
+item = "P-037"
+title = "kapel serve: the metrics page knows the code rules of the served project"
+deps = ["U-1291", "U-1294"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_metrics.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-105: HostLive overrides the Live hook `rules` with the ids of the code rules of the served project (load_project of its folder, then crate::wire_rules::load_rules; another project or a load error gives an empty list), so the loaded-rules metric has its whole. End-to-end test in a new file crates/kapel/tests/page_metrics.rs: Query::ProjectMetrics through the real socket of a served project with one code rule and a journaled rules-loaded event of a session answers one line per metric and the loaded-rules share counts the rule (see crates/kapel/tests/rules_run.rs for a project with rules). The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+[[unit]]
+id = "U-1297"
+item = "P-037"
+title = "kapel serve: device cards and machines on the served core"
+deps = ["U-1295", "U-1296"]
+files = ["crates/kapel/src/pagesdevices.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_devices.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-120, R-137: HostLive keeps the default device_cards and machines, so withdraw and reconnect of a device have no card and the processes page has no figures. New file crates/kapel/src/pagesdevices.rs (module in lib.rs): cards = crate::devcard::cards_from_events(events, served project); machines = one kapel_link::Machine per device of the journal (state words as kapel_pages::connect::devices gives them), busy = the number of running runs on it in the run list rebuilt from the journal (crate::runmirror::RunMirror::from_events), memory_total_mb from its card except for the local device, whose card holds placeholders; a figure nothing measures stays absent, never a constant. pageslive.rs overrides both. End-to-end test in a new file crates/kapel/tests/page_devices.rs through the real socket: the processes page shows a journaled ssh device with its memory and a running run as busy; withdraw and reconnect of that device through the socket succeed. The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+[[unit]]
+id = "U-1298"
+item = "P-037"
+title = "Pages: the creation session start gets the core and its failure is journaled"
+deps = ["U-1295"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/create.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-142: the Live hook becomes `start_creation_session(&mut self, core: &mut Core, new: &NewProject)` (the project name is new.name), so a live implementation can read and record the session. In crates/kapel-pages/src/create.rs a refusal is no longer dropped silently: the program records an event `creation_session_failed` in the project with the reason in data; the project stays created and the action stays done. Tests: the stand-in is called after the project is recorded; a failing stand-in leaves the event with its reason."""
+
+[[unit]]
+id = "U-1299"
+item = "P-037"
+title = "kapel feed: a hosted session of no unit journals no unit and ends no line"
+deps = ["U-1297"]
+files = ["crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-142 prepares the creation session, which belongs to no unit: the session host Tag then has an empty unit. In crates/kapel/src/feed.rs the events journaled for such a session carry no unit (not an empty string), its end or rejected start records the session event but gives no build loop signal, and a Result line of it starts no hand-in or review. Check what the center desk does with a center-role session it did not start (it must ignore it). Tests with a stand-in session hosted with an empty unit: lines and the end are journaled without a unit and signals stay empty."""
+
+[[unit]]
+id = "U-1300"
+item = "P-037"
+title = "kapel: the creation session of a new project on this device"
+deps = ["U-1299", "U-1298"]
+files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: new file crates/kapel/src/pagescreation.rs (module in lib.rs): from the parts (session host, claude program, model and effort, pin) and a kapel_link::NewProject start a center session in the chosen folder: only device `local` (any other is refused with a reason); the folder must be absolute and exist (kapel_project::folders::ensure_folder without creating); session number `creation-<seq of the project_created event>`; the record carries the chosen connection and the system with the package version of the registration; kapel_sessions::start_center with an empty unit and the center rules (as crates/kapel/src/centerlaunch.rs launches), a short English prompt naming the project, its folder, its system and the additional connections and devices; launch on the host and record the creation (kapel_wire::session::record_created). Tests with a stand-in claude script: it runs in the chosen folder and gets the prompt; the journal has the session record with the connection; a missing folder and another device start nothing."""
+
+[[unit]]
+id = "U-1301"
+item = "P-037"
+title = "kapel serve: a created project gets its creation session"
+deps = ["U-1300"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/page_create.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: HostLive keeps the default start_creation_session, so on a served core a new project gets no creation session. The Driver keeps what crate::pagescreation needs (claude program, pin, and the model and effort of the center role of the served project, else of its executor role), set in serve.rs; serve::pages gives it to HostLive, which overrides start_creation_session with crate::pagescreation. End-to-end test in a new file crates/kapel/tests/page_create.rs: Action::CreateProject through the real socket with a stand-in claude program starts it in the chosen folder, the journal holds the session and no creation_session_failed; a chosen folder that does not exist leaves that event with the reason. The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+[[unit]]
+id = "U-1302"
+item = "P-037"
+title = "Pages: the live hook reads outside sessions with the journal events"
+deps = ["U-1298"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-pages"
+what = """R-009, R-139: the Live hook becomes `outside(&mut self, events: &[Recorded], project: &str)`, because telling a session of Kapel from an outside one needs the session registry of the journal; update crates/kapel-pages/src/backend.rs and the stand-ins of the tests. One test that the outside sessions of the hook appear on the sessions pages."""
+
+[[unit]]
+id = "U-1303"
+item = "P-037"
+title = "kapel: the sessions started outside Kapel, read from the harness listing"
+deps = ["U-1301", "U-1302"]
+files = ["crates/kapel/src/pagesoutside.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-009: new file crates/kapel/src/pagesoutside.rs (module in lib.rs): runs `<claude> agents --json` on this device with a time limit of a few seconds (kapel_device::sshchild::run_bounded runs any bounded command), parses it with kapel_sessions::parse_listing, keeps kapel_sessions::outside_sessions against the Registry of the events whose folder is the project folder or inside it, and gives one line of text per session (name or kind, and folder). The listing is kept for a few seconds so page queries do not start a process each time; a failed or unreadable listing gives no lines and prints one line to stderr per distinct error. Tests with a stand-in program: own and outside sessions are told apart; another folder is left out; a failing program gives nothing; two reads within the keep time run it once."""
+
+[[unit]]
+id = "U-1304"
+item = "P-037"
+title = "kapel serve: outside sessions on the served core"
+deps = ["U-1303"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/page_outside.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-009, R-139: HostLive keeps the default outside. Override it with crate::pagesoutside for the served project (another project gives none), using the claude program the Driver already keeps for the creation session. End-to-end test in a new file crates/kapel/tests/page_outside.rs: the project sessions page through the real socket of a served core with a stand-in claude program that answers `agents --json` lists the outside session apart and not the one the journal holds. The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
