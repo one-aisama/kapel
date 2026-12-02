@@ -22,6 +22,7 @@ pub mod ownerstops;
 pub mod projectfiles;
 pub mod queued;
 pub mod recover;
+pub mod redbisect;
 pub mod remoteclone;
 pub mod remoteconnect;
 pub mod remotefeed;
