@@ -28,9 +28,7 @@ fn on_device(device: &SshDevice, script: &str) -> Result<Vec<u8>, Refusal> {
         3 => Err(refused(FolderError::Missing)),
         4 => Err(refused(FolderError::NotAFolder)),
         6 => Err(refused(FolderError::Exists)),
-        code => Err(Refusal::Refused(format!(
-            "folder access on the device failed with exit code {code}"
-        ))),
+        code => Err(refused(FolderError::Io(format!("exit code {code} on the device")))),
     }
 }
 
@@ -65,12 +63,10 @@ pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
     if !path.starts_with('/') {
         return Err(refused(FolderError::NotAbsolute));
     }
-    let Some((parent, name)) = path.trim_end_matches('/').rsplit_once('/') else {
+    let split = path.trim_end_matches('/').rsplit_once('/');
+    let Some((parent, _)) = split.filter(|(_, name)| !matches!(name.trim(), "" | "." | "..")) else {
         return Err(refused(FolderError::BadName));
     };
-    if name.trim().is_empty() || name == "." || name == ".." {
-        return Err(refused(FolderError::BadName));
-    }
     let parent = if parent.is_empty() { "/" } else { parent };
     let path = quote_sh(path);
     let script = existing(parent) + &format!("[ -e {path} ] && exit 6; mkdir {path} || exit 5");
