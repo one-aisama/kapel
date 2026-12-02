@@ -1,7 +1,9 @@
 //! Crate kapel-tui: the terminal interface of Kapel (R-120).
 
+pub mod app;
 pub mod data;
 pub mod draw;
+pub mod pages;
 pub mod sample;
 pub mod source;
 pub mod text;

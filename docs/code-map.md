@@ -271,6 +271,7 @@
 | `crates/kapel-system/src/switch.rs` | Switching a guard or check of one system off or on as a recorded change (R-089, R-088). |
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
 | `crates/kapel-system/src/view.rs` | The parts of a system listed for display, each with a description and a storage location (R-084). |
+| `crates/kapel-tui/src/app.rs` | The state of the interface: what the pages read and change (R-120, R-121). |
 | `crates/kapel-tui/src/data/card.rs` | Data and actions of the project card (R-125, R-127). |
 | `crates/kapel-tui/src/data/devices.rs` | Data and actions of the devices (R-125). |
 | `crates/kapel-tui/src/data/harness.rs` | Data and actions of the harness (R-125). |
@@ -292,6 +293,10 @@
 | `crates/kapel-tui/src/draw/widgets.rs` | Small drawing helpers shared by the screens: text fitting, clipped writes and key hints (R-121). |
 | `crates/kapel-tui/src/draw/window.rs` | Window rectangle and frame (R-121, R-129). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
+| `crates/kapel-tui/src/pages/device_new.rs` | The state of the new device form. |
+| `crates/kapel-tui/src/pages/folders.rs` | The state of the folder browser state. |
+| `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
+| `crates/kapel-tui/src/pages/newproject.rs` | The state of the new project draft. |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
 | `crates/kapel-tui/src/sample/cardinfo.rs` | Sample information of the project card: folders, tokens, links and systems. |
 | `crates/kapel-tui/src/sample/devices.rs` | Sample data of the devices. |
