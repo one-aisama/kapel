@@ -1117,7 +1117,7 @@ mod tests {
     #[test]
     fn a_step_killed_by_a_signal_is_no_result() -> std::io::Result<()> {
         let folder = Folder::new("signal")?;
-        let killed = [step("kill -SEGV $$", false)];
+        let killed = [step("kill -KILL $$", false)];
         assert_eq!(exits(&folder, &killed, &Limiter::default()), [None]);
         Ok(())
     }
