@@ -119,6 +119,21 @@ fn served(
     files: &[(&str, &str)],
     kind: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(served_events(name, extra, files, 1)?
+        .iter()
+        .rev()
+        .find(|e| e.kind == kind)
+        .and_then(|e| e.data.clone())
+        .unwrap_or_default())
+}
+
+/// Serves a project as above for `secs`; gives the journal's events.
+fn served_events(
+    name: &str,
+    extra: &str,
+    files: &[(&str, &str)],
+    secs: u64,
+) -> Result<Vec<kapel_journal::Event>, Box<dyn std::error::Error>> {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
     let repo = dir.0.join("repo");
     std::fs::create_dir_all(repo.join(".kapel"))?;
@@ -153,18 +168,12 @@ fn served(
         claude: claude.to_string_lossy().into_owned(),
     };
     let mut driver = build_driver(&mut core, options)?;
-    let end = Instant::now() + Duration::from_secs(1);
+    let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
         drop(driver.turn(&mut core));
         std::thread::sleep(Duration::from_millis(50));
     }
-    let found = core
-        .events_after(0)
-        .iter()
-        .rev()
-        .map(|r| r.event())
-        .find(|e| e.kind == kind);
-    Ok(found.and_then(|e| e.data.clone()).unwrap_or_default())
+    Ok(core.events_after(0).iter().map(|r| r.event().clone()).collect())
 }
 
 #[test]
@@ -191,5 +200,24 @@ fn a_limit_of_one_records_a_red_core() -> R {
         "rules_core_checked",
     )?;
     assert!(core["red"] == true && core["limit"] == 1, "{core}");
+    Ok(())
+}
+
+#[test]
+fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
+    let text =
+        |id: &str| format!(r#"[{{"id": "{id}", "scope": "project_only", "text": "Never frobnicate the widgets."}}]"#);
+    let (one, two) = (text("r-1"), text("r-2"));
+    let files = [("rules.json", one.as_str()), ("more.json", two.as_str())];
+    let events = served_events("nodone", "", &files, 8)?;
+    assert!(events.iter().any(|e| e.kind == "rules_one_home_checked"));
+    let status = |e: &kapel_journal::Event| e.data.as_ref().and_then(|d| d["status"].as_str().map(str::to_owned));
+    let seen: Vec<String> = events
+        .iter()
+        .filter(|e| e.kind == "status")
+        .filter_map(status)
+        .collect();
+    assert!(!seen.is_empty());
+    assert!(!seen.iter().any(|s| s == "merged" || s == "done"), "{seen:?}");
     Ok(())
 }

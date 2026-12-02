@@ -35,6 +35,7 @@ use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
 use crate::wire_rollback::Rollbacks;
+use crate::wire_rules::rules_steps;
 use kapel_metrics::settings::Settings;
 
 /// What the feed of one project is made from.
@@ -321,7 +322,14 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
         .and_then(|settings| settings.get(name))
         .or_else(|| Settings::default_of(name))
         .unwrap_or_default();
-    with_system_checks(gate_steps(&parts.project, check, limit), check, system, limit)
+    let mut all = rules_steps(&parts.project.name, events);
+    all.extend(with_system_checks(
+        gate_steps(&parts.project, check, limit),
+        check,
+        system,
+        limit,
+    ));
+    all
 }
 
 fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
