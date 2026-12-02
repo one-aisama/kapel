@@ -20,6 +20,7 @@ kapel-metrics = { path = "../kapel-metrics" }
 kapel-plan = { path = "../kapel-plan" }
 kapel-wire = { path = "../kapel-wire" }
 kapel-project = { path = "../kapel-project" }
+kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-system = { path = "../kapel-system" }
 serde_json = "1"
