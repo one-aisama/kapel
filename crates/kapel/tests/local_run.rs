@@ -152,6 +152,11 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     assert!(subjects.lines().any(|subject| subject == "Merge U-1"), "{subjects}");
     git(&repo, &["cat-file", "-e", "main:b.txt"])?;
 
+    let devices = events
+        .iter()
+        .filter(|e| e.kind == "device_added" && e.device.as_deref() == Some("local"));
+    assert_eq!(devices.count(), 1, "{kinds:#?}");
+
     let head = git(&repo, &["rev-parse", "main"])?;
     let of_kind = |kind: &str| events.iter().filter(|e| e.kind == kind).collect::<Vec<_>>();
     let published = of_kind("version_published");
