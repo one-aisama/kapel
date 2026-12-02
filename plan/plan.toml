@@ -13256,7 +13256,7 @@ what = """R-078, R-049, R-079, R-099. New module kapel-wire/src/fullrun.rs, jour
 id = "U-1136"
 item = "P-008"
 title = "kapel: the full run of a snapshot as a real run with reuse of the same input"
-deps = ["U-1135"]
+deps = ["U-1200"]
 files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13936,3 +13936,25 @@ files = ["crates/kapel-pages/src/backend.rs"]
 size = 80
 check = "cargo test -p kapel-pages"
 what = """R-120, R-125, R-124, R-137, R-138: crates/kapel-pages/src/backend.rs: page_at answers the rest of the queries except Settings and NewProjectChoices (later units, they stay Unavailable): Processes = live.machines() plus jobs::jobs(events, None); an empty machine list is filled from connect::devices (name, state, other fields None); ProjectSettings = archive::archived, current_system, the names of systems that are not archived (connect::systems), connect::connections; Devices, Connections, Systems (a systems error is Refused with its text); Notifications = notices::notifications, with the questions of a session item filled from live.asks when its kind is Question; Folders = live.folders. Tests use a Core on a temp journal. Test: Processes, ProjectSettings and Notifications answer on a journal with a registered project, a withdrawn device and one open inbox item. Draft: the dropped unit's code is on branch unit/U-982; take only this part."""
+
+# ---------- cut of U-1135 by the center: SC-80: over the size limit (208 lines). U-1135 dropped; its draft is on unit/U-1135.
+
+[[unit]]
+id = "U-1199"
+item = "P-008"
+title = "kapel-wire: full run events, writers and the fold of the journal"
+deps = ["U-1177"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-078, R-049, R-079, R-099. New module kapel-wire/src/fullrun.rs, journal only, no processes. Program events: snapshot_taken {number, head, units}, snapshot_green {number, head, units, reused}, snapshot_red {number, head, units}, full_run_no_result {number, head, units}; commit = head. Writers for each (numbers continue from the journal), and a fold over the events giving: merged, the effective merges in order as (unit, merge commit, old commit), taken from the main_move_started events (data units/old/new, written by admit_and_move) that are not followed by a main_move_failed of the same new commit; awaiting, those whose unit's status is Merged now and that no snapshot_red names as unresolved; last_green_head (head of the latest snapshot_green); since_green, the merges after the one that ends at last_green_head (all merges when none); open_red, the latest snapshot_red that has no later unit_rolled_back event with the same data.snapshot number. Tests on a real journal: a failed move is no merge; green updates last_green_head and since_green; a red is open until unit_rolled_back of its number. Draft: the dropped unit's code is on branch unit/U-1135 (`git show unit/U-1135:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1200"
+item = "P-008"
+title = "kapel-wire: take one snapshot of all awaiting merges"
+deps = ["U-1199"]
+files = ["crates/kapel-wire/src/fullrun.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-078, R-049. In kapel-wire/src/fullrun.rs add take_snapshot(core or fold, ...) using kapel_merge::snapshot::Tracker (its pub fields) for the one-run-at-a-time rule: from the fold it takes ONE snapshot holding all awaiting units with head = the newest awaiting merge, or nothing when there is none, a run is going, or a red is open; its number continues from the journal and the Tracker is kept in step with it. Test: three merges make one snapshot with all three; nothing while a red is open. Draft: the dropped unit's code is on branch unit/U-1135 (`git show unit/U-1135:<path>`); take only this part."""
