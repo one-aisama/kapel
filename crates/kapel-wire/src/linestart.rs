@@ -4,7 +4,7 @@ use crate::active::{ActiveKind, record_active_started};
 use crate::buildloop::SubcenterAsk;
 use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
 use crate::session::record_created_for;
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
@@ -37,8 +37,21 @@ pub trait Executor {
 
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
 
+    /// Replaces the plan that later starts are made from; by default this executor keeps none (R-031).
+    fn replan(&mut self, _plan: &kapel_plan::PlanFile) {}
+
     /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
     fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
+    /// Starts the separate reviewer of weakened tests of a unit's latest hand-in; `None`: this executor starts none.
+    fn weakening_review(
+        &mut self,
+        _unit: &str,
+        _findings: &[String],
+        _events: &[Recorded],
+    ) -> Option<Result<SessionRecord, Rejected>> {
         None
     }
 
@@ -91,7 +104,7 @@ pub fn start_line(
     executor: &mut dyn Executor,
     unit: &str,
 ) -> Result<LineStart, StartLineError> {
-    if State::from_events(core.events_after(0)).status(unit) != Some(UnitStatus::Running) {
+    if State::from_events(core.events_after(0)).status_in(project, unit) != Some(UnitStatus::Running) {
         return Err(StartLineError::NotRunning(unit.to_string()));
     }
     let admitted = match executor.admit(unit, core.events_after(0)) {
@@ -109,7 +122,7 @@ pub fn start_line(
                     let event = event.into_event(core.next_seq()?);
                     core.append(event)?;
                 }
-                leave_stuck(core, unit, reason)
+                leave_stuck(core, project, unit, reason)
             })?);
         }
     };
@@ -123,31 +136,36 @@ pub fn start_line(
             core.batch(|core| {
                 record_created_for(core, &session, project, unit)?;
                 record_run_started(core, project, run, unit, &device)?;
-                record_active_started(core, ActiveKind::Line, &id, Some(unit), started_by)
+                record_active_started(core, project, ActiveKind::Line, &id, Some(unit), started_by)
             })?;
             Ok(LineStart::Started(run))
         }
         Err(reason) => Ok(core.batch(|core| {
             record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
-            leave_stuck(core, unit, reason)
+            leave_stuck(core, project, unit, reason)
         })?),
     }
 }
 
 /// Leaves the unit stuck and gives the failed start with its reason.
-fn leave_stuck(core: &mut Core, unit: &str, reason: String) -> Result<LineStart, MoveRecordError> {
+fn leave_stuck(core: &mut Core, project: &str, unit: &str, reason: String) -> Result<LineStart, MoveRecordError> {
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit, UnitStatus::Stuck, Role::Program, &proof)?;
+    record_move_in(core, project, unit, UnitStatus::Stuck, Role::Program, &proof)?;
     Ok(LineStart::Failed(reason))
 }
 
 /// The run and device of the latest started run of the unit that has not finished since (R-091).
-pub fn open_run(events: &[Recorded], unit: &str) -> Option<(RunId, String)> {
+pub fn open_run(events: &[Recorded], project: &str, unit: &str) -> Option<(RunId, String)> {
     let mut finished = Vec::new();
-    for event in events.iter().rev().map(Recorded::event) {
+    for event in events
+        .iter()
+        .rev()
+        .map(Recorded::event)
+        .filter(|e| e.project == project)
+    {
         if event.kind == kind::RUN_FINISHED {
             finished.push(event.run.as_deref());
         } else if event.kind == kind::RUN_STARTED
@@ -165,6 +183,7 @@ pub fn open_run(events: &[Recorded], unit: &str) -> Option<(RunId, String)> {
 mod tests {
     use super::*;
     use crate::active::active_now;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
 
@@ -229,7 +248,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let result = start_line(&mut core, "p", executor, "U-1").map_err(|e| format!("{e:?}"))?;
@@ -281,7 +300,7 @@ mod tests {
                 full_run_green: false,
             };
             for to in moves {
-                record_move(&mut core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, "p", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             let before = core.events_after(0).len();
             let mut executor = Counting(0);
@@ -304,6 +323,8 @@ mod tests {
             (finished.outcome, finished.device.as_deref()),
             (Some(RunOutcome::NoResult), None)
         );
+        let moved = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(moved.project, "p");
         assert!(!format!("{:?}", core.events_after(0)).contains("no launch"));
         Ok(())
     }
@@ -341,7 +362,7 @@ mod tests {
                 (executor.launched, kinds),
                 (0, want.iter().map(ToString::to_string).collect())
             );
-            let status = State::from_events(core.events_after(0)).status("U-1");
+            let status = State::from_events(core.events_after(0)).status_in("p", "U-1");
             assert_eq!(status, Some(UnitStatus::Stuck));
         }
         Ok(())

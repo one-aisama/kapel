@@ -156,6 +156,7 @@ fn changed(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault
         system: became.clone(),
         // `Author::new` guarantees a session.
         session: author.who().session.clone().unwrap_or_default(),
+        restored: data.get("restored") == Some(&Value::Bool(true)),
     });
     entry.system = became;
     Ok(())

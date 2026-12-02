@@ -3,7 +3,7 @@
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::inbox::record_item;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use kapel_core::core::Core;
 use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
@@ -53,7 +53,7 @@ pub fn apply_ask(
                 merged: false,
                 full_run_green: false,
             };
-            let moved = record_move(core, unit, UnitStatus::WaitsAnswer, Role::Program, &proof);
+            let moved = record_move_in(core, project, unit, UnitStatus::WaitsAnswer, Role::Program, &proof);
             moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         Ok(())
@@ -86,7 +86,7 @@ mod tests {
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let go = |core: &mut Core, path: &[UnitStatus]| -> R {
             for to in path {
-                record_move(core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             Ok(())
         };

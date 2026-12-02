@@ -1,0 +1,143 @@
+//! The notifications window: items that wait for the owner, folded from the journal (R-124, R-139).
+
+use kapel_journal::Recorded;
+use kapel_link::{Notification, NotificationKind};
+use kapel_sessions::{Group, QUESTION_TOOL, Registry, sessions_by_state};
+use kapel_wire::inbox::waiting_from_events;
+use serde_json::Value;
+
+/// The open inbox items first, then one item for every session that needs the owner.
+pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
+    let mut items: Vec<Notification> = waiting_from_events(events)
+        .into_iter()
+        .map(|item| {
+            let added = events.iter().map(Recorded::event).find(|e| {
+                e.kind == "inbox_item_added"
+                    && e.data.as_ref().and_then(|d| d.get("id")).and_then(Value::as_str) == Some(&item.id)
+            });
+            let data = added.and_then(|e| e.data.as_ref());
+            let options = data.and_then(|d| d.get("options")).and_then(Value::as_array);
+            let recommended = data.and_then(|d| d.get("recommended")).and_then(Value::as_u64);
+            Notification {
+                id: format!("inbox/{}", item.id),
+                project: item.project,
+                kind: match item.kind.as_str() {
+                    "view_question" | "center_question" | "stack_choice" => NotificationKind::Question,
+                    "version_release" => NotificationKind::VersionRelease,
+                    "security_loosening" | "security_permission" => NotificationKind::Security,
+                    _ => NotificationKind::Other,
+                },
+                title: item.title,
+                session: None,
+                options: options.map_or_else(Vec::new, |o| {
+                    o.iter().filter_map(Value::as_str).map(String::from).collect()
+                }),
+                recommended: recommended.and_then(|n| u32::try_from(n).ok()),
+                questions: Vec::new(),
+            }
+        })
+        .collect();
+    let registry = Registry::from_events(events);
+    let overview = sessions_by_state(&registry, events, &[], now_ms);
+    let asking = overview.groups.iter().filter(|(group, _)| *group == Group::NeedsOwner);
+    for row in asking.flat_map(|(_, rows)| rows) {
+        let latest = events
+            .iter()
+            .map(Recorded::event)
+            .rfind(|e| e.kind == "permission_request" && e.who.session.as_deref() == Some(row.number.as_str()));
+        let tool = latest
+            .and_then(|e| e.data.as_ref()?.get("tool")?.as_str())
+            .unwrap_or_default();
+        items.push(Notification {
+            id: format!("session/{}", row.number),
+            project: row.project.clone(),
+            kind: if tool == QUESTION_TOOL {
+                NotificationKind::Question
+            } else {
+                NotificationKind::Permission
+            },
+            title: format!("{}: {tool}", row.name),
+            session: Some(row.number.clone()),
+            options: Vec::new(),
+            recommended: None,
+            questions: Vec::new(),
+        });
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_core::core::Core;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// A temp folder that is removed on drop.
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    /// Records an event of `project`; with a session number it carries that session's record.
+    fn put(core: &mut Core, project: &str, session: Option<&str>, kind: &str, extra: Value) -> R {
+        let mut data = json!({
+            "number": session, "device": "d", "folder": "f", "role": "executor", "model": "m",
+            "effort": "low", "permissions": "default", "variant": "executor",
+            "system": {"name": "web", "package_version": "1"}, "started_by": null,
+        });
+        if let (Some(data), Some(extra)) = (data.as_object_mut(), extra.as_object()) {
+            data.extend(extra.clone());
+        }
+        let who = json!({"role": "executor", "session": session});
+        let event = json!({"seq": 0, "kind": kind, "project": project, "who": who, "data": data});
+        Ok(core.record(serde_json::from_value(event)?).map(drop)?)
+    }
+
+    #[test]
+    fn open_items_of_the_inbox_and_the_sessions_are_listed() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let item = |id: &str, kind: &str| json!({"id": id, "project": "p", "kind": kind, "title": "t", "options": ["a", "b"], "recommended": 1});
+        put(&mut core, "p", None, "inbox_item_added", item("i1", "version_release"))?;
+        put(
+            &mut core,
+            "p",
+            None,
+            "inbox_item_added",
+            item("i2", "security_permission"),
+        )?;
+        put(&mut core, "p", None, "inbox_item_answered", json!({"item_id": "i2"}))?;
+        for (number, tool, role) in [("1", QUESTION_TOOL, "center"), ("2", "Bash", "executor")] {
+            let own = json!({"role": role});
+            put(&mut core, "p", Some(number), "session_created", own.clone())?;
+            put(&mut core, "p", Some(number), "session_init", own)?;
+            put(
+                &mut core,
+                "p",
+                Some(number),
+                "permission_request",
+                json!({"tool": tool}),
+            )?;
+        }
+        let items = notifications(core.events_after(0), 0);
+        let got: Vec<_> = items.iter().map(|n| format!("{} {:?}", n.id, n.kind)).collect();
+        assert_eq!(
+            got,
+            ["inbox/i1 VersionRelease", "session/1 Question", "session/2 Permission"]
+        );
+        assert_eq!(
+            (items[0].options.clone(), items[0].recommended),
+            (vec!["a".into(), "b".into()], Some(1))
+        );
+        assert_eq!(items[2].title, "session 2: Bash");
+        assert_eq!(items[2].session.as_deref(), Some("2"));
+        Ok(())
+    }
+}

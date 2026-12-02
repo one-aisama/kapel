@@ -1,7 +1,10 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
+use crate::cleaning::Cleaner;
+use crate::journalgate::JournalGate;
+use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
-use kapel_core::server::{serve, serve_ticking};
+use kapel_core::server::serve_ticking;
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
@@ -9,10 +12,10 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// How often the serving command turns the driver.
 pub const TURN: Duration = Duration::from_secs(2);
@@ -25,10 +28,13 @@ pub fn serve_loop(
     every: Duration,
     driver: Option<Driver>,
 ) -> io::Result<()> {
-    let Some(mut driver) = driver else {
-        return serve(core, socket, stop);
-    };
-    serve_ticking(core, socket, stop, every, move |core| report(&driver.turn(core)))
+    let (mut driver, mut watch) = (driver, HealthWatch::default());
+    serve_ticking(core, socket, stop, every, move |core| {
+        health_tick(core, &mut watch);
+        if let Some(driver) = driver.as_mut() {
+            report(&driver.turn(core));
+        }
+    })
 }
 
 /// Prints to stderr, one line each, what a turn could not do or leaves to the center.
@@ -53,6 +59,8 @@ pub trait Feed: Send {
     fn signals(&mut self, core: &mut Core) -> Vec<Signal>;
     /// The commit the main branch is at now.
     fn base_tip(&mut self) -> Option<String>;
+    /// The plan was replaced by one with the center's cuts (R-031).
+    fn replan(&mut self, _plan: &PlanFile) {}
 }
 
 /// Drives the build loop of one project, one scheduled turn at a time.
@@ -61,11 +69,16 @@ pub struct Driver {
     project: String,
     inputs: GiveOutInputs,
     settings: Settings,
+    /// The last settings error printed, so that it is printed once.
+    settings_error: Option<String>,
     running_subcenters: Vec<String>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
+    journal: JournalGate,
     /// Last journal seq, reading and base tip after a `Next` that started nothing; while all hold, `Next` is skipped.
     unchanged: Option<(u64, UsageReading, Option<String>)>,
+    /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
+    cleaner: Option<Cleaner>,
 }
 
 impl Driver {
@@ -83,11 +96,20 @@ impl Driver {
             project,
             inputs,
             settings,
+            settings_error: None,
             running_subcenters,
             executor,
             feed,
+            journal: JournalGate::default(),
             unchanged: None,
+            cleaner: None,
         }
+    }
+
+    /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
+    pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
+        self.cleaner = Some(Cleaner::new(data_home));
+        self
     }
 
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
@@ -95,10 +117,24 @@ impl Driver {
     /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
     /// so that a usage stop is recorded once (R-039).
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
+        if !self.journal.open(core, &self.project) {
+            return Vec::new();
+        }
+        if let Some(cleaner) = &mut self.cleaner {
+            cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
+        }
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
+        crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let signals = self.feed.signals(core);
+        let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
+        if cut != self.plan {
+            self.executor.replan(&cut);
+            self.feed.replan(&cut);
+            self.plan = cut;
+            self.unchanged = None;
+        }
         self.inputs.base_tip = self.feed.base_tip();
         let ctx = LoopContext {
             plan: &self.plan,
@@ -227,6 +263,35 @@ mod tests {
         assert_eq!(turn(), "[]");
         let started = turn();
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_of_the_center_starts_its_first_part() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let part = |id: &str| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "c"});
+        let data = serde_json::json!({"outcome": "cut", "ids": ["U-1a", "U-1b"], "parts": [part("a"), part("b")]});
+        let event = serde_json::json!({"seq": 0, "kind": "center_decision", "project": "demo",
+            "who": {"role": "center"}, "unit": "U-1", "data": data});
+        core.record(serde_json::from_value(event).unwrap()).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc")].into())),
+        );
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1a""#), "{started}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -561,7 +561,9 @@ dependencies = [
  "kapel-runs",
  "kapel-sessions",
  "kapel-wire",
+ "kapel-word",
  "serde_json",
+ "sha2",
  "tokio",
  "toml",
 ]
@@ -682,10 +684,13 @@ dependencies = [
  "kapel-core",
  "kapel-journal",
  "kapel-link",
+ "kapel-metrics",
  "kapel-model",
  "kapel-plan",
  "kapel-project",
+ "kapel-runs",
  "kapel-sessions",
+ "kapel-system",
  "kapel-wire",
  "serde_json",
 ]
@@ -705,6 +710,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-env",
  "kapel-journal",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-runs",
@@ -804,6 +810,7 @@ dependencies = [
  "kapel-word",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

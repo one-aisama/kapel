@@ -1,7 +1,9 @@
 //! The loop's executor that starts sessions through the checks of `start_executor` (R-005, R-015, R-095).
 
 use crate::buildloop::SubcenterAsk;
+use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
+use crate::sessionconn::on_connection;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
@@ -19,6 +21,9 @@ use std::collections::HashMap;
 pub trait Harness {
     /// The system the unit of the next worker request was given out under, if recorded (R-135).
     fn unit_system(&mut self, _system: Option<String>) {}
+
+    /// The plan was replaced: later requests are about units of this one (R-031).
+    fn replan(&mut self, _plan: &PlanFile) {}
 
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
@@ -75,9 +80,10 @@ impl<H: Harness> SessionExecutor<H> {
         };
         let reason = format!("unit {unit} must start under the system {required}, not {asked}");
         let record = SessionRecord::new(request.session.clone(), request.system.clone(), request.number.clone());
-        let event = record
-            .ok()
-            .map(|record| self.rejection_event(&record, Some(unit), &reason));
+        let event = record.ok().map(|mut record| {
+            on_connection(&mut record, &self.project, events);
+            self.rejection_event(&record, Some(unit), &reason)
+        });
         Err(Rejected { reason, event })
     }
 
@@ -86,6 +92,9 @@ impl<H: Harness> SessionExecutor<H> {
         let mut event = created_event(record, &self.project);
         event.kind = "session_start_rejected".into();
         event.data = json!({"reason": reason, "session": record.number, "device": record.device});
+        if let Some(connection) = &record.connection {
+            event.data["connection"] = connection.as_str().into();
+        }
         if let Some(unit) = unit {
             event.data["unit"] = unit.into();
         }
@@ -104,7 +113,7 @@ impl<H: Harness> SessionExecutor<H> {
     /// A reviewer start that passed its checks and was launched; it reviews the latest handed-in commit of the unit.
     /// With no such commit or no base it is refused without an event.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
-    fn start_review(&mut self, unit: &str, events: &[Recorded]) -> Result<SessionRecord, Rejected> {
+    fn start_review(&mut self, unit: &str, events: &[Recorded], extra: &str) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
         self.harness.unit_system(system_of_unit(&self.project, unit, events));
         let request = self.requested(Role::Reviewer, unit)?;
@@ -119,20 +128,27 @@ impl<H: Harness> SessionExecutor<H> {
         let commit = commit.ok_or_else(|| unrecorded(format!("unit {unit} has no handed-in commit")))?;
         let base = self.harness.base(unit).filter(|base| !base.trim().is_empty());
         let base = base.ok_or_else(|| unrecorded(format!("the base of unit {unit} is not known")))?;
-        let started =
+        let mut started =
             start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, commit).map_err(|refused| {
                 Rejected {
                     reason: refused.error.to_string(),
                     event: refused.event,
                 }
             })?;
+        on_connection(&mut started.record, &self.project, events);
+        started.prompt.push_str(extra);
         self.launch_recorded(&started, Some(unit))?;
         Ok(started.record)
     }
 
     /// A sub-center start that passed its checks and was launched; it gets no prompt.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
-    fn launch_subcenter(&mut self, ask: &SubcenterAsk, existing: &[Scope]) -> Result<(SessionRecord, Scope), Rejected> {
+    fn launch_subcenter(
+        &mut self,
+        ask: &SubcenterAsk,
+        existing: &[Scope],
+        events: &[Recorded],
+    ) -> Result<(SessionRecord, Scope), Rejected> {
         let request = self.requested(Role::Center, "")?;
         let scope = Scope {
             owner: request.number.clone(),
@@ -153,11 +169,12 @@ impl<H: Harness> SessionExecutor<H> {
             reason: refused.error.to_string(),
             event: refused.event,
         })?;
-        let started = Started {
+        let mut started = Started {
             record: start.record,
             prompt: String::new(),
             write_roots: start.write_roots,
         };
+        on_connection(&mut started.record, &self.project, events);
         self.launch_recorded(&started, None)?;
         Ok((started.record, start.scope))
     }
@@ -171,7 +188,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         self.under_unit_system(&request, unit, events)?;
         let status = State::from_events(events).status(unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
-        let started = start_executor(
+        let mut started = start_executor(
             request,
             &self.project,
             unit,
@@ -184,6 +201,10 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             reason: refused.error.to_string(),
             event: refused.event,
         })?;
+        if let Some(note) = rework_note(events, &self.project, unit) {
+            started.prompt = format!("{}\n\n## From the center\n{note}", started.prompt);
+        }
+        on_connection(&mut started.record, &self.project, events);
         let record = &started.record;
         let starter = record.started_by.clone().unwrap_or_else(|| record.number.clone());
         self.admitted = Some((unit.to_string(), started));
@@ -202,17 +223,37 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         })
     }
 
+    fn replan(&mut self, plan: &PlanFile) {
+        self.plan = plan.clone();
+        self.harness.replan(plan);
+    }
+
     fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
-        Some(self.start_review(unit, events))
+        Some(self.start_review(unit, events, ""))
+    }
+
+    fn weakening_review(
+        &mut self,
+        unit: &str,
+        findings: &[String],
+        events: &[Recorded],
+    ) -> Option<Result<SessionRecord, Rejected>> {
+        let lines: String = findings.iter().map(|f| format!("- {f}\n")).collect();
+        let extra = format!(
+            "\n## This is the separate review of weakened tests\n{lines}\
+             Is each weakening justified by the unit and its parent requirements?\n\
+             The first line of your answer is exactly VERDICT: pass or VERDICT: fail.\n"
+        );
+        Some(self.start_review(unit, events, &extra))
     }
 
     fn subcenter(
         &mut self,
         ask: &SubcenterAsk,
         existing: &[Scope],
-        _events: &[Recorded],
+        events: &[Recorded],
     ) -> Option<Result<(SessionRecord, Scope), Rejected>> {
-        Some(self.launch_subcenter(ask, existing))
+        Some(self.launch_subcenter(ask, existing, events))
     }
 }
 
@@ -224,7 +265,7 @@ pub(crate) mod tests {
     use crate::handin::accept_hand_in;
     use crate::linestart::{LineStart, start_line};
     use crate::pick::LoopContext;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -242,7 +283,7 @@ pub(crate) mod tests {
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    const PLAN: &str = r#"
+    pub(crate) const PLAN: &str = r#"
 wave = 1
 item = [{ id = "P-001", title = "Item", parent = ["R-1"], wave = 1 }]
 unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, what = "one" }]
@@ -316,7 +357,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -343,6 +384,44 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     #[test]
+    fn the_executor_prompt_ends_with_the_rework_note_of_the_center() -> R {
+        let dir = TestDir::new("sessionexec", "rework-note")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let admitted = executor.admit("U-001", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        executor.start("U-001")?;
+        let data = json!({"outcome": "rework", "note": "check the empty case"});
+        let decision = crate::base::draft_in("p", "center_decision", Role::Center, Some("U-001"), data);
+        core.record(decision)?;
+        let admitted = executor.admit("U-001", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        executor.start("U-001")?;
+        let [plain, reworked] = executor.harness.launched.as_slice() else {
+            return Err("not two launches".into());
+        };
+        assert!(!plain.contains("## From the center"));
+        let want = format!("{plain}\n\n## From the center\ncheck the empty case");
+        assert_eq!(reworked, &want);
+        Ok(())
+    }
+
+    #[test]
     fn a_refused_start_records_the_refusal_and_the_stuck_move_and_never_launches() -> R {
         let dir = TestDir::new("sessionexec", "refused")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -351,7 +430,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -421,7 +500,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
@@ -520,6 +599,32 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     #[test]
+    fn the_weakening_review_prompt_carries_the_findings_and_the_verdict_line() -> R {
+        let dir = TestDir::new("sessionexec", "weakening")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = serde_json::json!({"unit": "U-001", "commit": "c1"});
+        let mut event = crate::base::draft_in("p", "result_handed_in", Role::Executor, Some("U-001"), data);
+        event.seq = core.next_seq()?;
+        core.append(event)?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-2".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let findings = ["test a deleted".to_string(), "threshold b lowered".to_string()];
+        let started = executor.weakening_review("U-001", &findings, core.events_after(0));
+        started.ok_or("no review")?.map_err(|refused| refused.reason)?;
+        let prompt = executor.harness.launched.first().ok_or("not launched")?;
+        assert!(prompt.contains("separate review of weakened tests\n- test a deleted\n- threshold b lowered\n"));
+        assert!(prompt.ends_with("exactly VERDICT: pass or VERDICT: fail.\n"));
+        Ok(())
+    }
+
+    #[test]
     fn a_refused_reviewer_is_journalled_and_launches_nothing() -> R {
         let (outcomes, kinds, harness, _) = hand_in_reviewed("review-refused", "wt")?;
         let rejected = StepOutcome::ReviewRejected {
@@ -578,7 +683,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut append = |kind: &str, role, data| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
             let mut event = crate::base::draft(kind, role, Some("U-001"), data);
@@ -628,12 +733,16 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         Ok(())
     }
 
-    /// A stand-in that asks for the next worker under the system it was told.
-    struct Following(StandIn, Option<String>);
+    /// A stand-in that asks for the next worker under the system it was told and keeps the plan it was given.
+    struct Following(StandIn, Option<String>, Option<PlanFile>);
 
     impl Harness for Following {
         fn unit_system(&mut self, system: Option<String>) {
             self.1 = system;
+        }
+
+        fn replan(&mut self, plan: &PlanFile) {
+            self.2 = Some(plan.clone());
         }
 
         fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
@@ -697,7 +806,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut data = crate::base::draft(
             "result_handed_in",
@@ -715,12 +824,44 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             launched: Vec::new(),
             write_roots: 0,
         };
-        let mut executor = SessionExecutor::new(Following(stand_in, None), "p".into(), plan, rules, None);
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
         assert_eq!(executor.start("U-001")?.session.system.name, "old");
         let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
         assert_eq!(reviewed.map_err(|refused| refused.reason)?.system.name, "old");
+        Ok(())
+    }
+
+    #[test]
+    fn after_a_replan_a_unit_of_the_new_plan_is_admitted_and_the_harness_saw_the_plan() -> R {
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let mut next = plan.clone();
+        let mut unit = next.units.first().cloned().ok_or("no unit")?;
+        unit.id = "U-002".into();
+        next.units.push(unit);
+        let stand_in = StandIn {
+            folder: std::env::temp_dir().join("wt").to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let dir = TestDir::new("sessionexec", "replan")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
+        assert!(executor.admit("U-002", core.events_after(0)).is_err());
+        executor.replan(&next);
+        let admitted = executor.admit("U-002", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        assert_eq!(executor.harness.2, Some(next));
         Ok(())
     }
 

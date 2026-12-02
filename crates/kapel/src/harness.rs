@@ -91,6 +91,10 @@ impl Harness for LocalHarness {
         self.unit_system = system;
     }
 
+    fn replan(&mut self, plan: &PlanFile) {
+        self.parts.plan = plan.clone();
+    }
+
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         self.worker_request(role, unit)
     }

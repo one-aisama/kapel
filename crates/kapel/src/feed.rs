@@ -20,12 +20,15 @@ use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
 
+use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
+use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
@@ -48,10 +51,16 @@ pub struct LocalFeed {
     reviews: Reviews,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
-    finished: HashSet<String>,
+    pub(crate) finished: HashSet<String>,
+    /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
+    stops: OwnerStops,
+    stopped: HashSet<String>,
     /// The running merge with its unit, and the units whose merge is blocked.
     merge: Option<(String, JoinHandle<Ran>)>,
-    held: HashSet<String>,
+    pub(crate) held: HashSet<String>,
+    resume: Resume,
+    center: Option<CenterDesk>,
+    reading: Option<UsageReading>,
 }
 
 impl LocalFeed {
@@ -61,9 +70,25 @@ impl LocalFeed {
             reviews: Reviews::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
+            stops: OwnerStops::default(),
+            stopped: HashSet::new(),
             merge: None,
             held: HashSet::new(),
+            resume: Resume::default(),
+            center: None,
+            reading: None,
         }
+    }
+
+    /// Lets the center desk answer the units that wait for the center.
+    pub fn with_center(mut self, desk: CenterDesk) -> Self {
+        self.center = Some(desk);
+        self
+    }
+
+    /// Where an owner action writes what this run must stop.
+    pub fn stops(&self) -> OwnerStops {
+        self.stops.clone()
     }
 
     /// The end of a turn of a session that is not finished yet.
@@ -177,11 +202,16 @@ impl LocalFeed {
 
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
-        usage_reading(core, &self.parts.project.name, self.parts.assumed).ok()
+        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
+        self.resume.reading(reading.as_ref());
+        self.reading = reading;
+        reading
     }
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
-        let mut signals = Vec::new();
+        let parts = &self.parts;
+        let mut signals = self.resume.signals(core, &parts.project.name, &parts.plan);
+        self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {
@@ -190,8 +220,19 @@ impl Feed for LocalFeed {
                         event.unit = Some(tag.unit.clone());
                         write(core, event);
                     }
-                    if let Incoming::Result { is_error, text, .. } = &line
+                    if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
+                        && tag.record.role == Role::Center
+                    {
+                        for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
+                            if let Signal::Rework { unit } = &signal {
+                                self.held.remove(unit);
+                            }
+                            signals.push(signal);
+                        }
+                    } else if let Incoming::Result { is_error, text, .. } = &line
+                        && tag.record.role != Role::Center
                         && !self.finished.contains(&tag.record.number)
+                        && !self.stopped.contains(&tag.record.number)
                     {
                         self.turn_ended(core, &tag, *is_error, text, &mut signals);
                     }
@@ -206,7 +247,19 @@ impl Feed for LocalFeed {
                     let mut event = new.into_event(0);
                     event.unit = Some(tag.unit.clone());
                     write(core, event);
-                    self.abandoned(core, &tag, &mut signals);
+                    // A stopped executor gives no NoHandIn: its Closed event follows.
+                    if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
+                        self.abandoned(core, &tag, &mut signals);
+                    }
+                }
+                Seen::Closed(why) if tag.record.role == Role::Center => {
+                    if let Some(desk) = &mut self.center {
+                        desk.dropped(core, &tag.record.number, why);
+                    }
+                }
+                // The archive already ended the line of a stopped executor; a stopped reviewer is dropped.
+                Seen::Closed(_) if tag.record.role != Role::Reviewer && self.stopped.contains(&tag.record.number) => {
+                    self.finished.insert(tag.record.number);
                 }
                 Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
                     self.dropped(core, &tag, why, &mut signals);
@@ -222,11 +275,21 @@ impl Feed for LocalFeed {
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
+        if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
+            desk.advance(core, reading);
+        }
         signals
     }
 
     fn base_tip(&mut self) -> Option<String> {
         main_tip(&self.parts.repo, &self.parts.project.main_branch)
+    }
+
+    fn replan(&mut self, plan: &PlanFile) {
+        self.parts.plan = plan.clone();
+        if let Some(desk) = &mut self.center {
+            desk.replan(plan);
+        }
     }
 }
 
@@ -429,6 +492,8 @@ mod tests {
             // The end of the turn is handled elsewhere: no nudge starts a second turn here.
             feed.finished.insert("7".into());
             let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            // The first call recovers a restart: it comes before any session of this run exists.
+            feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching("sh")?;
             launching.args = vec!["-c".into(), ASKING.into()];
             if answers {

@@ -2,7 +2,7 @@
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::merge::{record_failure_by, record_merge_by};
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::Core;
 use kapel_journal::State;
 use kapel_merge::queue::{Admitted, Failed};
@@ -20,10 +20,15 @@ const PROOF: MoveProof = MoveProof {
 };
 
 /// Records the merged events, then moves every merged unit (in the merge queue) to Merged.
-pub fn apply_merge(core: &mut Core, adm: &Admitted, starters: &HashMap<String, String>) -> Result<(), MoveRecordError> {
-    record_merge_by(core, adm, starters)?;
+pub fn apply_merge(
+    core: &mut Core,
+    project: &str,
+    adm: &Admitted,
+    starters: &HashMap<String, String>,
+) -> Result<(), MoveRecordError> {
+    record_merge_by(core, project, adm, starters)?;
     for entry in &adm.merged {
-        record_move(core, &entry.unit, UnitStatus::Merged, Role::Program, &PROOF)?;
+        record_move_in(core, project, &entry.unit, UnitStatus::Merged, Role::Program, &PROOF)?;
     }
     Ok(())
 }
@@ -31,14 +36,15 @@ pub fn apply_merge(core: &mut Core, adm: &Admitted, starters: &HashMap<String, S
 /// Records merge_failed, then moves the removed unit to RolledBack when that move is legal from its status.
 pub fn apply_merge_failure(
     core: &mut Core,
+    project: &str,
     f: &Failed,
     starters: &HashMap<String, String>,
 ) -> Result<(), MoveRecordError> {
-    record_failure_by(core, f, starters)?;
+    record_failure_by(core, project, f, starters)?;
     let unit = &f.removed.unit;
     let current = State::from_events(core.events_after(0)).status(unit);
     if check_move(current, UnitStatus::RolledBack, Role::Program, &PROOF).is_ok() {
-        record_move(core, unit, UnitStatus::RolledBack, Role::Program, &PROOF)?;
+        record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, &PROOF)?;
     }
     Ok(())
 }
@@ -47,6 +53,7 @@ pub fn apply_merge_failure(
 #[allow(clippy::too_many_arguments, reason = "the signature is fixed by the unit task")]
 pub fn finish_and_give_out(
     core: &mut Core,
+    project: &str,
     plan: &PlanFile,
     unit_id: &str,
     full_run_green: bool,
@@ -59,7 +66,7 @@ pub fn finish_and_give_out(
         merged: true,
         full_run_green,
     };
-    record_move(core, unit_id, UnitStatus::Done, Role::Program, &proof)?;
+    record_move_in(core, project, unit_id, UnitStatus::Done, Role::Program, &proof)?;
     let statuses: HashMap<String, UnitStatus> = core
         .units()
         .into_iter()
@@ -67,7 +74,7 @@ pub fn finish_and_give_out(
         .collect();
     let mut results = Vec::new();
     for id in ready_units(plan, &statuses) {
-        let result = give_out_next(core, plan, id, inputs, reading, settings, running_subcenters);
+        let result = give_out_next(core, project, plan, id, inputs, reading, settings, running_subcenters);
         results.push((id.to_string(), result));
     }
     Ok(results)
@@ -77,6 +84,7 @@ pub fn finish_and_give_out(
 mod tests {
     use super::*;
     use crate::mergetestmap::FreshMapTree;
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Running};
     use kapel_merge::mapqueue::admit_fresh_map;
@@ -112,7 +120,7 @@ mod tests {
         let (_dir, mut core, mut q, check) = setup("ok", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
-        apply_merge(&mut core, &adm, &HashMap::new())?;
+        apply_merge(&mut core, "p", &adm, &HashMap::new())?;
         let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
         let merged: Vec<_> = core
             .events_after(0)
@@ -130,13 +138,13 @@ mod tests {
         let (_dir, mut core, mut q, check) = setup("fail", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
-        apply_merge(&mut core, &adm, &HashMap::new())?;
+        apply_merge(&mut core, "p", &adm, &HashMap::new())?;
         let f = Failed {
             removed: adm.merged[1].clone(),
             recheck: vec![],
             counter_delta: 1,
         };
-        apply_merge_failure(&mut core, &f, &HashMap::new())?;
+        apply_merge_failure(&mut core, "p", &f, &HashMap::new())?;
         let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
         let failed = core
             .events_after(0)
@@ -149,12 +157,37 @@ mod tests {
     }
 
     #[test]
+    fn merge_outcome_events_and_moves_carry_the_given_project() -> R {
+        let (_dir, mut core, mut q, check) = setup("project", &[InList, Running, AtGate, InMergeQueue])?;
+        let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
+            .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
+        let before = core.events_after(0).len();
+        apply_merge(&mut core, "demo", &adm, &HashMap::new())?;
+        let f = Failed {
+            removed: adm.merged[1].clone(),
+            recheck: vec![],
+            counter_delta: 1,
+        };
+        apply_merge_failure(&mut core, "demo", &f, &HashMap::new())?;
+        let written: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .skip(before)
+            .map(|r| r.event().clone())
+            .collect();
+        let kinds: Vec<_> = written.iter().map(|e| e.kind.as_str()).collect();
+        assert!(kinds.contains(&"merged") && kinds.contains(&"merge_failed") && kinds.contains(&"status"));
+        assert!(written.iter().all(|e| e.project == "demo"));
+        Ok(())
+    }
+
+    #[test]
     fn failure_of_a_queued_unit_keeps_it_queued_without_error() -> R {
         let (_dir, mut core, mut q, check) = setup("queued", &[InList, Running, AtGate, InMergeQueue])?;
         let f = q
             .fail(&check, "c2")
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
-        let result = apply_merge_failure(&mut core, &f, &HashMap::new());
+        let result = apply_merge_failure(&mut core, "p", &f, &HashMap::new());
         let events = core.events_after(0);
         let failed = events.iter().filter(|r| r.event().kind == "merge_failed").count();
         let rolled = events
@@ -192,6 +225,7 @@ mod tests {
         let reading = UsageReading { percent };
         let done = finish_and_give_out(
             &mut core,
+            "demo",
             &plan,
             "U-1",
             green,

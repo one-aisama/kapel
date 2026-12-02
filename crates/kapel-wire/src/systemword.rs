@@ -9,7 +9,7 @@ use kapel_system::change::ChangeError;
 use kapel_system::copy::CopyError;
 use kapel_system::edit::Edit;
 use kapel_system::guard::GuardError;
-use kapel_system::record::{Author, SystemEvent};
+use kapel_system::record::{Author, LifeAuthor, SystemEvent};
 use kapel_system::replay::{ReplayError, replay};
 use kapel_system::store::{StoreError, SystemStore};
 use kapel_system::system::System;
@@ -134,7 +134,7 @@ pub enum LiveError {
 /// Creates a system and records it (R-012, R-021).
 pub fn create_system(core: &mut Core, asked: Asked, system: System) -> Result<(), LiveError> {
     let name = system.name.clone();
-    record_checked(core, asked, &name, |store| {
+    record_checked(core, asked.project, asked.actor, &name, |store| {
         let made = store.create_with(system, asked.actor, asked.author);
         made.map_err(LiveError::Create)
     })
@@ -142,15 +142,28 @@ pub fn create_system(core: &mut Core, asked: Asked, system: System) -> Result<()
 
 /// Copies the source system under the new name and records it; a cited word is about the copy (R-088, R-136).
 pub fn copy_system(core: &mut Core, asked: Asked, source: &str, new_name: &str) -> Result<(), LiveError> {
-    record_checked(core, asked, new_name, |store| {
-        let made = store.copy_system(source, new_name, asked.actor, asked.author);
+    let author = LifeAuthor::from(asked.author);
+    copy_system_by(core, asked.project, asked.actor, &author, source, new_name)
+}
+
+/// `copy_system` for an author that may also be the owner (R-136).
+pub fn copy_system_by(
+    core: &mut Core,
+    project: &str,
+    actor: &Actor,
+    author: &LifeAuthor,
+    source: &str,
+    new_name: &str,
+) -> Result<(), LiveError> {
+    record_checked(core, project, actor, new_name, |store| {
+        let made = store.copy_system(source, new_name, actor, author);
         made.map_err(LiveError::Copy)
     })
 }
 
 /// Applies an edit to the named system and records it.
 pub fn change_system(core: &mut Core, asked: Asked, name: &str, edit: &Edit, why: &str) -> Result<(), LiveError> {
-    record_checked(core, asked, name, |store| {
+    record_checked(core, asked.project, asked.actor, name, |store| {
         let made = store.change(name, edit, asked.actor, why, asked.author);
         made.map_err(LiveError::Change)
     })
@@ -165,7 +178,7 @@ pub fn change_system_guard(
     change: Change,
     why: &str,
 ) -> Result<(), LiveError> {
-    record_checked(core, asked, name, |store| {
+    record_checked(core, asked.project, asked.actor, name, |store| {
         let made = store.change_guard(name, element_id, change, asked.actor, why, asked.author);
         made.map_err(LiveError::Guard)
     })
@@ -175,18 +188,19 @@ pub fn change_system_guard(
 /// a refusal records nothing (R-021, R-099).
 pub(crate) fn record_checked(
     core: &mut Core,
-    asked: Asked,
+    project: &str,
+    actor: &Actor,
     system: &str,
     call: impl FnOnce(&mut SystemStore) -> Result<SystemEvent, LiveError>,
 ) -> Result<(), LiveError> {
-    if let Actor::OwnerWord(word) = asked.actor {
+    if let Actor::OwnerWord(word) = actor {
         let events = core.events_after(0);
-        check_owner_word(events, word.reference(), asked.project, system).map_err(LiveError::Word)?;
+        check_owner_word(events, word.reference(), project, system).map_err(LiveError::Word)?;
     }
     let mut store = systems_from_journal(core.events_after(0)).map_err(LiveError::History)?;
     let draft = call(&mut store)?;
     let seq = core.next_seq().map_err(LiveError::Journal)?;
-    let event = draft.into_event(seq, asked.project);
+    let event = draft.into_event(seq, project);
     core.append(event).map(drop).map_err(LiveError::Journal)
 }
 
@@ -201,6 +215,7 @@ fn owner_record(event: &Event) -> Option<OwnerWord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::systemlife::archive_system;
     use crate::testdir::TestDir;
     use crate::word::word_event;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -561,6 +576,66 @@ mod tests {
         let used = CitedWordError::AlreadyUsed;
         assert!(matches!(again, Err(LiveError::Word(e)) if e == used), "{again:?}");
         assert_eq!(std::fs::read(&path)?, before);
+        Ok(())
+    }
+
+    fn owner() -> Result<LifeAuthor, String> {
+        let who = Who {
+            role: Role::Owner,
+            session: None,
+            ..good().who
+        };
+        LifeAuthor::new(who).map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn the_owner_copies_a_system_and_archives_the_copy() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemword", "owner-life")?;
+        let (mut core, _) = journal(&dir)?;
+        let owner = owner()?;
+        let copied = copy_system_by(&mut core, "kapel", &Actor::Center, &owner, "web", "docs");
+        copied.map_err(|e| format!("{e:?}"))?;
+        archive_system(&mut core, "kapel", "docs", &owner).map_err(|e| format!("{e:?}"))?;
+        let reopened = Core::open(&dir.join("j.jsonl"))?;
+        let events = reopened.events_after(0);
+        let written: Vec<_> = events
+            .iter()
+            .map(Recorded::event)
+            .filter(|e| e.kind.starts_with("system_"))
+            .skip(1)
+            .collect();
+        let kinds: Vec<_> = written.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["system_copied", "system_archived"]);
+        assert!(written.iter().all(|e| e.who.role == Role::Owner));
+        let store = systems_from_journal(events).map_err(|e| format!("{e:?}"))?;
+        assert!(store.get("docs").ok_or("no copy")?.is_archived());
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_copy_of_switched_off_security_needs_a_real_word() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemword", "owner-guard")?;
+        let path = dir.join("j.jsonl");
+        let (mut core, _) = journal(&dir)?;
+        let off_word = core.record(good())?.event().seq;
+        forge(&mut core, Change::SwitchOff, json!(format!("J-{off_word}")))?;
+        let owner = owner()?;
+        let copy = |core: &mut Core, actor: &Actor| copy_system_by(core, "kapel", actor, &owner, "web", "docs");
+        let before = std::fs::read(&path)?;
+        let got = copy(&mut core, &Actor::Center);
+        let required = CopyError::Refused(StoreError::OwnerWordRequired("secrets".into()));
+        assert!(matches!(&got, Err(LiveError::Copy(e)) if *e == required), "{got:?}");
+        let missing = Actor::owner_word("J-999").ok_or("no word")?;
+        let got = copy(&mut core, &missing);
+        let no_record = CitedWordError::NoRecord;
+        assert!(matches!(got, Err(LiveError::Word(e)) if e == no_record), "{got:?}");
+        assert_eq!(std::fs::read(&path)?, before);
+        let said = word(WordKind::SecurityBan, Some(Verdict::Yes), "kapel", "docs");
+        let said = format!("J-{}", core.record(said)?.event().seq);
+        let proper = Actor::owner_word(&said).ok_or("no word")?;
+        copy(&mut core, &proper).map_err(|e| format!("{e:?}"))?;
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        assert!(store.get("docs").is_some());
         Ok(())
     }
 }

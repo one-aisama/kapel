@@ -80,13 +80,14 @@ pub(crate) fn save(
         system: changed.clone(),
         // `Author::new` guarantees a session.
         session: author.who().session.clone().unwrap_or_default(),
+        restored: false,
     });
     entry.system = changed;
     Ok(event)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::content::{ActionKind, Hook, Moment, Part};
     use crate::edit::Section;
@@ -129,6 +130,7 @@ mod tests {
         let revision = |system, session: &str| Revision {
             system,
             session: session.into(),
+            restored: false,
         };
         let history = [revision(system("web"), "s7"), revision(expected, "s9")];
         assert_eq!(entry.history(), history);
@@ -166,7 +168,7 @@ mod tests {
         assert_eq!(store.entries, before);
     }
 
-    fn hook(class: Class) -> Hook {
+    pub(crate) fn hook(class: Class) -> Hook {
         Hook {
             part: Part {
                 id: "scan".into(),

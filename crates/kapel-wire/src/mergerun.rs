@@ -1,12 +1,14 @@
 //! Merge run: the merge of the unit branch in a merge folder at main's tip (R-041, R-076, R-077).
 
+use crate::base::draft;
 use crate::freshtree::CheckedTree;
 use crate::mergeadmit::{MergeAdmitError, admit_checked};
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_merge::mapqueue::{FreshTree, MapAdmitError};
 use kapel_merge::queue::{Admitted, Check, Failed, Queue};
-use kapel_model::RunOutcome;
+use kapel_model::{Role, RunOutcome};
+use serde_json::json;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
@@ -41,6 +43,8 @@ pub enum MergeRunError {
     MainMoved,
     /// The map check or the queue refused the merge, or the refusal could not be recorded.
     Admit(MergeAdmitError),
+    /// The journal is faulted (R-118): main does not move while it cannot record the move.
+    JournalFault(String),
     Io(io::Error),
     Git {
         args: String,
@@ -57,6 +61,7 @@ impl fmt::Display for MergeRunError {
             Self::DirtyMain => write!(f, "the checkout of the main branch is not clean"),
             Self::MainMoved => write!(f, "the main branch is not where the check ran"),
             Self::Admit(error) => write!(f, "admission failed: {error:?}"),
+            Self::JournalFault(fault) => write!(f, "the journal is faulted: {fault}"),
             Self::Io(error) => write!(f, "cannot run git: {error}"),
             Self::Git { args, stderr } => write!(f, "git {args} failed: {stderr}"),
         }
@@ -133,9 +138,15 @@ impl FreshTree for MapTree {
 }
 
 /// Admits the green merge `new` of the checked stack and moves the main branch to it. The queue
-/// changes only after both succeed; its head is then `new`.
+/// changes only after both succeed; its head is then `new`. With the journal faulted nothing
+/// moves; `main_move_started` is journaled before the move, `main_move_failed` after a failed one (R-118).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the plan fixes the project as one more argument after core"
+)]
 pub fn admit_and_move(
     core: &mut Core,
+    project: &str,
     queue: &mut Queue,
     check: &Check,
     tree: &MapTree,
@@ -143,9 +154,27 @@ pub fn admit_and_move(
     main_branch: &str,
     new: &str,
 ) -> Result<Admitted, MergeRunError> {
+    if let Some(fault) = core.journal_fault() {
+        return Err(MergeRunError::JournalFault(fault.to_string()));
+    }
     let mut next = queue.clone();
-    let admitted = admit_checked(core, &mut next, check, true, tree).map_err(MergeRunError::Admit)?;
-    move_main(repo, main_branch, &check.base, new)?;
+    let admitted = admit_checked(core, project, &mut next, check, true, tree).map_err(MergeRunError::Admit)?;
+    let units: Vec<&str> = admitted.merged.iter().map(|entry| entry.unit.as_str()).collect();
+    let mut started = draft(
+        "main_move_started",
+        Role::Program,
+        None,
+        json!({"units": units, "old": check.base, "new": new}),
+    );
+    started.commit = Some(new.to_string());
+    core.record(started)
+        .map_err(|error| MergeRunError::JournalFault(error.to_string()))?;
+    if let Err(error) = move_main(repo, main_branch, &check.base, new) {
+        let data = json!({"old": check.base, "new": new, "reason": error.to_string()});
+        // A failed write sets the fault; the move error is the one to return.
+        drop(core.record(draft("main_move_failed", Role::Program, None, data)));
+        return Err(error);
+    }
     next.head = new.to_string();
     *queue = next;
     Ok(admitted)
@@ -153,7 +182,7 @@ pub fn admit_and_move(
 
 /// Moves `main_branch` from `old` to `new` only if it still is at `old`. A worktree that has the
 /// branch checked out must be clean, and follows the move; otherwise the branch stays at `old`.
-pub fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(), MergeRunError> {
+fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(), MergeRunError> {
     refuse_bad_names(&[main_branch, old, new])?;
     let main_ref = format!("refs/heads/{main_branch}");
     let checkout = checkout_of(repo, &main_ref)?;
@@ -184,6 +213,7 @@ pub fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result
 
 /// What to merge: `change` is the unit commit held in the queue entry.
 pub struct MergeJob {
+    pub project: String,
     pub repo: PathBuf,
     pub merge_folder: PathBuf,
     pub main_branch: String,
@@ -254,7 +284,16 @@ fn check_merge(
         RunOutcome::Red => fail(queue, &check, &job.change),
         RunOutcome::NoResult => Ok(MergeOutcome::NoResult),
         RunOutcome::Green => {
-            let admitted = admit_and_move(core, queue, &check, &tree, &job.repo, &job.main_branch, &new)?;
+            let admitted = admit_and_move(
+                core,
+                &job.project,
+                queue,
+                &check,
+                &tree,
+                &job.repo,
+                &job.main_branch,
+                &new,
+            )?;
             Ok(MergeOutcome::Admitted {
                 admitted,
                 merge_commit: new,
@@ -313,12 +352,12 @@ fn git<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, MergeRunError>
 mod tests {
     use super::*;
     use crate::projectlife::leave_merge_queue;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_gate::steps::StepResult;
+    use kapel_journal::Recorded;
     use kapel_merge::queue::Entry;
-    use kapel_model::Role;
     use kapel_model::UnitStatus::{self, AtGate, InList, InMergeQueue, Running};
     use kapel_plan::MoveProof;
     use std::fs;
@@ -503,6 +542,7 @@ mod tests {
         queue.push(entry).map_err(|e| format!("{e:?}"))?;
         let core = Core::open(&holder.join("journal.jsonl"))?;
         let job = MergeJob {
+            project: "demo".into(),
             repo: repo.to_path_buf(),
             merge_folder: holder.join("tree"),
             main_branch: "main".into(),
@@ -529,10 +569,40 @@ mod tests {
     fn green_merge_moves_main_to_the_merge_and_drains_the_queue() -> Outcome {
         let (repo, holder, mut core, mut queue, check, new) = merged("admit-green")?;
         let tree = MapTree::read(&holder.join("tree"), None)?;
-        let admitted = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new)?;
+        let admitted = admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new)?;
         assert_eq!(admitted.merged.len(), 1);
         assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
         assert_eq!((queue.head, queue.entries.len()), (new, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn green_merge_journals_the_start_before_main_moves() -> Outcome {
+        let (repo, holder, mut core, mut queue, check, new) = merged("admit-journal")?;
+        let tree = MapTree::read(&holder.join("tree"), None)?;
+        admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new)?;
+        let events = core.events_after(0);
+        let started = events
+            .iter()
+            .map(Recorded::event)
+            .filter(|e| e.kind == "main_move_started");
+        let started: Vec<_> = started.collect();
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].commit.as_deref(), Some(new.as_str()));
+        let data = json!({"units": ["U-1"], "old": check.base, "new": new});
+        assert_eq!(started[0].data, Some(data));
+        Ok(())
+    }
+
+    #[test]
+    fn faulted_journal_keeps_main_and_the_queue() -> Outcome {
+        let (repo, holder, mut core, mut queue, check, new) = merged("admit-faulted")?;
+        let (before, tree) = (queue.clone(), MapTree::read(&holder.join("tree"), None)?);
+        core.fail_journal_for_tests("disk full");
+        let refused = admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new);
+        assert!(matches!(refused, Err(MergeRunError::JournalFault(why)) if why.contains("disk full")));
+        assert_eq!(git(&repo, &["rev-parse", "main"])?, check.base);
+        assert_eq!(queue, before);
         Ok(())
     }
 
@@ -541,7 +611,7 @@ mod tests {
         let (repo, holder, mut core, mut queue, check, new) = merged("admit-stale")?;
         let before = queue.clone();
         let tree = MapTree::read(&holder.join("tree"), Some(Path::new("lib.rs")))?;
-        let refused = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new);
+        let refused = admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new);
         assert!(matches!(
             refused,
             Err(MergeRunError::Admit(MergeAdmitError::Refused(MapAdmitError::Map(_))))
@@ -560,13 +630,13 @@ mod tests {
         };
         let enter = |core: &mut Core, path: &[UnitStatus]| {
             let mut moves = path.iter();
-            moves.try_for_each(|&to| record_move(core, "U-1", to, Role::Program, &proof).map(drop))
+            moves.try_for_each(|&to| record_move_in(core, "demo", "U-1", to, Role::Program, &proof).map(drop))
         };
         enter(&mut core, &[InList, Running, AtGate, InMergeQueue]).map_err(|e| format!("{e:?}"))?;
         leave_merge_queue(&mut core, "demo", "U-1")?;
         let (before, recorded) = (queue.clone(), core.events_after(0).len());
         let tree = MapTree::read(&holder.join("tree"), None)?;
-        let refused = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new);
+        let refused = admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new);
         assert!(matches!(
             refused,
             Err(MergeRunError::Admit(MergeAdmitError::LeftQueue(unit))) if unit == "U-1"
@@ -576,7 +646,7 @@ mod tests {
         assert_eq!(core.events_after(0).len(), recorded);
 
         enter(&mut core, &[AtGate, InMergeQueue]).map_err(|e| format!("{e:?}"))?;
-        let admitted = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new)?;
+        let admitted = admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new)?;
         assert_eq!(admitted.merged.len(), 1);
         assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
         Ok(())
@@ -589,7 +659,7 @@ mod tests {
         let tree = MapTree::read(&holder.join("tree"), None)?;
         fs::write(repo.join("other"), "other\n")?;
         let tip = commit(&repo)?;
-        let moved = admit_and_move(&mut core, &mut queue, &check, &tree, &repo, "main", &new);
+        let moved = admit_and_move(&mut core, "demo", &mut queue, &check, &tree, &repo, "main", &new);
         assert!(matches!(moved, Err(MergeRunError::MainMoved)));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, tip);
         assert_eq!(queue, before);

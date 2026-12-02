@@ -19,7 +19,8 @@ const PROGRAMS: [&str; 4] = ["claude", "git", "bwrap", "socat"];
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
 
 /// Checks that this device can run sessions of the project; `claude` is the command that runs it.
-pub fn check_local_device(claude: &str, project: &str) -> Result<(), String> {
+/// Returns the version that command showed.
+pub fn check_local_device(claude: &str, project: &str) -> Result<String, String> {
     check_commands([claude, "git", "bwrap", "socat"], project, PROBE_LIMIT)
 }
 
@@ -79,7 +80,7 @@ fn wait_within(child: &mut Child, started: Instant, limit: Duration) -> Option<E
 }
 
 /// Probes the commands, given in the order of `PROGRAMS`, and fits a session to the local card.
-fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result<(), String> {
+fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result<String, String> {
     // socat does not know `--version`.
     let flags = ["--version", "--version", "--version", "-V"];
     let programs: BTreeMap<String, String> = PROGRAMS
@@ -96,6 +97,8 @@ fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result
         .filter(|name| !programs.contains_key(*name))
         .collect();
     let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+    // A missing claude does not fit the card below.
+    let claude = programs.get("claude").cloned().unwrap_or_default();
     let card = DeviceCard {
         id: id.clone(),
         os,
@@ -122,7 +125,7 @@ fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result
         cores: 0,
     };
     match fit_session(&pool, &BTreeMap::new(), &need) {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(claude),
         Err(reason) => Err(format!(
             "the local device cannot run sessions: {}; missing programs: {}",
             reason.label(),
@@ -137,7 +140,7 @@ mod tests {
 
     #[test]
     fn all_stand_ins_succeeding_pass() {
-        assert_eq!(check_commands(["true"; 4], "proj-a", PROBE_LIMIT), Ok(()));
+        assert!(check_commands(["true"; 4], "proj-a", PROBE_LIMIT).is_ok());
     }
 
     #[test]

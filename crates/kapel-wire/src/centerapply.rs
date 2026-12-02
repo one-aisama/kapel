@@ -3,7 +3,7 @@
 use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centercase::Case;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_core::failures::stuck_analysis;
 use kapel_gate::counter::CounterSettings;
@@ -25,6 +25,15 @@ impl From<CoreError> for ApplyError {
     fn from(e: CoreError) -> Self {
         Self::Failed(e.to_string())
     }
+}
+
+/// The note of the unit's latest decision of the center, if that decision is a rework (R-043, R-091).
+pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
+    let mut latest = events.iter().rev().map(Recorded::event);
+    let decision =
+        latest.find(|e| e.kind == "center_decision" && e.project == project && e.unit.as_deref() == Some(unit))?;
+    let data = decision.data.as_ref().filter(|data| data["outcome"] == "rework")?;
+    data["note"].as_str().map(str::to_string)
 }
 
 /// Records the center's rework of the case's unit and carries it out, in one batch (R-043, R-048).
@@ -68,7 +77,7 @@ pub fn apply_rework(
                 merged: false,
                 full_run_green: false,
             };
-            let moved = record_move(core, unit, to, Role::Program, &proof);
+            let moved = record_move_in(core, project, unit, to, Role::Program, &proof);
             moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         let signal = || Signal::Rework { unit: unit.to_string() };
@@ -132,7 +141,7 @@ mod tests {
             full_run_green: false,
         };
         for to in path {
-            record_move(core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         Ok(())
     }
@@ -215,6 +224,27 @@ mod tests {
         let (unit, cause) = (Some("U-1"), Some(case.seq));
         let want = ("center_gave_up", "web", Role::Program, Some("s-1"), unit, cause, data);
         assert_eq!(events.iter().map(seen).collect::<Vec<_>>(), [want]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_rework_note_is_that_of_the_latest_decision_of_the_unit() -> R {
+        let dir = TestDir::new("centerapply", "note")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        assert_eq!(rework_note(core.events_after(0), "web", "U-1"), None);
+        let rows = [
+            ("web", "U-1", "rework", "first", Some("first")),
+            ("web", "U-1", "rework", "second", Some("second")),
+            ("app", "U-1", "rework", "other project", Some("second")),
+            ("web", "U-2", "cut", "other unit", Some("second")),
+            ("web", "U-1", "cut", "cut finer", None),
+        ];
+        for (project, unit, outcome, note, want) in rows {
+            let data = json!({"outcome": outcome, "note": note});
+            core.record(draft_in(project, "center_decision", Role::Center, Some(unit), data))?;
+            let got = rework_note(core.events_after(0), "web", "U-1");
+            assert_eq!(got.as_deref(), want, "after {note}");
+        }
         Ok(())
     }
 

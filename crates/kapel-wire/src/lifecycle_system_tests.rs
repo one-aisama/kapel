@@ -5,7 +5,7 @@ use crate::buildloop::{Signal, StepOutcome, step};
 use crate::giveout::GiveOutInputs;
 use crate::pick::LoopContext;
 use crate::projectlife::switch_project_system;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use crate::systemlife::{archive_system, system_history};
 use crate::systemword::{Asked, LiveError, change_system, copy_system, create_system, systems_from_journal};
 use crate::testdir::TestDir;
@@ -146,7 +146,7 @@ fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
         full_run_green: false,
     };
     for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
-        record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        record_move_in(&mut core, "shop", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
     }
     let full = Signal::FullRun {
         unit: "U-1".into(),
@@ -155,7 +155,7 @@ fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
     send(&mut core, full)?;
     archive_system(&mut core, "kapel", "web", &author).map_err(|e| format!("{e:?}"))?;
     let reopened = Core::open(&dir.join("j.jsonl"))?;
-    let status = State::from_events(reopened.events_after(0)).status("U-1");
+    let status = State::from_events(reopened.events_after(0)).status_in("shop", "U-1");
     assert_eq!(status, Some(UnitStatus::Done));
     assert_eq!(of(&reopened, "U-1").as_deref(), Some("web"));
     let events = reopened.events_after(0).iter().map(Recorded::event);

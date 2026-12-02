@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A plain view of a journal event: metrics work over it, so tests give times explicitly.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventView {
+    pub project: String,
     pub unit: Option<String>,
     pub kind: String,
     pub at_ms: u64,
@@ -50,6 +51,7 @@ impl From<&Recorded> for EventView {
             .then(|| PlanChange::from_data(e.data.as_ref()?))
             .flatten();
         Self {
+            project: e.project.clone(),
             unit: e.unit.clone(),
             kind: e.kind.clone(),
             at_ms: rec.at_ms(),
@@ -67,21 +69,22 @@ fn is_wait(status: UnitStatus) -> bool {
     matches!(status, UnitStatus::WaitsSlot | UnitStatus::WaitsAnswer)
 }
 
-/// Milliseconds each unit spent in waits_slot or waits_answer.
+/// Milliseconds each unit (keyed by project and unit id) spent in waits_slot or waits_answer.
 /// The next status event of the unit closes an interval; an open last one closes at `now_ms`.
-pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<String, u64> {
-    let mut open: BTreeMap<&str, (UnitStatus, u64)> = BTreeMap::new();
-    let mut total: BTreeMap<String, u64> = BTreeMap::new();
-    let mut close = |unit: &str, (status, since): (UnitStatus, u64), end: u64| {
+pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<(String, String), u64> {
+    let mut open: BTreeMap<(&str, &str), (UnitStatus, u64)> = BTreeMap::new();
+    let mut total: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut close = |key: (&str, &str), (status, since): (UnitStatus, u64), end: u64| {
         if is_wait(status) {
-            *total.entry(unit.to_string()).or_default() += end.saturating_sub(since);
+            let owned = (key.0.to_string(), key.1.to_string());
+            *total.entry(owned).or_default() += end.saturating_sub(since);
         }
     };
     for e in events {
         if let (Some(unit), Some(status)) = (e.unit.as_deref(), e.status)
-            && let Some(prev) = open.insert(unit, (status, e.at_ms))
+            && let Some(prev) = open.insert((e.project.as_str(), unit), (status, e.at_ms))
         {
-            close(unit, prev, e.at_ms);
+            close((e.project.as_str(), unit), prev, e.at_ms);
         }
     }
     for (unit, prev) in open {
@@ -90,15 +93,15 @@ pub fn waiting_per_unit(events: &[EventView], now_ms: u64) -> BTreeMap<String, u
     total
 }
 
-/// Attempts per unit: `run_finished` events whose outcome counts as an attempt (no result does not, R-064).
-pub fn attempts_per_unit(events: &[EventView]) -> BTreeMap<String, u32> {
+/// Attempts per project and unit: `run_finished` events whose outcome counts as an attempt (no result does not, R-064).
+pub fn attempts_per_unit(events: &[EventView]) -> BTreeMap<(String, String), u32> {
     let mut total = BTreeMap::new();
     for e in events {
         if e.kind == RUN_FINISHED
             && let (Some(unit), Some(outcome)) = (&e.unit, e.outcome)
             && outcome.counts_as_attempt()
         {
-            *total.entry(unit.clone()).or_default() += 1;
+            *total.entry((e.project.clone(), unit.clone())).or_default() += 1;
         }
     }
     total
@@ -112,10 +115,11 @@ pub fn rework_share(events: &[EventView]) -> MetricValue {
         let (Some(unit), Some(status)) = (e.unit.as_deref(), e.status) else {
             continue;
         };
+        let unit = (e.project.as_str(), unit);
         match status {
             UnitStatus::Running => {
                 ran.insert(unit);
-                if gated.contains(unit) {
+                if gated.contains(&unit) {
                     reworked.insert(unit);
                 }
             }
@@ -166,8 +170,13 @@ mod tests {
         }
     }
 
+    fn k(unit: &str) -> (String, String) {
+        ("p".to_string(), unit.to_string())
+    }
+
     fn st(unit: &str, status: UnitStatus, at_ms: u64) -> EventView {
         EventView {
+            project: "p".to_string(),
             unit: Some(unit.to_string()),
             kind: STATUS.to_string(),
             at_ms,
@@ -191,14 +200,14 @@ mod tests {
             st("U-1", WaitsSlot, 30),
             st("U-1", Running, 42),
         ];
-        assert_eq!(waiting_per_unit(&ev, 1000).get("U-1"), Some(&27));
+        assert_eq!(waiting_per_unit(&ev, 1000).get(&k("U-1")), Some(&27));
     }
 
     #[test]
     fn open_interval_closes_at_now_and_never_goes_negative() {
         let ev = [st("U-1", UnitStatus::WaitsSlot, 100)];
-        assert_eq!(waiting_per_unit(&ev, 150).get("U-1"), Some(&50));
-        assert_eq!(waiting_per_unit(&ev, 90).get("U-1"), Some(&0));
+        assert_eq!(waiting_per_unit(&ev, 150).get(&k("U-1")), Some(&50));
+        assert_eq!(waiting_per_unit(&ev, 90).get(&k("U-1")), Some(&0));
     }
 
     #[test]
@@ -211,12 +220,13 @@ mod tests {
             st("U-2", Running, 40),
         ];
         let got = waiting_per_unit(&ev, 100);
-        assert_eq!(got.get("U-1"), Some(&10));
-        assert_eq!(got.get("U-2"), Some(&35));
+        assert_eq!(got.get(&k("U-1")), Some(&10));
+        assert_eq!(got.get(&k("U-2")), Some(&35));
     }
 
     fn run(unit: &str, outcome: RunOutcome) -> EventView {
         EventView {
+            project: "p".to_string(),
             unit: Some(unit.to_string()),
             kind: RUN_FINISHED.to_string(),
             at_ms: 0,
@@ -238,8 +248,8 @@ mod tests {
             run("U-2", RunOutcome::NoResult),
         ];
         let got = attempts_per_unit(&ev);
-        assert_eq!(got.get("U-1"), Some(&2));
-        assert_eq!(got.get("U-2"), None);
+        assert_eq!(got.get(&k("U-1")), Some(&2));
+        assert_eq!(got.get(&k("U-2")), None);
     }
 
     #[test]
@@ -301,7 +311,32 @@ mod tests {
         let mut other = run("U-1", RunOutcome::Green);
         other.kind = "note".to_string();
         let ev = [run("U-1", RunOutcome::Red), other];
-        assert_eq!(attempts_per_unit(&ev).get("U-1"), Some(&1));
+        assert_eq!(attempts_per_unit(&ev).get(&k("U-1")), Some(&1));
+    }
+
+    #[test]
+    fn same_unit_id_in_two_projects_does_not_mix() {
+        use UnitStatus::{AtGate, Running, WaitsSlot};
+        let other = |mut e: EventView| {
+            e.project = "q".to_string();
+            e
+        };
+        let ev = [
+            st("U-1", WaitsSlot, 0),
+            other(st("U-1", Running, 5)),
+            st("U-1", Running, 10),
+            other(st("U-1", AtGate, 11)),
+            other(st("U-1", Running, 12)),
+            run("U-1", RunOutcome::Red),
+            other(run("U-1", RunOutcome::Green)),
+            other(run("U-1", RunOutcome::Red)),
+        ];
+        let q = ("q".to_string(), "U-1".to_string());
+        let wait = waiting_per_unit(&ev, 100);
+        assert_eq!((wait.get(&k("U-1")), wait.get(&q)), (Some(&10), None));
+        let tries = attempts_per_unit(&ev);
+        assert_eq!((tries.get(&k("U-1")), tries.get(&q)), (Some(&1), Some(&2)));
+        assert_eq!(rework_share(&ev), MetricValue::Share { part: 1, whole: 2 });
     }
 
     #[test]

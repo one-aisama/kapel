@@ -71,9 +71,9 @@ mod tests {
     #[test]
     fn each_subcenter_gets_its_own_lines_and_the_center_gets_none() -> Result<(), CoreError> {
         let (_dir, mut core) = core("lines")?;
-        record_active_started(&mut core, ActiveKind::Line, "l-a", None, "2")?;
-        record_active_started(&mut core, ActiveKind::Line, "l-b", None, "3")?;
-        record_active_started(&mut core, ActiveKind::Line, "l-c", None, "1")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "l-a", None, "2")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "l-b", None, "3")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "l-c", None, "1")?;
         let led = led_by(&core, "1");
         assert_eq!(led.len(), 2);
         assert_eq!(led[0].subcenter, "2");
@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn a_subcenter_with_nothing_active_is_listed_empty() -> Result<(), CoreError> {
         let (_dir, mut core) = core("empty")?;
-        record_active_started(&mut core, ActiveKind::Run, "r-a", None, "2")?;
+        record_active_started(&mut core, "p", ActiveKind::Run, "r-a", None, "2")?;
         let led = led_by(&core, "1");
         assert_eq!(led.len(), 2);
         assert!(led[1].active.is_empty());

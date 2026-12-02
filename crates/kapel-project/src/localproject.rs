@@ -1,5 +1,6 @@
 //! The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133).
 
+use kapel_merge::ownerno::NoOnStable;
 use kapel_sessions::Effort;
 use serde::Deserialize;
 
@@ -25,6 +26,15 @@ pub struct LocalProject {
     #[serde(default)]
     pub gate: Vec<GateStep>,
     pub roles: Roles,
+    /// What the owner's no on a stable version does; there is no default (R-106).
+    pub on_stable_no: Option<String>,
+}
+
+impl LocalProject {
+    /// The chosen effect of the owner's no on a stable version; `None` when not set (R-082).
+    pub fn no_on_stable(&self) -> Option<NoOnStable> {
+        self.on_stable_no.as_deref().and_then(NoOnStable::parse)
+    }
 }
 
 /// One step of the gate.
@@ -155,6 +165,9 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         }
     }
     check_code_rules(project)?;
+    if project.on_stable_no.is_some() && project.no_on_stable().is_none() {
+        return refuse("on_stable_no", "is not correction_only or rollback");
+    }
     if project.required_systems.is_empty() {
         return refuse("required_systems", "is empty");
     }
@@ -291,6 +304,7 @@ effort = "high"
                 reviewer: role("model-b", Effort::High),
                 center: None,
             },
+            on_stable_no: None,
         };
         assert_eq!(parse_project(FULL)?, expected);
         Ok(())
@@ -304,6 +318,24 @@ effort = "high"
         let project = parse_project(&format!("{top}{roles}"))?;
         assert_eq!(project.gate, Vec::new());
         assert_eq!(project.code_map, None);
+        Ok(())
+    }
+
+    #[test]
+    fn on_stable_no_has_two_values_and_no_default() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.no_on_stable(), None);
+        for (value, expected) in [
+            ("correction_only", NoOnStable::CorrectionOnly),
+            ("rollback", NoOnStable::Rollback),
+        ] {
+            let text = format!("on_stable_no = \"{value}\"\n{FULL}");
+            assert_eq!(parse_project(&text)?.no_on_stable(), Some(expected));
+        }
+        refused(
+            "env_version",
+            "on_stable_no = \"revert\"\nenv_version",
+            ": on_stable_no: is not correction_only or rollback",
+        );
         Ok(())
     }
 
