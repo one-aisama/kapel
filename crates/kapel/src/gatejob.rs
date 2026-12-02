@@ -97,6 +97,7 @@ pub fn spawn_gate(
                 gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
                 prepare_output: None,
                 crashed: Vec::new(),
+                limiter_busy: false,
             };
         }
         let sandbox = Sandbox {

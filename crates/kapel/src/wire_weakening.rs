@@ -158,6 +158,7 @@ mod tests {
             gate: kapel_gate::steps::Gate { steps: Vec::new() },
             prepare_output: None,
             crashed: Vec::new(),
+            limiter_busy: false,
         };
         let mut spawn = |_: &[Recorded], _: &str, _: &str| std::thread::spawn(gate);
         let mut first = Vec::new();

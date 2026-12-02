@@ -20,6 +20,7 @@ pub mod gatejob;
 pub mod harness;
 pub mod host;
 pub mod journalgate;
+pub mod limiterwait;
 pub mod localconfig;
 pub mod localdevices;
 mod localos;
