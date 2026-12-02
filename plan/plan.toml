@@ -15127,3 +15127,15 @@ files = ["crates/kapel-core/src/server.rs"]
 size = 5
 check = "cargo test -p kapel-core"
 what = """R-055, R-051. Review note: in crates/kapel-core/src/server.rs the test stop_command_is_acked_and_stops_the_server_cleanly has its own wait loop on WAIT whose failure message does not give the elapsed time. Make the message give it, as finish() does. Change only that test."""
+
+# ---------- units added by a sub-center for item P-008: SC-80c: non-blocking review notes of the red snapshot units
+
+[[unit]]
+id = "U-1310"
+item = "P-008"
+title = "kapel: the tests of a rolled back red snapshot assert more of its records"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/tests/red_full_run.rs"]
+size = 15
+check = "cargo test -p kapel"
+what = """R-079, R-051. Review notes, tests only. In the test module of crates/kapel/src/fullrunner.rs the case where the guilty unit is found: assert that the commit field of snapshot_bisected equals the merge commit of U-1 (the head the snapshot was taken at) and assert that fix_unit_needed was written (the wait loop has a deadline, so reaching it is not proof). In crates/kapel/tests/red_full_run.rs assert that snapshot_bisected is recorded exactly once, as for the other records."""
