@@ -213,7 +213,8 @@ mod tests {
 
     type R = Result<(), Box<dyn std::error::Error>>;
     const STATE: &str = "{\"type\":\"state\"}";
-    const WAIT: Duration = Duration::from_secs(3);
+    /// A guard against a hang, not a speed limit: on a busy disk the journal syncs can take seconds.
+    const WAIT: Duration = Duration::from_secs(60);
 
     struct Live(TmpDir, std::path::PathBuf, Arc<AtomicBool>, JoinHandle<io::Result<()>>);
 
@@ -247,7 +248,8 @@ mod tests {
         while !live.3.is_finished() && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(live.3.is_finished(), "stop did not end the server");
+        let waited = started.elapsed();
+        assert!(live.3.is_finished(), "stop did not end the server, waited {waited:?}");
         live.3.join().map_err(|_| "server panicked")??;
         let left = channel::is_socket(&live.1).map_err(|e| e.kind());
         assert_eq!(left, Err(io::ErrorKind::NotFound));

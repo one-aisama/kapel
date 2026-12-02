@@ -1,12 +1,14 @@
 //! The state of the interface: what the pages read and change (R-120, R-121).
 
+use crate::data::sessions::SessionInfo;
 use crate::draw::hit::Hit;
 use crate::draw::modal::Marks;
-use crate::pages::Win;
 use crate::pages::device_new::DeviceForm;
 use crate::pages::folders::Browse;
 use crate::pages::newproject::NewProjectDraft;
+use crate::pages::{Page, Win, implementation};
 use crate::source::Source;
+use crate::text::t;
 use ratatui::layout::Rect;
 
 /// What a text entry edits.
@@ -44,6 +46,8 @@ pub struct App {
     pub home_sel: usize,
     pub slash_sel: usize,
     pub confirm: Option<String>,
+    /// The confirm text of the previous key press: the same action may now run.
+    pub(crate) armed: Option<String>,
     pub toast: Option<String>,
     pub edit: Option<Edit>,
     pub theme: usize,
@@ -68,6 +72,7 @@ impl App {
             home_sel: 0,
             slash_sel: 0,
             confirm: None,
+            armed: None,
             toast: None,
             edit: None,
             theme: 0,
@@ -78,6 +83,104 @@ impl App {
             marks: Marks::default(),
             pages: PageStates::default(),
         }
+    }
+
+    pub fn open(&mut self, page: Page) {
+        self.stack.push(Win::new(page));
+    }
+
+    /// Replaces the whole window stack with one root page.
+    pub fn go(&mut self, page: Page) {
+        self.stack.clear();
+        self.open(page);
+    }
+
+    pub fn go_home(&mut self) {
+        self.stack.clear();
+        self.input.clear();
+        self.home = true;
+        self.home_sel = 0;
+    }
+
+    pub fn back(&mut self) {
+        self.stack.pop();
+    }
+
+    pub fn win(&self) -> Option<&Win> {
+        self.stack.last()
+    }
+
+    pub fn win_mut(&mut self) -> Option<&mut Win> {
+        self.stack.last_mut()
+    }
+
+    /// Makes the session with this id the work area; an unknown id changes nothing.
+    pub fn open_session(&mut self, id: &str) {
+        if self.source.sessions().iter().any(|s| s.id == id) {
+            self.stack.clear();
+            self.show_session(id.to_owned());
+        }
+    }
+
+    fn show_session(&mut self, id: String) {
+        self.session = Some(id);
+        self.scroll = 0;
+        self.home = false;
+    }
+
+    pub fn cur_session(&self) -> Option<SessionInfo> {
+        let id = self.session.as_deref()?;
+        self.source.sessions().into_iter().find(|s| s.id == id)
+    }
+
+    /// The session picker.
+    pub fn open_switch(&mut self) {
+        self.go(Page::Switch);
+    }
+
+    /// Steps to the next or previous session of the source, round its ends.
+    pub fn switch_session(&mut self, step: isize) {
+        let mut all = self.source.sessions();
+        if all.is_empty() {
+            return;
+        }
+        let at = all.iter().position(|s| Some(&s.id) == self.session.as_ref());
+        // With no current session a step forward gives the first one, a step back the last.
+        let from = at.map_or(if step > 0 { -1 } else { 0 }, |i| i as isize);
+        let to = (from + step).rem_euclid(all.len() as isize) as usize;
+        self.show_session(all.swap_remove(to).id);
+    }
+
+    /// The card of the project with this name on the given tab, over the list of projects.
+    pub fn project_page(&mut self, name: &str, tab: usize) {
+        if self.source.projects().iter().any(|p| p.name == name) {
+            self.go(Page::Projects);
+            self.open(Page::Project(name.to_owned()));
+            if let Some(w) = self.win_mut() {
+                w.tab = tab;
+            }
+        }
+    }
+
+    /// A dangerous action: true only on the second press of the same action.
+    pub fn dangerous(&mut self, key: &str) -> bool {
+        let text = t(key);
+        if self.armed.take().as_ref() == Some(&text) {
+            return true;
+        }
+        self.confirm = Some(text);
+        false
+    }
+
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.toast = Some(text.into());
+    }
+
+    /// The path in the window title, made of the crumbs of the stack.
+    pub fn title(&self) -> String {
+        let crumb = |(i, w): (usize, &Win)| implementation(&w.page).crumb(self, w, i + 1 == self.stack.len());
+        let crumbs: Vec<_> = self.stack.iter().enumerate().map(crumb).collect();
+        crumbs.join(" › ")
     }
 }
 
@@ -93,5 +196,28 @@ mod tests {
         assert!(app.pages.new_project.name.is_empty());
         assert!(app.pages.device_form.fields.is_empty());
         assert!(app.pages.folders.dir.is_empty());
+    }
+
+    #[test]
+    fn open_then_back_goes_one_level_up() {
+        let mut app = App::new(Box::new(Offline));
+        app.open(Page::Projects);
+        app.open(Page::Settings);
+        app.back();
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Projects));
+        app.back();
+        assert!(app.win().is_none() && app.cur_session().is_none());
+    }
+
+    #[test]
+    fn dangerous_needs_two_presses() {
+        let mut app = App::new(Box::new(Offline));
+        let key = "common.too_small";
+        assert!(!app.dangerous(key));
+        assert_eq!(app.confirm, Some(t(key)));
+        // What the next key press does before the action runs again.
+        app.armed = app.confirm.take();
+        assert!(app.dangerous(key));
+        assert!(!app.dangerous(key));
     }
 }

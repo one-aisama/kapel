@@ -25,6 +25,7 @@ kapel-journal = { path = "../kapel-journal" }
 kapel-merge = { path = "../kapel-merge" }
 kapel-metrics = { path = "../kapel-metrics" }
 kapel-model = { path = "../kapel-model" }
+kapel-pages = { path = "../kapel-pages" }
 kapel-plan = { path = "../kapel-plan" }
 kapel-project = { path = "../kapel-project" }
 kapel-reqs = { path = "../kapel-reqs" }
@@ -39,4 +40,5 @@ tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
 toml = "0.8"
 
 [dev-dependencies]
+kapel-link = { path = "../kapel-link" }
 kapel-system = { path = "../kapel-system" }

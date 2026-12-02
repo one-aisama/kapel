@@ -1,10 +1,13 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
 use crate::cleaning::Cleaner;
+use crate::devdesk::{DeviceDesk, Verdict};
+use crate::host::Host;
 use crate::journalgate::JournalGate;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
-use kapel_core::server::serve_ticking;
+use kapel_core::pages::Pages;
+use kapel_core::server::serve_pages;
 use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
@@ -17,26 +20,29 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How often the serving command turns the driver.
 pub const TURN: Duration = Duration::from_secs(2);
 
 /// Serves the core until `stop` is set; a driver is also turned every `every`, with or without clients (R-010).
+/// `pages` answers the page queries and owner actions of the clients (R-125).
 pub fn serve_loop(
     core: Core,
     socket: &Path,
     stop: Arc<AtomicBool>,
     every: Duration,
     driver: Option<Driver>,
+    pages: Box<dyn Pages>,
 ) -> io::Result<()> {
     let (mut driver, mut watch) = (driver, HealthWatch::default());
-    serve_ticking(core, socket, stop, every, move |core| {
+    let tick = move |core: &mut Core| {
         health_tick(core, &mut watch);
         if let Some(driver) = driver.as_mut() {
             report(&driver.turn(core));
         }
-    })
+    };
+    serve_pages(core, socket, stop, every, tick, pages)
 }
 
 /// Prints to stderr, one line each, what a turn could not do or leaves to the center.
@@ -115,6 +121,12 @@ pub struct Driver {
     cleaner: Option<Cleaner>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
+    /// The session host the executor and the feed run on, if they run on one.
+    host: Option<Arc<Host>>,
+    /// Set only by [`Driver::with_desk`]; without it no start waits for a device.
+    desk: Option<DeviceDesk>,
+    /// The last desk error printed, so that it is printed once.
+    desk_error: Option<String>,
 }
 
 impl Driver {
@@ -140,6 +152,9 @@ impl Driver {
             unchanged: None,
             cleaner: None,
             env: None,
+            host: None,
+            desk: None,
+            desk_error: None,
         }
     }
 
@@ -159,10 +174,52 @@ impl Driver {
         self
     }
 
+    /// Keeps the session host of the executor and the feed, for the pages of the served core (R-125).
+    pub fn with_host(mut self, host: Arc<Host>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// The session host given to [`Driver::with_host`].
+    pub fn host(&self) -> Option<Arc<Host>> {
+        self.host.clone()
+    }
+
+    /// Switches on the device desk, ticked each turn; while it says that the runs wait, no line starts (R-067).
+    pub fn with_desk(mut self, desk: DeviceDesk) -> Self {
+        self.desk = Some(desk);
+        self
+    }
+
+    /// One round of the desk: whether it holds back the next start; a desk that fails holds back nothing.
+    fn held_by_desk(&mut self, core: &mut Core) -> bool {
+        let Some(desk) = &mut self.desk else {
+            return false;
+        };
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let verdict = since.map_err(|e| e.to_string()).and_then(|now| {
+            desk.tick(core, &self.settings, now.as_secs())
+                .map_err(|e| e.to_string())
+        });
+        match verdict {
+            Ok(verdict) => {
+                self.desk_error = None;
+                matches!(verdict, Verdict::Waits(_))
+            }
+            Err(e) => {
+                if self.desk_error.as_deref() != Some(&e) {
+                    eprintln!("kapel serve: device desk not ticked: {e}");
+                    self.desk_error = Some(e);
+                }
+                false
+            }
+        }
+    }
+
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
     /// The base tip is taken after the signals, so that a merge they report is already in it (R-037).
     /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
-    /// so that a usage stop is recorded once (R-039).
+    /// so that a usage stop is recorded once (R-039). While the desk holds the start back, `Next` is skipped.
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
         if !self.journal.open(core, &self.project) {
             return Vec::new();
@@ -170,6 +227,7 @@ impl Driver {
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
+        let held = self.held_by_desk(core);
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
@@ -183,7 +241,7 @@ impl Driver {
             self.unchanged = None;
         }
         self.inputs.base_tip = self.feed.base_tip();
-        let next_due = self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         if let Some(env) = &mut self.env
             && (!signals.is_empty() || next_due || env.withheld)
         {
@@ -204,7 +262,7 @@ impl Driver {
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
         let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
-        if self.unchanged != seen(core) {
+        if !held && self.unchanged != seen(core) {
             let next = step(core, &ctx, executor, reading, Signal::Next);
             let started_nothing = next.as_ref().is_ok_and(|outcomes| !outcomes.iter().any(is_start));
             self.unchanged = seen(core).filter(|_| started_nothing);
@@ -226,7 +284,14 @@ fn is_start(outcome: &StepOutcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devbeat::LocalAlive;
+    use kapel_core::pages::NoPages;
+    use kapel_device::DeviceId;
+    use kapel_device::fit::Load;
+    use kapel_runs::run::RunId;
+    use kapel_wire::device::device_event;
     use kapel_wire::linestart::ExecutorStart;
+    use kapel_wire::runevents::record_run_queued;
     use std::collections::VecDeque;
     use std::sync::atomic::Ordering;
     use std::time::Instant;
@@ -386,6 +451,52 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_desk_holds_back_next_and_a_free_one_starts_the_line() {
+        for busy in [true, false] {
+            let dir = std::env::temp_dir().join(format!("kapel-drive-desk-{busy}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+            let id = DeviceId::new("local").unwrap();
+            let card = serde_json::json!({
+                "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+                "programs": {"git": "2"}, "env_version": "1", "projects": ["demo"], "kind": "own",
+            });
+            core.record(device_event("device_added", &id, card)).unwrap();
+            record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
+            let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
+            if busy {
+                let load = Load {
+                    used_memory_mib: 0,
+                    busy_cores: 4,
+                    sessions: 1,
+                };
+                desk.loads.insert("local".into(), load);
+            }
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let failing = Signal::Rework { unit: "U-9".into() };
+            let driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                "demo".into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Script([Some(10)].into(), vec![failing])),
+            );
+            let mut driver = driver.with_desk(desk);
+            let turn = format!("{:?}", driver.turn(&mut core));
+            assert!(turn.starts_with(r#"[Err(NotRunning("U-9"))"#), "{turn}");
+            assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
+            assert!(driver.unchanged.is_none());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
     fn signals_wait_for_a_reading_and_a_usage_stop_is_recorded_once() {
         let dir = std::env::temp_dir().join(format!("kapel-drive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -449,7 +560,8 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (socket, flag) = (dir.join("core.sock"), stop.clone());
         let every = Duration::from_millis(10);
-        let server = std::thread::spawn(move || serve_loop(core, &socket, flag, every, Some(driver)));
+        let server =
+            std::thread::spawn(move || serve_loop(core, &socket, flag, every, Some(driver), Box::new(NoPages)));
         let deadline = Instant::now() + Duration::from_secs(10);
         let shows_running = || std::fs::read_to_string(&journal).is_ok_and(|t| t.contains(r#""status":"running""#));
         while !shows_running() && !server.is_finished() && Instant::now() < deadline {

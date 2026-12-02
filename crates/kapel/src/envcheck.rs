@@ -17,7 +17,7 @@ fn file(units: &Path) -> PathBuf {
 }
 
 /// The package of a project: its `env_version` and one check element per general code rule.
-fn package(project: &LocalProject) -> Result<Package, String> {
+pub(crate) fn package(project: &LocalProject) -> Result<Package, String> {
     let version = project
         .env_version
         .parse::<u32>()
