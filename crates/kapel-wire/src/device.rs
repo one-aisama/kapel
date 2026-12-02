@@ -110,6 +110,7 @@ pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
                 None => continue,
             },
             "device_confirmed" => pool.apply_check(&id, Verdict::Confirmed),
+            "device_rejected" => pool.recheck(&id),
             "device_retired" => pool.retire(&id),
             "device_reconnected" => match cards.iter().find(|c| c.id == id) {
                 Some(card) => pool.reconnect(card.clone(), now),
@@ -167,6 +168,19 @@ mod tests {
             ("device_vanished", "a"),
         ];
         assert_eq!(run("vanish", &steps)?.in_pool_ids(), vec!["b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_device_leaves_the_pool_until_confirmed_again() -> R {
+        let mut steps = vec![
+            ("device_added", "a"),
+            ("device_confirmed", "a"),
+            ("device_rejected", "a"),
+        ];
+        assert!(run("reject", &steps)?.in_pool_ids().is_empty());
+        steps.push(("device_confirmed", "a"));
+        assert_eq!(run("reject-confirm", &steps)?.in_pool_ids(), vec!["a"]);
         Ok(())
     }
 
