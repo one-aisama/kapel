@@ -36,17 +36,51 @@ pub struct NewProject {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
-    Answer { notification: String, reply: Reply },
-    ArchiveProject { project: String },
-    ReturnProject { project: String },
-    SwitchSystem { project: String, system: String },
-    WithdrawDevice { device: String },
-    ReconnectDevice { device: String },
-    ConnectEnvironment { name: String },
-    DisconnectEnvironment { name: String },
-    CreateProject { project: NewProject },
-    CreateFolder { device: String, path: String },
-    SetSetting { key: String, value: String },
+    Answer {
+        notification: String,
+        reply: Reply,
+    },
+    ArchiveProject {
+        project: String,
+    },
+    ReturnProject {
+        project: String,
+    },
+    SwitchSystem {
+        project: String,
+        system: String,
+    },
+    WithdrawDevice {
+        device: String,
+    },
+    ReconnectDevice {
+        device: String,
+    },
+    ConnectEnvironment {
+        name: String,
+    },
+    DisconnectEnvironment {
+        name: String,
+    },
+    ArchiveSystem {
+        name: String,
+    },
+    CopySystem {
+        source: String,
+        name: String,
+        owner_word: Option<String>,
+    },
+    CreateProject {
+        project: NewProject,
+    },
+    CreateFolder {
+        device: String,
+        path: String,
+    },
+    SetSetting {
+        key: String,
+        value: String,
+    },
 }
 
 #[cfg(test)]
@@ -90,6 +124,17 @@ mod tests {
             Action::ReconnectDevice { device: s() },
             Action::ConnectEnvironment { name: s() },
             Action::DisconnectEnvironment { name: s() },
+            Action::ArchiveSystem { name: s() },
+            Action::CopySystem {
+                source: s(),
+                name: s(),
+                owner_word: Some(s()),
+            },
+            Action::CopySystem {
+                source: s(),
+                name: s(),
+                owner_word: None,
+            },
             Action::CreateProject { project },
             Action::CreateFolder { device: s(), path: s() },
             Action::SetSetting { key: s(), value: s() },
