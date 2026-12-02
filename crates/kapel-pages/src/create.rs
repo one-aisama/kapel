@@ -65,6 +65,12 @@ mod tests {
             (names, ids, chosen.systems),
             (["claude_code"].into(), ["d1"].into(), ["web".to_string()].into())
         );
+        core.record(link_event(LinkKind::Disconnected, "claude_code"))?;
+        let chosen = choices(core.events_after(0));
+        assert_eq!(
+            (chosen.connections.len(), chosen.devices.len(), chosen.systems),
+            (0, 1, ["web".to_string()].into())
+        );
         Ok(())
     }
 }
