@@ -144,8 +144,11 @@ pub(crate) mod tests {
         text.chars().map(|c| of(c).map_or(c, |(_, r)| r)).collect()
     }
 
+    /// Brings a sample app to the page of a case.
+    type Open = fn(&mut App);
+
     /// The frame and the quit flag after the page's keys.
-    fn outcome(open: fn(&mut App), keys: &str, with_ctrl: bool) -> (String, bool) {
+    fn outcome(open: Open, keys: &str, with_ctrl: bool) -> (String, bool) {
         let mut app = sample_app();
         open(&mut app);
         if with_ctrl {
@@ -158,11 +161,11 @@ pub(crate) mod tests {
 
     #[test]
     fn the_letter_keys_of_five_pages_work_in_the_russian_layout() {
-        let release: fn(&mut App) = |app| {
+        let release: Open = |app| {
             app.go(Page::Notices);
             press_all(app, &[KeyCode::Down]);
         };
-        let cases: [(fn(&mut App), &str, bool); 8] = [
+        let cases: [(Open, &str, bool); 8] = [
             (|app| app.go(Page::Projects), "f", false),
             (release, "y", false),
             (release, "n", false),
