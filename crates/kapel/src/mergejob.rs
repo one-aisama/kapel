@@ -3,8 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crate::fullrunjob::record_merge_checked;
+use crate::limiterwait::is_busy;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Who};
@@ -17,6 +19,13 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::mergeadmit::MergeAdmitError;
 use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
 use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
+
+/// The pause after the first busy answer of the limiter; each later one is twice as long.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+/// No pause between two runs of a busy gate is longer than this.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+/// A gate whose limiter is still busy after this long is given up as no result.
+const GIVE_UP: Duration = Duration::from_secs(60 * 60);
 
 /// What to merge: `change` is the unit commit held in the queue entry, `folder` a path that was
 /// never used.
@@ -87,7 +96,10 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
                 let run = match merge_sandbox(Sandbox::default(), &ask.project, &ask.folder) {
-                    Some(sandbox) => run_gate_report(&ask.folder, steps, limiter, &sandbox),
+                    Some(sandbox) => wait_while_busy(
+                        || run_gate_report(&ask.folder, steps, limiter, &sandbox),
+                        std::thread::sleep,
+                    ),
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
                         prepare_output: None,
@@ -112,6 +124,22 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
+}
+
+/// Runs the gate again while the limiter is busy, pausing in the program in between: a busy
+/// limiter is a wait, not a result (R-072, R-064). After [`GIVE_UP`] the busy report is returned.
+fn wait_while_busy(mut run: impl FnMut() -> GateRun, mut sleep: impl FnMut(Duration)) -> GateRun {
+    let mut report = run();
+    let since = Instant::now();
+    let (mut pause, mut slept) = (FIRST_PAUSE, Duration::ZERO);
+    // The runs count towards the limit too: a limiter may take long to answer that it is busy.
+    while is_busy(&report) && since.elapsed().max(slept) < GIVE_UP {
+        sleep(pause);
+        slept += pause;
+        pause = (pause * 2).min(LONGEST_PAUSE);
+        report = run();
+    }
+    report
 }
 
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
@@ -509,6 +537,65 @@ pub(crate) mod tests {
         let data = serde_json::json!({"output": "no network", "gate": "merge"});
         assert_eq!(event.data, Some(data));
         Ok(())
+    }
+
+    #[test]
+    fn a_busy_gate_runs_again_after_growing_pauses_until_it_is_green() {
+        let mut runs = 0;
+        let mut pauses = Vec::new();
+        let run = || {
+            runs += 1;
+            let mut gate = Gate::planned(["test"]);
+            if runs == 3 {
+                gate.steps[0].exit = Some(0);
+            }
+            GateRun {
+                gate,
+                prepare_output: None,
+                crashed: Vec::new(),
+                limiter_busy: runs < 3,
+            }
+        };
+        let report = wait_while_busy(run, |pause| pauses.push(pause));
+        assert_eq!(report.gate.outcome(), RunOutcome::Green);
+        assert_eq!(pauses, [1, 2].map(Duration::from_secs));
+        assert_eq!(runs, 3);
+    }
+
+    #[test]
+    fn a_no_result_that_is_not_busy_is_returned_at_once() {
+        let mut runs = 0;
+        let run = || {
+            runs += 1;
+            GateRun {
+                gate: Gate::planned(["test"]),
+                prepare_output: None,
+                crashed: Vec::new(),
+                limiter_busy: false,
+            }
+        };
+        let mut pauses = Vec::new();
+        let report = wait_while_busy(run, |pause| pauses.push(pause));
+        assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
+        assert!(pauses.is_empty());
+        assert_eq!(runs, 1);
+    }
+
+    #[test]
+    fn a_gate_busy_past_the_hour_is_returned_as_is() {
+        let run = || GateRun {
+            gate: Gate::planned(["test"]),
+            prepare_output: None,
+            crashed: Vec::new(),
+            limiter_busy: true,
+        };
+        let mut pauses = Vec::new();
+        let report = wait_while_busy(run, |pause| pauses.push(pause));
+        assert!(report.limiter_busy);
+        assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
+        assert_eq!(pauses.iter().max(), Some(&LONGEST_PAUSE));
+        let slept: Duration = pauses.iter().sum();
+        assert!(slept >= GIVE_UP && slept < GIVE_UP + LONGEST_PAUSE);
     }
 
     #[test]
