@@ -5,6 +5,7 @@ use crate::ownerstops::OwnerStops;
 use crate::pagesfolders;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
+use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
@@ -79,6 +80,15 @@ impl HostLive {
 impl Live for HostLive {
     fn plan(&mut self, project: &str) -> Option<PlanFile> {
         load_project(self.folder(project)?).ok().map(|files| files.plan)
+    }
+
+    fn rules(&mut self, project: &str) -> Vec<String> {
+        let ids = || {
+            let files = load_project(self.folder(project)?).ok()?;
+            let loaded = load_rules(&files.repo, &files.file).ok()?;
+            Some(loaded.rules.rules().iter().map(|rule| rule.id.clone()).collect())
+        };
+        ids().unwrap_or_default()
     }
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {
