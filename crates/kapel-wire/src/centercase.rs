@@ -105,7 +105,7 @@ fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::runevents::{record_run_finished, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
@@ -141,7 +141,7 @@ mod tests {
 
     /// Records an event of `project` about `unit`; gives its seq.
     fn note(core: &mut Core, kind: &str, project: &str, unit: &str, data: Value) -> R<u64> {
-        let mut event = draft(kind, Role::Program, Some(unit), data);
+        let mut event = draft_in("kapel", kind, Role::Program, Some(unit), data);
         event.project = project.to_string();
         Ok(core.record(event)?.event().seq)
     }
@@ -219,7 +219,7 @@ mod tests {
                 (kind, "kapel", "U-1", Some(first), false),
                 (kind, "kapel", "U-1", Some(seq), true),
             ] {
-                let mut event = draft(event_kind, Role::Program, Some(unit), json!({}));
+                let mut event = draft_in("kapel", event_kind, Role::Program, Some(unit), json!({}));
                 (event.project, event.cause) = (project.to_string(), cause);
                 core.record(event)?;
                 let want: &[String] = if handles { &[] } else { &open };
@@ -262,7 +262,7 @@ mod tests {
         let answer = note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
         note(&mut core, "center_decision", "other", "U-1", json!({}))?;
         assert_eq!(cases(&core, "kapel")?, [format!("U-1 answered {answer}")]);
-        let mut gave_up = draft("center_gave_up", Role::Program, Some("U-1"), json!({}));
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("U-1"), json!({}));
         gave_up.cause = Some(answer);
         core.record(gave_up)?;
         assert!(cases(&core, "kapel")?.is_empty());

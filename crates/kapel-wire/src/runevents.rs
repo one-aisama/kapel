@@ -93,7 +93,7 @@ pub fn next_run_id(events: &[Recorded]) -> RunId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -150,7 +150,7 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         assert_eq!(next_run_id(core.events_after(0)), RunId(5));
         for (kind, run) in [("run_cancelled", 8), (kind::RUN_RETURNED, 11), ("other", 20)] {
-            core.record(draft(kind, Role::Program, None, json!({"run": run})))?;
+            core.record(draft_in("kapel", kind, Role::Program, None, json!({"run": run})))?;
         }
         assert_eq!(next_run_id(core.events_after(0)), RunId(12));
         record_run_queued(&mut core, "p", RunId(u64::MAX), "U-1")?;

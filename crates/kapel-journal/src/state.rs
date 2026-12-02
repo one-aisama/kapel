@@ -21,8 +21,7 @@ pub struct UnitState {
 /// State of all units; equal journals give equal states.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
-    units: BTreeMap<String, UnitState>,
-    /// The same states keyed by (project of the event, unit id).
+    /// States keyed by (project of the event, unit id).
     by_project: BTreeMap<(String, String), UnitState>,
 }
 
@@ -50,7 +49,6 @@ impl State {
         let mut state = Self::default();
         for rec in events {
             let Some(id) = rec.event().unit.as_ref() else { continue };
-            apply(&mut state.units, id.clone(), rec);
             apply(&mut state.by_project, (rec.event().project.clone(), id.clone()), rec);
         }
         state
@@ -59,18 +57,6 @@ impl State {
     /// Reads the journal file and folds it.
     pub fn from_file(path: &Path) -> Result<Self, ReadError> {
         Ok(Self::from_events(&read_all(path)?.events))
-    }
-
-    pub fn unit(&self, id: &str) -> Option<&UnitState> {
-        self.units.get(id)
-    }
-
-    pub fn status(&self, id: &str) -> Option<UnitStatus> {
-        self.unit(id)?.status
-    }
-
-    pub fn last_move_ms(&self, id: &str) -> Option<u64> {
-        Some(self.unit(id)?.last_move_ms)
     }
 
     pub fn unit_in(&self, project: &str, id: &str) -> Option<&UnitState> {
@@ -129,9 +115,9 @@ mod tests {
             ],
         );
         let s = State::from_file(&p).unwrap();
-        assert_eq!(s.status("U-1"), Some(UnitStatus::Merged));
-        assert_eq!(s.status("U-2"), Some(UnitStatus::InList));
-        assert_eq!(s.status("U-3"), None);
+        assert_eq!(s.status_in("kapel", "U-1"), Some(UnitStatus::Merged));
+        assert_eq!(s.status_in("kapel", "U-2"), Some(UnitStatus::InList));
+        assert_eq!(s.status_in("kapel", "U-3"), None);
     }
 
     #[test]
@@ -142,9 +128,9 @@ mod tests {
             Recorded::stamp(ev(3, "note", None, None), 30),
         ];
         let s = State::from_events(&events);
-        assert_eq!(s.last_move_ms("U-1"), Some(20));
-        assert_eq!(s.status("U-1"), Some(UnitStatus::Running));
-        assert_eq!(s.last_move_ms("note"), None);
+        assert_eq!(s.last_move_ms_in("kapel", "U-1"), Some(20));
+        assert_eq!(s.status_in("kapel", "U-1"), Some(UnitStatus::Running));
+        assert_eq!(s.last_move_ms_in("kapel", "note"), None);
     }
 
     #[test]

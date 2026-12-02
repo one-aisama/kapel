@@ -76,7 +76,7 @@ pub fn change_core_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::settingslog::settings_from_events;
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -221,7 +221,7 @@ mod tests {
         let (dir, mut core) = open("failed-write")?;
         let data = json!({ "step": Step::Principles, "core": "kept", "principles": ["tests first"] });
         pass_principles(&mut core, data)?;
-        let mut last = draft("note", Role::Program, None, json!({}));
+        let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let mut s = Settings::default();

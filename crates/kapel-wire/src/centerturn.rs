@@ -72,7 +72,7 @@ pub fn center_turn(events: &[Recorded], project: &str, now_secs: u64) -> CenterT
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::{draft, draft_in};
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use kapel_env::package::{Package, Version};
     use kapel_journal::{Event, Journal};
@@ -123,7 +123,7 @@ mod tests {
     fn limited(rows: &[(&str, Option<u64>)]) -> Vec<Event> {
         let reading = |(name, reset): &(&str, Option<u64>)| {
             let data = json!({"connection": name, "kind": "k", "status": "rejected", "resets_at": reset});
-            draft("rate_limit", Role::Program, None, data)
+            draft_in("kapel", "rate_limit", Role::Program, None, data)
         };
         rows.iter().map(reading).collect()
     }
@@ -144,7 +144,7 @@ mod tests {
             elements: vec![],
             docs: vec![],
         };
-        let owner = draft("k", Role::Owner, None, json!(null)).who;
+        let owner = draft_in("kapel", "k", Role::Owner, None, json!(null)).who;
         let mut all = vec![registration_event(&Registration { card, package }, owner)?];
         for name in ["a", "b", "c"] {
             let (harness, login, device) = ("h".into(), name.into(), "d1".into());

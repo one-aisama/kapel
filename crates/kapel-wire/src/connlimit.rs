@@ -42,7 +42,7 @@ pub fn limited_connections(events: &[Recorded], now_secs: u64) -> BTreeMap<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use kapel_core::failures::core_started;
     use kapel_journal::{Event, Journal};
@@ -65,7 +65,7 @@ mod tests {
 
     fn reading(connection: &str, kind: &str, status: &str, resets_at: Option<u64>) -> Event {
         let data = json!({"connection": connection, "kind": kind, "status": status, "resets_at": resets_at});
-        draft("rate_limit", Role::Program, None, data)
+        draft_in("kapel", "rate_limit", Role::Program, None, data)
     }
 
     /// Journals connections `a` and `b` (one login, two devices), `other` (its own) and then `events`.

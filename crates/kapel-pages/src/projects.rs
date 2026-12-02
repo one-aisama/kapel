@@ -28,13 +28,17 @@ pub fn project_rows(events: &[Recorded], now_ms: u64) -> Vec<ProjectRow> {
                     needs_owner = own;
                 }
             }
-            // Status events do not all carry the real project yet, so the status is read by unit id.
             let running: BTreeSet<&str> = events
                 .iter()
                 .map(Recorded::event)
                 .filter(|event| event.kind == RUN_QUEUED && event.project == name)
                 .filter_map(|event| event.unit.as_deref())
-                .filter(|unit| matches!(state.status(unit), Some(UnitStatus::Running | UnitStatus::AtGate)))
+                .filter(|unit| {
+                    matches!(
+                        state.status_in(&name, unit),
+                        Some(UnitStatus::Running | UnitStatus::AtGate)
+                    )
+                })
                 .collect();
             ProjectRow {
                 system: projectsystem::current_system(&name, events),

@@ -63,7 +63,7 @@ pub fn apply_ask(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::centercase::{CaseKind, open_cases};
     use crate::inbox::waiting_from_events;
     use crate::testdir::TestDir;
@@ -137,7 +137,7 @@ mod tests {
             assert_eq!(added.map(|d| d["subject"].clone()), Some(json!(subject)), "row {row}");
             assert_eq!(open_cases(events, "web", &plan), [], "row {row}");
             let release = json!({"item_id": id, "unit_to_release": "U-1"});
-            core.record(draft("inbox_item_answered", Role::Owner, None, release))?;
+            core.record(draft_in("kapel", "inbox_item_answered", Role::Owner, None, release))?;
             let open = open_cases(core.events_after(0), "web", &plan);
             let kinds: Vec<_> = open.iter().map(|c| c.kind).collect();
             assert_eq!(kinds, [CaseKind::Answered], "row {row}");

@@ -172,7 +172,7 @@ pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorde
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use crate::word::record_word;
     use kapel_word::{OwnerWord, Subject, WordKind};
@@ -355,7 +355,7 @@ mod tests {
             say(&mut core, "p", v, "yes", Some(Verdict::Yes), None)?;
             let good = release_version(&mut core, "p", &mut channels, &v);
             assert!(good.is_ok(), "{good:?}");
-            let mut bad = draft(kind, Role::Program, None, data);
+            let mut bad = draft_in("kapel", kind, Role::Program, None, data);
             bad.project = "p".to_string();
             let seq = core.record(bad)?.event().seq;
             let want = match cause {
@@ -400,7 +400,7 @@ mod tests {
             };
             tell(&mut core, before)?;
             let data = json!({"project": "p", "version": v.to_string()});
-            let mut bad = draft(RELEASED, Role::Program, None, data);
+            let mut bad = draft_in("kapel", RELEASED, Role::Program, None, data);
             bad.project = "p".to_string();
             let seq = core.record(bad)?.event().seq;
             tell(&mut core, after)?;
@@ -416,7 +416,7 @@ mod tests {
     fn a_failed_write_leaves_the_channels_as_before() -> R {
         let (_dir, mut core, mut channels, v) = setup("fail")?;
         say(&mut core, "p", v, "yes", Some(Verdict::Yes), None)?;
-        let mut last = draft("note", Role::Program, None, json!({}));
+        let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let (before, events) = (channels.clone(), core.events_after(0).len());
@@ -431,7 +431,7 @@ mod tests {
     fn a_failed_write_of_a_decline_adds_no_correction() -> R {
         let (_dir, mut core, mut channels, v) = setup("fail-decline")?;
         say(&mut core, "p", v, "no", Some(Verdict::No), Some("broken"))?;
-        let mut last = draft("note", Role::Program, None, json!({}));
+        let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let (before, events) = (channels.clone(), core.events_after(0).len());
