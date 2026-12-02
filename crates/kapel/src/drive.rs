@@ -5,12 +5,14 @@ use crate::journalgate::JournalGate;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::server::serve_ticking;
+use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
+use serde_json::Value;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -63,6 +65,38 @@ pub trait Feed: Send {
     fn replan(&mut self, _plan: &PlanFile) {}
 }
 
+/// The version check of the environment package on the device (R-083): `None` when the version is the expected
+/// one, otherwise the program event `unit_withheld` that says why not.
+pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>;
+
+/// The environment check and what it answered last.
+struct EnvGate {
+    check: EnvCheck,
+    withheld: bool,
+    /// Package version and data of the withheld answer that is already in the journal.
+    recorded: Option<(Option<String>, Option<Value>)>,
+}
+
+impl EnvGate {
+    /// Asks the check and records a new withheld answer; true when the version is the expected one.
+    fn pass(&mut self, core: &mut Core) -> bool {
+        let answer = (self.check)();
+        self.withheld = answer.is_some();
+        let Some(event) = answer else {
+            self.recorded = None;
+            return true;
+        };
+        let key = (event.package_version.clone(), event.data.clone());
+        if self.recorded.as_ref() != Some(&key) {
+            match core.record(event) {
+                Ok(_) => self.recorded = Some(key),
+                Err(error) => eprintln!("kapel serve: a withheld unit is not recorded: {error}"),
+            }
+        }
+        false
+    }
+}
+
 /// Drives the build loop of one project, one scheduled turn at a time.
 pub struct Driver {
     plan: PlanFile,
@@ -79,6 +113,8 @@ pub struct Driver {
     unchanged: Option<(u64, UsageReading, Option<String>)>,
     /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
     cleaner: Option<Cleaner>,
+    /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
+    env: Option<EnvGate>,
 }
 
 impl Driver {
@@ -103,7 +139,18 @@ impl Driver {
             journal: JournalGate::default(),
             unchanged: None,
             cleaner: None,
+            env: None,
         }
+    }
+
+    /// Has the environment package version checked before a unit can be given out (R-083, R-037).
+    pub fn with_env_check(mut self, check: EnvCheck) -> Self {
+        self.env = Some(EnvGate {
+            check,
+            withheld: false,
+            recorded: None,
+        });
+        self
     }
 
     /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
@@ -136,6 +183,16 @@ impl Driver {
             self.unchanged = None;
         }
         self.inputs.base_tip = self.feed.base_tip();
+        let next_due = self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        if let Some(env) = &mut self.env
+            && (!signals.is_empty() || next_due || env.withheld)
+        {
+            let was_withheld = env.withheld;
+            self.inputs.env_version_checked = env.pass(core);
+            if was_withheld && self.inputs.env_version_checked {
+                self.unchanged = None;
+            }
+        }
         let ctx = LoopContext {
             plan: &self.plan,
             project: &self.project,
@@ -262,6 +319,39 @@ mod tests {
         assert!(!refused.contains("Started"), "{refused}");
         assert_eq!(turn(), "[]");
         let started = turn();
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_withheld_environment_is_recorded_once_and_the_unit_starts_when_it_passes() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let withheld = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
+            "who": {"role": "program"}, "package_version": "1", "data": {"reason": "package version"}});
+        let withheld: Event = serde_json::from_value(withheld).unwrap();
+        let mut answers = VecDeque::from([Some(withheld.clone()), Some(withheld), None]);
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 3].into())),
+        );
+        let mut driver = driver.with_env_check(Box::new(move || answers.pop_front().flatten()));
+        let held = format!("{:?}{:?}", driver.turn(&mut core), driver.turn(&mut core));
+        assert!(!held.contains("Started"), "{held}");
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "unit_withheld").count(), 1);
+        let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
