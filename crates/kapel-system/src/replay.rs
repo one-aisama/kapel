@@ -1,6 +1,7 @@
 //! The store rebuilt from its journal events, refusing any broken one (R-012, R-099, R-136).
 
 use kapel_env::change::Actor;
+use kapel_journal::Who;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -8,7 +9,7 @@ use serde_json::Value;
 use crate::archive::ArchiveError;
 use crate::copy::CopyError;
 use crate::hookrules::check_hooks;
-use crate::record::{Author, AuthorError};
+use crate::record::{Author, AuthorError, LifeAuthor};
 use crate::replayguard::{Breach, recheck};
 use crate::store::{Revision, StoreError, SystemStore};
 use crate::system::{System, SystemError};
@@ -61,9 +62,8 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a kapel_journal::Event>) ->
             _ => continue,
         };
         let broken = |fault| ReplayError { seq: event.seq, fault };
-        let author = Author::new(event.who.clone()).map_err(|e| broken(Fault::Author(e)))?;
         let data = event.data.as_ref().unwrap_or(&Value::Null);
-        apply(&mut store, data, &author).map_err(broken)?;
+        apply(&mut store, data, &event.who).map_err(broken)?;
     }
     Ok(store)
 }
@@ -82,13 +82,14 @@ fn actor(data: &Value) -> Result<Actor, Fault> {
     actor.ok_or(Fault::Data("owner_word"))
 }
 
-fn created(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
+fn created(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault> {
+    let author = Author::new(who.clone()).map_err(Fault::Author)?;
     let content: System = field(data, "content")?;
     if field::<String>(data, "system")? != content.name {
         return Err(Fault::Data("system"));
     }
     let actor = actor(data)?;
-    store.create_with(content, &actor, author).map_err(Fault::Create)?;
+    store.create_with(content, &actor, &author).map_err(Fault::Create)?;
     Ok(())
 }
 
@@ -100,7 +101,8 @@ struct CopiedFrom {
     version: u32,
 }
 
-fn copied(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
+fn copied(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault> {
+    let author = LifeAuthor::new(who.clone()).map_err(Fault::Author)?;
     let name: String = field(data, "system")?;
     let origin: CopiedFrom = field(data, "origin")?;
     let content: System = field(data, "content")?;
@@ -110,7 +112,7 @@ fn copied(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), 
     if source.system().version().0 != origin.version {
         return Err(Fault::OriginVersion);
     }
-    let copy = store.copy_system(&origin.system, &name, &actor, author);
+    let copy = store.copy_system(&origin.system, &name, &actor, &author);
     copy.map_err(Fault::Copy)?;
     // A refused replay drops the whole store, so the saved copy may be compared afterwards.
     if store.get(&name).map(|saved| saved.system()) != Some(&content) {
@@ -121,13 +123,15 @@ fn copied(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), 
 
 /// The store archives with no users: whether a project used the system is checked live,
 /// not on replay.
-fn archived(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
+fn archived(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault> {
+    let author = LifeAuthor::new(who.clone()).map_err(Fault::Author)?;
     let name: String = field(data, "system")?;
-    store.archive(&name, &[], author).map_err(Fault::Archive)?;
+    store.archive(&name, &[], &author).map_err(Fault::Archive)?;
     Ok(())
 }
 
-fn changed(store: &mut SystemStore, data: &Value, author: &Author) -> Result<(), Fault> {
+fn changed(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault> {
+    let author = Author::new(who.clone()).map_err(Fault::Author)?;
     let name: String = field(data, "system")?;
     let (was, became): (System, System) = (field(data, "was")?, field(data, "became")?);
     let entry = store.entries.get_mut(&name);
@@ -167,6 +171,7 @@ mod tests {
     use kapel_env::change::{Change, ChangeError};
     use kapel_env::class::{Class, CreateError, Topic};
     use kapel_journal::Event;
+    use kapel_model::Role;
     use serde_json::json;
 
     fn built() -> (SystemStore, Vec<Event>) {
@@ -526,6 +531,51 @@ mod tests {
         let unknown = forged(|data| data["system"] = json!("none"));
         let fault = Fault::Archive(ArchiveError::UnknownName("none".into()));
         assert_eq!(unknown, refused(fault));
+    }
+
+    fn by(role: Role) -> Who {
+        Who {
+            role,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    #[test]
+    fn an_owner_copy_and_archive_replay_to_an_equal_store() {
+        let mut store = SystemStore::default();
+        let create = store.create(system("web"), &author("s7")).unwrap();
+        let owner = LifeAuthor::new(by(Role::Owner)).unwrap();
+        let copy = store.copy_system("web", "docs", &Actor::Center, &owner).unwrap();
+        let archive = store.archive("web", &[], &owner).unwrap();
+        for draft in [&copy, &archive] {
+            assert_eq!(draft.who, by(Role::Owner));
+        }
+        assert_eq!(store.get("docs").unwrap().history()[0].session, "");
+        let drafts = [create, copy, archive];
+        let events = (1..).zip(drafts).map(|(seq, draft)| draft.into_event(seq, "demo"));
+        let events: Vec<Event> = events.collect();
+        assert_eq!(replay(&events), Ok(store));
+    }
+
+    #[test]
+    fn replay_refuses_the_owner_as_creator_or_changer_and_the_program_everywhere() {
+        let events = archived_web().1;
+        let copies = copied_by_word().1;
+        let rows = [
+            (&events, 0, Role::Owner),
+            (&events, 1, Role::Owner),
+            (&copies, 3, Role::Program),
+            (&events, 3, Role::Program),
+        ];
+        for (events, at, role) in rows {
+            let mut forged = events.clone();
+            forged[at].who = by(role);
+            let seq = forged[at].seq;
+            let fault = Fault::Author(AuthorError::Role(role));
+            assert_eq!(replay(&forged), Err(ReplayError { seq, fault }));
+        }
     }
 
     #[test]

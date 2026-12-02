@@ -1,6 +1,6 @@
 //! The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use crate::linecount::{Lang, LineCounter, lang_of};
 use crate::reconcile::gate_facts;
 use kapel_core::core::{Core, CoreError};
@@ -64,8 +64,13 @@ fn hunk_lengths(line: &str) -> Option<(u32, u32)> {
 /// Judges the size of the unit's diff: `Red` records `size_excess`, a tolerated excess with a
 /// reason records `size_tolerance`, `Within` records nothing. A tolerated excess with a blank
 /// reason is `Red`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the project, the unit and the size inputs are separate facts"
+)]
 pub fn check_size(
     core: &mut Core,
+    project: &str,
     unit: &str,
     diff: &str,
     limit: u32,
@@ -91,17 +96,18 @@ pub fn check_size(
             .map(|r| ("size_tolerance", json!({"excess": r.excess, "reason": r.reason}))),
     };
     if let Some((kind, data)) = entry {
-        core.record(draft(kind, Role::Program, Some(unit), data))?;
+        core.record(draft_in(project, kind, Role::Program, Some(unit), data))?;
     }
     Ok(verdict)
 }
 
 /// True when the diff turns no formatting off; else records `format_off` with the offending lines.
-pub fn check_format(core: &mut Core, unit: &str, diff: &str) -> Result<bool, CoreError> {
+pub fn check_format(core: &mut Core, project: &str, unit: &str, diff: &str) -> Result<bool, CoreError> {
     let Err(lines) = check_formatting(diff) else {
         return Ok(true);
     };
-    core.record(draft("format_off", Role::Program, Some(unit), json!({"lines": lines})))?;
+    let data = json!({"lines": lines});
+    core.record(draft_in(project, "format_off", Role::Program, Some(unit), data))?;
     Ok(false)
 }
 
@@ -127,6 +133,7 @@ pub struct DiffGate {
 /// counts the size itself: `read.size_lines` is replaced before the report is compared with it.
 pub fn gate_diff(
     core: &mut Core,
+    project: &str,
     unit: &str,
     diff: &str,
     size: &SizeInputs,
@@ -134,15 +141,15 @@ pub fn gate_diff(
     report: &AgentReport,
 ) -> Result<DiffGate, CoreError> {
     read.size_lines = diff_lines(diff);
-    let facts = gate_facts(core, unit, read, report)?;
+    let facts = gate_facts(core, project, unit, read, report)?;
     let SizeInputs {
         limit,
         tolerance,
         fix_round,
         ref reason,
     } = *size;
-    let size = check_size(core, unit, diff, limit, tolerance, fix_round, reason)?;
-    let format_ok = check_format(core, unit, diff)?;
+    let size = check_size(core, project, unit, diff, limit, tolerance, fix_round, reason)?;
+    let format_ok = check_format(core, project, unit, diff)?;
     let red = matches!(size, SizeVerdict::Red { .. }) || !format_ok;
     Ok(DiffGate {
         facts,
@@ -160,6 +167,8 @@ mod tests {
     use serde_json::Value;
 
     type R = Result<(), CoreError>;
+
+    const PROJECT: &str = "acme";
 
     const SMALL: &str = "\
 diff --git a/q.rs b/q.rs
@@ -289,7 +298,7 @@ new file mode 100644
     #[test]
     fn a_small_diff_is_within_and_records_nothing() -> R {
         let (_dir, mut core) = open("small")?;
-        let verdict = check_size(&mut core, "U-1", SMALL, 150, 20, true, "fix")?;
+        let verdict = check_size(&mut core, PROJECT, "U-1", SMALL, 150, 20, true, "fix")?;
         assert_eq!(verdict, SizeVerdict::Within);
         assert!(recorded(&core).is_empty());
         Ok(())
@@ -298,7 +307,7 @@ new file mode 100644
     #[test]
     fn over_the_limit_is_red_with_one_event() -> R {
         let (_dir, mut core) = open("red")?;
-        let verdict = check_size(&mut core, "U-1", &added(160), 150, 20, false, "fix")?;
+        let verdict = check_size(&mut core, PROJECT, "U-1", &added(160), 150, 20, false, "fix")?;
         assert_eq!(verdict, SizeVerdict::Red { excess: 10 });
         let data = json!({"lines": 160, "limit": 150, "excess": 10});
         assert_eq!(recorded(&core), one("size_excess", data));
@@ -308,7 +317,7 @@ new file mode 100644
     #[test]
     fn a_fix_round_within_tolerance_records_one_event_with_the_reason() -> R {
         let (_dir, mut core) = open("tolerance")?;
-        let verdict = check_size(&mut core, "U-1", &added(160), 150, 20, true, "review fix")?;
+        let verdict = check_size(&mut core, PROJECT, "U-1", &added(160), 150, 20, true, "review fix")?;
         assert_eq!(verdict, SizeVerdict::WithinTolerance { excess: 10 });
         let data = json!({"excess": 10, "reason": "review fix"});
         assert_eq!(recorded(&core), one("size_tolerance", data));
@@ -318,7 +327,7 @@ new file mode 100644
     #[test]
     fn a_fix_round_within_tolerance_without_a_reason_is_red_with_one_event() -> R {
         let (_dir, mut core) = open("tolerance-blank")?;
-        let verdict = check_size(&mut core, "U-1", &added(160), 150, 20, true, "   ")?;
+        let verdict = check_size(&mut core, PROJECT, "U-1", &added(160), 150, 20, true, "   ")?;
         assert_eq!(verdict, SizeVerdict::Red { excess: 10 });
         let data = json!({"lines": 160, "limit": 150, "excess": 10});
         assert_eq!(recorded(&core), one("size_excess", data));
@@ -328,7 +337,7 @@ new file mode 100644
     #[test]
     fn a_clean_diff_keeps_formatting_on_and_records_nothing() -> R {
         let (_dir, mut core) = open("format-clean")?;
-        assert!(check_format(&mut core, "U-1", SMALL)?);
+        assert!(check_format(&mut core, PROJECT, "U-1", SMALL)?);
         assert!(recorded(&core).is_empty());
         Ok(())
     }
@@ -339,7 +348,7 @@ new file mode 100644
         // Joined at run time so this file's own diff does not contain the marker.
         let line = format!("+#[{}::skip]", "rustfmt");
         let diff = format!("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n{line}\n fn a() {{}}\n");
-        assert!(!check_format(&mut core, "U-1", &diff)?);
+        assert!(!check_format(&mut core, PROJECT, "U-1", &diff)?);
         assert_eq!(recorded(&core), one("format_off", json!({"lines": [line]})));
         Ok(())
     }
@@ -362,7 +371,7 @@ new file mode 100644
             size_lines: Some(reported),
             outcome: Some(RunOutcome::Green),
         };
-        gate_diff(core, "U-1", diff, &size, read, &report)
+        gate_diff(core, PROJECT, "U-1", diff, &size, read, &report)
     }
 
     #[test]
@@ -386,6 +395,7 @@ new file mode 100644
         let excess = json!({"lines": 160, "limit": 150, "excess": 10});
         let expected = [one("report_mismatch", mismatch), one("size_excess", excess)].concat();
         assert_eq!(recorded(&core), expected);
+        assert!(core.events_after(1).iter().all(|r| r.event().project == PROJECT));
         Ok(())
     }
 

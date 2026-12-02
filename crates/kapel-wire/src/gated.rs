@@ -6,7 +6,7 @@ use crate::gatepath::{GateInput, settle_unit_gate};
 use crate::linestart::open_run;
 use crate::pick::LoopContext;
 use crate::runevents::record_run_finished;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use crate::systemgate::{CommitSettled, record_system_mark, system_store};
 use kapel_core::core::Core;
 use kapel_device::card::Os;
@@ -29,12 +29,12 @@ pub(crate) fn end_run(
         return Err(LoopError::NotRunning(unit.to_string()));
     };
     record_run_finished(core, project, run, unit, Some(&device), outcome)?;
-    record_active_ended(core, ActiveKind::Line, &run.0.to_string())?;
+    record_active_ended(core, project, ActiveKind::Line, &run.0.to_string())?;
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit, to, Role::Program, &proof)?;
+    record_move_in(core, project, unit, to, Role::Program, &proof)?;
     Ok(())
 }
 
@@ -218,6 +218,12 @@ mod tests {
         let marks: Vec<_> = of_kind("system_gate_result").collect();
         assert!(matches!(marks.as_slice(), [e] if e.unit.as_deref() == Some("U-1")));
         assert!(marks.iter().all(|e| e.project == "demo"));
+        for kind in ["gate_result", "review_verdict"] {
+            let projects: Vec<_> = of_kind(kind).map(|e| e.project.as_str()).collect();
+            assert_eq!(projects, ["demo"], "{kind}");
+        }
+        assert_eq!(of_kind("status").next_back().map(|e| e.project.as_str()), Some("demo"));
+        assert!(of_kind("status").rev().take(2).all(|e| e.project == "demo"));
         assert!(
             marks
                 .iter()

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use kapel_env::change::Actor;
 use kapel_env::class::Class;
+use kapel_journal::Who;
 
 use crate::change::record_owner_word;
 use crate::record::{self, Author, SystemEvent};
@@ -80,6 +81,11 @@ impl SystemStore {
     /// Saves a new system and returns its journal record; on error the store is unchanged.
     /// A security guard, check or hook may start switched off only by the owner's word (R-088).
     pub fn create_with(&mut self, system: System, actor: &Actor, author: &Author) -> Result<SystemEvent, StoreError> {
+        self.save_new(system, actor, author.who())
+    }
+
+    /// The body of `create_with`, shared with a copy, whose writer may be the owner (R-136).
+    pub(crate) fn save_new(&mut self, system: System, actor: &Actor, who: &Who) -> Result<SystemEvent, StoreError> {
         system.validate().map_err(StoreError::Invalid)?;
         if system.name.trim() != system.name {
             return Err(StoreError::InvalidName(system.name));
@@ -92,12 +98,12 @@ impl SystemStore {
         {
             return Err(StoreError::OwnerWordRequired(id.into()));
         }
-        let mut event = record::created(&system, author).map_err(|e| StoreError::Record(e.to_string()))?;
+        let mut event = record::created_by(&system, who).map_err(|e| StoreError::Record(e.to_string()))?;
         record_owner_word(&mut event, actor);
         let revision = Revision {
             system: system.clone(),
-            // `Author::new` guarantees a session.
-            session: author.who().session.clone().unwrap_or_default(),
+            // Only the owner may have no session.
+            session: who.session.clone().unwrap_or_default(),
         };
         let history = vec![revision];
         let name = system.name.clone();
@@ -136,7 +142,6 @@ pub(crate) mod tests {
     use crate::content::Part;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
-    use kapel_journal::Who;
     use kapel_model::{EnvValue, Role};
 
     pub(crate) fn author(session: &str) -> Author {

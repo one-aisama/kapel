@@ -4,7 +4,7 @@ use crate::active::{ActiveKind, record_active_started};
 use crate::buildloop::SubcenterAsk;
 use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
 use crate::session::record_created_for;
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
@@ -36,6 +36,9 @@ pub trait Executor {
     }
 
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
+
+    /// Replaces the plan that later starts are made from; by default this executor keeps none (R-031).
+    fn replan(&mut self, _plan: &kapel_plan::PlanFile) {}
 
     /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
     fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
@@ -109,7 +112,7 @@ pub fn start_line(
                     let event = event.into_event(core.next_seq()?);
                     core.append(event)?;
                 }
-                leave_stuck(core, unit, reason)
+                leave_stuck(core, project, unit, reason)
             })?);
         }
     };
@@ -123,24 +126,24 @@ pub fn start_line(
             core.batch(|core| {
                 record_created_for(core, &session, project, unit)?;
                 record_run_started(core, project, run, unit, &device)?;
-                record_active_started(core, ActiveKind::Line, &id, Some(unit), started_by)
+                record_active_started(core, project, ActiveKind::Line, &id, Some(unit), started_by)
             })?;
             Ok(LineStart::Started(run))
         }
         Err(reason) => Ok(core.batch(|core| {
             record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
-            leave_stuck(core, unit, reason)
+            leave_stuck(core, project, unit, reason)
         })?),
     }
 }
 
 /// Leaves the unit stuck and gives the failed start with its reason.
-fn leave_stuck(core: &mut Core, unit: &str, reason: String) -> Result<LineStart, MoveRecordError> {
+fn leave_stuck(core: &mut Core, project: &str, unit: &str, reason: String) -> Result<LineStart, MoveRecordError> {
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit, UnitStatus::Stuck, Role::Program, &proof)?;
+    record_move_in(core, project, unit, UnitStatus::Stuck, Role::Program, &proof)?;
     Ok(LineStart::Failed(reason))
 }
 
@@ -165,6 +168,7 @@ pub fn open_run(events: &[Recorded], unit: &str) -> Option<(RunId, String)> {
 mod tests {
     use super::*;
     use crate::active::active_now;
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
 
@@ -304,6 +308,8 @@ mod tests {
             (finished.outcome, finished.device.as_deref()),
             (Some(RunOutcome::NoResult), None)
         );
+        let moved = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(moved.project, "p");
         assert!(!format!("{:?}", core.events_after(0)).contains("no launch"));
         Ok(())
     }

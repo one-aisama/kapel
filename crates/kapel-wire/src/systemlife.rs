@@ -3,23 +3,30 @@
 use kapel_core::core::Core;
 use kapel_env::change::Actor;
 use kapel_journal::Recorded;
-use kapel_project::systemuse::users_of;
+use kapel_project::systemuse::{units_at_work, users_of};
+use kapel_system::archive::ArchiveError;
 use kapel_system::lifehistory::{LifeRow, life_history};
-use kapel_system::record::Author;
+use kapel_system::record::LifeAuthor;
 
-use crate::systemword::{Asked, JournalSystemsError, LiveError, record_checked, systems_from_journal};
+use crate::systemword::{JournalSystemsError, LiveError, record_checked, systems_from_journal};
 
 /// Archives the system and records it under `project`; refused while a project outside the
-/// archive is built by it, and a refusal records nothing.
-pub fn archive_system(core: &mut Core, project: &str, name: &str, author: &Author) -> Result<(), LiveError> {
+/// archive is built by it or a unit given out under it is at work, and a refusal records nothing.
+pub fn archive_system(
+    core: &mut Core,
+    project: &str,
+    name: &str,
+    author: impl Into<LifeAuthor>,
+) -> Result<(), LiveError> {
+    let author = author.into();
     let users = users_of(name, core.events_after(0));
-    let asked = Asked {
-        project,
-        actor: &Actor::Center,
-        author,
-    };
-    record_checked(core, asked, name, |store| {
-        store.archive(name, &users, author).map_err(LiveError::Archive)
+    let at_work = units_at_work(name, core.events_after(0));
+    record_checked(core, project, &Actor::Center, name, |store| {
+        let draft = store.archive(name, &users, &author).map_err(LiveError::Archive)?;
+        if !at_work.is_empty() {
+            return Err(LiveError::Archive(ArchiveError::UnitsAtWork(at_work)));
+        }
+        Ok(draft)
     })
 }
 
@@ -33,7 +40,7 @@ pub fn system_history(core: &Core, name: &str) -> Result<Vec<LifeRow>, JournalSy
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::systemword::create_system;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
@@ -42,8 +49,8 @@ mod tests {
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::projectsystem::switch_system;
     use kapel_project::registry::registration_event;
-    use kapel_system::archive::ArchiveError;
     use kapel_system::lifehistory::LifeWhat;
+    use kapel_system::record::Author;
     use kapel_system::system::System;
 
     #[test]

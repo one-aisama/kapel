@@ -1,8 +1,8 @@
 //! Owner words recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use kapel_word::OwnerWord;
 
@@ -10,7 +10,8 @@ const KIND: &str = "owner_word";
 
 /// The journal event of an owner word; the data is the whole word, so the text stays verbatim.
 pub fn word_event(w: &OwnerWord) -> Event {
-    draft(KIND, Role::Owner, None, serde_json::to_value(w).unwrap_or_default())
+    let data = serde_json::to_value(w).unwrap_or_default();
+    draft_in(KAPEL_WIDE, KIND, Role::Owner, None, data)
 }
 
 /// Appends the owner's word to the journal.
@@ -71,6 +72,8 @@ mod tests {
         assert_eq!(words_from_events(e), vec![v, p]);
         assert_eq!(e[1].event().who.role, Role::Owner);
         assert_eq!(e[1].event().unit, None);
+        let mut words = e.iter().map(Recorded::event).filter(|e| e.kind == KIND);
+        assert!(words.all(|e| e.project == KAPEL_WIDE));
         Ok(())
     }
 
