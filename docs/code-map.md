@@ -338,6 +338,7 @@
 | `crates/kapel-wire/src/giveout.rs` | Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016). |
 | `crates/kapel-wire/src/guardcrash.rs` | A crashed check is recorded and its system package returns to the previous version (R-096, R-117). |
 | `crates/kapel-wire/src/handin.rs` | An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015). |
+| `crates/kapel-wire/src/handovertext.rs` | The hand-over text of the next central session, built from the journal (R-141). |
 | `crates/kapel-wire/src/helpwire.rs` | Check triggers and "did not help" marks in the journal; no inbox item is made (R-089, R-097). |
 | `crates/kapel-wire/src/inbox.rs` | Inbox items and their answers recorded in the journal. |
 | `crates/kapel-wire/src/keeperwire.rs` | A rule violated twice reaches its counter and is offered to the rules keeper (R-090, R-094). |
