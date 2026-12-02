@@ -14,6 +14,7 @@ use crate::status::{MoveRecordError, record_move_in};
 use crate::subcenterstart::start_subcenter_step;
 use crate::systemgate::SystemLogError;
 use crate::usageguard::check_usage;
+use crate::weakreview::start_weakening_review;
 use kapel_core::core::{Core, CoreError};
 use kapel_device::card::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
@@ -87,6 +88,12 @@ pub enum Signal {
     },
     /// The center asks for a sub-center with its own scope (R-016).
     StartSubcenter(SubcenterAsk),
+    /// A change of `unit` at `commit` weakens tests: a separate reviewer judges the findings (R-054).
+    WeakeningReview {
+        unit: String,
+        commit: String,
+        findings: Vec<String>,
+    },
 }
 
 /// One thing a step did.
@@ -301,6 +308,16 @@ pub fn step(
         Signal::StartSubcenter(ask) => {
             refuse_archived(core, ctx.project)?;
             outcomes.extend(start_subcenter_step(core, ctx.project, executor, &ask)?);
+        }
+        Signal::WeakeningReview { unit, commit, findings } => {
+            outcomes.push(start_weakening_review(
+                core,
+                ctx.project,
+                executor,
+                unit,
+                commit,
+                &findings,
+            )?);
         }
     }
     if outcomes.is_empty() {
