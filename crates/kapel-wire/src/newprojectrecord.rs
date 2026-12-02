@@ -90,7 +90,7 @@ pub fn create_project(
 
 /// Shared fixtures of the tests: the package, the system `web` and the plan.
 #[cfg(test)]
-mod fixtures {
+pub(crate) mod fixtures {
     use super::*;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::Version;
