@@ -11267,7 +11267,7 @@ what = """src/pages/projects.rs (R-120): table project, system, live sessions, m
 id = "U-951"
 item = "P-038"
 title = "TUI project card: six tabs and the state tab"
-deps = ["U-950"]
+deps = ["U-1356"]
 files = ["crates/kapel-tui/src/pages/card.rs", "crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -15593,3 +15593,25 @@ files = ["crates/kapel-tui/src/screen/slash.rs", "locales/tui/shell.ru.toml", "l
 size = 40
 check = "cargo test -p kapel-tui"
 what = """In src/screen/slash.rs: harness commands (with the slash in the name) go to WorkSource::session_command for the current session; a refused command stays in the input line and the refusal is shown as a toast. Test: a refused harness command stays in the input. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
+
+# ---------- cut of U-950 by the center: over the size limit (163 lines, limit 150). U-950 dropped; its draft is on unit/U-950.
+
+[[unit]]
+id = "U-1355"
+item = "P-038"
+title = "TUI project list: table, state, new-project row and Enter"
+deps = ["U-939"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/mod.rs", "locales/tui/projects.ru.toml", "locales/tui/projects.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/projects.rs (R-120): table project, system, live sessions, main branch, state at the right edge; a last row for a new project (resets the draft and opens Page::NewProject); Enter opens the card on its first tab; the page has a crumb (the title text of the template). In src/pages/mod.rs change the every-page test so that it no longer requires an empty crumb. No search and no filter yet. Tests with sample_app: rows, Enter opens the card, the new-project row. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-950 (`git show unit/U-950:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1356"
+item = "P-038"
+title = "TUI project list: search and the active/archived filter"
+deps = ["U-1355"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.ru.toml", "locales/tui/projects.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """In src/pages/projects.rs: search by the typed query, and 'f' cycles the filter all, active, archived, with the filter label in the view. Tests: filter and search. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-950 (`git show unit/U-950:<path>`); take only this part."""
