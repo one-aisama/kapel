@@ -1,5 +1,6 @@
 //! The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127).
 
+use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Folders, Machine, NewProject};
@@ -22,7 +23,8 @@ pub trait Live: Send {
     fn create_folder(&mut self, _device: &str, _path: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no folder browser here".to_string()))
     }
-    fn start_creation_session(&mut self, _project: &str, _new: &NewProject) -> Result<(), Refusal> {
+    /// Starts the creation session of the project `new.name`, which is already recorded in `core`.
+    fn start_creation_session(&mut self, _core: &mut Core, _new: &NewProject) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
@@ -40,12 +42,7 @@ pub trait Live: Send {
     /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
     fn left_queue(&mut self, _units: &[String]) {}
     /// Called after the owner's yes or no on a version release is journaled, so the program can release or handle the no.
-    fn version_answered(
-        &mut self,
-        _core: &mut kapel_core::core::Core,
-        _project: &str,
-        _version: &str,
-    ) -> Result<(), Refusal> {
+    fn version_answered(&mut self, _core: &mut Core, _project: &str, _version: &str) -> Result<(), Refusal> {
         Ok(())
     }
     fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {

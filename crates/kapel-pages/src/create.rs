@@ -21,7 +21,8 @@ pub fn choices(events: &[Recorded]) -> NewProjectChoices {
     }
 }
 
-/// Registers the project, sets its system and journals its creation in one batch, then starts the creation session.
+/// Registers the project, sets its system and journals its creation in one batch, then starts the creation session;
+/// a refused start is journaled and the project stays created.
 pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<Done, Refusal> {
     let refused = |why: &str| Refusal::Refused(why.to_string());
     let steps = [&new.name, &new.connection, &new.device, &new.folder, &new.system];
@@ -54,7 +55,13 @@ pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<
         Ok(seq)
     });
     let seq = seq.map_err(|e| Refusal::Unavailable(e.to_string()))?;
-    drop(live.start_creation_session(&new.name, new));
+    if let Err(Refusal::Refused(reason) | Refusal::Unavailable(reason)) = live.start_creation_session(core, new) {
+        let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": new.name,
+            "who": {"role": "program"}, "data": {"reason": reason}});
+        let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+        // The project is created; a failed append sets the journal fault, which the core keeps.
+        drop(core.record(failed));
+    }
     Ok(Done { seq: Some(seq) })
 }
 
@@ -119,12 +126,14 @@ mod tests {
         Ok(())
     }
 
-    /// Remembers the creation sessions it was asked to start.
-    struct Spy(Vec<String>);
+    /// Remembers the creation sessions it was asked to start, and whether the project was already recorded.
+    struct Spy(Vec<(String, bool)>);
 
     impl Live for Spy {
-        fn start_creation_session(&mut self, project: &str, _new: &NewProject) -> Result<(), Refusal> {
-            self.0.push(project.to_string());
+        fn start_creation_session(&mut self, core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            let recorded = events.any(|e| e.kind == "project_created" && e.project == new.name);
+            self.0.push((new.name.clone(), recorded));
             Ok(())
         }
     }
@@ -180,7 +189,7 @@ mod tests {
                 .seq
                 .is_some()
         );
-        assert_eq!(spy.0, ["p"]);
+        assert_eq!(spy.0, [("p".to_string(), true)]);
         let after = core.events_after(0).len();
         assert!(matches!(create(&mut core, &mut spy, &new), Err(Refusal::Refused(_))));
         assert_eq!(core.events_after(0).len(), after);
@@ -198,6 +207,21 @@ mod tests {
         };
         let folders: Vec<&str> = info.folders.iter().map(|f| f.folder.as_str()).collect();
         assert_eq!(folders, ["/work/p", "/work/q"]);
+        let unhosted = NewProject {
+            name: "q".into(),
+            ..new
+        };
+        let done = create(&mut core, &mut NoLive, &unhosted).map_err(|e| format!("{e:?}"))?;
+        assert!(done.seq.is_some());
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        assert_eq!(
+            (last.kind.as_str(), last.project.as_str(), &last.data),
+            (
+                "creation_session_failed",
+                "q",
+                &Some(json!({"reason": "no live session host"}))
+            )
+        );
         Ok(())
     }
 }
