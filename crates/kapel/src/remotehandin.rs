@@ -3,7 +3,9 @@
 use kapel_device::sshrun::SshOutput;
 use kapel_wire::unitclone::HandInRead;
 
-use crate::remoteclone::{RemoteRepo, plain_name};
+use crate::remoteclone::{RemoteRepo, core_git, plain_name};
+use std::io::Write;
+use std::path::Path;
 
 fn is_commit_id(text: &str) -> bool {
     [40, 64].contains(&text.len()) && text.chars().all(|c| c.is_ascii_hexdigit())
@@ -67,6 +69,43 @@ pub fn fetch_judge_tip(remote: &RemoteRepo, unit: &str, base: &str) -> Result<Ha
             other.code, other.stderr
         )),
     }
+}
+
+/// Brings the hand-in commit of `unit` from the device into branch `unit/<unit>` of the core `repo`.
+/// The bundle goes through a new file in `scratch`, removed afterwards, also on an error.
+pub fn fetch_remote_tip(
+    remote: &RemoteRepo,
+    repo: &Path,
+    scratch: &Path,
+    unit: &str,
+    base: &str,
+) -> Result<HandInRead, String> {
+    let tip = match fetch_judge_tip(remote, unit, base)? {
+        HandInRead::Commit(tip) => tip,
+        other => return Ok(other),
+    };
+    let branch = format!("refs/heads/unit/{unit}");
+    let range = format!("{base}..{branch}");
+    let bundle = must(remote, &remote.judge(unit), &["bundle", "create", "-q", "-", &range])?;
+    let file = scratch.join(format!("{unit}.bundle"));
+    let brought = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+        .and_then(|mut open| open.write_all(&bundle))
+        .map_err(|error| format!("cannot write {}: {error}", file.display()))
+        .and_then(|()| {
+            let spec = format!("+{branch}:{branch}");
+            let from = file.to_string_lossy();
+            core_git(repo, &["fetch", "-q", "--no-tags", &from, &spec])
+        });
+    drop(std::fs::remove_file(&file));
+    brought?;
+    let now = core_git(repo, &["rev-parse", "--verify", &branch])?;
+    if String::from_utf8_lossy(&now).trim() != tip {
+        return Err(format!("core branch {branch} is not at the tip {tip}"));
+    }
+    Ok(HandInRead::Commit(tip))
 }
 
 #[cfg(test)]
@@ -135,5 +174,18 @@ mod tests {
         git(&folder, &["commit", "-q", "--allow-empty", "-m", "other root"]);
         git(&folder, &["branch", "-M", "unit/U-1"]);
         assert_eq!(fetch_judge_tip(&remote, "U-1", &base), Ok(HandInRead::WrongBranch));
+    }
+
+    #[test]
+    fn a_remote_commit_arrives_in_the_core_at_the_tip() {
+        let (fixture, remote, folder, base) = made("hand-core");
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "work"]);
+        let tip = git(&folder, &["rev-parse", "HEAD"]);
+        let (repo, scratch) = (fixture.0.join("repo"), fixture.0.join("scratch"));
+        std::fs::create_dir(&scratch).unwrap();
+        let read = fetch_remote_tip(&remote, &repo, &scratch, "U-1", &base);
+        assert_eq!(read, Ok(HandInRead::Commit(tip.clone())));
+        assert_eq!(git(&repo, &["rev-parse", "refs/heads/unit/U-1"]), tip);
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
     }
 }
