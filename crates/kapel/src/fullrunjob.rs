@@ -109,12 +109,7 @@ mod tests {
         units_folder = "units"
         required_systems = ["linux"]
         env_version = "1"
-        [roles.executor]
-        model = "model-a"
-        effort = "medium"
-        [roles.reviewer]
-        model = "model-b"
-        effort = "high"
+        roles = { executor = { model = "a", effort = "medium" }, reviewer = { model = "b", effort = "high" } }
         [[gate]]
         name = "fmt"
         run = "fmt it"
