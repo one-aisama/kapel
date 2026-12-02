@@ -23,6 +23,7 @@ use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
+use crate::devbeat::Alive;
 use crate::drive::Feed;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
@@ -76,6 +77,8 @@ pub struct LocalFeed {
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
+    /// Tells whether the device of a session that ended early still answers.
+    alive: Option<Box<dyn Alive + Send>>,
 }
 
 impl LocalFeed {
@@ -96,12 +99,19 @@ impl LocalFeed {
             reading: None,
             rules: Vec::new(),
             remote: None,
+            alive: None,
         }
     }
 
     /// Reads the hand-in of an executor from the remote unit folder.
     pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
         self.remote = Some(remote);
+        self
+    }
+
+    /// Lets a remote session cut off from its silent device be retried instead of counted (R-063, R-064).
+    pub fn with_alive(mut self, alive: Box<dyn Alive + Send>) -> Self {
+        self.alive = Some(alive);
         self
     }
 
@@ -172,6 +182,9 @@ impl LocalFeed {
     fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
         let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
+        if lostfeed::cut_off(core, &self.parts.project.name, tag, self.alive.as_deref_mut()) {
+            return;
+        }
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
         } else if self.reviews.waits_for_review(unit) {
