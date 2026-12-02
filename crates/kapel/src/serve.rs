@@ -1,0 +1,348 @@
+//! `kapel serve`: the build driver of a project folder (R-010, R-106, R-133).
+
+use crate::centerdesk::CenterDesk;
+use crate::centerlaunch::CenterParts;
+use crate::devbeat::{Alive, LocalAlive, SshAlive};
+use crate::devcheck::check_local_device;
+use crate::devdesk::DeviceDesk;
+use crate::drive::Driver;
+use crate::feed::{FeedParts, LocalFeed};
+use crate::harness::{HarnessParts, LocalHarness};
+use crate::host::Host;
+pub use crate::localconfig::local_config_text;
+use crate::localconfig::local_pin;
+use crate::pageslive::HostLive;
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::remoteclone::RemoteRepo;
+use crate::remoteserve::executor;
+use crate::wire_devices::local_device_added;
+use crate::wire_register::register_event;
+use kapel_core::core::Core;
+use kapel_core::pages::Pages;
+use kapel_device::parse_ssh_devices;
+use kapel_journal::Who;
+use kapel_model::Role;
+use kapel_pages::backend::Backend;
+use kapel_pages::live::NoLive;
+use kapel_project::card::ProjectKind;
+use kapel_wire::envlife::record_first_connections;
+use kapel_wire::giveout::GiveOutInputs;
+use kapel_wire::planjournal::record_plan_file;
+use kapel_wire::settingslog::{change_list_setting, settings_from_events};
+use std::fmt::Display;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LIST: &str = "required_systems";
+
+/// What the driver of one project folder is made from.
+pub struct ServeOptions {
+    pub project: PathBuf,
+    /// The text of the local machine config.
+    pub config_text: String,
+    pub claude: String,
+}
+
+/// The pages of a served core: live facts come from the driver's session host, none without one (R-125).
+pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
+    let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
+        return Box::new(Backend::new(NoLive));
+    };
+    let live = HostLive::new(host);
+    match driver.served() {
+        Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
+        None => Box::new(Backend::new(live)),
+    }
+}
+
+/// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
+/// Its device desk probes this device, or with `--device` the ssh devices of the local config (R-060, R-063).
+pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -> Result<Driver, String> {
+    if let Some(device) = device {
+        let name = load_project(&project)?.file.name;
+        let driver = crate::remoteserve::remote_driver(core, project, &device)?;
+        let config = local_config_text(&|name| std::env::var(name).ok())?;
+        let devices = parse_ssh_devices(&config).map_err(named("the ssh devices of the local config"))?;
+        return with_device_desk(core, driver, &name, Box::new(SshAlive { devices }));
+    }
+    if cfg!(windows) {
+        return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
+    }
+    let claude = "claude";
+    let name = load_project(&project)?.file.name;
+    let version = check_local_device(claude, &name)?;
+    let options = ServeOptions {
+        project,
+        config_text: local_config_text(&|name| std::env::var(name).ok())?,
+        claude: claude.to_string(),
+    };
+    let driver = build_with(core, options, Some(version), None)?;
+    let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
+    with_device_desk(core, driver, &name, Box::new(LocalAlive))
+}
+
+/// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
+fn with_device_desk(
+    core: &mut Core,
+    driver: Driver,
+    name: &str,
+    alive: Box<dyn Alive + Send>,
+) -> Result<Driver, String> {
+    let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    Ok(driver.with_desk(desk))
+}
+
+/// Builds the driver of the project folder; journals the registration of an unregistered project (R-108),
+/// the file's required systems when the journal's differ, and the first connected environments.
+pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, String> {
+    build_with(core, options, None, None)
+}
+
+/// [`build_driver`] with the version the device check read (a `claude_version` of the local config wins over it)
+/// and the repository of the ssh device the sessions run on.
+pub fn build_with(
+    core: &mut Core,
+    options: ServeOptions,
+    probed: Option<String>,
+    remote: Option<RemoteRepo>,
+) -> Result<Driver, String> {
+    let ServeOptions {
+        project,
+        config_text,
+        claude,
+    } = options;
+    let ProjectFiles {
+        repo,
+        file,
+        plan,
+        requirements,
+        units,
+    } = load_project(&project)?;
+    let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
+    let assumed = crate::usage::assumed_percent(&config_text)?;
+    let pin = local_pin(&config_text, probed)?;
+    let name = file.name.clone();
+    register_existing(core, &name)?;
+    local_device_added(core).map_err(named("the record of the local device"))?;
+    let mut settings = settings_from_events(core.events_after(0), &name).map_err(named("the journal's settings"))?;
+    if settings.get_list(LIST) != Some(file.required_systems.as_slice()) {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(named("the clock"))?;
+        let at_ms = u64::try_from(since.as_millis()).map_err(named("the clock"))?;
+        let (list, why) = (&file.required_systems, "from .kapel/project.toml");
+        change_list_setting(core, &mut settings, &name, LIST, list, "program", why, at_ms).map_err(named(LIST))?;
+    }
+    record_plan_file(core, &name, &plan).map_err(named("the record of the plan's changes"))?;
+    record_first_connections(core).map_err(named("the record of the first connected environments"))?;
+    let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
+    let next = next.parse::<u64>().map_err(named("the next session number"))?;
+    let host = Arc::new(Host::new()?);
+    let known_requirements = known_requirements(&requirements);
+    let stop = settings.get("usage_stop_percent").unwrap_or(99);
+    let desk = file.roles.center.is_some().then(|| {
+        let parts = CenterParts {
+            repo: repo.clone(),
+            units: units.clone(),
+            project: file.clone(),
+            plan: plan.clone(),
+            requirements: requirements.clone(),
+            claude: claude.clone(),
+            host: host.clone(),
+            pin: pin.clone(),
+        };
+        CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
+    });
+    let parts = HarnessParts {
+        repo: repo.clone(),
+        units: units.clone(),
+        project: file.clone(),
+        plan: plan.clone(),
+        requirements,
+        claude,
+        host: host.clone(),
+        pin,
+    };
+    let loaded = crate::wire_rules::load_rules(&repo, &file)?;
+    crate::wire_rules::check_rules(core, &file, &loaded, &mut settings)?;
+    let ids = loaded.rules.rules().iter().zip(&loaded.places);
+    let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
+    let rules = loaded.rules;
+    let harness = LocalHarness::new(parts, next);
+    let remote = remote.map(Arc::new);
+    let env_check = match &remote {
+        Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
+        None => crate::envcheck::driver_check(units.clone(), file.clone())?,
+    };
+    let executor = executor(harness, remote.clone(), (name.clone(), plan.clone(), rules));
+    let mut feed = LocalFeed::new(FeedParts {
+        repo,
+        units,
+        project: file,
+        plan: plan.clone(),
+        host: host.clone(),
+        limiter,
+        assumed,
+    });
+    feed = feed.with_rules(known);
+    if let Some(remote) = remote {
+        feed = feed.with_remote(remote);
+    }
+    if let Some(desk) = desk {
+        feed = feed.with_center(desk);
+    }
+    let inputs = GiveOutInputs {
+        // The driver takes the tip from the feed at every turn.
+        base_tip: None,
+        // The driver's environment check sets it before a unit is given out.
+        env_version_checked: false,
+        known_requirements,
+    };
+    let (executor, feed) = (executor, Box::new(feed));
+    let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
+    Ok(driver.with_env_check(env_check).with_folder(project))
+}
+
+/// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
+fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
+    let who = Who {
+        role: Role::Program,
+        session: None,
+        env: None,
+        model: None,
+    };
+    if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who)? {
+        core.record(event).map_err(named("the record of the registration"))?;
+    }
+    Ok(())
+}
+
+/// Puts the file or step in front of an error.
+fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
+    move |error| format!("{what}: {error}")
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod tests {
+    use super::*;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    const PROJECT: &str = r#"
+name = "demo"
+plan = "plan.toml"
+requirements = "requirements.md"
+main_branch = "main"
+units_folder = "units"
+required_systems = ["linux"]
+env_version = "3"
+roles.executor = { model = "model-a", effort = "medium" }
+roles.reviewer = { model = "model-b", effort = "high" }
+"#;
+
+    const PLAN: &str = r#"
+wave = 1
+item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
+[[unit]]
+id = "U-1"
+item = "P-1"
+title = "t"
+files = ["a.rs"]
+size = 50
+check = "cargo test"
+what = "w"
+"#;
+
+    /// A temp folder that is removed when dropped, also when an assert fails.
+    pub(crate) struct Dir(pub(crate) PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    /// A sample project folder with a repository, in a temp folder of this case.
+    pub(crate) fn sample(case: &str) -> Result<(Dir, PathBuf), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(repo.join(".kapel"))?;
+        for (file, text) in [
+            (".kapel/project.toml", PROJECT),
+            ("plan.toml", PLAN),
+            ("requirements.md", "### R-001 One\n"),
+        ] {
+            std::fs::write(repo.join(file), text)?;
+        }
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&repo)
+            .status()?;
+        assert!(git.success());
+        Ok((dir, repo))
+    }
+
+    #[test]
+    fn a_remote_driver_journals_the_required_systems_as_the_local_one() -> Outcome {
+        let (dir, repo) = sample("remote")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("serve", crate::remoteclone::tests::LOCAL_SH);
+        let options = ServeOptions {
+            project: repo,
+            config_text: String::new(),
+            claude: "claude".into(),
+        };
+        build_with(&mut core, options, None, Some(stand.remote()))?;
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "list_setting_changed").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_start_records_are_journaled_once() -> Outcome {
+        // The kind registered before the first start, and the kind of the one registration afterwards.
+        for (case, before, kind) in [
+            ("unregistered", None, "existing"),
+            ("registered", Some(ProjectKind::New), "new"),
+        ] {
+            let (dir, repo) = sample(case)?;
+            let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+            if let Some(before) = before {
+                let who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+                let made = register_event(core.events_after(0), "demo", before, who)?;
+                core.record(made.ok_or("already registered")?.1)?;
+            }
+            for _ in 0..2 {
+                let options = ServeOptions {
+                    project: repo.clone(),
+                    config_text: String::new(),
+                    claude: "claude".into(),
+                };
+                build_driver(&mut core, options)?;
+                let events = core.events_after(0).iter();
+                let changes = events.filter(|r| r.event().kind == "list_setting_changed");
+                assert_eq!(changes.count(), 1);
+                let events = core.events_after(0).iter();
+                // One item and one unit, journaled by the first build only.
+                assert_eq!(events.filter(|r| r.event().kind == "plan_change").count(), 2);
+                let events = core.events_after(0).iter();
+                let connects = events.filter(|r| r.event().kind == "environment_connected");
+                let names = connects.filter_map(|r| r.event().data.as_ref()?["environment"].as_str());
+                // One per connectable harness.
+                assert_eq!(names.collect::<Vec<_>>(), ["claude_code"]);
+                let events = core.events_after(0).iter();
+                let registered: Vec<_> = events.filter(|r| r.event().kind == "project_registered").collect();
+                let [one] = registered.as_slice() else {
+                    return Err(format!("{case}: {registered:?}").into());
+                };
+                assert_eq!(one.event().package_version.as_deref(), Some("1"));
+                let card = &one.event().data.as_ref().ok_or("no data")?["card"];
+                let expected = serde_json::json!({"number": 1, "name": "demo", "kind": kind, "package": 1});
+                assert_eq!(card, &expected, "{case}");
+            }
+            assert!(repo.join("units").is_dir());
+        }
+        Ok(())
+    }
+}

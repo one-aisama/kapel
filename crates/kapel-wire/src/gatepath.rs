@@ -1,0 +1,251 @@
+//! The gate path of a unit: it settles on the systems mark and the code checks of its real diff (R-050, R-052, R-054, R-133).
+
+use std::path::Path;
+
+use kapel_core::core::{Core, CoreError};
+use kapel_gate::mark::Fingerprint;
+use kapel_gate::review::Verdict;
+use kapel_gate::systemstore::OsResultStore;
+use kapel_metrics::settings::Settings;
+
+use crate::codegate;
+use crate::status::MoveRecordError;
+use crate::systemgate::{CommitSettled, RequiredSettingError, required_systems, settle_commit};
+use crate::unitdiff::{UnitDiffError, read_unit_change};
+
+/// The commit of a unit at the gate and where its change is read from.
+pub struct GateInput<'a> {
+    pub project: &'a str,
+    pub unit: &'a str,
+    pub repo: &'a Path,
+    pub base: &'a str,
+    pub commit: &'a str,
+    pub env_version: &'a str,
+}
+
+/// Why the gate path did not settle the unit.
+#[derive(Debug, thiserror::Error)]
+pub enum GatePathError {
+    #[error("{0}")]
+    Required(#[from] RequiredSettingError),
+    #[error("{0}")]
+    Change(#[from] UnitDiffError),
+    #[error("{0}")]
+    Core(#[from] CoreError),
+    #[error("cannot record the settle: {0:?}")]
+    Move(MoveRecordError),
+}
+
+/// Settles the unit by the mark of its commit over the required systems, made worse by the code
+/// checks of its real diff; a diff that cannot be read settles nothing.
+pub fn settle_unit_gate(
+    core: &mut Core,
+    input: &GateInput,
+    store: &OsResultStore,
+    settings: &Settings,
+    verdict: &Verdict,
+) -> Result<CommitSettled, GatePathError> {
+    let tip = Fingerprint::of(input.commit, input.env_version);
+    let required = required_systems(settings)?;
+    let change = read_unit_change(input.repo, input.base, input.commit)?;
+    let findings = codegate::find_weakenings(&change);
+    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
+    let steps = codegate::code_steps(&findings, reviewed);
+    codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
+    let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
+    settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::record_move_in;
+    use crate::testdir::TestDir;
+    use crate::unitdiff::tests::{commit, repository};
+    use Os::{Linux, Windows};
+    use kapel_device::card::Os;
+    use kapel_gate::mark::GateMark;
+    use kapel_gate::required::system_name;
+    use kapel_gate::review::ReviewerFacts;
+    use kapel_gate::steps::{Gate, StepResult};
+    use kapel_journal::State;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::MoveProof;
+    use serde_json::{Value, json};
+    use std::error::Error;
+
+    type Outcome = Result<(), Box<dyn Error>>;
+
+    fn accepted(tip: Fingerprint) -> Result<Verdict, Box<dyn Error>> {
+        let facts = ReviewerFacts {
+            reviewer_session: "r".into(),
+            executor_session: "e".into(),
+            reviewer_started_at: 2,
+            commit_at: 1,
+            history_items: 0,
+        };
+        Ok(Verdict::record(&facts, tip, true, "text").map_err(|e| format!("{e:?}"))?)
+    }
+
+    /// U-1 at the gate on a real journal, its clean change committed in a real repository.
+    struct Unit {
+        repo: TestDir,
+        _journal: TestDir,
+        core: Core,
+        base: String,
+        tip: String,
+    }
+
+    impl Unit {
+        fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+            let repo = repository(&format!("gatepath-{name}"))?;
+            std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+            let base = commit(&repo)?;
+            std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+            let tip = commit(&repo)?;
+            let journal = TestDir::new("gatepath", name)?;
+            let mut core = Core::open(&journal.join("journal.jsonl"))?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
+                record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(Self {
+                repo,
+                _journal: journal,
+                core,
+                base,
+                tip,
+            })
+        }
+
+        /// Runs the gate path with a green Linux and this Windows exit code; gives the answer,
+        /// the unit's status and the failed steps of the last gate result.
+        fn gate(&mut self, windows: i32) -> Result<(CommitSettled, Option<UnitStatus>, Value), Box<dyn Error>> {
+            let tip = Fingerprint::of(&self.tip, "1");
+            let mut store = OsResultStore::default();
+            for (system, exit) in [(Linux, 0), (Windows, windows)] {
+                let steps = vec![StepResult {
+                    name: "test".into(),
+                    exit: Some(exit),
+                }];
+                store.record(system, GateMark::from_gate(&Gate { steps }, tip.clone()));
+            }
+            let mut settings = Settings::default();
+            let words = [Linux, Windows].map(|os| system_name(os).to_string());
+            settings.change_list("required_systems", &words, "owner", "start", 1)?;
+            let input = GateInput {
+                project: "demo",
+                unit: "U-1",
+                repo: &self.repo,
+                base: &self.base,
+                commit: &self.tip,
+                env_version: "1",
+            };
+            let settled = settle_unit_gate(&mut self.core, &input, &store, &settings, &accepted(tip)?)?;
+            let events = self.core.events_after(0);
+            let status = State::from_events(events).status_in("demo", "U-1");
+            let mut events = events.iter().map(|r| r.event());
+            let mut checks = events.clone().filter(|e| e.kind == "code_check");
+            assert!(checks.all(|e| e.project == "demo"));
+            let result = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.as_ref());
+            let failed = result.ok_or("no gate_result")?["failed_steps"].clone();
+            Ok((settled, status, failed))
+        }
+    }
+
+    /// Runs the gate path of U-1 on an empty folder as the repository; gives the answer and the
+    /// number of journal events it added.
+    fn settle(
+        name: &str,
+        settings: &Settings,
+    ) -> Result<(Result<CommitSettled, GatePathError>, usize), Box<dyn Error>> {
+        let (repo, journal) = (
+            TestDir::new("gatepath", &format!("{name}-repo"))?,
+            TestDir::new("gatepath", &format!("{name}-journal"))?,
+        );
+        let mut core = Core::open(&journal.join("journal.jsonl"))?;
+        let verdict = accepted(Fingerprint::of("tip", "1"))?;
+        let input = GateInput {
+            project: "demo",
+            unit: "U-1",
+            repo: &repo,
+            base: "base",
+            commit: "tip",
+            env_version: "1",
+        };
+        let before = core.events_after(0).len();
+        let store = OsResultStore::default();
+        let settled = settle_unit_gate(&mut core, &input, &store, settings, &verdict);
+        Ok((settled, core.events_after(0).len() - before))
+    }
+
+    #[test]
+    fn both_systems_green_and_a_clean_change_give_the_merge_queue() -> Outcome {
+        let (settled, status, _) = Unit::new("green")?.gate(0)?;
+        assert_eq!(settled, CommitSettled::Settled(UnitStatus::InMergeQueue));
+        assert_eq!(status, Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
+    fn windows_red_sends_the_unit_to_rework_and_names_windows() -> Outcome {
+        let (settled, status, failed) = Unit::new("windows-red")?.gate(1)?;
+        assert_eq!(settled, CommitSettled::Settled(UnitStatus::Running));
+        assert_eq!(status, Some(UnitStatus::Running));
+        assert_eq!(failed, json!(["windows: test"]));
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_test_goes_to_rework_until_its_weakening_is_reviewed() -> Outcome {
+        let mut unit = Unit::new("deleted-test")?;
+        std::fs::write(unit.repo.join("lib.rs"), "//! A unit.\n#[test]\nfn kept() {}\n")?;
+        unit.base = commit(&unit.repo)?;
+        std::fs::write(unit.repo.join("lib.rs"), "//! A unit.\n")?;
+        unit.tip = commit(&unit.repo)?;
+        let (settled, status, failed) = unit.gate(0)?;
+        assert_eq!(settled, CommitSettled::Settled(UnitStatus::Running));
+        assert_eq!(status, Some(UnitStatus::Running));
+        assert_eq!(failed, json!(["weakened tests"]));
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        record_move_in(&mut unit.core, "demo", "U-1", UnitStatus::AtGate, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
+        let tip = Fingerprint::of(&unit.tip, "1");
+        let verdict = accepted(tip.clone())?;
+        assert!(codegate::record_weakening_review(
+            &mut unit.core,
+            "demo",
+            "U-1",
+            &verdict,
+            &tip
+        )?);
+        let (settled, status, _) = unit.gate(0)?;
+        assert_eq!(settled, CommitSettled::Settled(UnitStatus::InMergeQueue));
+        assert_eq!(status, Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
+    fn unset_required_systems_records_nothing() -> Outcome {
+        let (settled, added) = settle("unset", &Settings::default())?;
+        assert!(matches!(settled, Err(GatePathError::Required(_))));
+        assert_eq!(added, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_change_records_nothing() -> Outcome {
+        let mut settings = Settings::default();
+        settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+        let (settled, added) = settle("unreadable", &settings)?;
+        assert!(matches!(settled, Err(GatePathError::Change(_))));
+        assert_eq!(added, 0);
+        Ok(())
+    }
+}

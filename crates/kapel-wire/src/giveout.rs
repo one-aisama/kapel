@@ -1,6 +1,7 @@
 //! Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016).
 
-use crate::status::{MoveRecordError, record_move};
+use crate::pick::statuses;
+use crate::status::{MoveRecordError, record_move_in};
 use crate::usageguard::{check_usage, give_out};
 use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
@@ -36,8 +37,10 @@ impl From<MoveRecordError> for GiveOutError {
 }
 
 /// Checks usage, then the give-out conditions; on success records the unit as running (R-091, R-039).
+#[allow(clippy::too_many_arguments, reason = "the signature is fixed by the unit task")]
 pub fn give_out_next(
     core: &mut Core,
+    project: &str,
     plan: &PlanFile,
     unit_id: &str,
     inputs: &GiveOutInputs,
@@ -47,11 +50,7 @@ pub fn give_out_next(
 ) -> Result<(), GiveOutError> {
     let stop = check_usage(core, reading, settings, running_subcenters)?;
     let facts = GiveOutFacts {
-        statuses: core
-            .units()
-            .into_iter()
-            .filter_map(|u| Some((u.id, u.status?)))
-            .collect(),
+        statuses: statuses(core, project),
         base_tip: inputs.base_tip.clone(),
         env_version_checked: inputs.env_version_checked,
         known_requirements: inputs.known_requirements.clone(),
@@ -61,13 +60,14 @@ pub fn give_out_next(
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit_id, UnitStatus::Running, Role::Program, &proof)?;
+    record_move_in(core, project, unit_id, UnitStatus::Running, Role::Program, &proof)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_plan::parse_plan;
 
     const PLAN: &str = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
@@ -82,20 +82,20 @@ mod tests {
     }
 
     fn run(name: &str, deps: &str, percent: u32) -> (Result<(), GiveOutError>, Vec<String>, Option<UnitStatus>) {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-giveout-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("giveout", name).unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
         };
         for id in ["U-0", "U-1"] {
-            record_move(&mut core, id, UnitStatus::InList, Role::Program, &proof).unwrap();
+            record_move_in(&mut core, "demo", id, UnitStatus::InList, Role::Program, &proof).unwrap();
         }
         let plan = parse_plan(&PLAN.replace("DEPS", deps)).unwrap();
         let before = core.events_after(0).len();
         let result = give_out_next(
             &mut core,
+            "demo",
             &plan,
             "U-1",
             &inputs(),
@@ -110,7 +110,6 @@ mod tests {
             .map(|r| r.event().kind.clone())
             .collect();
         let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
-        std::fs::remove_dir_all(&dir).unwrap();
         (result, kinds, status)
     }
 

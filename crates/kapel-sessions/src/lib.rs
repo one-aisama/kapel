@@ -1,35 +1,65 @@
-//! Kapel sessions: session parameter types and the session record (R-004, R-013).
+//! Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-057, R-095).
 
+pub mod assigned;
+pub mod bashguard;
 pub mod capcheck;
 pub mod decision;
+pub mod folderrule;
+pub mod guarded;
+pub mod hardguard;
+pub mod launchargs;
+pub mod openrequest;
+pub mod outside;
+pub mod overview;
 pub mod params;
 pub mod record;
 pub mod registry;
 pub mod rolemodel;
 pub mod runcap;
 pub mod scope;
+pub mod start;
+pub mod startcenter;
+pub mod startreview;
 pub mod startset;
+pub mod startsub;
 pub mod state;
+pub mod stategroup;
 pub mod stream;
 pub mod wake;
 pub mod workerinput;
+pub mod workrules;
 pub mod workway;
 pub mod writeguard;
 
+pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
+pub use bashguard::{BashRefused, check_command_on};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };
+pub use folderrule::{RootInFolder, check_folder_on};
+pub use guarded::decide_guarded;
+pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
+pub use launchargs::launch_args;
+pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, answer_for, answer_open};
+pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
+pub use overview::{Overview, SessionRow, session_rows, sessions_by_state};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
 pub use runcap::{CapReached, RunCap, ZeroCap};
 pub use scope::{Overlap, Scope, check_new_scope};
+pub use start::{Refused, StartError, Started, WorkerRequest, start_executor};
+pub use startcenter::start_center;
+pub use startreview::start_reviewer;
 pub use startset::{StartItem, check_start_set, is_system};
+pub use startsub::{SubcenterStart, start_subcenter};
 pub use state::{SessionState, TransitionError, Trigger, next};
+pub use stategroup::{ALL, Group, QUESTION_TOOL, group_of};
 pub use stream::{NewEvent, map_incoming};
 pub use wake::{WaitDecision, WaitInput, decide_wait};
 pub use workerinput::{InputError, WorkerInput, check_worker_input};
+pub use workrules::{center_rules, executor_rules, reviewer_rules};
 pub use workway::{PrepareTasks, WayError, WayOfWork, WayTable};
-pub use writeguard::{WriteRefused, check_write};
+pub use writeguard::{WriteRefused, check_write_on};

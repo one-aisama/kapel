@@ -13,15 +13,23 @@ kapel-core = { path = "../kapel-core" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-model = { path = "../kapel-model" }
 kapel-plan = { path = "../kapel-plan" }
+kapel-project = { path = "../kapel-project" }
 kapel-merge = { path = "../kapel-merge" }
 kapel-word = { path = "../kapel-word" }
 kapel-device = { path = "../kapel-device" }
+kapel-env = { path = "../kapel-env" }
+kapel-system = { path = "../kapel-system" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-gate = { path = "../kapel-gate" }
 kapel-claude = { path = "../kapel-claude" }
+kapel-code = { path = "../kapel-code" }
 kapel-metrics = { path = "../kapel-metrics" }
+kapel-reqs = { path = "../kapel-reqs" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
 
 [lints]
 workspace = true

@@ -2,6 +2,7 @@
 
 use crate::codec::{decode_request, encode_line};
 use crate::core::{Core, CoreError};
+use crate::pages::{NoPages, Pages, Refusal};
 use crate::protocol::{ErrorCode, PROTOCOL_VERSION, Request, Response};
 
 /// Per-connection state.
@@ -10,6 +11,8 @@ pub struct Session {
     pub greeted: bool,
     /// Last seq already sent to this client by a subscription.
     pub cursor: Option<u64>,
+    /// Set once the `stop` command of this connection was recorded: the server stops after its ack.
+    pub stop_requested: bool,
 }
 
 fn error(code: ErrorCode, message: &str) -> Vec<Response> {
@@ -19,8 +22,20 @@ fn error(code: ErrorCode, message: &str) -> Vec<Response> {
     }]
 }
 
-/// Answers one request. The first request of a connection must be `hello`.
+fn refusal(refusal: Refusal) -> Vec<Response> {
+    match refusal {
+        Refusal::Refused(message) => error(ErrorCode::Refused, &message),
+        Refusal::Unavailable(message) => error(ErrorCode::Unavailable, &message),
+    }
+}
+
+/// Answers one request of a core that serves no pages.
 pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<Response> {
+    handle_with(core, session, request, &mut NoPages)
+}
+
+/// Answers one request; `pages` answers pages and actions. The first request of a connection must be `hello`.
+pub fn handle_with(core: &mut Core, session: &mut Session, request: Request, pages: &mut dyn Pages) -> Vec<Response> {
     match request {
         Request::Hello { version } if version == PROTOCOL_VERSION => {
             session.greeted = true;
@@ -44,10 +59,19 @@ pub fn handle(core: &mut Core, session: &mut Session, request: Request) -> Vec<R
             pending_events(core, session)
         }
         Request::Command { command, args } => match core.record_owner_command(&command, &args) {
-            Ok(rec) => vec![Response::Ack { seq: rec.event().seq }],
+            Ok(rec) => {
+                session.stop_requested |= command == "stop";
+                vec![Response::Ack { seq: rec.event().seq }]
+            }
             Err(e @ CoreError::UnknownCommand) => error(ErrorCode::UnknownCommand, &e.to_string()),
             Err(e) => error(ErrorCode::JournalUnwritable, &e.to_string()),
         },
+        Request::Page { query } => pages
+            .page(core, &query)
+            .map_or_else(refusal, |page| vec![Response::Page { page: Box::new(page) }]),
+        Request::Act { action } => pages
+            .act(core, &action)
+            .map_or_else(refusal, |done| vec![Response::Done { seq: done.seq }]),
     }
 }
 
@@ -74,8 +98,13 @@ pub fn pending_events(core: &Core, session: &mut Session) -> Vec<Response> {
 
 /// Decodes one line, handles it and encodes every response. A bad line gives one `bad_request`.
 pub fn respond_line(core: &mut Core, session: &mut Session, line: &str) -> Vec<String> {
+    respond_line_with(core, session, line, &mut NoPages)
+}
+
+/// Like `respond_line`, with `pages` answering pages and actions.
+pub fn respond_line_with(core: &mut Core, session: &mut Session, line: &str, pages: &mut dyn Pages) -> Vec<String> {
     let responses = match decode_request(line) {
-        Ok(request) => handle(core, session, request),
+        Ok(request) => handle_with(core, session, request, pages),
         Err(e) => error(ErrorCode::BadRequest, &e.to_string()),
     };
     responses.iter().filter_map(|r| encode_line(r).ok()).collect()
@@ -192,6 +221,16 @@ mod tests {
     }
 
     #[test]
+    fn stop_before_hello_does_not_request_a_stop() -> R {
+        let (mut core, _dir) = core_with_units("earlystop")?;
+        let mut s = Session::default();
+        let stop = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
+        assert_eq!(code(&respond_line(&mut core, &mut s, stop))?, "not_ready");
+        assert!(!s.stop_requested);
+        Ok(())
+    }
+
+    #[test]
     fn not_ready_message_text_is_pinned() -> R {
         let (mut core, _dir) = core_with_units("msg")?;
         let out = respond_line(&mut core, &mut Session::default(), STATE);
@@ -251,6 +290,40 @@ mod tests {
         Ok(())
     }
 
+    const STOP: &str = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
+
+    #[test]
+    fn refused_stop_like_command_does_not_request_a_stop() -> R {
+        let (mut core, _dir) = core_with_units("refusedstop")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let wrong = "{\"type\":\"command\",\"command\":\"Stop\",\"args\":{}}";
+        assert_eq!(code(&respond_line(&mut core, &mut s, wrong))?, "unknown_command");
+        assert!(!s.stop_requested);
+        Ok(())
+    }
+
+    #[test]
+    fn unrecorded_stop_does_not_request_a_stop() -> R {
+        let (mut core, _dir) = failing_core("failstop")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        assert_eq!(code(&respond_line(&mut core, &mut s, STOP))?, "journal_unwritable");
+        assert!(!s.stop_requested);
+        Ok(())
+    }
+
+    #[test]
+    fn recorded_stop_requests_a_stop() -> R {
+        let (mut core, _dir) = core_with_units("okstop")?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let out = respond_line(&mut core, &mut s, STOP);
+        assert_eq!(out, vec![encode_line(&Response::Ack { seq: 3 })?]);
+        assert!(s.stop_requested);
+        Ok(())
+    }
+
     fn seqs(out: &[Response]) -> Vec<u64> {
         out.iter()
             .filter_map(|r| {
@@ -269,6 +342,7 @@ mod tests {
         let mut s = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let out = handle(&mut core, &mut s, Request::Subscribe { from_seq: Some(0) });
         assert_eq!(seqs(&out), vec![1, 2]);
@@ -284,6 +358,7 @@ mod tests {
         let mut fresh = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let later = handle(&mut core, &mut fresh, Request::Subscribe { from_seq: Some(1) });
         assert_eq!(seqs(&later), vec![2]);
@@ -296,6 +371,7 @@ mod tests {
         let mut s = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let out = handle(&mut core, &mut s, Request::Subscribe { from_seq: None });
         assert!(out.is_empty());
@@ -315,10 +391,12 @@ mod tests {
         let mut a = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         let mut b = Session {
             greeted: true,
             cursor: None,
+            ..Session::default()
         };
         handle(&mut core, &mut a, Request::Subscribe { from_seq: None });
         let ack = handle(

@@ -1,23 +1,47 @@
 //! Who may change a guard or check: the center, or the owner's word for security-class elements.
 
-use crate::class::{Class, Element};
+use crate::class::{Class, Element, is_blank_text};
 
 /// Who asks for a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     Center,
     /// The owner's word with its journal reference.
-    OwnerWord {
-        reference: String,
-    },
+    OwnerWord(OwnerRef),
+}
+
+/// The checked journal reference of an owner's word; only [`Actor::owner_word`] makes one.
+///
+/// Code outside the crate cannot build it from a string:
+///
+/// ```compile_fail
+/// use kapel_env::change::{Actor, OwnerRef};
+/// let actor = Actor::OwnerWord(OwnerRef(String::new()));
+/// ```
+///
+/// ```compile_fail
+/// use kapel_env::change::OwnerRef;
+/// let word = OwnerRef::from(String::new());
+/// ```
+///
+/// ```compile_fail
+/// use kapel_env::change::OwnerRef;
+/// let word = OwnerRef::default();
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerRef(String);
+
+impl OwnerRef {
+    /// The journal reference, unchanged.
+    pub fn reference(&self) -> &str {
+        &self.0
+    }
 }
 
 impl Actor {
-    /// Builds the owner's word; an empty journal reference is refused.
+    /// Builds the owner's word; a blank journal reference is refused.
     pub fn owner_word(reference: &str) -> Option<Actor> {
-        (!reference.is_empty()).then(|| Actor::OwnerWord {
-            reference: reference.into(),
-        })
+        (!is_blank_text(reference)).then(|| Actor::OwnerWord(OwnerRef(reference.into())))
     }
 }
 
@@ -38,6 +62,8 @@ pub enum ChangeError {
     OwnerWordRequired,
     /// The class is derived from the topic and cannot be lowered.
     TopicForcesSecurity,
+    /// The new text of an element must not be empty or whitespace only.
+    EmptyText,
 }
 
 /// Returns the changed element without touching the input.
@@ -45,12 +71,17 @@ pub fn apply_change(element: &Element, change: Change, actor: &Actor) -> Result<
     if change == Change::SetClass(Class::Quality) && element.topic.forces_security() {
         return Err(ChangeError::TopicForcesSecurity);
     }
-    let by_owner = matches!(actor, Actor::OwnerWord { .. });
+    let by_owner = matches!(actor, Actor::OwnerWord(_));
     let free = by_owner
         || element.class == Class::Quality
         || matches!(change, Change::SwitchOn | Change::SetClass(Class::Security));
     if !free {
         return Err(ChangeError::OwnerWordRequired);
+    }
+    if let Change::Weaken { new_text } | Change::Edit { new_text } = &change
+        && is_blank_text(new_text)
+    {
+        return Err(ChangeError::EmptyText);
     }
     let mut next = element.clone();
     match change {
@@ -124,8 +155,53 @@ mod tests {
     }
 
     #[test]
-    fn empty_reference_is_none() {
-        assert_eq!(Actor::owner_word(""), None);
+    fn empty_text_is_refused_and_input_unchanged() {
+        for (class, actor, refusal) in [
+            (Class::Quality, Actor::Center, ChangeError::EmptyText),
+            (Class::Security, owner(), ChangeError::EmptyText),
+            (Class::Security, Actor::Center, ChangeError::OwnerWordRequired),
+        ] {
+            let e = el(Topic::Other, class);
+            let before = e.clone();
+            for blank in ["", "   ", "\t\n \u{a0}"] {
+                for c in [
+                    Change::Edit { new_text: blank.into() },
+                    Change::Weaken { new_text: blank.into() },
+                ] {
+                    assert_eq!(apply_change(&e, c, &actor), Err(refusal));
+                }
+            }
+            assert_eq!(e, before);
+        }
+    }
+
+    #[test]
+    fn surrounding_whitespace_is_stored_unchanged_at_change() {
+        let e = el(Topic::Other, Class::Quality);
+        let text = "  looser\n";
+        for c in [
+            Change::Edit { new_text: text.into() },
+            Change::Weaken { new_text: text.into() },
+        ] {
+            let r = apply_change(&e, c, &Actor::Center);
+            assert_eq!(r.map(|x| x.text), Ok(text.to_string()));
+        }
+    }
+
+    #[test]
+    fn blank_reference_is_none() {
+        for blank in ["", "   ", "\t\n", "\u{a0}"] {
+            assert_eq!(Actor::owner_word(blank), None);
+        }
+    }
+
+    #[test]
+    fn surrounding_whitespace_in_reference_is_stored_unchanged() {
+        let reference = " \tJ-7\u{a0}\n";
+        let Some(Actor::OwnerWord(word)) = Actor::owner_word(reference) else {
+            unreachable!()
+        };
+        assert_eq!(word.reference(), reference);
     }
 
     #[test]

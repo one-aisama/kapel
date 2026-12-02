@@ -1,0 +1,383 @@
+//! Starting the line of a given-out unit: executor session and run events (R-091, R-016).
+
+use crate::active::{ActiveKind, record_active_started};
+use crate::buildloop::SubcenterAsk;
+use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
+use crate::session::record_created_for;
+use crate::status::{MoveRecordError, record_move_in};
+use kapel_core::core::{Core, CoreError};
+use kapel_journal::{Recorded, State};
+use kapel_metrics::kind;
+use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_plan::MoveProof;
+use kapel_runs::run::RunId;
+use kapel_sessions::{NewEvent, Scope, SessionRecord};
+
+/// The executor session that was launched and the device it runs on.
+#[derive(Debug, Clone)]
+pub struct ExecutorStart {
+    pub session: SessionRecord,
+    pub device: String,
+}
+
+/// A start refused before anything was launched, with the event that records the refusal.
+#[derive(Debug, Clone)]
+pub struct Rejected {
+    pub reason: String,
+    pub event: Option<NewEvent>,
+}
+
+/// Launches the executor session of a unit; the error is the reason it did not start.
+pub trait Executor {
+    /// Every check that can refuse the start, run before anything is launched; `Some` is the starting session.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn admit(&mut self, _unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
+        Ok(None)
+    }
+
+    fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
+
+    /// Replaces the plan that later starts are made from; by default this executor keeps none (R-031).
+    fn replan(&mut self, _plan: &kapel_plan::PlanFile) {}
+
+    /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
+    fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
+    /// Starts the separate reviewer of weakened tests of a unit's latest hand-in; `None`: this executor starts none.
+    fn weakening_review(
+        &mut self,
+        _unit: &str,
+        _findings: &[String],
+        _events: &[Recorded],
+    ) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
+    /// Starts a sub-center next to the `existing` scopes; `None`: this executor starts no sub-centers.
+    fn subcenter(
+        &mut self,
+        _ask: &SubcenterAsk,
+        _existing: &[Scope],
+        _events: &[Recorded],
+    ) -> Option<Result<(SessionRecord, Scope), Rejected>> {
+        None
+    }
+}
+
+/// How the start of a line ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineStart {
+    Started(RunId),
+    Failed(String),
+}
+
+/// Why a line was not started or its start was not fully recorded.
+#[derive(Debug)]
+pub enum StartLineError {
+    /// The journal does not show the unit as running.
+    NotRunning(String),
+    /// A journal write or a status move failed.
+    Record(MoveRecordError),
+}
+
+impl From<MoveRecordError> for StartLineError {
+    fn from(e: MoveRecordError) -> Self {
+        Self::Record(e)
+    }
+}
+
+impl From<CoreError> for StartLineError {
+    fn from(e: CoreError) -> Self {
+        Self::Record(e.into())
+    }
+}
+
+/// Starts the line of a running unit and refuses any other one (R-091). A started line is recorded as active with its
+/// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck. A start that is
+/// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
+/// and what a failed or refused start writes, is each one all-or-nothing batch (R-099).
+pub fn start_line(
+    core: &mut Core,
+    project: &str,
+    executor: &mut dyn Executor,
+    unit: &str,
+) -> Result<LineStart, StartLineError> {
+    if State::from_events(core.events_after(0)).status_in(project, unit) != Some(UnitStatus::Running) {
+        return Err(StartLineError::NotRunning(unit.to_string()));
+    }
+    let admitted = match executor.admit(unit, core.events_after(0)) {
+        Ok(Some(by)) if by.trim().is_empty() => Err(Rejected {
+            reason: "an active item needs the session that started it".into(),
+            event: None,
+        }),
+        other => other,
+    };
+    let starter = match admitted {
+        Ok(starter) => starter,
+        Err(Rejected { reason, event }) => {
+            return Ok(core.batch(|core| {
+                if let Some(event) = event {
+                    let event = event.into_event(core.next_seq()?);
+                    core.append(event)?;
+                }
+                leave_stuck(core, project, unit, reason)
+            })?);
+        }
+    };
+    let run = next_run_id(core.events_after(0));
+    record_run_queued(core, project, run, unit)?;
+    match executor.start(unit) {
+        Ok(ExecutorStart { session, device }) => {
+            let own = session.started_by.as_deref().filter(|by| !by.trim().is_empty());
+            let started_by = starter.as_deref().or(own).unwrap_or(&session.number);
+            let id = run.0.to_string();
+            core.batch(|core| {
+                record_created_for(core, &session, project, unit)?;
+                record_run_started(core, project, run, unit, &device)?;
+                record_active_started(core, project, ActiveKind::Line, &id, Some(unit), started_by)
+            })?;
+            Ok(LineStart::Started(run))
+        }
+        Err(reason) => Ok(core.batch(|core| {
+            record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
+            leave_stuck(core, project, unit, reason)
+        })?),
+    }
+}
+
+/// Leaves the unit stuck and gives the failed start with its reason.
+fn leave_stuck(core: &mut Core, project: &str, unit: &str, reason: String) -> Result<LineStart, MoveRecordError> {
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    record_move_in(core, project, unit, UnitStatus::Stuck, Role::Program, &proof)?;
+    Ok(LineStart::Failed(reason))
+}
+
+/// The run and device of the latest started run of the unit that has not finished since (R-091).
+pub fn open_run(events: &[Recorded], project: &str, unit: &str) -> Option<(RunId, String)> {
+    let mut finished = Vec::new();
+    for event in events
+        .iter()
+        .rev()
+        .map(Recorded::event)
+        .filter(|e| e.project == project)
+    {
+        if event.kind == kind::RUN_FINISHED {
+            finished.push(event.run.as_deref());
+        } else if event.kind == kind::RUN_STARTED
+            && event.unit.as_deref() == Some(unit)
+            && !finished.contains(&event.run.as_deref())
+        {
+            let run = event.run.as_deref()?.parse().ok()?;
+            return Some((RunId(run), event.device.clone()?));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::active::active_now;
+    use crate::status::record_move_in;
+    use crate::testdir::TestDir;
+    use kapel_sessions::{Effort, Permissions, RoleVariant, SystemRef};
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    struct StandIn(Result<ExecutorStart, String>);
+
+    impl Executor for StandIn {
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            self.0.clone()
+        }
+    }
+
+    fn started(started_by: Option<&str>) -> ExecutorStart {
+        ExecutorStart {
+            session: SessionRecord {
+                number: "S-2".into(),
+                device: "dev-a".into(),
+                folder: "f".into(),
+                role: Role::Executor,
+                model: "m1".into(),
+                effort: Effort::Low,
+                permissions: Permissions::Default,
+                system: SystemRef {
+                    name: "sys".into(),
+                    package_version: "1.2".into(),
+                },
+                variant: RoleVariant::Executor,
+                resumes: None,
+                started_by: started_by.map(str::to_string),
+                connection: None,
+            },
+            device: "dev-a".into(),
+        }
+    }
+
+    /// Answers the admission with `answer` and counts the launches.
+    struct Admitting {
+        answer: Result<Option<String>, Rejected>,
+        launched: u32,
+    }
+
+    impl Executor for Admitting {
+        fn admit(&mut self, _unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
+            self.answer.clone()
+        }
+
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            self.launched += 1;
+            Ok(started(Some("S-1")))
+        }
+    }
+
+    type Ran = (TestDir, Core, LineStart, Vec<String>);
+
+    /// Starts the line of a running unit; gives the result and the kinds the start recorded.
+    fn run(name: &str, executor: &mut dyn Executor) -> Result<Ran, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("linestart", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let result = start_line(&mut core, "p", executor, "U-1").map_err(|e| format!("{e:?}"))?;
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds = recorded.map(|r| r.event().kind.clone()).collect();
+        Ok((dir, core, result, kinds))
+    }
+
+    #[test]
+    fn a_started_line_is_recorded_in_order_and_is_active() -> R {
+        for (name, by, want) in [
+            ("own", None, "S-2"),
+            ("by", Some("S-1"), "S-1"),
+            ("blank", Some(" "), "S-2"),
+        ] {
+            let (_dir, core, result, kinds) = run(name, &mut StandIn(Ok(started(by))))?;
+            assert_eq!(result, LineStart::Started(RunId(1)));
+            assert_eq!(
+                kinds,
+                ["run_queued", "session_created", "run_started", "active_started"]
+            );
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            let run_started = events.find(|e| e.kind == kind::RUN_STARTED).ok_or("no run_started")?;
+            assert_eq!(run_started.device.as_deref(), Some("dev-a"));
+            let active = active_now(core.events_after(0));
+            let line = active.first().ok_or("no active line")?;
+            assert_eq!((line.kind, line.id.as_str()), (ActiveKind::Line, "1"));
+            assert_eq!((line.unit.as_deref(), line.started_by.as_str()), (Some("U-1"), want));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_that_is_not_running_is_refused_before_anything_happens() -> R {
+        struct Counting(u32);
+        impl Executor for Counting {
+            fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+                self.0 += 1;
+                Err("called".into())
+            }
+        }
+        let listed: &[UnitStatus] = &[UnitStatus::InList];
+        let stuck: &[UnitStatus] = &[UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck];
+        for (name, moves) in [("listed", listed), ("stuck", stuck)] {
+            let dir = TestDir::new("linestart", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            for to in moves {
+                record_move_in(&mut core, "p", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            let before = core.events_after(0).len();
+            let mut executor = Counting(0);
+            let result = start_line(&mut core, "p", &mut executor, "U-1");
+            assert!(matches!(result, Err(StartLineError::NotRunning(u)) if u == "U-1"));
+            assert_eq!((executor.0, core.events_after(0).len()), (0, before));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_unit_stuck_without_a_session() -> R {
+        let (_dir, core, result, kinds) = run("fail", &mut StandIn(Err("no launch".into())))?;
+        assert_eq!(result, LineStart::Failed("no launch".into()));
+        assert_eq!(kinds, ["run_queued", "run_finished", kapel_journal::state::STATUS_KIND]);
+        let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
+        assert_eq!(status, Some(UnitStatus::Stuck));
+        let finished = core.events_after(0).iter().rev().nth(1).ok_or("no event")?.event();
+        assert_eq!(
+            (finished.outcome, finished.device.as_deref()),
+            (Some(RunOutcome::NoResult), None)
+        );
+        let moved = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(moved.project, "p");
+        assert!(!format!("{:?}", core.events_after(0)).contains("no launch"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_admission_launches_nothing_records_its_event_and_leaves_the_unit_stuck() -> R {
+        let event = NewEvent {
+            kind: "start_rejected".into(),
+            project: "p".into(),
+            who: kapel_journal::Who {
+                role: Role::Program,
+                session: None,
+                env: None,
+                model: None,
+            },
+            device: "dev-a".into(),
+            package_version: None,
+            data: serde_json::json!({}),
+        };
+        let refusal = Rejected {
+            reason: "not admitted".into(),
+            event: Some(event),
+        };
+        let blank = "an active item needs the session that started it";
+        let stuck = kapel_journal::state::STATUS_KIND;
+        for (name, answer, reason, want) in [
+            ("refused", Err(refusal), "not admitted", vec!["start_rejected", stuck]),
+            ("empty", Ok(Some(String::new())), blank, vec![stuck]),
+            ("spaces", Ok(Some(" \t".into())), blank, vec![stuck]),
+        ] {
+            let mut executor = Admitting { answer, launched: 0 };
+            let (_dir, core, result, kinds) = run(name, &mut executor)?;
+            assert_eq!(result, LineStart::Failed(reason.into()));
+            assert_eq!(
+                (executor.launched, kinds),
+                (0, want.iter().map(ToString::to_string).collect())
+            );
+            let status = State::from_events(core.events_after(0)).status_in("p", "U-1");
+            assert_eq!(status, Some(UnitStatus::Stuck));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_admitted_starter_is_the_starter_of_the_line() -> R {
+        let mut executor = Admitting {
+            answer: Ok(Some("S-9".into())),
+            launched: 0,
+        };
+        let (_dir, core, result, _kinds) = run("admitted", &mut executor)?;
+        assert_eq!((result, executor.launched), (LineStart::Started(RunId(1)), 1));
+        let active = active_now(core.events_after(0));
+        assert_eq!(active.first().map(|a| a.started_by.as_str()), Some("S-9"));
+        Ok(())
+    }
+}

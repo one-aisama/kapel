@@ -1,8 +1,8 @@
 //! Owner words recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use kapel_word::OwnerWord;
 
@@ -10,7 +10,8 @@ const KIND: &str = "owner_word";
 
 /// The journal event of an owner word; the data is the whole word, so the text stays verbatim.
 pub fn word_event(w: &OwnerWord) -> Event {
-    draft(KIND, Role::Owner, None, serde_json::to_value(w).unwrap_or_default())
+    let data = serde_json::to_value(w).unwrap_or_default();
+    draft_in(KAPEL_WIDE, KIND, Role::Owner, None, data)
 }
 
 /// Appends the owner's word to the journal.
@@ -31,6 +32,7 @@ pub fn words_from_events(events: &[Recorded]) -> Vec<OwnerWord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_word::{PlanChange, Subject, Verdict, WordKind};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -50,17 +52,15 @@ mod tests {
         }
     }
 
-    fn open(name: &str) -> Result<(std::path::PathBuf, Core), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-word-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+    fn open(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("word", name)?;
         let core = Core::open(&dir.join("j.jsonl"))?;
         Ok((dir, core))
     }
 
     #[test]
     fn version_and_plan_item_words_round_trip() -> R {
-        let (dir, mut core) = open("round")?;
+        let (_dir, mut core) = open("round")?;
         let mut v = word(WordKind::Version, "No, not this one");
         v.verdict = Some(Verdict::No);
         v.reason = Some("too slow".into());
@@ -72,29 +72,28 @@ mod tests {
         assert_eq!(words_from_events(e), vec![v, p]);
         assert_eq!(e[1].event().who.role, Role::Owner);
         assert_eq!(e[1].event().unit, None);
-        std::fs::remove_dir_all(dir)?;
+        let mut words = e.iter().map(Recorded::event).filter(|e| e.kind == KIND);
+        assert!(words.all(|e| e.project == KAPEL_WIDE));
         Ok(())
     }
 
     #[test]
     fn text_with_quotes_and_line_break_is_unchanged() -> R {
-        let (dir, mut core) = open("text")?;
+        let (_dir, mut core) = open("text")?;
         let w = word(WordKind::View, "He said \"stop\"\nthen left");
         record_word(&mut core, &w)?;
         let back = words_from_events(core.events_after(0));
         assert_eq!(back[0].text, "He said \"stop\"\nthen left");
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
     #[test]
     fn other_event_kinds_are_ignored() -> R {
-        let (dir, mut core) = open("other")?;
+        let (_dir, mut core) = open("other")?;
         let mut other = word_event(&word(WordKind::Stack, "x"));
         other.kind = "note".into();
         core.record(other)?;
         assert!(words_from_events(core.events_after(0)).is_empty());
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

@@ -1,0 +1,250 @@
+//! The parts of a system listed for display, each with a description and a storage location (R-084).
+
+use kapel_env::class::ElementKind;
+
+use crate::content::Part;
+use crate::system::System;
+
+/// A section of the display of a system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewSection {
+    LogicAndSequence,
+    Utilities,
+    GuardsAndHooks,
+    Watchers,
+    Counters,
+    Rules,
+    Checks,
+    Documentation,
+}
+
+impl ViewSection {
+    /// Every section, in display order.
+    pub const ALL: [ViewSection; 8] = [
+        Self::LogicAndSequence,
+        Self::Utilities,
+        Self::GuardsAndHooks,
+        Self::Watchers,
+        Self::Counters,
+        Self::Rules,
+        Self::Checks,
+        Self::Documentation,
+    ];
+
+    /// The English title of the section.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LogicAndSequence => "Logic and sequence",
+            Self::Utilities => "Utilities",
+            Self::GuardsAndHooks => "Guards and hooks",
+            Self::Watchers => "Watchers",
+            Self::Counters => "Counters",
+            Self::Rules => "Rules",
+            Self::Checks => "Checks",
+            Self::Documentation => "Documentation",
+        }
+    }
+}
+
+/// One element as displayed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: String,
+    pub description: String,
+    pub location: String,
+}
+
+fn item(id: &str, description: &str, location: &str) -> Item {
+    Item {
+        id: id.into(),
+        description: description.into(),
+        location: location.into(),
+    }
+}
+
+fn from_part(part: &Part) -> Item {
+    item(&part.id, &part.description, &part.location)
+}
+
+/// An item with " (off)" appended to the description of a switched-off element.
+fn switchable(id: &str, description: &str, location: &str, enabled: bool) -> Item {
+    let mark = if enabled { "" } else { " (off)" };
+    item(id, &format!("{description}{mark}"), location)
+}
+
+fn elements(system: &System, kind: ElementKind) -> impl Iterator<Item = Item> {
+    let matching = system.package.elements.iter().filter(move |e| e.kind == kind);
+    matching.map(|e| {
+        let location = format!("{}/package/{}", system.name, e.id);
+        switchable(&e.id, &e.text, &location, e.enabled)
+    })
+}
+
+/// The items of one section of a system, in display order.
+pub fn items(system: &System, section: ViewSection) -> Vec<Item> {
+    let parts = |list: &[Part]| list.iter().map(from_part).collect();
+    match section {
+        ViewSection::LogicAndSequence => {
+            let location = format!("{}/logic", system.name);
+            let logic = (!system.logic.trim().is_empty()).then(|| item("logic", &system.logic, &location));
+            logic.into_iter().chain(system.steps.iter().map(from_part)).collect()
+        }
+        ViewSection::Utilities => parts(&system.utilities),
+        ViewSection::Watchers => parts(&system.watchers),
+        ViewSection::Counters => parts(&system.counters),
+        ViewSection::Rules => parts(&system.rules),
+        ViewSection::GuardsAndHooks => {
+            let hooks = system
+                .hooks
+                .iter()
+                .map(|h| switchable(&h.part.id, &h.part.description, &h.part.location, h.enabled));
+            elements(system, ElementKind::Guard).chain(hooks).collect()
+        }
+        ViewSection::Checks => elements(system, ElementKind::Check).collect(),
+        ViewSection::Documentation => {
+            let docs = system.package.docs.iter();
+            docs.map(|d| item(&d.id, &d.id, &d.path)).collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{ActionKind, Hook, Moment};
+    use crate::store::tests::system;
+    use kapel_env::class::{Class, Element, Topic};
+    use kapel_env::package::DocEntry;
+
+    const PACKAGE_SECTIONS: [ViewSection; 3] = [
+        ViewSection::GuardsAndHooks,
+        ViewSection::Checks,
+        ViewSection::Documentation,
+    ];
+
+    fn element(id: &str, kind: ElementKind, enabled: bool) -> Element {
+        Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled,
+            text: format!("about {id}"),
+        }
+    }
+
+    fn hook(id: &str, enabled: bool) -> Hook {
+        Hook {
+            part: part(id),
+            moment: Moment::TurnEnd,
+            action: ActionKind::Any,
+            enabled,
+            class: Class::Quality,
+            topic: Topic::Other,
+        }
+    }
+
+    fn doc(id: &str) -> DocEntry {
+        DocEntry {
+            id: id.into(),
+            path: format!("docs/{id}.md"),
+        }
+    }
+
+    fn packaged() -> System {
+        let mut web = system("web");
+        web.package.elements = vec![
+            element("style", ElementKind::Check, true),
+            element("secrets", ElementKind::Guard, true),
+            element("lint", ElementKind::Check, false),
+            element("network", ElementKind::Guard, false),
+        ];
+        web.hooks = vec![hook("format", true), hook("notify", false)];
+        web.package.docs = vec![doc("guide"), doc("api")];
+        web
+    }
+
+    #[test]
+    fn package_sections_list_their_items_in_order() {
+        let guards = vec![
+            item("secrets", "about secrets", "web/package/secrets"),
+            item("network", "about network (off)", "web/package/network"),
+            about("format"),
+            item("notify", "about notify (off)", "at/notify"),
+        ];
+        let checks = vec![
+            item("style", "about style", "web/package/style"),
+            item("lint", "about lint (off)", "web/package/lint"),
+        ];
+        let docs = vec![
+            item("guide", "guide", "docs/guide.md"),
+            item("api", "api", "docs/api.md"),
+        ];
+        for (section, expected) in PACKAGE_SECTIONS.into_iter().zip([guards, checks, docs]) {
+            assert_eq!(items(&packaged(), section), expected, "{}", section.label());
+        }
+    }
+
+    #[test]
+    fn every_item_has_a_description_and_a_location() {
+        let web = packaged();
+        for listed in ViewSection::ALL.into_iter().flat_map(|s| items(&web, s)) {
+            assert!(!listed.description.trim().is_empty(), "{}", listed.id);
+            assert!(!listed.location.trim().is_empty(), "{}", listed.id);
+        }
+    }
+
+    #[test]
+    fn empty_package_gives_empty_lists() {
+        let mut web = system("web");
+        web.package.elements.clear();
+        for section in PACKAGE_SECTIONS {
+            assert_eq!(items(&web, section), [], "{}", section.label());
+        }
+    }
+
+    fn part(id: &str) -> Part {
+        Part {
+            id: id.into(),
+            description: format!("about {id}"),
+            location: format!("at/{id}"),
+            body: "b".into(),
+        }
+    }
+
+    fn about(id: &str) -> Item {
+        item(id, &format!("about {id}"), &format!("at/{id}"))
+    }
+
+    #[test]
+    fn parts_sections_list_their_own_parts_in_order() {
+        let mut web = system("web");
+        web.steps = vec![part("plan"), part("build")];
+        web.utilities = vec![part("search")];
+        web.watchers = vec![part("watch")];
+        web.counters = vec![part("count")];
+        web.rules = vec![part("english")];
+        let logic = item("logic", "build in steps", "web/logic");
+        let expected = [
+            (
+                ViewSection::LogicAndSequence,
+                vec![logic, about("plan"), about("build")],
+            ),
+            (ViewSection::Utilities, vec![about("search")]),
+            (ViewSection::Watchers, vec![about("watch")]),
+            (ViewSection::Counters, vec![about("count")]),
+            (ViewSection::Rules, vec![about("english")]),
+        ];
+        for (section, expected) in expected {
+            assert_eq!(items(&web, section), expected, "{}", section.label());
+        }
+    }
+
+    #[test]
+    fn blank_logic_has_no_item() {
+        let mut web = system("web");
+        web.logic = "  ".into();
+        web.steps = vec![part("plan")];
+        assert_eq!(items(&web, ViewSection::LogicAndSequence), [about("plan")]);
+    }
+}

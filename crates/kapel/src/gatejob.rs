@@ -1,0 +1,317 @@
+//! The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058).
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
+
+use kapel_gate::steps::Gate;
+use kapel_project::localproject::LocalProject;
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::sandbox::Sandbox;
+use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
+use kapel_wire::unitclone::create_unit_folder;
+
+/// The project's gate steps, then the unit's own check when it is not blank.
+/// The unit check gets the longest declared time, or `default_timeout_secs` when none is declared.
+pub fn gate_steps(project: &LocalProject, unit_check: &str, default_timeout_secs: u64) -> Vec<Step> {
+    let mut steps: Vec<Step> = project
+        .gate
+        .iter()
+        .map(|step| Step {
+            name: step.name.clone(),
+            run: step.run.clone(),
+            heavy: step.heavy,
+            timeout_secs: step.timeout,
+        })
+        .collect();
+    if !unit_check.trim().is_empty() {
+        let longest = steps.iter().map(|step| step.timeout_secs).max();
+        steps.push(Step {
+            name: "unit check".to_owned(),
+            run: unit_check.to_owned(),
+            heavy: true,
+            timeout_secs: longest.unwrap_or(default_timeout_secs),
+        });
+    }
+    steps
+}
+
+/// The steps of [`gate_steps`] with the checks of the unit's system before the unit check.
+/// Checks that cannot be told become a first step that is never run, so the gate is not green.
+pub fn with_system_checks(
+    mut steps: Vec<Step>,
+    unit_check: &str,
+    checks: Result<Vec<SystemCheck>, SystemChecksError>,
+    default_timeout_secs: u64,
+) -> Vec<Step> {
+    let checks = match checks {
+        Ok(checks) => checks,
+        Err(error) => {
+            eprintln!("kapel: no result for the system checks: {error}");
+            let unknown = Step {
+                name: "system checks".to_owned(),
+                run: String::new(),
+                heavy: false,
+                timeout_secs: 0,
+            };
+            steps.insert(0, unknown);
+            return steps;
+        }
+    };
+    let longest = steps.iter().map(|step| step.timeout_secs).max();
+    let own = if unit_check.trim().is_empty() {
+        None
+    } else {
+        steps.pop()
+    };
+    steps.extend(checks.into_iter().map(|check| Step {
+        name: format!("system check {}", check.id),
+        run: check.script,
+        heavy: true,
+        timeout_secs: longest.unwrap_or(default_timeout_secs),
+    }));
+    steps.extend(own);
+    steps
+}
+
+/// Runs the gate on a fresh clone of exactly `commit` under `units`, and removes the clone.
+/// Never in the agent's folder: the reviewer works there at the same time, and its ignored
+/// files must not count. A clone that cannot be made gives no result. `project` picks the
+/// project store of the gate (R-077).
+pub fn spawn_gate(
+    repo: PathBuf,
+    units: PathBuf,
+    unit: String,
+    commit: String,
+    steps: Vec<Step>,
+    limiter: Limiter,
+    project: String,
+) -> JoinHandle<GateRun> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::thread::spawn(move || {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let folder = units.join(format!("gate-{unit}-{}-{number}", std::process::id()));
+        if let Err(error) = create_unit_folder(&repo, &folder, &unit, &commit) {
+            eprintln!("kapel: no gate for unit {unit:?}: {error}");
+            return GateRun {
+                gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+                prepare_output: None,
+                crashed: Vec::new(),
+                limiter_busy: false,
+            };
+        }
+        let sandbox = Sandbox {
+            project: Some(project),
+            ..Sandbox::default()
+        };
+        let run = run_gate_report(&folder, &steps, &limiter, &sandbox);
+        // A failed removal must not change the result of the gate.
+        drop(std::fs::remove_dir_all(&folder));
+        run
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(target_os = "linux")]
+    use kapel_model::RunOutcome;
+    use kapel_project::localproject::{GateStep, parse_project};
+
+    fn project(gate: &[(&str, bool, u64)]) -> Result<LocalProject, Box<dyn std::error::Error>> {
+        let text = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            [roles.executor]
+            model = "model-a"
+            effort = "medium"
+            [roles.reviewer]
+            model = "model-b"
+            effort = "high"
+        "#;
+        let mut project = parse_project(text)?;
+        project.gate = gate
+            .iter()
+            .map(|&(name, heavy, timeout)| GateStep {
+                name: name.to_owned(),
+                run: format!("run {name}"),
+                heavy,
+                windows: false,
+                timeout,
+            })
+            .collect();
+        Ok(project)
+    }
+
+    fn step(name: &str, run: &str, heavy: bool, timeout_secs: u64) -> Step {
+        Step {
+            name: name.to_owned(),
+            run: run.to_owned(),
+            heavy,
+            timeout_secs,
+        }
+    }
+
+    #[test]
+    fn project_steps_keep_order_and_the_unit_check_comes_last() -> Result<(), Box<dyn std::error::Error>> {
+        let project = project(&[("fmt", false, 60), ("test", true, 900), ("lint", false, 30)])?;
+        let mapped = [
+            step("fmt", "run fmt", false, 60),
+            step("test", "run test", true, 900),
+            step("lint", "run lint", false, 30),
+        ];
+        let mut checked = mapped.to_vec();
+        checked.push(step("unit check", "make check", true, 900));
+        assert_eq!(gate_steps(&project, "make check", 600), checked);
+        for blank in ["", " \n\t"] {
+            assert_eq!(gate_steps(&project, blank, 600), mapped);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn without_project_steps_the_unit_check_has_its_own_limit() -> Result<(), Box<dyn std::error::Error>> {
+        let got = gate_steps(&project(&[])?, "make check", 600);
+        assert_eq!(got, [step("unit check", "make check", true, 600)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_passed_limit_is_used_only_when_no_step_declares_one() -> Result<(), Box<dyn std::error::Error>> {
+        let got = gate_steps(&project(&[])?, "make check", 77);
+        assert_eq!(got, [step("unit check", "make check", true, 77)]);
+        let declared = gate_steps(&project(&[("fmt", false, 60)])?, "make check", 77);
+        assert_eq!(declared[1], step("unit check", "make check", true, 60));
+        let got = with_system_checks(Vec::new(), "", Ok(checks(&["a"])), 55);
+        assert_eq!(got[0].timeout_secs, 55);
+        Ok(())
+    }
+
+    fn checks(ids: &[&str]) -> Vec<SystemCheck> {
+        let check = |id: &&str| SystemCheck {
+            id: (*id).to_owned(),
+            script: format!("script {id}"),
+        };
+        ids.iter().map(check).collect()
+    }
+
+    #[test]
+    fn system_checks_run_between_the_project_steps_and_the_unit_check() -> Result<(), Box<dyn std::error::Error>> {
+        let two = project(&[("fmt", false, 60), ("test", true, 900)])?;
+        let system = |id: &str, timeout| step(&format!("system check {id}"), &format!("script {id}"), true, timeout);
+        for unit_check in ["make check", " "] {
+            let before = gate_steps(&two, unit_check, 600);
+            let mut want = before.clone();
+            want.splice(2..2, [system("a", 900), system("b", 900)]);
+            let got = with_system_checks(before.clone(), unit_check, Ok(checks(&["a", "b"])), 600);
+            assert_eq!(got, want);
+            assert_eq!(
+                with_system_checks(before.clone(), unit_check, Ok(Vec::new()), 600),
+                before
+            );
+        }
+        let none = gate_steps(&project(&[])?, "make check", 600);
+        let got = with_system_checks(none.clone(), "make check", Ok(checks(&["a"])), 600);
+        assert_eq!(got, [system("a", 600), none[0].clone()]);
+        Ok(())
+    }
+
+    fn unknown_system() -> Result<Vec<SystemCheck>, SystemChecksError> {
+        Err(SystemChecksError::Unknown("ghost".to_owned()))
+    }
+
+    #[test]
+    fn unknown_system_checks_become_a_first_step_that_is_never_run() -> Result<(), Box<dyn std::error::Error>> {
+        let before = gate_steps(&project(&[("fmt", false, 60)])?, "make check", 600);
+        let got = with_system_checks(before.clone(), "make check", unknown_system(), 600);
+        assert_eq!(got[0], step("system checks", "", false, 0));
+        assert_eq!(got[1..], before);
+        Ok(())
+    }
+
+    /// A temp folder with a repository `repo` of one commit that has `a.txt`; removed on drop.
+    #[cfg(target_os = "linux")]
+    struct Temp(PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl Temp {
+        fn new(label: &str) -> std::io::Result<Self> {
+            let name = format!("kapel-gatejob-{}-{label}", std::process::id());
+            let temp = Self(std::env::temp_dir().join(name));
+            std::fs::create_dir_all(temp.0.join("repo"))?;
+            temp.git(&["init", "-q"])?;
+            std::fs::write(temp.0.join("repo/a.txt"), "a\n")?;
+            temp.git(&["add", "a.txt"])?;
+            temp.git(&["commit", "-q", "-m", "a"])?;
+            Ok(temp)
+        }
+
+        fn git(&self, args: &[&str]) -> std::io::Result<String> {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(self.0.join("repo"))
+                .args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+                .args(args)
+                .output()?;
+            assert!(output.status.success(), "git {args:?}");
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        }
+
+        fn gate(&self, commit: &str) -> std::thread::Result<Gate> {
+            self.gate_of(commit, vec![step("has a", "test -f a.txt", false, 30)])
+        }
+
+        fn gate_of(&self, commit: &str, steps: Vec<Step>) -> std::thread::Result<Gate> {
+            let (repo, units) = (self.0.join("repo"), self.0.join("units"));
+            let limiter = Limiter::default();
+            let (unit, project) = ("U-1".to_owned(), "demo".to_owned());
+            let thread = spawn_gate(repo, units, unit, commit.to_owned(), steps, limiter, project);
+            thread.join().map(|run| run.gate)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_green_gate_leaves_no_gate_folder() -> std::io::Result<()> {
+        let temp = Temp::new("green")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let outcome = temp.gate(&commit).map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::Green)), "{outcome:?}");
+        assert_eq!(std::fs::read_dir(temp.0.join("units"))?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gate_with_unknown_system_checks_is_not_green() -> std::io::Result<()> {
+        let temp = Temp::new("system")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let steps = vec![step("has a", "test -f a.txt", false, 30)];
+        let steps = with_system_checks(steps, "", unknown_system(), 600);
+        let outcome = temp.gate_of(&commit, steps).map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::NoResult)), "{outcome:?}");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unknown_commit_is_no_result() -> std::io::Result<()> {
+        let temp = Temp::new("unknown")?;
+        let outcome = temp.gate("no-such-commit").map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::NoResult)), "{outcome:?}");
+        Ok(())
+    }
+}

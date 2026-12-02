@@ -1,0 +1,187 @@
+//! The code rules of the executor: the built-in general ones, then the project's own files (R-095).
+
+use kapel_core::core::Core;
+use kapel_env::codeprompt::prompt_section;
+use kapel_env::coderules::{CodeRule, CodeRules, RuleScope};
+use kapel_env::generalrules::general_code_rules;
+use kapel_env::onehome::{PlacedText, find};
+use kapel_env::rulescore::check_core;
+use kapel_journal::Recorded;
+use kapel_metrics::Settings;
+use kapel_plan::PlanFile;
+use kapel_project::localproject::LocalProject;
+use kapel_project::rulessource::OwnRules;
+use kapel_runs::local::Step;
+use kapel_wire::keeperwire::{accepted_checks, after_violation};
+use kapel_wire::rulereport::{apply, parse};
+use kapel_wire::rulescheck::{change_core_limit, recheck_rules_core};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LIMIT: &str = "rules_core_limit";
+const CORE: &str = "rules_core_checked";
+const ONE_HOME: &str = "rules_one_home_checked";
+
+/// One rule as written in a project's rules file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileRule {
+    id: String,
+    scope: RuleScope,
+    text: String,
+    check: Option<String>,
+}
+
+/// The rules for the executor, with where each rule comes from and its optional check.
+pub struct LoadedRules {
+    pub rules: CodeRules,
+    /// Per rule, in the order of `rules`: its place (file path or `built-in`) and its check.
+    pub places: Vec<(String, Option<String>)>,
+}
+
+/// Reads each file of `file.code_rules` (relative to `repo`); the built-in rules come first.
+pub fn load_rules(repo: &Path, file: &LocalProject) -> Result<LoadedRules, String> {
+    let general = general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
+    let mut rules = general.rules().to_vec();
+    let mut places = vec![("built-in".to_string(), None); rules.len()];
+    for path in &file.code_rules {
+        let text = std::fs::read_to_string(repo.join(path)).map_err(|e| format!("the code rules file {path}: {e}"))?;
+        let own: Vec<FileRule> = serde_json::from_str(&text).map_err(|e| format!("the code rules file {path}: {e}"))?;
+        for rule in own {
+            places.push((path.clone(), rule.check));
+            rules.push(CodeRule {
+                id: rule.id,
+                scope: rule.scope,
+                text: rule.text,
+            });
+        }
+    }
+    let rules = CodeRules::new(rules).map_err(|e| format!("the code rules: {e:?}"))?;
+    Ok(LoadedRules { rules, places })
+}
+
+fn journal(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), String> {
+    let mut event = crate::recover::program_event(project, kind, None);
+    event.data = Some(data);
+    core.record(event)
+        .map(drop)
+        .map_err(|e| format!("the record of {kind}: {e}"))
+}
+
+/// Checks the rules core against its limit and all rules for duplicates, and journals both verdicts (R-085, R-086).
+pub fn check_rules(
+    core: &mut Core,
+    file: &LocalProject,
+    loaded: &LoadedRules,
+    settings: &mut Settings,
+) -> Result<(), String> {
+    let project = file.name.as_str();
+    let own_name = file.code_rules.join(",");
+    let own = OwnRules::new(&own_name, &loaded.rules);
+    let wanted = file
+        .rules_core_limit
+        .filter(|limit| settings.get(LIMIT) != Some(*limit));
+    let rechecked = match wanted {
+        Some(new) => {
+            let since = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| format!("the clock: {e}"))?;
+            let at_ms = u64::try_from(since.as_millis()).map_err(|e| format!("the clock: {e}"))?;
+            let why = "from .kapel/project.toml";
+            change_core_limit(core, settings, project, new, "program", why, at_ms, own)
+        }
+        None => recheck_rules_core(core, project, own, settings),
+    };
+    if let Err(error) = rechecked {
+        eprintln!("kapel: the stored rules core: {error}");
+    }
+    let section = prompt_section(&loaded.rules).unwrap_or_default();
+    let limit = usize::try_from(settings.get(LIMIT).unwrap_or_default()).unwrap_or(usize::MAX);
+    let check = check_core(&[section.as_str()], limit);
+    let data = json!({ "lines": check.lines, "limit": check.limit, "red": check.is_red() });
+    journal(core, project, CORE, data)?;
+    let placed = loaded
+        .rules
+        .rules()
+        .iter()
+        .zip(&loaded.places)
+        .map(|(rule, (place, _))| PlacedText {
+            place: place.clone(),
+            id: rule.id.clone(),
+            text: rule.text.clone(),
+        });
+    let findings: Vec<String> = find(&placed.collect::<Vec<_>>())
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    journal(
+        core,
+        project,
+        ONE_HOME,
+        json!({ "red": !findings.is_empty(), "findings": findings }),
+    )
+}
+
+/// One step that always fails, for each red verdict of the latest rules checks of the project; first in the gate.
+pub fn rules_steps(project: &str, events: &[Recorded]) -> Vec<Step> {
+    let red = |kind: &str| {
+        let last = events
+            .iter()
+            .rev()
+            .map(Recorded::event)
+            .find(|e| e.project == project && e.kind == kind);
+        last.is_some_and(|e| e.data.as_ref().is_some_and(|data| data["red"] == true))
+    };
+    let step = |name: &str| Step {
+        name: name.to_owned(),
+        run: "false".to_owned(),
+        heavy: false,
+        timeout_secs: 60,
+    };
+    let named = [(CORE, "rules core"), (ONE_HOME, "rules one home")];
+    named
+        .iter()
+        .filter(|(kind, _)| red(kind))
+        .map(|(_, name)| step(name))
+        .collect()
+}
+
+/// One step per check the rules keeper accepted for the project, run like the system checks (R-094).
+pub fn keeper_steps(project: &str, events: &[Recorded], timeout_secs: u64) -> Vec<Step> {
+    accepted_checks(events, project)
+        .into_iter()
+        .map(|(rule, run)| Step {
+            name: format!("rules keeper {rule}"),
+            run,
+            heavy: true,
+            timeout_secs,
+        })
+        .collect()
+}
+
+/// Journals the rules a reviewer's answer reports as violated and plans their conversion; a failure is printed (R-087, R-094).
+pub fn report_violations(
+    core: &mut Core,
+    project: &str,
+    plan: &PlanFile,
+    rules: &[(String, Option<String>)],
+    text: &str,
+) {
+    let ids: Vec<String> = rules.iter().map(|(id, _)| id.clone()).collect();
+    let who = "the executor of the reviewed unit";
+    if let Err(error) = apply(core, project, plan, plan.wave, &ids, text, who) {
+        eprintln!("kapel: the reported rule violations: {error}");
+        return;
+    }
+    for (rule, _) in parse(text) {
+        let check = rules
+            .iter()
+            .find(|(id, _)| *id == rule)
+            .and_then(|(_, check)| check.as_deref());
+        if let Err(error) = after_violation(core, project, &rule, check) {
+            eprintln!("kapel: the rule {rule} after its violation: {error}");
+        }
+    }
+}

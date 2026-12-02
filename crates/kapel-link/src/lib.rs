@@ -1,0 +1,57 @@
+//! Crate kapel-link: the message types of the client link between the TUI and the core (R-120, R-125).
+
+use serde::{Deserialize, Serialize};
+
+pub mod action;
+pub mod health;
+pub mod metrics;
+pub mod newproject;
+pub mod other;
+pub mod page;
+pub mod projects;
+pub mod query;
+pub mod work;
+
+pub use action::{Action, NewProject, Reply};
+pub use health::Health;
+pub use metrics::{MetricEntry, MetricFigure, MetricLine};
+pub use newproject::{Draft, STEPS, Step};
+pub use other::{
+    Ask, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind, ProjectSettings,
+    SettingRow, SystemRow,
+};
+pub use page::Page;
+pub use projects::{
+    ContextUse, DeviceFolder, FinishedSession, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
+    ProjectState, SessionNode, SessionState, StatusCount,
+};
+pub use query::Query;
+pub use work::{
+    FinishedJob, FinishedWork, Job, JobKind, JobOutcome, JobState, Jobs, Machine, Part, PartState, Processes,
+    Structure, Work,
+};
+
+/// Version of the client link.
+pub const LINK_VERSION: u32 = 1;
+
+/// The result of a done action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Done {
+    pub seq: Option<u64>,
+}
+
+/// Why a request over the link failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkError {
+    Refused { reason: String },
+    Unavailable { reason: String },
+    Transport { reason: String },
+}
+
+/// The data the TUI reads and the owner actions it takes (R-120, R-125).
+pub trait Link {
+    fn page(&mut self, q: &Query) -> Result<Page, LinkError>;
+    fn act(&mut self, a: &Action) -> Result<Done, LinkError>;
+}

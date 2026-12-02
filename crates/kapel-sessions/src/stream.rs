@@ -43,12 +43,19 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
     let ev = |kind: &str, data: Value| new_event(rec, project, kind, data);
     match incoming {
         Incoming::Init {
-            model, capabilities, ..
+            session_id,
+            model,
+            capabilities,
+            version,
         } => {
-            vec![ev(
-                "session_init",
-                json!({"model": model, "capabilities": capabilities}),
-            )]
+            let mut data = json!({"model": model, "capabilities": capabilities});
+            if let (false, Some(o)) = (session_id.is_empty(), data.as_object_mut()) {
+                o.insert("harness_session".into(), json!(session_id));
+            }
+            if let (false, Some(o)) = (version.is_empty(), data.as_object_mut()) {
+                o.insert("version".into(), json!(version));
+            }
+            vec![ev("session_init", data)]
         }
         Incoming::Result { subtype, is_error, .. } => {
             vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))]
@@ -59,8 +66,16 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
         }
         Incoming::HookCallback { callback_id, .. } => vec![ev("hook_callback", json!({"callback_id": callback_id}))],
         Incoming::Turn(Turn::CompactBoundary) => vec![ev("compaction", json!({}))],
-        Incoming::Turn(Turn::RateLimit { kind, status }) => {
-            vec![ev("rate_limit", json!({"kind": kind, "status": status}))]
+        Incoming::Turn(Turn::RateLimit {
+            kind,
+            status,
+            resets_at,
+        }) => {
+            let mut data = json!({"kind": kind, "status": status});
+            if let (Some(t), Some(o)) = (resets_at, data.as_object_mut()) {
+                o.insert("resets_at".into(), json!(t));
+            }
+            vec![ev("rate_limit", data)]
         }
         Incoming::Turn(Turn::Message {
             role,
@@ -118,6 +133,9 @@ fn with_origin(mut data: Value, rec: &SessionRecord) -> Value {
     if let Some(o) = data.as_object_mut() {
         o.insert("session".into(), rec.number.clone().into());
         o.insert("device".into(), rec.device.clone().into());
+        if let Some(connection) = &rec.connection {
+            o.insert("connection".into(), connection.clone().into());
+        }
     }
     data
 }
@@ -144,6 +162,7 @@ pub(crate) mod tests {
             variant: RoleVariant::Executor,
             resumes: None,
             started_by: None,
+            connection: None,
         }
     }
     fn inc(v: Value) -> Incoming {
@@ -177,6 +196,45 @@ pub(crate) mod tests {
         assert_eq!(err[0].data["is_error"], true);
     }
 
+    #[test]
+    fn events_name_the_connection_only_when_the_record_has_one() {
+        let result = inc(json!({"type": "result", "subtype": "success"}));
+        for connection in [Some("conn-a"), None] {
+            let mut r = rec();
+            r.connection = connection.map(str::to_string);
+            let mut events = map_incoming(&r, "p", &result);
+            events.push(crate::registry::created_event(&r, "p"));
+            assert_eq!(events.len(), 2);
+            for e in &events {
+                assert_eq!(e.data.get("connection").and_then(Value::as_str), connection);
+            }
+        }
+    }
+
+    #[test]
+    fn init_carries_the_harness_session_id_only_when_present() {
+        let evs = kinds(&[
+            json!({"type": "system", "subtype": "init", "session_id": "h-1", "model": "m"}),
+            json!({"type": "system", "subtype": "init", "session_id": "", "model": "m"}),
+            json!({"type": "system", "subtype": "init", "model": "m"}),
+        ]);
+        assert_eq!(evs.len(), 3);
+        assert_eq!(evs[0].data["harness_session"], "h-1");
+        assert_eq!(evs[0].data["session"], "S-1");
+        assert!(evs[1..].iter().all(|e| e.data.get("harness_session").is_none()));
+    }
+
+    #[test]
+    fn init_carries_the_version_only_when_present() {
+        let evs = kinds(&[
+            json!({"type": "system", "subtype": "init", "claude_code_version": "1.2.3"}),
+            json!({"type": "system", "subtype": "init"}),
+        ]);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].data["version"], "1.2.3");
+        assert_eq!(evs[1].data.get("version"), None);
+    }
+
     fn req(sub: &str, input: Value) -> Value {
         json!({"type": "control_request", "request_id": "r", "request": {"subtype": sub, "tool_name": "Bash", "callback_id": "c1", "input": input}})
     }
@@ -201,6 +259,22 @@ pub(crate) mod tests {
         assert_eq!(evs[1].data["callback_id"], "c1");
         assert_eq!(evs[3].data["kind"], "k");
         assert_eq!(evs[3].data["status"], "ok");
+    }
+
+    #[test]
+    fn rate_limit_carries_the_reset_time_only_when_known() {
+        let evs = kinds(&[
+            json!({"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "k", "status": "rejected", "resetsAt": 1_796_504_400_u64}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "k", "status": "rejected"}}),
+        ]);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].data["resets_at"], json!(1_796_504_400_u64));
+        assert_eq!(evs[1].data.get("resets_at"), None);
+        for e in &evs {
+            assert_eq!(e.kind, "rate_limit");
+            assert_eq!(e.data["kind"], "k");
+            assert_eq!(e.data["status"], "rejected");
+        }
     }
 
     #[test]

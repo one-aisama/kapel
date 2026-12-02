@@ -66,6 +66,42 @@ pub fn hook_continue(request_id: &str) -> String {
     control_response(request_id, json!({"continue":true}))
 }
 
+const PRE_TOOL_USE: &str = "PreToolUse";
+
+/// True when a `hook_callback` input is of the `PreToolUse` event, the only one a hook decision answers.
+pub fn is_pre_tool_use(input: &Value) -> bool {
+    input.get("hook_event_name").and_then(Value::as_str) == Some(PRE_TOOL_USE)
+}
+
+// With `is_pre_tool_use`, the only place holding the Claude Code names of a hook decision.
+fn hook_decision(request_id: &str, decision: &str, reason: &str) -> String {
+    control_response(
+        request_id,
+        json!({"hookSpecificOutput":{
+            "hookEventName":PRE_TOOL_USE,
+            "permissionDecision":decision,
+            "permissionDecisionReason":reason}}),
+    )
+}
+
+/// Answer to a `PreToolUse` `hook_callback`: allow the tool call, with a reason.
+///
+/// The shape follows the Claude Code hook output format. The allow answer is not
+/// verified by a live run (see "Not verified" in `docs/claude-code-stream.md`):
+/// an allow from a hook may let the call run without a `can_use_tool` request.
+pub fn hook_allow(request_id: &str, reason: &str) -> String {
+    hook_decision(request_id, "allow", reason)
+}
+
+/// Answer to a `PreToolUse` `hook_callback`: deny the tool call, with a reason.
+///
+/// The shape is verified by a live run (`docs/claude-code-stream.md`, section
+/// "Hooks"): a deny stops the call before any permission request, also a
+/// pre-approved write and a shell command.
+pub fn hook_deny(request_id: &str, reason: &str) -> String {
+    hook_decision(request_id, "deny", reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +157,40 @@ mod tests {
         );
         same(deny_tool("q", "no"), ok(json!({"behavior":"deny","message":"no"})));
         same(hook_continue("q"), ok(json!({"continue":true})));
+    }
+
+    #[test]
+    fn only_the_pre_tool_use_event_is_pre_tool_use() {
+        assert!(is_pre_tool_use(&json!({"hook_event_name":"PreToolUse"})));
+        for other in [
+            json!({}),
+            Value::Null,
+            json!({"hook_event_name":1}),
+            json!({"hook_event_name":"PostToolUse"}),
+        ] {
+            assert!(!is_pre_tool_use(&other), "{other}");
+        }
+    }
+
+    #[test]
+    fn hook_decision_lines() {
+        assert_eq!(
+            hook_allow("q", "in scope"),
+            concat!(
+                r#"{"response":{"request_id":"q","response":{"hookSpecificOutput":{"#,
+                r#""hookEventName":"PreToolUse","permissionDecision":"allow","#,
+                r#""permissionDecisionReason":"in scope"}},"subtype":"success"},"#,
+                r#""type":"control_response"}"#
+            )
+        );
+        assert_eq!(
+            hook_deny("q", "not \"here\"\nstop"),
+            concat!(
+                r#"{"response":{"request_id":"q","response":{"hookSpecificOutput":{"#,
+                r#""hookEventName":"PreToolUse","permissionDecision":"deny","#,
+                r#""permissionDecisionReason":"not \"here\"\nstop"}},"subtype":"success"},"#,
+                r#""type":"control_response"}"#
+            )
+        );
     }
 }

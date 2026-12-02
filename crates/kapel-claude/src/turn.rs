@@ -14,10 +14,12 @@ pub enum Turn {
         parent_tool_use_id: Option<String>,
     },
     CompactBoundary,
-    /// Limit event: kind and state only.
+    /// Limit event: kind, state and reset time.
     RateLimit {
         kind: String,
         status: String,
+        /// Seconds since the Unix epoch; `None` when unknown.
+        resets_at: Option<u64>,
     },
 }
 
@@ -34,6 +36,7 @@ pub fn parse_turn(v: &Value) -> Option<Turn> {
             Some(Turn::RateLimit {
                 kind: st(info, "rateLimitType"),
                 status: st(info, "status"),
+                resets_at: crate::limit::reset_time(info),
             })
         }
         (role @ ("assistant" | "user"), _) => {

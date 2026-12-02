@@ -1,8 +1,8 @@
 //! Wave progress recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
 use kapel_plan::{WaveEvent, WaveEventKind};
 use serde_json::json;
@@ -13,7 +13,7 @@ pub fn wave_event(ev: WaveEvent) -> Event {
         WaveEventKind::Started => "wave_started",
         WaveEventKind::Ended => "wave_ended",
     };
-    draft(kind, Role::Center, None, json!({"wave": ev.wave}))
+    draft_in(KAPEL_WIDE, kind, Role::Center, None, json!({"wave": ev.wave}))
 }
 
 /// Appends the wave event to the journal through the core.
@@ -38,16 +38,16 @@ pub fn last_wave(events: &[Recorded]) -> Option<WaveEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
     fn ev(kind: WaveEventKind, wave: u32) -> WaveEvent {
         WaveEvent { kind, wave }
     }
 
-    fn open_core(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-wave-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|_| CoreError::SeqExhausted)?;
-        Core::open(&dir.join("journal.jsonl"))
+    fn open_core(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("wave", name).map_err(|_| CoreError::SeqExhausted)?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     #[test]
@@ -55,11 +55,12 @@ mod tests {
         let e = wave_event(ev(WaveEventKind::Ended, 3));
         assert_eq!((e.kind.as_str(), e.who.role), ("wave_ended", Role::Center));
         assert_eq!(e.data, Some(json!({"wave": 3})));
+        assert_eq!(e.project, KAPEL_WIDE);
     }
 
     #[test]
     fn last_wave_reads_back_the_latest_event() -> Result<(), CoreError> {
-        let mut core = open_core("latest")?;
+        let (_dir, mut core) = open_core("latest")?;
         record_wave(&mut core, ev(WaveEventKind::Started, 3))?;
         record_wave(&mut core, ev(WaveEventKind::Ended, 3))?;
         assert_eq!(last_wave(core.events_after(0)), Some(ev(WaveEventKind::Ended, 3)));

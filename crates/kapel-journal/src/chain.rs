@@ -22,15 +22,21 @@ pub fn attach(json: Value, prev: &str) -> Value {
     }
 }
 
-/// Splits a stored line into its `prev` fingerprint and the rest of the line.
-pub fn detach(text: &str) -> Result<(String, String), String> {
+/// Splits a stored line into its `prev` fingerprint, its `more` flag (the batch goes on in the
+/// next line) and the rest of the line.
+pub fn detach(text: &str) -> Result<(String, bool, String), String> {
     let mut json: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let prev = json
         .as_object_mut()
         .and_then(|m| m.remove("prev"))
         .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or("missing prev fingerprint")?;
-    Ok((prev, json.to_string()))
+    let more = match json.as_object_mut().and_then(|m| m.remove("more")) {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err("the more field can only be true".into()),
+    };
+    Ok((prev, more, json.to_string()))
 }
 
 #[cfg(test)]
@@ -40,8 +46,11 @@ mod tests {
     #[test]
     fn attach_then_detach_gives_back_prev_and_body() {
         let v = attach(serde_json::json!({"a": 1}), "abc");
-        let (prev, rest) = detach(&v.to_string()).unwrap_or_default();
-        assert_eq!((prev.as_str(), rest.as_str()), ("abc", r#"{"a":1}"#));
+        let (prev, more, rest) = detach(&v.to_string()).unwrap_or_default();
+        assert_eq!((prev.as_str(), more, rest.as_str()), ("abc", false, r#"{"a":1}"#));
+        let batched = detach(r#"{"a":1,"more":true,"prev":"abc"}"#);
+        assert_eq!(batched, Ok(("abc".into(), true, rest)));
+        assert!(detach(r#"{"more":false,"prev":"abc"}"#).is_err());
         assert!(detach("{}").is_err());
     }
 

@@ -1,0 +1,493 @@
+//! The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133).
+
+use kapel_merge::ownerno::NoOnStable;
+use kapel_sessions::Effort;
+use serde::Deserialize;
+
+/// The run settings of a project, as written in .kapel/project.toml.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalProject {
+    pub name: String,
+    pub plan: String,
+    pub requirements: String,
+    pub main_branch: String,
+    pub units_folder: String,
+    pub code_map: Option<String>,
+    pub required_systems: Vec<String>,
+    pub env_version: String,
+    /// The files of the project's code rules; none when the key is absent.
+    #[serde(default)]
+    pub code_rules: Vec<String>,
+    /// The longest rules core, in lines; the settings default applies when absent.
+    #[serde(default)]
+    pub rules_core_limit: Option<u64>,
+    /// The `[[gate]]` steps; none when the key is absent.
+    #[serde(default)]
+    pub gate: Vec<GateStep>,
+    pub roles: Roles,
+    /// What the owner's no on a stable version does; there is no default (R-106).
+    pub on_stable_no: Option<String>,
+}
+
+impl LocalProject {
+    /// The chosen effect of the owner's no on a stable version; `None` when not set (R-082).
+    pub fn no_on_stable(&self) -> Option<NoOnStable> {
+        self.on_stable_no.as_deref().and_then(NoOnStable::parse)
+    }
+}
+
+/// One step of the gate.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateStep {
+    pub name: String,
+    pub run: String,
+    #[serde(default)]
+    pub heavy: bool,
+    /// The step may run on a Windows device, which has no sandbox.
+    #[serde(default)]
+    pub windows: bool,
+    /// In seconds.
+    pub timeout: u64,
+}
+
+/// The settings of the roles.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roles {
+    pub executor: RoleSetting,
+    pub reviewer: RoleSetting,
+    /// Without it the program starts no center session.
+    #[serde(default)]
+    pub center: Option<RoleSetting>,
+}
+
+/// The model and the effort of one role.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleSetting {
+    pub model: String,
+    pub effort: Effort,
+}
+
+/// Why the text of a project file was not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectFileError {
+    /// Not a project file; carries the toml message.
+    Toml(toml::de::Error),
+    /// A value of the named field is refused; `step` is set for a gate field.
+    Value {
+        field: &'static str,
+        step: Option<StepRef>,
+        problem: &'static str,
+    },
+}
+
+/// Which gate step a refused value belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepRef {
+    Name(String),
+    /// In the list, starting at 1; for a step whose name is blank.
+    Position(usize),
+}
+
+impl std::fmt::Display for StepRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Name(name) => write!(f, "step {name:?}"),
+            Self::Position(position) => write!(f, "step {position}"),
+        }
+    }
+}
+
+impl std::fmt::Display for ProjectFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, ".kapel/project.toml: ")?;
+        match self {
+            Self::Toml(error) => write!(f, "{error}"),
+            Self::Value { field, step, problem } => {
+                write!(f, "{field}")?;
+                if let Some(step) = step {
+                    write!(f, " ({step})")?;
+                }
+                write!(f, ": {problem}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ProjectFileError {}
+
+/// Parses the text of .kapel/project.toml and refuses bad values.
+pub fn parse_project(text: &str) -> Result<LocalProject, ProjectFileError> {
+    let project = toml::from_str(text).map_err(ProjectFileError::Toml)?;
+    check_values(&project)?;
+    Ok(project)
+}
+
+fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
+    let refuse = |field, problem| {
+        Err(ProjectFileError::Value {
+            field,
+            step: None,
+            problem,
+        })
+    };
+    let code_map = project.code_map.as_deref();
+    let mut texts = vec![
+        ("name", project.name.as_str()),
+        ("plan", &project.plan),
+        ("requirements", &project.requirements),
+        ("main_branch", &project.main_branch),
+        ("units_folder", &project.units_folder),
+        ("env_version", &project.env_version),
+        ("roles.executor.model", &project.roles.executor.model),
+        ("roles.reviewer.model", &project.roles.reviewer.model),
+    ];
+    texts.extend(code_map.map(|path| ("code_map", path)));
+    let center = project.roles.center.as_ref();
+    texts.extend(center.map(|role| ("roles.center.model", role.model.as_str())));
+    if let Some((field, _)) = texts.iter().find(|(_, value)| value.trim().is_empty()) {
+        return refuse(field, "is blank");
+    }
+    if project.main_branch.starts_with('-') {
+        return refuse("main_branch", "starts with '-'");
+    }
+    let paths = [
+        ("plan", Some(project.plan.as_str())),
+        ("requirements", Some(&project.requirements)),
+        ("code_map", code_map),
+    ];
+    for (field, path) in paths {
+        if path.is_some_and(|path| !is_inside_project(path)) {
+            return refuse(field, "is not a relative path inside the project");
+        }
+    }
+    check_code_rules(project)?;
+    if project.on_stable_no.is_some() && project.no_on_stable().is_none() {
+        return refuse("on_stable_no", "is not correction_only or rollback");
+    }
+    if project.required_systems.is_empty() {
+        return refuse("required_systems", "is empty");
+    }
+    check_steps(&project.gate)
+}
+
+fn check_code_rules(project: &LocalProject) -> Result<(), ProjectFileError> {
+    let refuse = |problem| {
+        Err(ProjectFileError::Value {
+            field: "code_rules",
+            step: None,
+            problem,
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    for path in &project.code_rules {
+        if path.trim().is_empty() {
+            return refuse("is blank");
+        }
+        if !is_inside_project(path) {
+            return refuse("is not a relative path inside the project");
+        }
+        if !seen.insert(path) {
+            return refuse("names the same path twice");
+        }
+    }
+    if project.rules_core_limit == Some(0) {
+        return Err(ProjectFileError::Value {
+            field: "rules_core_limit",
+            step: None,
+            problem: "is 0",
+        });
+    }
+    Ok(())
+}
+
+fn check_steps(steps: &[GateStep]) -> Result<(), ProjectFileError> {
+    let refuse = |field, step, problem| {
+        Err(ProjectFileError::Value {
+            field,
+            step: Some(step),
+            problem,
+        })
+    };
+    let mut names = std::collections::HashSet::new();
+    for (index, step) in steps.iter().enumerate() {
+        if step.name.trim().is_empty() {
+            return refuse("gate.name", StepRef::Position(index + 1), "is blank");
+        }
+        let named = || StepRef::Name(step.name.clone());
+        if step.run.trim().is_empty() {
+            return refuse("gate.run", named(), "is blank");
+        }
+        if !names.insert(&step.name) {
+            return refuse("gate.name", named(), "is used by two steps");
+        }
+        if step.timeout == 0 {
+            return refuse("gate.timeout", named(), "is 0");
+        }
+    }
+    Ok(())
+}
+
+/// Reads both separators and drive prefixes, so every system gives the same answer.
+fn is_inside_project(path: &str) -> bool {
+    let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    !drive && !path.starts_with(['/', '\\']) && path.split(['/', '\\']).all(|part| part != "..")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL: &str = r#"
+name = "demo"
+plan = "plan/plan.toml"
+requirements = "docs/requirements.md"
+main_branch = "main"
+units_folder = ".bm/wt"
+code_map = "docs/code-map.md"
+required_systems = ["linux", "windows"]
+env_version = "3"
+
+[[gate]]
+name = "fmt"
+run = "cargo fmt --check"
+timeout = 60
+
+[[gate]]
+name = "test"
+run = "cargo test"
+heavy = true
+timeout = 600
+
+[roles.executor]
+model = "model-a"
+effort = "medium"
+
+[roles.reviewer]
+model = "model-b"
+effort = "high"
+"#;
+
+    #[test]
+    fn full_example_is_read_field_by_field() -> Result<(), ProjectFileError> {
+        let step = |name: &str, run: &str, heavy, timeout| GateStep {
+            name: name.into(),
+            run: run.into(),
+            heavy,
+            windows: false,
+            timeout,
+        };
+        let role = |model: &str, effort| RoleSetting {
+            model: model.into(),
+            effort,
+        };
+        let expected = LocalProject {
+            name: "demo".into(),
+            plan: "plan/plan.toml".into(),
+            requirements: "docs/requirements.md".into(),
+            main_branch: "main".into(),
+            units_folder: ".bm/wt".into(),
+            code_map: Some("docs/code-map.md".into()),
+            required_systems: vec!["linux".into(), "windows".into()],
+            env_version: "3".into(),
+            code_rules: Vec::new(),
+            rules_core_limit: None,
+            gate: vec![
+                step("fmt", "cargo fmt --check", false, 60),
+                step("test", "cargo test", true, 600),
+            ],
+            roles: Roles {
+                executor: role("model-a", Effort::Medium),
+                reviewer: role("model-b", Effort::High),
+                center: None,
+            },
+            on_stable_no: None,
+        };
+        assert_eq!(parse_project(FULL)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn absent_gate_and_code_map_are_empty_and_none() -> Result<(), ProjectFileError> {
+        let (top, rest) = FULL.split_once("[[gate]]").unwrap_or_default();
+        let roles = &rest[rest.find("[roles.executor]").unwrap_or_default()..];
+        let top = top.replace("code_map = \"docs/code-map.md\"\n", "");
+        let project = parse_project(&format!("{top}{roles}"))?;
+        assert_eq!(project.gate, Vec::new());
+        assert_eq!(project.code_map, None);
+        Ok(())
+    }
+
+    #[test]
+    fn on_stable_no_has_two_values_and_no_default() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.no_on_stable(), None);
+        for (value, expected) in [
+            ("correction_only", NoOnStable::CorrectionOnly),
+            ("rollback", NoOnStable::Rollback),
+        ] {
+            let text = format!("on_stable_no = \"{value}\"\n{FULL}");
+            assert_eq!(parse_project(&text)?.no_on_stable(), Some(expected));
+        }
+        refused(
+            "env_version",
+            "on_stable_no = \"revert\"\nenv_version",
+            ": on_stable_no: is not correction_only or rollback",
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn center_role_is_read_when_present() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.roles.center, None);
+        let text = format!("{FULL}\n[roles.center]\nmodel = \"model-c\"\neffort = \"low\"\n");
+        let expected = RoleSetting {
+            model: "model-c".into(),
+            effort: Effort::Low,
+        };
+        assert_eq!(parse_project(&text)?.roles.center, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn blank_center_model_is_refused() {
+        refused(
+            "[roles.executor]",
+            "[roles.center]\nmodel = \"  \"\neffort = \"low\"\n[roles.executor]",
+            ": roles.center.model: is blank",
+        );
+    }
+
+    fn refused(from: &str, to: &str, message: &str) {
+        assert!(FULL.contains(from), "{from}");
+        let result = parse_project(&FULL.replacen(from, to, 1));
+        let shown = result.map_err(|error| error.to_string());
+        assert!(matches!(&shown, Err(text) if text.contains(message)), "{shown:?}");
+    }
+
+    #[test]
+    fn unknown_key_missing_role_and_unknown_effort_are_errors() {
+        refused("env_version", "colour = 1\nenv_version", "unknown field `colour`");
+        refused("heavy", "hevy", "unknown field `hevy`");
+        refused(
+            "[roles.executor]",
+            "[roles]\nrunner = 1\n[roles.executor]",
+            "unknown field `runner`",
+        );
+        refused("\"medium\"", "\"medium\"\nspeed = 1", "unknown field `speed`");
+        refused(
+            "[roles.reviewer]\nmodel = \"model-b\"\neffort = \"high\"",
+            "",
+            "missing field `reviewer`",
+        );
+        refused("\"high\"", "\"extreme\"", "unknown variant `extreme`");
+    }
+
+    #[test]
+    fn windows_is_false_by_default_true_when_set_and_only_a_bool() -> Result<(), ProjectFileError> {
+        let marks = |text: &str| -> Result<Vec<bool>, ProjectFileError> {
+            Ok(parse_project(text)?.gate.iter().map(|step| step.windows).collect())
+        };
+        assert_eq!(marks(FULL)?, [false, false]);
+        let set = FULL.replacen("heavy = true", "heavy = true\nwindows = true", 1);
+        assert_eq!(marks(&set)?, [false, true]);
+        refused("heavy = true", "windows = \"yes\"", "expected a boolean");
+        Ok(())
+    }
+
+    #[test]
+    fn blank_values_are_refused_by_field() {
+        for (from, field) in [
+            ("name = \"demo\"", "name"),
+            ("plan = \"plan/plan.toml\"", "plan"),
+            ("requirements = \"docs/requirements.md\"", "requirements"),
+            ("main_branch = \"main\"", "main_branch"),
+            ("units_folder = \".bm/wt\"", "units_folder"),
+            ("code_map = \"docs/code-map.md\"", "code_map"),
+            ("env_version = \"3\"", "env_version"),
+            ("model = \"model-a\"", "roles.executor.model"),
+            ("model = \"model-b\"", "roles.reviewer.model"),
+            ("name = \"fmt\"", "gate.name (step 1)"),
+            ("name = \"test\"", "gate.name (step 2)"),
+            ("run = \"cargo test\"", "gate.run (step \"test\")"),
+        ] {
+            let key = from.split(' ').next().unwrap_or_default();
+            let blank = if field == "name" { "" } else { "  " };
+            let to = format!("{key} = \"{blank}\"");
+            refused(from, &to, &format!(": {field}: is blank"));
+        }
+    }
+
+    #[test]
+    fn bad_values_are_refused_by_field() {
+        let outside = "is not a relative path inside the project";
+        for (from, to, field, problem) in [
+            ("\"main\"", "\"-main\"", "main_branch", "starts with '-'"),
+            ("\"plan/plan.toml\"", "'/plan.toml'", "plan", outside),
+            ("\"plan/plan.toml\"", r"'\plan.toml'", "plan", outside),
+            ("\"docs/requirements.md\"", "'C:req.md'", "requirements", outside),
+            (
+                "\"docs/requirements.md\"",
+                "'docs/../../req.md'",
+                "requirements",
+                outside,
+            ),
+            ("\"docs/code-map.md\"", r"'docs\..\map.md'", "code_map", outside),
+            ("[\"linux\", \"windows\"]", "[]", "required_systems", "is empty"),
+            (
+                "name = \"test\"",
+                "name = \"fmt\"",
+                "gate.name (step \"fmt\")",
+                "is used by two steps",
+            ),
+            ("timeout = 600", "timeout = 0", "gate.timeout (step \"test\")", "is 0"),
+        ] {
+            refused(from, to, &format!(": {field}: {problem}"));
+        }
+    }
+
+    #[test]
+    fn code_rules_and_core_limit_are_read_and_default_to_none() -> Result<(), ProjectFileError> {
+        let project = parse_project(FULL)?;
+        assert_eq!((project.code_rules, project.rules_core_limit), (Vec::new(), None));
+        let set = FULL.replacen(
+            "env_version = \"3\"",
+            "env_version = \"3\"\ncode_rules = [\"rules/a.md\", \"rules/b.md\"]\nrules_core_limit = 150",
+            1,
+        );
+        let project = parse_project(&set)?;
+        assert_eq!(project.code_rules, ["rules/a.md", "rules/b.md"]);
+        assert_eq!(project.rules_core_limit, Some(150));
+        Ok(())
+    }
+
+    #[test]
+    fn bad_code_rules_and_core_limit_are_refused() {
+        let outside = "is not a relative path inside the project";
+        for (value, field, problem) in [
+            ("code_rules = [\"a.md\", \"  \"]", "code_rules", "is blank"),
+            ("code_rules = ['/a.md']", "code_rules", outside),
+            ("code_rules = ['x/../../a.md']", "code_rules", outside),
+            (
+                "code_rules = [\"a.md\", \"a.md\"]",
+                "code_rules",
+                "names the same path twice",
+            ),
+            ("rules_core_limit = 0", "rules_core_limit", "is 0"),
+        ] {
+            let to = format!("{value}\nenv_version");
+            refused("env_version", &to, &format!(": {field}: {problem}"));
+        }
+    }
+
+    #[test]
+    fn units_folder_may_leave_the_project() {
+        for folder in ["/srv/units", "../units", r"C:\units"] {
+            let text = FULL.replacen("\".bm/wt\"", &format!("'{folder}'"), 1);
+            let read = parse_project(&text).map(|project| project.units_folder);
+            assert_eq!(read.as_deref(), Ok(folder));
+        }
+    }
+}

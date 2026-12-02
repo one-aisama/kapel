@@ -1,0 +1,196 @@
+//! The unit folders of a local run and the base each one was made from (R-015, R-077).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kapel_gate::reviewtask::ParentText;
+use kapel_plan::PlanFile;
+use kapel_reqs::doc::Heading;
+
+/// The base of `unit`, from `<units>/<unit>.base`; None when absent or blank.
+/// The file lies beside the unit folder, outside the agent's write root, and survives a restart.
+pub fn base_of(units: &Path, unit: &str) -> Option<String> {
+    let text = std::fs::read_to_string(units.join(format!("{unit}.base"))).ok()?;
+    Some(text.trim().to_string()).filter(|base| !base.is_empty())
+}
+
+/// The commit at the tip of the main branch of `repo`; None when git fails.
+pub fn main_tip(repo: &Path, main_branch: &str) -> Option<String> {
+    let spec = format!("refs/heads/{main_branch}^{{commit}}");
+    let mut git = Command::new("git");
+    git.arg("-C").arg(repo).args(["rev-parse", "--verify", &spec]);
+    let output = git.output().ok().filter(|output| output.status.success())?;
+    Some(String::from_utf8(output.stdout).ok()?.trim().to_string())
+}
+
+/// The folder `<units>/<unit>`: made from the tip of main, or reused with its base for a rework.
+pub fn ensure_unit_folder(repo: &Path, units: &Path, unit: &str, main_branch: &str) -> Result<PathBuf, String> {
+    let folder = units.join(unit);
+    if folder.exists() {
+        return match base_of(units, unit) {
+            Some(_) => Ok(folder),
+            None => Err(format!("unit folder {} has no base file", folder.display())),
+        };
+    }
+    let base = main_tip(repo, main_branch).ok_or_else(|| format!("no tip of branch {main_branch}"))?;
+    kapel_wire::unitclone::create_unit_folder(repo, &folder, unit, &base).map_err(|error| error.to_string())?;
+    // A half-made folder would fail every later call, so it goes again; the first error is the one told.
+    if let Err(error) = finish_unit_folder(units, unit, &folder, base) {
+        drop(std::fs::remove_dir_all(&folder));
+        return Err(error);
+    }
+    Ok(folder)
+}
+
+/// Sets the git identity of the folder made just now and writes its base file.
+fn finish_unit_folder(units: &Path, unit: &str, folder: &Path, base: String) -> Result<(), String> {
+    // Git may run in the folder here only because no agent has had it yet.
+    // Never run git in an existing folder: an agent can write its git config (R-077).
+    for (key, value) in [("user.name", "Kapel executor"), ("user.email", "kapel@localhost")] {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(folder).args(["config", key, value]);
+        let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("git config {key} failed: {}: {}", output.status, stderr.trim()));
+        }
+    }
+    let file = units.join(format!("{unit}.base"));
+    std::fs::write(&file, base).map_err(|error| format!("cannot write {}: {error}", file.display()))
+}
+
+/// The texts of the parent requirements of the unit's plan item, in the item's order.
+/// An id without a block is left out: the reviewer start then refuses.
+pub fn parent_texts(plan: &PlanFile, requirements: &str, unit: &str) -> Vec<ParentText> {
+    let item = plan
+        .units
+        .iter()
+        .find(|entry| entry.id == unit)
+        .and_then(|entry| plan.items.iter().find(|item| item.id == entry.item));
+    let blocks = kapel_reqs::doc::parse(requirements);
+    let text_of = |id: &String| {
+        let block = blocks.iter().find(
+            |block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == *id),
+        )?;
+        Some(ParentText {
+            id: id.clone(),
+            text: block.text.clone(),
+        })
+    };
+    item.map(|item| item.parent.iter().filter_map(text_of).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parents_come_in_the_item_order_without_the_unknown_one() -> Result<(), String> {
+        let plan = r#"
+wave = 1
+item = [{ id = "P-001", title = "Item", parent = ["R-002", "R-009", "R-001"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what = "do one" }]
+"#;
+        let plan = kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?;
+        let requirements = "### R-001 First\n- What: one\n### R-002 Second\n- What: two\n";
+        let found = parent_texts(&plan, requirements, "U-1");
+        let expected = [
+            ("R-002", "### R-002 Second\n- What: two\n"),
+            ("R-001", "### R-001 First\n- What: one\n"),
+        ]
+        .map(|(id, text)| ParentText {
+            id: id.into(),
+            text: text.into(),
+        });
+        assert_eq!(found, expected);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    mod with_git {
+        use super::*;
+        use std::error::Error;
+
+        type Outcome = Result<(), Box<dyn Error>>;
+
+        /// A temp folder that is removed when dropped, also when an assert fails.
+        struct Dir(PathBuf);
+
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                drop(std::fs::remove_dir_all(&self.0));
+            }
+        }
+
+        fn git(repo: &Path, args: &[&str]) -> Outcome {
+            let mut git = Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
+            let status = git.arg("-C").arg(repo).args(args).status()?;
+            assert!(status.success(), "git {args:?}");
+            Ok(())
+        }
+
+        fn commit(repo: &Path) -> Outcome {
+            git(repo, &["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"])
+        }
+
+        /// A temp folder with a repository `repo` that has one commit on main.
+        fn setup(name: &str) -> Result<(Dir, PathBuf), Box<dyn Error>> {
+            let dir = Dir(std::env::temp_dir().join(format!("kapel-unitdirs-{}-{name}", std::process::id())));
+            let repo = dir.0.join("repo");
+            std::fs::create_dir_all(&repo)?;
+            git(&repo, &["init", "-q", "-b", "main"])?;
+            commit(&repo)?;
+            Ok((dir, repo))
+        }
+
+        #[test]
+        fn new_folder_is_on_the_unit_branch_and_a_rework_keeps_its_base() -> Outcome {
+            let (dir, repo) = setup("rework")?;
+            let units = dir.0.join("units");
+            let first = main_tip(&repo, "main").ok_or("no tip")?;
+            let folder = ensure_unit_folder(&repo, &units, "U-1", "main")?;
+            assert_eq!(folder, units.join("U-1"));
+            assert_eq!(base_of(&units, "U-1"), Some(first.clone()));
+            let head = std::fs::read_to_string(folder.join(".git/HEAD"))?;
+            assert_eq!(head, "ref: refs/heads/unit/U-1\n");
+            assert_eq!(main_tip(&folder, "unit/U-1"), Some(first.clone()));
+            std::fs::write(folder.join("keep.txt"), "mine\n")?;
+            commit(&repo)?;
+            assert_ne!(main_tip(&repo, "main"), Some(first.clone()));
+            assert_eq!(ensure_unit_folder(&repo, &units, "U-1", "main")?, folder);
+            assert_eq!(base_of(&units, "U-1"), Some(first));
+            assert!(folder.join("keep.txt").exists());
+            Ok(())
+        }
+
+        #[test]
+        fn a_half_made_folder_is_removed_and_the_next_call_makes_it() -> Outcome {
+            let (dir, repo) = setup("half-made")?;
+            let units = dir.0.join("units");
+            let blocker = units.join("U-1.base");
+            std::fs::create_dir_all(&blocker)?;
+            assert!(ensure_unit_folder(&repo, &units, "U-1", "main").is_err());
+            assert!(!units.join("U-1").exists());
+            std::fs::remove_dir(&blocker)?;
+            let folder = ensure_unit_folder(&repo, &units, "U-1", "main")?;
+            assert_eq!(base_of(&units, "U-1"), main_tip(&repo, "main"));
+            let mut config = Command::new("git");
+            config.arg("-C").arg(&folder).args(["config", "--local", "user.name"]);
+            assert_eq!(config.output()?.stdout, b"Kapel executor\n");
+            Ok(())
+        }
+
+        #[test]
+        fn existing_folder_without_a_base_file_is_an_error() -> Outcome {
+            let (dir, repo) = setup("no-base")?;
+            let units = dir.0.join("units");
+            std::fs::create_dir_all(units.join("U-1"))?;
+            assert!(ensure_unit_folder(&repo, &units, "U-1", "main").is_err());
+            assert!(units.join("U-1").exists());
+            assert_eq!(base_of(&units, "U-1"), None);
+            Ok(())
+        }
+    }
+}

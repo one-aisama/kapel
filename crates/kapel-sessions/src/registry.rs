@@ -18,6 +18,8 @@ pub struct Entry {
     pub state: Option<SessionState>,
     /// Every state the session entered, in journal order (no entry for a rejected transition).
     pub history: Vec<SessionState>,
+    /// The harness's own session ids from the session_init events: journal order, no duplicates.
+    pub harness_ids: Vec<String>,
 }
 
 /// A state event that was not a valid transition; the session's state stayed unchanged.
@@ -55,6 +57,7 @@ impl Registry {
                     project: event.project.clone(),
                     state: None,
                     history: Vec::new(),
+                    harness_ids: Vec::new(),
                 });
                 continue;
             }
@@ -64,6 +67,9 @@ impl Registry {
             let Some(entry) = entries.get_mut(number) else {
                 continue;
             };
+            if event.kind == "session_init" {
+                keep_harness_id(&mut entry.harness_ids, event.data.as_ref());
+            }
             let Some(result) = apply(&event.kind, event.data.as_ref(), entry.state) else {
                 continue;
             };
@@ -84,6 +90,13 @@ impl Registry {
     /// The session with this exact number.
     pub fn get(&self, number: &str) -> Option<&Entry> {
         self.entries.get(number)
+    }
+
+    /// The session that had this harness session id; the first by list order.
+    pub fn by_harness_id(&self, id: &str) -> Option<&Entry> {
+        self.list()
+            .into_iter()
+            .find(|e| e.harness_ids.iter().any(|known| known == id))
     }
 
     /// All sessions sorted by number: numerically when the number is decimal, then by text.
@@ -145,6 +158,14 @@ impl Registry {
     /// Rejected state transitions, in journal order.
     pub fn anomalies(&self) -> &[Anomaly] {
         &self.anomalies
+    }
+}
+
+/// Add the harness session id of a session_init event's data, if it has a new non-empty one.
+fn keep_harness_id(ids: &mut Vec<String>, data: Option<&Value>) {
+    let id = data.and_then(|d| d.get("harness_session")).and_then(Value::as_str);
+    if let Some(id) = id.filter(|id| !id.is_empty() && !ids.iter().any(|known| known == id)) {
+        ids.push(id.into());
     }
 }
 
@@ -212,6 +233,7 @@ mod tests {
             variant,
             resumes: None,
             started_by: None,
+            connection: None,
         }
     }
 
@@ -523,6 +545,49 @@ mod tests {
         assert_eq!(reg.started_by("4"), Some("2"));
         assert_eq!(reg.started_by("1"), None);
         assert_eq!(reg.center_session().map(|e| e.record.number.as_str()), Some("1"));
+    }
+
+    #[test]
+    fn sessions_are_found_by_every_harness_id_they_had() {
+        let a = rec("1", "d", Role::Executor, RoleVariant::Executor);
+        let b = rec("2", "d", Role::Executor, RoleVariant::Executor);
+        let init = |r: &SessionRecord, id: &str| ev(r, "session_init", json!({"harness_session": id}));
+        let events = journal_events(
+            "harness",
+            vec![
+                created_event(&a, "p"),
+                created_event(&b, "p"),
+                init(&a, "h-2"),
+                init(&b, "h-3"),
+                init(&a, "h-1"),
+                init(&a, "h-2"),
+                ev(&b, "session_note", json!({"harness_session": "h-9"})),
+            ],
+        );
+        let reg = Registry::from_events(&events);
+        assert_eq!(reg.get("1").map(|e| e.harness_ids.join(",")), Some("h-2,h-1".into()));
+        assert_eq!(reg.get("2").map(|e| e.harness_ids.join(",")), Some("h-3".into()));
+        // The second and third init of session 1 are rejected moves; their ids still count.
+        assert_eq!(reg.anomalies().len(), 2);
+        let found = |id: &str| reg.by_harness_id(id).map(|e| e.record.number.as_str());
+        assert_eq!(found("h-2"), Some("1"));
+        assert_eq!(found("h-1"), Some("1"));
+        assert_eq!(found("h-3"), Some("2"));
+        assert_eq!(found("h-9"), None);
+        assert_eq!(found("1"), None);
+    }
+
+    #[test]
+    fn an_init_event_without_a_harness_id_adds_none() {
+        let r = rec("1", "d", Role::Executor, RoleVariant::Executor);
+        let events = journal_events(
+            "oldinit",
+            vec![created_event(&r, "p"), ev(&r, "session_init", json!({}))],
+        );
+        let reg = Registry::from_events(&events);
+        assert_eq!(reg.get("1").and_then(|e| e.state), Some(SessionState::Working));
+        assert_eq!(reg.get("1").map(|e| e.harness_ids.len()), Some(0));
+        assert!(reg.by_harness_id("").is_none());
     }
 
     #[test]

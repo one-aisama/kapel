@@ -1,0 +1,169 @@
+//! The Structure tab of a project: its parts, their works and the journal of finished works (R-127).
+
+use kapel_journal::state::STATUS_KIND;
+use kapel_journal::{Recorded, State};
+use kapel_link::{FinishedWork, Part, PartState, Structure, Work};
+use kapel_model::UnitStatus;
+use kapel_plan::{PlanFile, Unit};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+fn is_finished(status: UnitStatus) -> bool {
+    matches!(status, UnitStatus::Merged | UnitStatus::Done)
+}
+
+/// The parts are the plan items in plan order; unit statuses are read for the project.
+pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structure {
+    let state = State::from_events(events);
+    let parts = plan.items.iter().map(|item| {
+        let own = plan.units.iter().filter(|unit| unit.item == item.id);
+        part(&item.title, own, project, &state)
+    });
+    Structure {
+        parts: parts.collect(),
+        finished: finished(plan, events),
+    }
+}
+
+fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
+    let mut works = Vec::new();
+    let mut in_progress = false;
+    for unit in units {
+        let status = state.status_in(project, &unit.id);
+        if status.is_some_and(|status| is_finished(status) || status == UnitStatus::Dropped) {
+            continue;
+        }
+        // Of the statuses of a work in the tree, only "in list" is not in progress (R-040).
+        in_progress |= status.is_some_and(|status| status != UnitStatus::InList);
+        let machine_name = serde_json::json!(status.unwrap_or(UnitStatus::InList));
+        works.push(Work {
+            id: unit.id.clone(),
+            title: unit.title.clone(),
+            status: machine_name.as_str().unwrap_or_default().to_string(),
+        });
+    }
+    let state = match (in_progress, works.is_empty()) {
+        (true, _) => PartState::InProgress,
+        (false, false) => PartState::Waiting,
+        (false, true) => PartState::Idle,
+    };
+    Part {
+        name: name.to_string(),
+        state,
+        works,
+        parts: Vec::new(),
+    }
+}
+
+/// Newest first; the time is that of the move into merged or done, not of a later move between them.
+fn finished(plan: &PlanFile, events: &[Recorded]) -> Vec<FinishedWork> {
+    let mut since: BTreeMap<&str, u64> = BTreeMap::new();
+    for rec in events {
+        let event = rec.event();
+        if event.kind != STATUS_KIND {
+            continue;
+        }
+        let status = event.data.as_ref().and_then(|data| data.get("status"));
+        let status = status.and_then(|value| serde_json::from_value::<UnitStatus>(value.clone()).ok());
+        let (Some(unit), Some(status)) = (event.unit.as_deref(), status) else {
+            continue;
+        };
+        if is_finished(status) {
+            since.entry(unit).or_insert(rec.at_ms());
+        } else {
+            since.remove(unit);
+        }
+    }
+    let mut journal: Vec<FinishedWork> = plan
+        .units
+        .iter()
+        .filter_map(|unit| {
+            let at_ms = *since.get(unit.id.as_str())?;
+            Some(FinishedWork {
+                name: unit.title.clone(),
+                at_ms,
+            })
+        })
+        .collect();
+    journal.sort_by_key(|work| Reverse(work.at_ms));
+    journal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_core::core::Core;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// A temp folder that is removed on drop.
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    /// Records a status event and returns its time; the pause makes the next time a later one.
+    fn put(core: &mut Core, unit: &str, status: &str) -> Result<u64, Box<dyn std::error::Error>> {
+        std::thread::sleep(Duration::from_millis(2));
+        let event = json!({"seq": 0, "kind": STATUS_KIND, "project": "p", "who": {"role": "program"},
+            "unit": unit, "data": {"status": status}});
+        Ok(core.record(serde_json::from_value(event)?)?.at_ms())
+    }
+
+    #[test]
+    fn a_finished_work_moves_to_the_journal_and_part_states_follow_the_works() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut text = "wave = 1\n".to_string();
+        for (id, title) in [("P-2", "Second"), ("P-1", "First")] {
+            text += &format!("[[item]]\nid = '{id}'\ntitle = '{title}'\nwave = 1\n");
+        }
+        for (id, item) in [("U-1", "P-2"), ("U-2", "P-2"), ("U-3", "P-1")] {
+            text += &format!("[[unit]]\nid = '{id}'\nitem = '{item}'\ntitle = 'T {id}'\n");
+            text += "files = []\nsize = 1\nwhat = 'w'\n";
+        }
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        // One line for each part, and the journal.
+        let view = |core: &Core| {
+            let page = structure(&plan, "p", core.events_after(0));
+            let parts = page.parts.into_iter().map(|part| {
+                let works = part.works.into_iter();
+                let works: Vec<String> = works.map(|w| format!("{} {} {}", w.id, w.title, w.status)).collect();
+                format!("{} {:?}: {}", part.name, part.state, works.join(", "))
+            });
+            let journal = page.finished.into_iter().map(|work| (work.name, work.at_ms));
+            (parts.collect::<Vec<_>>(), journal.collect::<Vec<_>>())
+        };
+        let parts = |second: &str, first: &str| vec![format!("Second {second}"), format!("First {first}")];
+        let waiting = "Waiting: U-3 T U-3 in_list";
+
+        put(&mut core, "U-1", "running")?;
+        let second = "InProgress: U-1 T U-1 running, U-2 T U-2 in_list";
+        assert_eq!(view(&core), (parts(second, waiting), vec![]));
+        // The finished work leaves the tree; the later move to done keeps the time of the merge.
+        let merged = put(&mut core, "U-1", "merged")?;
+        put(&mut core, "U-1", "done")?;
+        let second = "Waiting: U-2 T U-2 in_list";
+        let journal = vec![("T U-1".to_string(), merged)];
+        assert_eq!(view(&core), (parts(second, waiting), journal));
+        // A rolled back work returns to the tree; merged again, it is dated anew and listed first.
+        put(&mut core, "U-1", "rolled_back")?;
+        let other = put(&mut core, "U-3", "done")?;
+        put(&mut core, "U-2", "dropped")?;
+        let second = "InProgress: U-1 T U-1 rolled_back";
+        let idle = "Idle: ";
+        let journal = vec![("T U-3".to_string(), other)];
+        assert_eq!(view(&core), (parts(second, idle), journal));
+        let again = put(&mut core, "U-1", "merged")?;
+        let journal = vec![("T U-1".to_string(), again), ("T U-3".to_string(), other)];
+        assert_eq!(view(&core), (parts(idle, idle), journal));
+        Ok(())
+    }
+}

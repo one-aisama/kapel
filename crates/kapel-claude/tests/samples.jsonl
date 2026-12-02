@@ -1,5 +1,5 @@
 {"type":"system","subtype":"init","session_id":"c5d8984c","model":"claude-haiku-5-5","capabilities":["interrupt_receipt_v1","msg_lifecycle_v1"]}
-{"type":"result","subtype":"success","is_error":false,"session_id":"c5d8984c","stop_reason":"end_turn"}
+{"type":"result","subtype":"success","is_error":false,"session_id":"c5d8984c","stop_reason":"end_turn","result":"DONE"}
 {"type":"control_request","request_id":"eb7d9bb4","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"hostname > host1.txt"}}}
 {"type":"control_request","request_id":"a013a354","request":{"subtype":"hook_callback","callback_id":"hook_0","input":{"tool_name":"Bash","hook_event_name":"PreToolUse"}}}
 {"type":"user","message":{"role":"user","content":[]},"session_id":"c5d8984c"}
@@ -10,3 +10,5 @@
 {"type":"system","subtype":"compact_boundary","session_id":"c5d8984c"}
 {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.11}}}}
 {"type":"system","subtype":"status","session_id":"c5d8984c"}
+{"type":"result","subtype":"success","is_error":false,"session_id":"c5d8984c","result":"Verdict: pass\n\nNo findings."}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1796158800,"rateLimitType":"seven_day","utilization":0.98,"overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false}}

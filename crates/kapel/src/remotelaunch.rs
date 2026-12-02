@@ -1,0 +1,175 @@
+//! The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133).
+
+use std::time::Duration;
+
+use kapel_device::{SshTarget, linux_script, quote_sh, sshrun};
+
+/// The time limit of the upload of a launcher.
+const UPLOAD_LIMIT: Duration = Duration::from_secs(60);
+
+/// The program and its arguments that run `claude` with `flags` in `folder` on the device of `target`.
+///
+/// The stream goes through the ssh pipe unchanged, with the hooks and permission answers in it.
+/// The session uses the device's own Claude Code login: no key, token or variable is passed.
+pub fn linux_launch(target: &SshTarget, folder: &str, claude: &str, flags: &[String]) -> (String, Vec<String>) {
+    let mut script = format!("cd {} && exec {}", quote_sh(folder), quote_sh(claude));
+    for flag in flags {
+        script.push(' ');
+        script.push_str(&quote_sh(flag));
+    }
+    (target.program().to_string(), target.args(&linux_script(&script)))
+}
+
+/// Whether `text` can sit inside double quotes of a `.cmd` line.
+fn cmd_safe(text: &str) -> bool {
+    !text.contains(['"', '%', '\r', '\n']) && !text.ends_with('\\')
+}
+
+/// The text of the `.cmd` launcher that runs `claude` with `flags` in `folder` on Windows.
+///
+/// On Windows no sandbox arguments exist, so the flags stay simple: what cmd could read
+/// differently inside double quotes is refused.
+pub fn launcher_text(folder: &str, claude: &str, flags: &[String]) -> Result<String, String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    if claude.is_empty() || !claude.chars().all(plain) {
+        return Err(format!("the program name is not plain: {claude}"));
+    }
+    if let Some(bad) = std::iter::once(folder)
+        .chain(flags.iter().map(String::as_str))
+        .find(|t| !cmd_safe(t))
+    {
+        return Err(format!("cmd cannot take this text in quotes: {bad}"));
+    }
+    let mut line = claude.to_string();
+    for flag in flags {
+        line.push_str(&format!(" \"{flag}\""));
+    }
+    Ok(format!("@echo off\r\ncd /d \"{folder}\" || exit /b 1\r\n{line}\r\n"))
+}
+
+/// Uploads `text` to `launcher_path` on the Windows device and returns the program and arguments that run it.
+pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Result<(String, Vec<String>), String> {
+    if launcher_path.contains(['\'', '"', '%', '\r', '\n']) {
+        return Err(format!("the launcher path is not plain: {launcher_path}"));
+    }
+    let write = format!("[IO.File]::WriteAllText('{launcher_path}', [Console]::In.ReadToEnd())");
+    let command = format!("powershell -NoProfile -Command \"{write}\"");
+    let output = sshrun::run(target, &command, text.as_bytes(), UPLOAD_LIMIT).map_err(|error| error.to_string())?;
+    if output.code != 0 {
+        return Err(format!(
+            "the upload of the launcher failed ({}): {}",
+            output.code, output.stderr
+        ));
+    }
+    let path = launcher_path.replace('/', "\\");
+    Ok((target.program().to_string(), target.args(&format!("\"{path}\""))))
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    /// A temp folder with a stand-in ssh and a stand-in claude.
+    struct Stand(PathBuf);
+
+    impl Drop for Stand {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A child sh writes the script, so this process never holds it open for writing.
+    fn write_script(path: &Path, body: &str) -> std::io::Result<()> {
+        let write = r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod +x "$1""#;
+        let status = Command::new("sh")
+            .args(["-c", write, "sh"])
+            .arg(path)
+            .arg(body)
+            .status()?;
+        assert!(status.success());
+        Ok(())
+    }
+
+    #[test]
+    fn the_folder_is_entered_the_flags_stay_whole_and_stdin_passes() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-remotelaunch-{}", std::process::id())));
+        let folder = stand.0.join("it's a $HOME folder");
+        std::fs::create_dir_all(&folder)?;
+        let ssh = stand.0.join("ssh");
+        write_script(&ssh, "for last; do :; done\nexec sh -c \"$last\"")?;
+        let claude = stand.0.join("stand in claude");
+        write_script(&claude, "pwd\nprintf '%s\\n' \"$@\"\ncat")?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = target.with_program(&ssh.to_string_lossy());
+        let settings = r#"{"hooks": {"Stop": "it's $HOME; `x` && true"}}"#;
+        let flags = ["--verbose", "--settings", settings].map(String::from);
+        let folder = folder.to_string_lossy();
+
+        let (program, args) = linux_launch(&target, &folder, &claude.to_string_lossy(), &flags);
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let line = "{\"type\":\"user\"}\n";
+        // The handle is dropped at the end of the statement, so the stand-in sees the end of input.
+        child.stdin.take().ok_or("no stdin")?.write_all(line.as_bytes())?;
+        let output = child.wait_with_output()?;
+
+        assert!(output.status.success(), "{output:?}");
+        let expected = format!("{folder}\n--verbose\n--settings\n{settings}\n{line}");
+        assert_eq!(String::from_utf8(output.stdout)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn the_launcher_text_is_exact_and_unsafe_text_is_refused() {
+        let flags = ["--verbose", "a b"].map(String::from);
+        let expected = "@echo off\r\ncd /d \"C:\\work dir\" || exit /b 1\r\nclaude.exe \"--verbose\" \"a b\"\r\n";
+        assert_eq!(
+            launcher_text("C:\\work dir", "claude.exe", &flags),
+            Ok(expected.to_string())
+        );
+        for folder in ["C:\\a\"b", "C:\\100%", "C:\\a\nb", "C:\\a\rb", "C:\\work\\"] {
+            assert!(launcher_text(folder, "claude", &[]).is_err(), "{folder}");
+            assert!(
+                launcher_text("C:\\w", "claude", &[folder.to_string()]).is_err(),
+                "{folder}"
+            );
+        }
+        assert!(launcher_text("C:\\w", "claude exe", &[]).is_err());
+    }
+
+    #[test]
+    fn the_upload_gets_the_text_and_the_arguments_end_in_the_quoted_path() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winlaunch-{}", std::process::id())));
+        std::fs::create_dir_all(&stand.0)?;
+        let (command, stdin) = (stand.0.join("command.txt"), stand.0.join("stdin.txt"));
+        let ssh = stand.0.join("ssh");
+        let body = format!(
+            "for last; do :; done\nprintf '%s' \"$last\" > '{}'\ncat > '{}'",
+            command.display(),
+            stdin.display()
+        );
+        write_script(&ssh, &body)?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = target.with_program(&ssh.to_string_lossy());
+        let text = launcher_text("C:\\work", "claude", &["--verbose".to_string()])?;
+
+        let (_, args) = windows_launch(&target, "C:/Users/b/launch.cmd", &text)?;
+
+        assert_eq!(std::fs::read_to_string(&stdin)?, text);
+        let ran = std::fs::read_to_string(&command)?;
+        assert!(
+            ran.starts_with("powershell -NoProfile -Command \"[IO.File]::WriteAllText('C:/Users/b/launch.cmd', "),
+            "{ran}"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("\"C:\\Users\\b\\launch.cmd\""));
+        assert!(windows_launch(&target, "C:/it's.cmd", &text).is_err());
+        Ok(())
+    }
+}

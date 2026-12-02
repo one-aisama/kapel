@@ -1,0 +1,332 @@
+//! The center's decision on a case, or its give-up, written to the journal (R-119, R-091, R-099).
+
+use crate::base::draft_in;
+use crate::buildloop::Signal;
+use crate::centercase::Case;
+use crate::status::record_move_in;
+use kapel_core::core::{Core, CoreError};
+use kapel_core::failures::stuck_analysis;
+use kapel_gate::counter::CounterSettings;
+use kapel_journal::{Recorded, State};
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::MoveProof;
+use serde_json::{Value, json};
+
+/// Why a decision of the center was not applied.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApplyError {
+    /// The rules do not allow the decision and nothing was recorded.
+    Refused(String),
+    /// A journal or move error.
+    Failed(String),
+}
+
+impl From<CoreError> for ApplyError {
+    fn from(e: CoreError) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
+/// The note of the unit's latest decision of the center, if that decision is a rework (R-043, R-091).
+pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
+    let mut latest = events.iter().rev().map(Recorded::event);
+    let decision =
+        latest.find(|e| e.kind == "center_decision" && e.project == project && e.unit.as_deref() == Some(unit))?;
+    let data = decision.data.as_ref().filter(|data| data["outcome"] == "rework")?;
+    data["note"].as_str().map(str::to_string)
+}
+
+/// Records the center's rework of the case's unit and carries it out, in one batch (R-043, R-048).
+pub fn apply_rework(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    case: &Case,
+    note: &str,
+) -> Result<Vec<Signal>, ApplyError> {
+    core.batch(|core| {
+        let unit = case.unit.as_str();
+        let events = core.events_after(0);
+        let reworks = events.iter().map(Recorded::event).filter(|e| {
+            e.kind == "center_decision"
+                && e.project == project
+                && e.unit.as_deref() == Some(unit)
+                && e.data.as_ref().is_some_and(|data| data["outcome"] == "rework")
+        });
+        let limit = CounterSettings::default().threshold;
+        if reworks.count() >= limit as usize {
+            let reason = format!("unit {unit} had {limit} reworks: cut it finer, withdraw it or ask");
+            return Err(ApplyError::Refused(reason));
+        }
+        let status = State::from_events(events).status_in(project, unit);
+        let data = json!({"outcome": "rework", "note": note});
+        record_decision(core, project, session, case, data)?;
+        let (to, run_again) = match status {
+            Some(UnitStatus::Stuck | UnitStatus::RolledBack) => (Some(UnitStatus::InList), false),
+            Some(UnitStatus::AtGate | UnitStatus::InMergeQueue | UnitStatus::WaitsAnswer) => {
+                (Some(UnitStatus::Running), true)
+            }
+            Some(UnitStatus::Running) => (None, true),
+            _ => {
+                let reason = format!("unit {unit} cannot be reworked from the status {status:?}");
+                return Err(ApplyError::Refused(reason));
+            }
+        };
+        if let Some(to) = to {
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            let moved = record_move_in(core, project, unit, to, Role::Program, &proof);
+            moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+        }
+        let signal = || Signal::Rework { unit: unit.to_string() };
+        Ok(run_again.then(signal).into_iter().collect())
+    })
+}
+
+/// Records the decision on `case`; a stuck unit also gets the analysis, in the same batch (R-119).
+pub(crate) fn record_decision(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    case: &Case,
+    mut data: Value,
+) -> Result<(), ApplyError> {
+    let Some(fields) = data.as_object_mut() else {
+        return Err(ApplyError::Refused("the decision data is not an object".to_string()));
+    };
+    fields.insert("case".to_string(), json!(case.kind.name()));
+    let mut texts = ["note", "reason", "question"].iter().filter_map(|key| fields.get(*key));
+    let text = texts.find_map(Value::as_str).unwrap_or_default().to_string();
+    let stuck = State::from_events(core.events_after(0)).status_in(project, &case.unit) == Some(UnitStatus::Stuck);
+    let mut decision = draft_in(project, "center_decision", Role::Center, Some(&case.unit), data);
+    decision.who.session = Some(session.to_string());
+    decision.cause = Some(case.seq);
+    let written = core.batch(|core| {
+        core.record(decision)?;
+        if stuck {
+            core.record(stuck_analysis(project, &case.unit, &text, Some(case.seq)))?;
+        }
+        Ok::<_, CoreError>(())
+    });
+    written.map_err(|e| ApplyError::Failed(e.to_string()))
+}
+
+/// Records that the center gave up on `case`; the case is then no longer open.
+pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reason: &str) -> Result<(), CoreError> {
+    let data = json!({"reason": reason});
+    let mut event = draft_in(project, "center_gave_up", Role::Program, Some(&case.unit), data);
+    event.who.session = Some(session.to_string());
+    event.cause = Some(case.seq);
+    core.record(event).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::centercase::open_cases;
+    use crate::status;
+    use crate::testdir::TestDir;
+    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
+    use kapel_journal::Event;
+    use kapel_plan::parse_plan;
+
+    type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const PLAN: &str = "wave=1\n[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+
+    fn moves(core: &mut Core, path: &[UnitStatus]) -> R {
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in path {
+            record_move_in(core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    /// A journal where U-1 went along `path`, with the one open case that this made.
+    fn with_case(name: &str, path: &[UnitStatus]) -> R<(TestDir, Core, Case)> {
+        let dir = TestDir::new("centerapply", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        moves(&mut core, path)?;
+        let mut open = open_cases(
+            core.events_after(0),
+            "web",
+            &parse_plan(PLAN).map_err(|e| format!("{e:?}"))?,
+        );
+        let case = open.pop().ok_or("no open case")?;
+        Ok((dir, core, case))
+    }
+
+    /// The events after the first `before`, after a check that no case stays open.
+    fn added(core: &Core, before: usize) -> R<Vec<Event>> {
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        let new = core.events_after(0).iter().skip(before);
+        Ok(new.map(Recorded::event).cloned().collect())
+    }
+
+    /// What the tests compare of an event: kind, project, role, session, unit, cause, data.
+    type Seen<'a> = (&'a str, &'a str, Role, Opt<'a>, Opt<'a>, Option<u64>, Option<Value>);
+    type Opt<'a> = Option<&'a str>;
+
+    fn seen(e: &Event) -> Seen<'_> {
+        let (session, unit) = (e.who.session.as_deref(), e.unit.as_deref());
+        (&e.kind, &e.project, e.who.role, session, unit, e.cause, e.data.clone())
+    }
+
+    #[test]
+    fn a_decision_is_recorded_and_a_stuck_unit_gets_the_analysis() -> R {
+        // The moves after the case was made, the decision and, for a stuck unit, the analysis text.
+        let rows: [(&[UnitStatus], _, _); 4] = [
+            (&[], json!({"note": "n", "reason": "r"}), Some("n")),
+            (&[], json!({"note": 1, "reason": "r", "question": "q"}), Some("r")),
+            (&[], json!({"question": "q"}), Some("q")),
+            (&[InList, Running], json!({"note": "n"}), None),
+        ];
+        for (row, (then, data, analysis)) in rows.into_iter().enumerate() {
+            let (_dir, mut core, case) = with_case(&row.to_string(), &[InList, Running, Stuck])?;
+            moves(&mut core, then)?;
+            let before = core.events_after(0).len();
+            record_decision(&mut core, "web", "s-1", &case, data.clone()).map_err(|e| format!("{e:?}"))?;
+            let events = added(&core, before)?;
+            let (unit, cause) = (Some("U-1"), Some(case.seq));
+            let mut full = data;
+            full["case"] = json!("stuck");
+            let decision = (
+                "center_decision",
+                "web",
+                Role::Center,
+                Some("s-1"),
+                unit,
+                cause,
+                Some(full),
+            );
+            let mut want = vec![decision];
+            if let Some(text) = analysis {
+                let text = Some(json!({"analysis": text}));
+                want.push(("stuck_analysis", "web", Role::Center, None, unit, cause, text));
+            }
+            assert_eq!(events.iter().map(seen).collect::<Vec<_>>(), want, "row {row}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_decision_reads_the_status_of_its_own_project() -> R {
+        let (_dir, mut core, case) = with_case("two-projects", &[InList, Running, Stuck])?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let first = status::status_event_in("app", "U-1", None, InList, Role::Program, &proof);
+        core.record(first.map_err(|e| format!("{e:?}"))?)?;
+        let before = core.events_after(0).len();
+        record_decision(&mut core, "web", "s-1", &case, json!({"note": "n"})).map_err(|e| format!("{e:?}"))?;
+        let kinds: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .skip(before)
+            .map(|e| e.event().kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["center_decision", "stuck_analysis"]);
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("app", "U-1"), Some(InList));
+        assert_eq!(state.status_in("web", "U-1"), Some(Stuck));
+        Ok(())
+    }
+
+    #[test]
+    fn a_give_up_is_recorded_and_closes_the_case() -> R {
+        let (_dir, mut core, case) = with_case("gave-up", &[InList, Running, Stuck])?;
+        let before = core.events_after(0).len();
+        give_up(&mut core, "web", "s-1", &case, "no answer")?;
+        let events = added(&core, before)?;
+        let data = Some(json!({"reason": "no answer"}));
+        let (unit, cause) = (Some("U-1"), Some(case.seq));
+        let want = ("center_gave_up", "web", Role::Program, Some("s-1"), unit, cause, data);
+        assert_eq!(events.iter().map(seen).collect::<Vec<_>>(), [want]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_rework_note_is_that_of_the_latest_decision_of_the_unit() -> R {
+        let dir = TestDir::new("centerapply", "note")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        assert_eq!(rework_note(core.events_after(0), "web", "U-1"), None);
+        let rows = [
+            ("web", "U-1", "rework", "first", Some("first")),
+            ("web", "U-1", "rework", "second", Some("second")),
+            ("app", "U-1", "rework", "other project", Some("second")),
+            ("web", "U-2", "cut", "other unit", Some("second")),
+            ("web", "U-1", "cut", "cut finer", None),
+        ];
+        for (project, unit, outcome, note, want) in rows {
+            let data = json!({"outcome": outcome, "note": note});
+            core.record(draft_in(project, "center_decision", Role::Center, Some(unit), data))?;
+            let got = rework_note(core.events_after(0), "web", "U-1");
+            assert_eq!(got.as_deref(), want, "after {note}");
+        }
+        Ok(())
+    }
+
+    /// The moves from Stuck to the source status; the status after and a signal, or None for a refusal.
+    type ReworkRow<'a> = (&'a [UnitStatus], Option<(UnitStatus, bool)>);
+
+    #[test]
+    fn a_rework_acts_by_the_status_of_the_unit() -> R {
+        let rows: [ReworkRow; 8] = [
+            (&[], Some((InList, false))),
+            (
+                &[InList, Running, AtGate, InMergeQueue, Merged, RolledBack],
+                Some((InList, false)),
+            ),
+            (&[InList, Running, AtGate], Some((Running, true))),
+            (&[InList, Running, AtGate, InMergeQueue], Some((Running, true))),
+            (&[InList, Running, WaitsAnswer], Some((Running, true))),
+            (&[InList, Running], Some((Running, true))),
+            (&[InList], None),
+            (&[InList, Running, AtGate, InMergeQueue, Merged], None),
+        ];
+        for (row, (path, want)) in rows.into_iter().enumerate() {
+            let (_dir, mut core, case) = with_case(&format!("rework-{row}"), &[InList, Running, Stuck])?;
+            moves(&mut core, path)?;
+            let before = core.events_after(0).len();
+            let applied = apply_rework(&mut core, "web", "s-1", &case, "n");
+            let new = core.events_after(0).iter().skip(before).map(Recorded::event);
+            let new: Vec<_> = new.collect();
+            let Some((status, signal)) = want else {
+                assert!(matches!(applied, Err(ApplyError::Refused(_))), "row {row}");
+                assert!(new.is_empty(), "row {row}");
+                continue;
+            };
+            let rework = Signal::Rework {
+                unit: "U-1".to_string(),
+            };
+            let signals = if signal { vec![rework] } else { vec![] };
+            assert_eq!(applied, Ok(signals), "row {row}");
+            let data = json!({"outcome": "rework", "note": "n", "case": "stuck"});
+            assert_eq!(new.first().and_then(|e| e.data.clone()), Some(data), "row {row}");
+            let state = State::from_events(core.events_after(0));
+            assert_eq!(state.status_in("web", "U-1"), Some(status), "row {row}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_limit_refuses_the_next_rework_and_records_nothing() -> R {
+        let (_dir, mut core, case) = with_case("limit", &[InList, Running, Stuck])?;
+        moves(&mut core, &[InList, Running])?;
+        for _ in 0..CounterSettings::default().threshold {
+            apply_rework(&mut core, "web", "s-1", &case, "n").map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let refused = apply_rework(&mut core, "web", "s-1", &case, "n");
+        assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains("cut it finer")));
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+}

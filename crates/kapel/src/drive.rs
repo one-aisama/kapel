@@ -1,0 +1,591 @@
+//! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
+
+use crate::cleaning::Cleaner;
+use crate::devdesk::{DeviceDesk, Verdict};
+use crate::host::Host;
+use crate::journalgate::JournalGate;
+use crate::wire_health::{HealthWatch, health_tick};
+use kapel_core::core::Core;
+use kapel_core::pages::Pages;
+use kapel_core::server::serve_pages;
+use kapel_journal::Event;
+use kapel_metrics::settings::Settings;
+use kapel_plan::{PlanFile, UsageReading};
+use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
+use kapel_wire::giveout::GiveOutInputs;
+use kapel_wire::linestart::Executor;
+use kapel_wire::pick::LoopContext;
+use serde_json::Value;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How often the serving command turns the driver.
+pub const TURN: Duration = Duration::from_secs(2);
+
+/// Serves the core until `stop` is set; a driver is also turned every `every`, with or without clients (R-010).
+/// `pages` answers the page queries and owner actions of the clients (R-125).
+pub fn serve_loop(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    driver: Option<Driver>,
+    pages: Box<dyn Pages>,
+) -> io::Result<()> {
+    let (mut driver, mut watch) = (driver, HealthWatch::default());
+    let tick = move |core: &mut Core| {
+        health_tick(core, &mut watch);
+        if let Some(driver) = driver.as_mut() {
+            report(&driver.turn(core));
+        }
+    };
+    serve_pages(core, socket, stop, every, tick, pages)
+}
+
+/// Prints to stderr, one line each, what a turn could not do or leaves to the center.
+fn report(results: &[Result<Vec<StepOutcome>, LoopError>]) {
+    use StepOutcome::{NeedsCenter, Refused, StartFailed};
+    for result in results {
+        match result {
+            Err(e) => eprintln!("kapel serve: {e:?}"),
+            Ok(outcomes) => outcomes
+                .iter()
+                .filter(|o| matches!(o, StartFailed { .. } | Refused { .. } | NeedsCenter { .. }))
+                .for_each(|o| eprintln!("kapel serve: {o:?}")),
+        }
+    }
+}
+
+/// What a turn reads from outside.
+pub trait Feed: Send {
+    /// The usage meter now; `None` when it cannot be read. Reading may record a journal event.
+    fn reading(&mut self, core: &mut Core) -> Option<UsageReading>;
+    /// What happened since the last turn, e.g. a finished worker; the feed records what it saw in a session stream.
+    fn signals(&mut self, core: &mut Core) -> Vec<Signal>;
+    /// The commit the main branch is at now.
+    fn base_tip(&mut self) -> Option<String>;
+    /// The plan was replaced by one with the center's cuts (R-031).
+    fn replan(&mut self, _plan: &PlanFile) {}
+}
+
+/// The version check of the environment package on the device (R-083): `None` when the version is the expected
+/// one, otherwise the program event `unit_withheld` that says why not.
+pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>;
+
+/// The environment check and what it answered last.
+struct EnvGate {
+    check: EnvCheck,
+    withheld: bool,
+    /// Package version and data of the withheld answer that is already in the journal.
+    recorded: Option<(Option<String>, Option<Value>)>,
+}
+
+impl EnvGate {
+    /// Asks the check and records a new withheld answer; true when the version is the expected one.
+    fn pass(&mut self, core: &mut Core) -> bool {
+        let answer = (self.check)();
+        self.withheld = answer.is_some();
+        let Some(event) = answer else {
+            self.recorded = None;
+            return true;
+        };
+        let key = (event.package_version.clone(), event.data.clone());
+        if self.recorded.as_ref() != Some(&key) {
+            match core.record(event) {
+                Ok(_) => self.recorded = Some(key),
+                Err(error) => eprintln!("kapel serve: a withheld unit is not recorded: {error}"),
+            }
+        }
+        false
+    }
+}
+
+/// Drives the build loop of one project, one scheduled turn at a time.
+pub struct Driver {
+    plan: PlanFile,
+    project: String,
+    inputs: GiveOutInputs,
+    settings: Settings,
+    /// The last settings error printed, so that it is printed once.
+    settings_error: Option<String>,
+    running_subcenters: Vec<String>,
+    executor: Box<dyn Executor + Send>,
+    feed: Box<dyn Feed>,
+    journal: JournalGate,
+    /// Last journal seq, reading and base tip after a `Next` that started nothing; while all hold, `Next` is skipped.
+    unchanged: Option<(u64, UsageReading, Option<String>)>,
+    /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
+    cleaner: Option<Cleaner>,
+    /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
+    env: Option<EnvGate>,
+    /// The session host the executor and the feed run on, if they run on one.
+    host: Option<Arc<Host>>,
+    /// The folder of the project, if given to [`Driver::with_folder`].
+    folder: Option<PathBuf>,
+    /// Set only by [`Driver::with_desk`]; without it no start waits for a device.
+    desk: Option<DeviceDesk>,
+    /// The last desk error printed, so that it is printed once.
+    desk_error: Option<String>,
+}
+
+impl Driver {
+    pub fn new(
+        plan: PlanFile,
+        project: String,
+        inputs: GiveOutInputs,
+        settings: Settings,
+        running_subcenters: Vec<String>,
+        executor: Box<dyn Executor + Send>,
+        feed: Box<dyn Feed>,
+    ) -> Self {
+        Self {
+            plan,
+            project,
+            inputs,
+            settings,
+            settings_error: None,
+            running_subcenters,
+            executor,
+            feed,
+            journal: JournalGate::default(),
+            unchanged: None,
+            cleaner: None,
+            env: None,
+            host: None,
+            folder: None,
+            desk: None,
+            desk_error: None,
+        }
+    }
+
+    /// Has the environment package version checked before a unit can be given out (R-083, R-037).
+    pub fn with_env_check(mut self, check: EnvCheck) -> Self {
+        self.env = Some(EnvGate {
+            check,
+            withheld: false,
+            recorded: None,
+        });
+        self
+    }
+
+    /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
+    pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
+        self.cleaner = Some(Cleaner::new(data_home));
+        self
+    }
+
+    /// Keeps the session host of the executor and the feed, for the pages of the served core (R-125).
+    pub fn with_host(mut self, host: Arc<Host>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// The session host given to [`Driver::with_host`].
+    pub fn host(&self) -> Option<Arc<Host>> {
+        self.host.clone()
+    }
+
+    /// Keeps the folder of the project, for the pages of the served core (R-127).
+    pub fn with_folder(mut self, folder: PathBuf) -> Self {
+        self.folder = Some(folder);
+        self
+    }
+
+    /// The name of the project and the folder given to [`Driver::with_folder`].
+    pub fn served(&self) -> Option<(String, PathBuf)> {
+        Some((self.project.clone(), self.folder.clone()?))
+    }
+
+    /// Switches on the device desk, ticked each turn; while it says that the runs wait, no line starts (R-067).
+    pub fn with_desk(mut self, desk: DeviceDesk) -> Self {
+        self.desk = Some(desk);
+        self
+    }
+
+    /// One round of the desk: whether it holds back the next start; a desk that fails holds back nothing.
+    fn held_by_desk(&mut self, core: &mut Core) -> bool {
+        let Some(desk) = &mut self.desk else {
+            return false;
+        };
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let verdict = since.map_err(|e| e.to_string()).and_then(|now| {
+            desk.tick(core, &self.settings, now.as_secs())
+                .map_err(|e| e.to_string())
+        });
+        match verdict {
+            Ok(verdict) => {
+                self.desk_error = None;
+                matches!(verdict, Verdict::Waits(_))
+            }
+            Err(e) => {
+                if self.desk_error.as_deref() != Some(&e) {
+                    eprintln!("kapel serve: device desk not ticked: {e}");
+                    self.desk_error = Some(e);
+                }
+                false
+            }
+        }
+    }
+
+    /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
+    /// The base tip is taken after the signals, so that a merge they report is already in it (R-037).
+    /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
+    /// so that a usage stop is recorded once (R-039). While the desk holds the start back, `Next` is skipped.
+    pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
+        if !self.journal.open(core, &self.project) {
+            return Vec::new();
+        }
+        if let Some(cleaner) = &mut self.cleaner {
+            cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
+        }
+        let held = self.held_by_desk(core);
+        let Some(reading) = self.feed.reading(core) else {
+            return Vec::new();
+        };
+        crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
+        let signals = self.feed.signals(core);
+        let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
+        if cut != self.plan {
+            self.executor.replan(&cut);
+            self.feed.replan(&cut);
+            self.plan = cut;
+            self.unchanged = None;
+        }
+        self.inputs.base_tip = self.feed.base_tip();
+        let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        if let Some(env) = &mut self.env
+            && (!signals.is_empty() || next_due || env.withheld)
+        {
+            let was_withheld = env.withheld;
+            self.inputs.env_version_checked = env.pass(core);
+            if was_withheld && self.inputs.env_version_checked {
+                self.unchanged = None;
+            }
+        }
+        let ctx = LoopContext {
+            plan: &self.plan,
+            project: &self.project,
+            inputs: &self.inputs,
+            settings: &self.settings,
+            running_subcenters: &self.running_subcenters,
+        };
+        let executor = self.executor.as_mut();
+        let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
+        let mut results: Vec<_> = steps.collect();
+        let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
+        if !held && self.unchanged != seen(core) {
+            let next = step(core, &ctx, executor, reading, Signal::Next);
+            let started_nothing = next.as_ref().is_ok_and(|outcomes| !outcomes.iter().any(is_start));
+            self.unchanged = seen(core).filter(|_| started_nothing);
+            results.push(next);
+        }
+        results
+    }
+}
+
+fn last_seq(core: &Core) -> u64 {
+    core.events_after(0).last().map_or(0, |r| r.event().seq)
+}
+
+/// Whether a line start was tried, whatever its end.
+fn is_start(outcome: &StepOutcome) -> bool {
+    matches!(outcome, StepOutcome::Started { .. } | StepOutcome::StartFailed { .. })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devbeat::LocalAlive;
+    use kapel_core::pages::NoPages;
+    use kapel_device::DeviceId;
+    use kapel_device::fit::Load;
+    use kapel_runs::run::RunId;
+    use kapel_wire::device::device_event;
+    use kapel_wire::linestart::ExecutorStart;
+    use kapel_wire::runevents::record_run_queued;
+    use std::collections::VecDeque;
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    const PLAN: &str = r#"
+        wave = 1
+        item = [{ id = "P-1", title = "t", parent = ["R-1"], wave = 1 }]
+        [[unit]]
+        id = "U-1"
+        item = "P-1"
+        title = "t"
+        files = ["a.rs"]
+        size = 50
+        check = "cargo test"
+        what = "w"
+    "#;
+
+    const SESSION: &str = r#"{"number": "S-1", "device": "dev-a", "folder": "f", "role": "executor",
+        "model": "m1", "effort": "low", "permissions": "default",
+        "system": {"name": "sys", "package_version": "1.2"}, "variant": "executor", "resumes": null}"#;
+
+    struct StandIn;
+
+    impl Executor for StandIn {
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Ok(ExecutorStart {
+                session: serde_json::from_str(SESSION).map_err(|e| e.to_string())?,
+                device: "dev-a".into(),
+            })
+        }
+    }
+
+    /// One scripted reading per turn; the signals are handed out when first taken.
+    struct Script(VecDeque<Option<u32>>, Vec<Signal>);
+
+    impl Feed for Script {
+        fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
+            self.0.pop_front().flatten().map(|percent| UsageReading { percent })
+        }
+
+        fn signals(&mut self, _core: &mut Core) -> Vec<Signal> {
+            std::mem::take(&mut self.1)
+        }
+
+        fn base_tip(&mut self) -> Option<String> {
+            Some("abc".into())
+        }
+    }
+
+    /// A steady reading and one scripted base tip per turn.
+    struct Tips(VecDeque<Option<&'static str>>);
+
+    impl Feed for Tips {
+        fn reading(&mut self, _core: &mut Core) -> Option<UsageReading> {
+            Some(UsageReading { percent: 10 })
+        }
+
+        fn signals(&mut self, _core: &mut Core) -> Vec<Signal> {
+            Vec::new()
+        }
+
+        fn base_tip(&mut self) -> Option<String> {
+            self.0.pop_front().flatten().map(String::from)
+        }
+    }
+
+    #[test]
+    fn the_give_out_sees_the_tip_the_feed_gives() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-tip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        // The tip given here is replaced by the one of the feed.
+        let inputs = GiveOutInputs {
+            base_tip: Some("stale".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([None, None, Some("abc")].into())),
+        );
+        let mut turn = || format!("{:?}", driver.turn(&mut core));
+        let refused = turn();
+        assert!(refused.contains(r#"Refused { unit: "U-1""#), "{refused}");
+        assert!(!refused.contains("Started"), "{refused}");
+        assert_eq!(turn(), "[]");
+        let started = turn();
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_withheld_environment_is_recorded_once_and_the_unit_starts_when_it_passes() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let withheld = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
+            "who": {"role": "program"}, "package_version": "1", "data": {"reason": "package version"}});
+        let withheld: Event = serde_json::from_value(withheld).unwrap();
+        let mut answers = VecDeque::from([Some(withheld.clone()), Some(withheld), None]);
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 3].into())),
+        );
+        let mut driver = driver.with_env_check(Box::new(move || answers.pop_front().flatten()));
+        let held = format!("{:?}{:?}", driver.turn(&mut core), driver.turn(&mut core));
+        assert!(!held.contains("Started"), "{held}");
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "unit_withheld").count(), 1);
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_of_the_center_starts_its_first_part() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let part = |id: &str| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "c"});
+        let data = serde_json::json!({"outcome": "cut", "ids": ["U-1a", "U-1b"], "parts": [part("a"), part("b")]});
+        let event = serde_json::json!({"seq": 0, "kind": "center_decision", "project": "demo",
+            "who": {"role": "center"}, "unit": "U-1", "data": data});
+        core.record(serde_json::from_value(event).unwrap()).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc")].into())),
+        );
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1a""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_waiting_desk_holds_back_next_and_a_free_one_starts_the_line() {
+        for busy in [true, false] {
+            let dir = std::env::temp_dir().join(format!("kapel-drive-desk-{busy}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+            let id = DeviceId::new("local").unwrap();
+            let card = serde_json::json!({
+                "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+                "programs": {"git": "2"}, "env_version": "1", "projects": ["demo"], "kind": "own",
+            });
+            core.record(device_event("device_added", &id, card)).unwrap();
+            record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
+            let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
+            if busy {
+                let load = Load {
+                    used_memory_mib: 0,
+                    busy_cores: 4,
+                    sessions: 1,
+                };
+                desk.loads.insert("local".into(), load);
+            }
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let failing = Signal::Rework { unit: "U-9".into() };
+            let driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                "demo".into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Script([Some(10)].into(), vec![failing])),
+            );
+            let mut driver = driver.with_desk(desk);
+            let turn = format!("{:?}", driver.turn(&mut core));
+            assert!(turn.starts_with(r#"[Err(NotRunning("U-9"))"#), "{turn}");
+            assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
+            assert!(driver.unchanged.is_none());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn signals_wait_for_a_reading_and_a_usage_stop_is_recorded_once() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let readings = [None, Some(99), Some(99), Some(99), Some(10), Some(10), Some(10)];
+        let failing = Signal::Rework { unit: "U-9".into() };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script(readings.into(), vec![failing])),
+        );
+        let mut turn = || {
+            let before = core.events_after(0).len();
+            let results = format!("{:?}", driver.turn(&mut core));
+            (results, core.events_after(0).len() - before)
+        };
+        assert_eq!(turn(), ("[]".to_string(), 0));
+        let (stopped, recorded) = turn();
+        assert!(stopped.starts_with(r#"[Err(NotRunning("U-9")), Ok(["#));
+        assert!(recorded > 0);
+        assert_eq!(turn(), ("[]".to_string(), 0));
+        assert_eq!(turn(), ("[]".to_string(), 0));
+        let started = turn().0;
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#));
+        assert_eq!(turn(), ("[Ok([Idle])]".to_string(), 0));
+        assert_eq!(turn(), ("[]".to_string(), 0));
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "usage_stop").count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_serve_loop_turns_the_driver_with_no_client_connected() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-loop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = dir.join("journal.jsonl");
+        let core = Core::open(&journal).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script([Some(10)].into(), Vec::new())),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let (socket, flag) = (dir.join("core.sock"), stop.clone());
+        let every = Duration::from_millis(10);
+        let server =
+            std::thread::spawn(move || serve_loop(core, &socket, flag, every, Some(driver), Box::new(NoPages)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let shows_running = || std::fs::read_to_string(&journal).is_ok_and(|t| t.contains(r#""status":"running""#));
+        while !shows_running() && !server.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(every);
+        }
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap().unwrap();
+        let units = Core::open(&journal).unwrap().units();
+        let unit = units.iter().find(|u| u.id == "U-1").unwrap();
+        assert_eq!(serde_json::to_value(unit.status).unwrap(), "running");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

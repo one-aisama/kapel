@@ -15,20 +15,36 @@ fn init_and_result() {
         session_id: "c5d8984c".into(),
         model: "claude-haiku-5-5".into(),
         capabilities: caps,
+        version: String::new(),
     };
     assert_eq!(sample(0), init);
     let ok = Incoming::Result {
         subtype: "success".into(),
         is_error: false,
         session_id: "c5d8984c".into(),
+        text: "DONE".into(),
     };
     assert_eq!(sample(1), ok);
     let bad = Incoming::Result {
         subtype: "error_during_execution".into(),
         is_error: true,
         session_id: "c5d8984c".into(),
+        text: String::new(),
     };
     assert_eq!(sample(5), bad);
+}
+
+#[test]
+fn init_carries_the_claude_code_version_when_present() {
+    let line = json!({"type": "system", "subtype": "init", "claude_code_version": "1.2.3"}).to_string();
+    assert!(matches!(parse_line(&line), Ok(Incoming::Init { version, .. }) if version == "1.2.3"));
+    let line = json!({"type": "system", "subtype": "init"}).to_string();
+    assert!(matches!(parse_line(&line), Ok(Incoming::Init { version, .. }) if version.is_empty()));
+}
+
+#[test]
+fn result_text_keeps_its_lines() {
+    assert!(matches!(sample(12), Incoming::Result { text, .. } if text == "Verdict: pass\n\nNo findings."));
 }
 
 #[test]
@@ -62,6 +78,7 @@ fn turn(n: usize) -> Turn {
         _ => Turn::RateLimit {
             kind: "not a turn".into(),
             status: n.to_string(),
+            resets_at: None,
         },
     }
 }
@@ -85,6 +102,13 @@ fn compaction_and_limits() {
     let limit = Turn::RateLimit {
         kind: "seven_day".into(),
         status: "allowed".into(),
+        resets_at: None,
     };
     assert_eq!(turn(10), limit);
+    let warning = Turn::RateLimit {
+        kind: "seven_day".into(),
+        status: "allowed_warning".into(),
+        resets_at: Some(1_796_158_800),
+    };
+    assert_eq!(turn(13), warning);
 }

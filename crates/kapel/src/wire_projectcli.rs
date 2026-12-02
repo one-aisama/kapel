@@ -1,0 +1,189 @@
+//! Program commands that register a project and record its template steps on the journal of a stopped core (R-108, R-109, R-110).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::localconfig::local_config_text;
+use crate::projectfiles::load_project;
+use crate::wire_register::register_event;
+use crate::wire_steps::{StepEnv, record_step};
+use kapel_core::channel::UnixStream;
+use kapel_core::core::Core;
+use kapel_core::failures::core_stopped_cleanly;
+use kapel_journal::Who;
+use kapel_model::Role;
+use kapel_project::card::ProjectKind;
+use kapel_project::steplog::progress;
+use kapel_project::template::Step;
+use kapel_runs::local::parse_limiter;
+
+fn who(role: Role) -> Who {
+    Who {
+        role,
+        session: None,
+        env: None,
+        model: None,
+    }
+}
+
+/// Runs `work` on the journal of a stopped core and records the clean stop afterwards, whatever `work` returned.
+pub fn on_stopped_core(
+    journal: &Path,
+    socket: &Path,
+    work: impl FnOnce(&mut Core) -> Result<String, String>,
+) -> Result<String, String> {
+    if UnixStream::connect(socket).is_ok() {
+        return Err(format!(
+            "a core answers on {}: the journal has one writer",
+            socket.display()
+        ));
+    }
+    if let Some(folder) = journal.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    let mut core = Core::open(journal).map_err(|e| format!("{}: {e:?}", journal.display()))?;
+    let result = work(&mut core);
+    let stopped = core
+        .record(core_stopped_cleanly())
+        .map(drop)
+        .map_err(|e| format!("{e:?}"));
+    result.and_then(|text| stopped.map(|()| text))
+}
+
+/// Registers the project of `project` as a new card; a repeat is an error.
+pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String> {
+    let name = load_project(project)?.file.name;
+    on_stopped_core(journal, socket, |core| {
+        let (registration, event) = register_event(core.events_after(0), &name, kind, who(Role::Owner))?
+            .ok_or_else(|| format!("{name} is already registered"))?;
+        core.record(event).map_err(|e| format!("{e:?}"))?;
+        let card = registration.card;
+        Ok(format!(
+            "project {} {}: {:?}, package version {}",
+            card.number, card.name, card.kind, card.package.0
+        ))
+    })
+}
+
+/// Records the template step `step_name` of the project; returns the step done and the next one.
+pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env: &StepEnv) -> Result<String, String> {
+    on_stopped_core(journal, socket, |core| {
+        let step: Step = serde_json::from_value(step_name.into()).map_err(|_| format!("unknown step {step_name}"))?;
+        let event = record_step(project, core.events_after(0), who(Role::Program), step, env)?;
+        let name = event.project.clone();
+        core.record(event).map_err(|e| format!("{e:?}"))?;
+        let next = progress(&name, core.events_after(0)).next();
+        Ok(format!(
+            "step {} done; next {}",
+            step.label(),
+            next.map_or("none", Step::label)
+        ))
+    })
+}
+
+/// Builds the step environment from the local config: claude, the limiter and a review limit of 10 minutes.
+fn step_env() -> Result<StepEnv, String> {
+    let text = local_config_text(&|k| std::env::var(k).ok())?;
+    Ok(StepEnv {
+        claude: "claude".into(),
+        limiter: parse_limiter(&text).map_err(|e| format!("local config: {e}"))?,
+        review_timeout: Duration::from_secs(600),
+    })
+}
+
+/// Records the step of the command line; the Skeleton step needs the sandbox, which Windows has not.
+pub fn run_step(journal: &Path, socket: &Path, project: &Path, step_name: &str) -> Result<String, String> {
+    if cfg!(windows) && step_name == "skeleton" {
+        return Err("the skeleton step needs the sandbox: not on Windows".into());
+    }
+    step(journal, socket, project, step_name, &step_env()?)
+}
+
+/// Runs `work` on the resolved journal and socket and gives the exit code: the text to stdout, an error to stderr.
+pub fn run(
+    name: &str,
+    paths: Option<(PathBuf, PathBuf)>,
+    work: impl FnOnce(&Path, &Path) -> Result<String, String>,
+) -> i32 {
+    let Some((journal, socket)) = paths else {
+        eprintln!("kapel {name}: no home directory; pass --journal and --socket");
+        return 2;
+    };
+    match work(&journal, &socket) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("kapel {name}: {e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire_steps::tests::Dir;
+    use kapel_core::channel::UnixListener;
+    use kapel_journal::read_all;
+    use kapel_runs::local::Limiter;
+    use std::time::Duration;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    fn env() -> StepEnv {
+        StepEnv {
+            claude: "claude".into(),
+            limiter: Limiter::default(),
+            review_timeout: Duration::from_secs(1),
+        }
+    }
+
+    fn kinds(journal: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        Ok(read_all(journal)?
+            .events
+            .iter()
+            .map(|r| r.event().kind.clone())
+            .collect())
+    }
+
+    #[test]
+    fn register_then_a_repeat_is_refused_and_steps_follow() -> Outcome {
+        let dir = Dir::new("cli-register")?;
+        let (journal, socket) = (dir.0.join("sub/j.jsonl"), dir.0.join("s.sock"));
+        let card = register(&journal, &socket, &dir.0, ProjectKind::New)?;
+        assert_eq!(card, "project 1 demo: New, package version 1");
+        let repeat = register(&journal, &socket, &dir.0, ProjectKind::New);
+        assert_eq!(repeat, Err("demo is already registered".into()));
+        let done = step(&journal, &socket, &dir.0, "description", &env())?;
+        assert_eq!(done, "step Description done; next Principles");
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_step_journals_only_the_open_and_the_stop() -> Outcome {
+        let dir = Dir::new("cli-refused")?;
+        let socket = dir.0.join("s.sock");
+        for (name, why) in [("bogus", "unknown step"), ("plan", "refused")] {
+            let journal = dir.0.join(format!("{name}.jsonl"));
+            let error = step(&journal, &socket, &dir.0, name, &env()).err().unwrap_or_default();
+            assert!(error.contains(why), "{error}");
+            assert_eq!(kinds(&journal)?, ["core_started", "core_stopped"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_core_is_refused_and_the_journal_is_untouched() -> Outcome {
+        let dir = Dir::new("cli-running")?;
+        let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
+        let _listener = UnixListener::bind(&socket)?;
+        let refused = register(&journal, &socket, &dir.0, ProjectKind::New);
+        assert!(refused.is_err_and(|e| e.contains("a core answers")));
+        let refused = step(&journal, &socket, &dir.0, "description", &env());
+        assert!(refused.is_err_and(|e| e.contains("a core answers")));
+        assert!(!journal.exists());
+        Ok(())
+    }
+}

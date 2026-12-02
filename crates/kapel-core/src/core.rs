@@ -2,7 +2,7 @@
 
 use crate::failures::core_started;
 use crate::protocol::{Response, UnitView};
-use kapel_journal::{Event, Journal, JournalError, ReadError, Recorded, Secrets, State, Who, read_all};
+use kapel_journal::{Event, Journal, JournalError, KAPEL_WIDE, ReadError, Recorded, Secrets, State, Who, read_all};
 use kapel_model::Role;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -21,6 +21,8 @@ pub enum CoreError {
     UnknownCommand,
     #[error("{0}")]
     JournalFault(String),
+    #[error("an inner batch failed; the whole batch is rolled back")]
+    BatchAborted,
 }
 
 /// Where the core appends events; the real one is the journal, tests use a fake.
@@ -28,6 +30,12 @@ pub(crate) trait EventSink: std::fmt::Debug + Send {
     fn append(&mut self, event: Event) -> Result<Recorded, JournalError>;
     /// Opens a fresh writer on the file: repairs a torn tail, takes the chain head from the file.
     fn reopen(&mut self, path: &Path) -> Result<(), JournalError>;
+    /// The journal's staged batch. The defaults are for a sink that never stores an event.
+    fn begin_batch(&mut self) {}
+    fn commit_batch(&mut self) -> Result<(), JournalError> {
+        Ok(())
+    }
+    fn rollback_batch(&mut self) {}
 }
 
 impl EventSink for Journal {
@@ -38,6 +46,18 @@ impl EventSink for Journal {
     fn reopen(&mut self, path: &Path) -> Result<(), JournalError> {
         *self = Journal::open(path)?;
         Ok(())
+    }
+
+    fn begin_batch(&mut self) {
+        Journal::begin_batch(self);
+    }
+
+    fn commit_batch(&mut self) -> Result<(), JournalError> {
+        Journal::commit_batch(self)
+    }
+
+    fn rollback_batch(&mut self) {
+        Journal::rollback_batch(self);
     }
 }
 
@@ -62,6 +82,18 @@ impl EventSink for SecretJournal {
         self.journal = Journal::open_with_secrets(path, Secrets::new(self.pairs.clone()))?;
         Ok(())
     }
+
+    fn begin_batch(&mut self) {
+        self.journal.begin_batch();
+    }
+
+    fn commit_batch(&mut self) -> Result<(), JournalError> {
+        self.journal.commit_batch()
+    }
+
+    fn rollback_batch(&mut self) {
+        self.journal.rollback_batch();
+    }
 }
 
 /// The core: the open journal and everything recorded in it.
@@ -72,6 +104,8 @@ pub struct Core {
     path: PathBuf,
     events: Vec<Recorded>,
     torn_tail: bool,
+    /// `Some` while a batch is open; true once an inner batch has failed.
+    batch: Option<bool>,
 }
 
 impl Core {
@@ -125,6 +159,7 @@ impl Core {
             path: path.to_path_buf(),
             events: outcome.events,
             torn_tail: outcome.torn_tail,
+            batch: None,
         })
     }
 
@@ -154,9 +189,7 @@ impl Core {
     /// Appends an event to the journal and to the in-memory copy.
     /// While the fault is set nothing is written; `retry_journal` repairs the file first.
     pub fn append(&mut self, event: Event) -> Result<&Recorded, CoreError> {
-        if let Some(fault) = &self.journal_fault {
-            return Err(CoreError::JournalFault(fault.clone()));
-        }
+        self.check_fault()?;
         self.write(event)
     }
 
@@ -175,9 +208,60 @@ impl Core {
         self.append(event)
     }
 
+    /// Runs `f` and commits everything it appends all-or-nothing (R-099, R-118); the events are
+    /// visible in memory at once. An `Err` from `f` or a failed commit removes them again; a failed
+    /// commit also sets the journal fault. With the fault set, `f` is not run.
+    /// A batch inside a batch joins the outer one and only the outermost commits. An inner `Err`
+    /// rolls the whole outer batch back, even if the outer closure swallows it: the outer batch then
+    /// returns `BatchAborted`, or the fault error if an append failed.
+    pub fn batch<T, E: From<CoreError>>(&mut self, f: impl FnOnce(&mut Core) -> Result<T, E>) -> Result<T, E> {
+        self.check_fault()?;
+        if self.batch.is_some() {
+            return f(self).inspect_err(|_| self.batch = Some(true));
+        }
+        let start = self.events.len();
+        self.journal.begin_batch();
+        self.batch = Some(false);
+        let result = f(self);
+        let aborted = self.batch.take() == Some(true);
+        let result = result.and_then(|value| {
+            self.commit(aborted)?;
+            Ok(value)
+        });
+        if result.is_err() {
+            self.journal.rollback_batch();
+            self.events.truncate(start);
+        }
+        result
+    }
+
+    fn commit(&mut self, aborted: bool) -> Result<(), CoreError> {
+        self.check_fault()?;
+        if aborted {
+            return Err(CoreError::BatchAborted);
+        }
+        self.journal
+            .commit_batch()
+            .inspect_err(|e| self.journal_fault = Some(e.to_string()))?;
+        Ok(())
+    }
+
+    fn check_fault(&self) -> Result<(), CoreError> {
+        match &self.journal_fault {
+            Some(fault) => Err(CoreError::JournalFault(fault.clone())),
+            None => Ok(()),
+        }
+    }
+
     /// The message of the I/O error that closed the gate signal, if any (R-118).
     pub fn journal_fault(&self) -> Option<&str> {
         self.journal_fault.as_deref()
+    }
+
+    /// Sets the fault as a failed write does. Only the R-118 experiment of callers uses it.
+    #[doc(hidden)]
+    pub fn fail_journal_for_tests(&mut self, why: &str) {
+        self.journal_fault = Some(why.to_string());
     }
 
     /// True while the journal is writable.
@@ -195,7 +279,7 @@ impl Core {
         Ok(Event {
             seq: self.next_seq()?,
             kind: kind.to_string(),
-            project: "kapel".to_string(),
+            project: KAPEL_WIDE.to_string(),
             who,
             unit,
             attempt: None,
@@ -220,15 +304,22 @@ impl Core {
         }
         let unit = args.get("unit").and_then(Value::as_str).map(str::to_string);
         let data = json!({"command": command, "args": args});
-        let event = self.new_event("owner_command", Role::Owner, unit, data)?;
+        let mut event = self.new_event("owner_command", Role::Owner, unit, data)?;
+        if let Some(project) = args.get("project").and_then(Value::as_str) {
+            event.project = project.to_string();
+        }
         self.record(event).cloned()
     }
 
     /// With a fault set: reopens the writer (cuts a torn fragment), re-reads the file, then appends
     /// one `journal_recovered` event; success clears the fault. Without a fault it does nothing.
+    /// Inside a batch it is refused: a reopen would drop the staged events.
     pub fn retry_journal(&mut self) -> Result<(), CoreError> {
         if self.journal_fault.is_none() {
             return Ok(());
+        }
+        if self.batch.is_some() {
+            return self.check_fault();
         }
         self.journal.reopen(&self.path)?;
         self.events = read_all(&self.path)?.events;
@@ -238,15 +329,20 @@ impl Core {
         Ok(())
     }
 
-    /// All units named by events, sorted by id, rebuilt from the recorded events.
+    /// All (project, unit) pairs named by events, sorted by project then id, rebuilt from the recorded events.
     pub fn units(&self) -> Vec<UnitView> {
         let state = State::from_events(&self.events);
-        let ids: BTreeSet<&String> = self.events.iter().filter_map(|r| r.event().unit.as_ref()).collect();
-        ids.into_iter()
-            .map(|id| UnitView {
+        let keys: BTreeSet<(&String, &String)> = self
+            .events
+            .iter()
+            .filter_map(|r| r.event().unit.as_ref().map(|unit| (&r.event().project, unit)))
+            .collect();
+        keys.into_iter()
+            .map(|(project, id)| UnitView {
+                project: project.clone(),
                 id: id.clone(),
-                status: state.status(id),
-                last_move_ms: state.last_move_ms(id).unwrap_or(0),
+                status: state.status_in(project, id),
+                last_move_ms: state.last_move_ms_in(project, id).unwrap_or(0),
             })
             .collect()
     }
@@ -351,6 +447,21 @@ mod tests {
             }
             EventSink::reopen(&mut self.0, path)
         }
+
+        fn begin_batch(&mut self) {
+            self.0.begin_batch();
+        }
+
+        fn commit_batch(&mut self) -> Result<(), JournalError> {
+            if self.1.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("disk full").into());
+            }
+            self.0.commit_batch()
+        }
+
+        fn rollback_batch(&mut self) {
+            self.0.rollback_batch();
+        }
     }
 
     fn cmd(core: &mut Core, name: &str, args: Value) -> Result<Recorded, CoreError> {
@@ -376,6 +487,8 @@ mod tests {
         );
         assert!(e.who.session.is_none() && e.who.env.is_none() && e.who.model.is_none());
         assert_eq!(b.event().unit, None);
+        let c = cmd(&mut core, "pause", json!({"project": "web"}))?;
+        assert_eq!((e.project.as_str(), c.event().project.as_str()), (KAPEL_WIDE, "web"));
         assert_eq!(core.events, read_all(&path)?.events);
         Ok(())
     }
@@ -439,11 +552,102 @@ mod tests {
                 core.events.last().map(|r| r.event().kind.as_str()),
                 Some("journal_recovered")
             );
+            assert_eq!(core.events.last().map(|r| r.event().project.as_str()), Some(KAPEL_WIDE));
             let seqs: Vec<u64> = read_all(&path)?.events.iter().map(|r| r.event().seq).collect();
             assert_eq!(seqs.last(), Some(&(seqs.len() as u64)));
             assert_eq!(core.next_seq()?, seqs.len() as u64 + 1);
             assert_eq!(Core::open_quiet(&path)?.next_seq()?, core.next_seq()?);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn batch_events_are_visible_at_once_and_survive_reopen() -> R {
+        let dir = tmp("batch")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        core.batch(|c| {
+            c.append(unit_ev(1, "status", "U-1", Some("running"))?)?;
+            assert_eq!((c.events_after(0).len(), c.next_seq()?, c.units().len()), (1, 2, 1));
+            c.batch(|c| cmd(c, "pause", json!({})))?;
+            assert!(read_all(&path)?.events.is_empty());
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })?;
+        assert_eq!(core.events.len(), 2);
+        assert_eq!(Core::open_quiet(&path)?.events, core.events);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_batch_leaves_file_and_memory_unchanged() -> R {
+        let dir = tmp("batcherr")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        cmd(&mut core, "run", json!({}))?;
+        let (events, file) = (core.events.clone(), std::fs::read(&path)?);
+        let own = core.batch(|c| {
+            cmd(c, "pause", json!({}))?;
+            Err::<(), _>(CoreError::UnknownCommand)
+        });
+        assert!(matches!(own, Err(CoreError::UnknownCommand)));
+        let swallowed = core.batch(|c| {
+            cmd(c, "pause", json!({}))?;
+            let inner = c.batch(|c| cmd(c, "Bad", json!({})));
+            assert!(inner.is_err());
+            cmd(c, "resume", json!({}))
+        });
+        assert!(matches!(swallowed, Err(CoreError::BatchAborted)));
+        assert_eq!((&core.events, std::fs::read(&path)?), (&events, file));
+        assert_eq!((core.next_seq()?, core.gate_open()), (2, true));
+        cmd(&mut core, "stop", json!({}))?;
+        assert_eq!(read_all(&path)?.events, core.events);
+        Ok(())
+    }
+
+    #[test]
+    fn inner_batch_that_appended_before_failing_leaves_nothing() -> R {
+        let dir = tmp("batchinner")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open_quiet(&path)?;
+        cmd(&mut core, "run", json!({}))?;
+        let (events, file) = (core.events.clone(), std::fs::read(&path)?);
+        let result = core.batch(|c| {
+            cmd(c, "pause", json!({}))?;
+            let inner = c.batch(|c| {
+                cmd(c, "resume", json!({}))?;
+                Err::<(), _>(CoreError::UnknownCommand)
+            });
+            assert!(matches!(inner, Err(CoreError::UnknownCommand)));
+            cmd(c, "retry", json!({}))
+        });
+        assert!(matches!(result, Err(CoreError::BatchAborted)));
+        assert_eq!((&core.events, std::fs::read(&path)?), (&events, file));
+        cmd(&mut core, "stop", json!({}))?;
+        let reopened = Core::open_quiet(&path)?;
+        assert_eq!((reopened.events.len(), reopened.torn_tail()), (2, false));
+        assert_eq!(reopened.events, core.events);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_commit_sets_fault_and_leaves_memory_unchanged() -> R {
+        let dir = tmp("batchfault")?;
+        let path = dir.join("j.jsonl");
+        let fail = Arc::new(AtomicBool::new(false));
+        let (f, p) = (fail.clone(), path.clone());
+        let mut core = Core::open_with_sink(&path, move |q| {
+            Ok(Box::new(Flaky(Journal::open(q)?, f, p, Leave::Nothing)))
+        })?;
+        let result = core.batch(|c| {
+            cmd(c, "pause", json!({}))?;
+            fail.store(true, Ordering::SeqCst);
+            Ok::<_, CoreError>(())
+        });
+        assert!(matches!(result, Err(CoreError::Write(_))));
+        assert!(!core.gate_open() && core.events.is_empty() && read_all(&path)?.events.is_empty());
+        assert_eq!(core.next_seq()?, 1);
+        let refused: Result<(), CoreError> = core.batch(|_| Err(CoreError::UnknownCommand));
+        assert!(matches!(refused, Err(CoreError::JournalFault(_))));
         Ok(())
     }
 
@@ -534,6 +738,24 @@ mod tests {
     }
 
     #[test]
+    fn two_projects_sharing_a_unit_id_are_listed_apart() -> R {
+        let dir = tmp("shared")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        let mut web = unit_ev(1, "status", "U-1", Some("running"))?;
+        web.project = "web".to_string();
+        core.append(web)?;
+        core.append(unit_ev(2, "status", "U-1", Some("done"))?)?;
+        let got: Vec<_> = core.units().into_iter().map(|u| (u.project, u.id, u.status)).collect();
+        let want = [("kapel", Some(UnitStatus::Done)), ("web", Some(UnitStatus::Running))];
+        let want: Vec<_> = want
+            .into_iter()
+            .map(|(p, s)| (p.to_string(), "U-1".to_string(), s))
+            .collect();
+        assert_eq!(got, want);
+        Ok(())
+    }
+
+    #[test]
     fn units_survive_reopen_and_agree_with_state() -> R {
         let dir = tmp("reopen")?;
         let path = dir.join("j.jsonl");
@@ -553,8 +775,8 @@ mod tests {
         assert_eq!(ids, ["U-1", "U-2", "U-3"]);
         let state = State::from_file(&path)?;
         for u in &before {
-            assert_eq!(state.status(&u.id), u.status);
-            assert_eq!(state.last_move_ms(&u.id), Some(u.last_move_ms));
+            assert_eq!(state.status_in(&u.project, &u.id), u.status);
+            assert_eq!(state.last_move_ms_in(&u.project, &u.id), Some(u.last_move_ms));
         }
         assert_eq!(before[1].status, Some(UnitStatus::Done));
         assert_eq!(before[2].status, None);

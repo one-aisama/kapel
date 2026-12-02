@@ -1,8 +1,8 @@
 //! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
 use crate::kind::{
-    CHECK_MARKED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE, RELEASE,
-    RUN_FINISHED, RUN_QUEUED, RUN_STARTED, STATUS,
+    CHECK_MARKED, CHECK_TRIGGERED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE,
+    RELEASE, RULE_VIOLATED, RULES_LOADED, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED, SESSION_STARTED, STATUS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,13 +38,13 @@ macro_rules! metrics {
 
 metrics! {
     UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", [STATUS];
-    ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", [RUN_QUEUED, RUN_STARTED];
+    ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", [RUN_QUEUED, RUN_STARTED, RUN_FINISHED];
     MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", [MAIN_STATE];
     Repeats, "repeats", "Number of repeated attempts of the same unit.", [RUN_FINISHED];
     FailedReleaseShare, "failed_release_share", "Share of releases that failed.", [RELEASE];
     RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", [MAIN_STATE];
     ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", [STATUS];
-    DeviceLoad, "device_load", "Share of time each device is busy with runs.", [RUN_STARTED, RUN_FINISHED];
+    DeviceLoad, "device_load", "Share of time each device is busy with runs.", [RUN_STARTED, RUN_FINISHED, RUN_RETURNED];
     ProjectShare, "project_share", "Share of all work that belongs to each project.", [RUN_FINISHED];
     PlanVolatility, "plan_volatility", "Share of removed or changed events among all plan_change events in a window; a sharp rise is a signal.", [PLAN_CHANGE];
     ItemsWithoutParent, "items_without_parent", "Number of plan items that have no parent.", [PLAN_CHANGE];
@@ -52,10 +52,10 @@ metrics! {
     CodeMapFreshness, "code_map_freshness", "How old the code map is compared with the code.", [CODEMAP_BUILT, MERGE_FINISHED];
     OwnerAppeals, "owner_appeals", "Number of appeals to the owner.", [OWNER_APPEAL];
     GuardTriggers, "guard_triggers", "Number of times a guard refused an action.", [GUARD_TRIGGER];
-    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED];
-    RuleViolations, "rule_violations", "Number of rule violations found.", ["rule_violated"];
-    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", ["rules_loaded"];
-    PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", ["session_started"];
+    DidNotHelpShare, "did_not_help_share", "Share of a check's triggers that the center marked 'did not help' (R-089, R-097).", [CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER];
+    RuleViolations, "rule_violations", "Number of rule violations found.", [RULE_VIOLATED];
+    LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", [RULES_LOADED, SESSION_STARTED];
+    PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", [SESSION_STARTED];
     UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, sub-center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
 }
 
@@ -137,7 +137,10 @@ mod tests {
             "{\"share\":{\"part\":1,\"whole\":2}}"
         );
         assert_eq!(MetricId::UnitWaiting.sources(), [STATUS]);
-        assert_eq!(MetricId::DidNotHelpShare.sources(), [CHECK_MARKED]);
+        assert_eq!(
+            MetricId::DidNotHelpShare.sources(),
+            [CHECK_MARKED, CHECK_TRIGGERED, GUARD_TRIGGER]
+        );
         assert_eq!(MetricId::Repeats.sources(), [RUN_FINISHED]);
     }
 
@@ -147,14 +150,21 @@ mod tests {
         assert_eq!(crate::kind::RUN_QUEUED, "run_queued");
         assert_eq!(crate::kind::RUN_STARTED, "run_started");
         assert_eq!(crate::kind::RUN_FINISHED, "run_finished");
+        assert_eq!(crate::kind::RUN_QUEUED, "run_queued");
+        assert_eq!(crate::kind::RUN_STARTED, "run_started");
+        assert_eq!(crate::kind::RUN_RETURNED, "run_returned");
         assert_eq!(crate::kind::MAIN_STATE, "main_state");
         assert_eq!(crate::kind::RELEASE, "release");
         assert_eq!(crate::kind::CHECK_MARKED, "check_marked");
+        assert_eq!(crate::kind::CHECK_TRIGGERED, "check_triggered");
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
         assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
         assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
         assert_eq!(crate::kind::TOKENS_USED, "tokens_used");
         assert_eq!(crate::kind::CODEMAP_BUILT, "codemap_built");
         assert_eq!(crate::kind::MERGE_FINISHED, "merge_finished");
+        assert_eq!(crate::kind::RULE_VIOLATED, "rule_violated");
+        assert_eq!(crate::kind::RULES_LOADED, "rules_loaded");
+        assert_eq!(crate::kind::SESSION_STARTED, "session_started");
     }
 }

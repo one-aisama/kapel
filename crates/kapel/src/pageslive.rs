@@ -1,0 +1,152 @@
+//! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
+
+use crate::host::Host;
+use crate::projectfiles::load_project;
+use crate::wire_versions::answer_version;
+use kapel_core::core::Core;
+use kapel_core::pages::Refusal;
+use kapel_link::Ask;
+use kapel_pages::live::Live;
+use kapel_plan::PlanFile;
+use kapel_sessions::OwnerReply;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The live facts the session host holds; all else keeps the defaults of [`Live`].
+pub struct HostLive {
+    host: Arc<Host>,
+    /// The name and the folder of the served project.
+    served: Option<(String, PathBuf)>,
+}
+
+impl HostLive {
+    pub fn new(host: Arc<Host>) -> HostLive {
+        HostLive { host, served: None }
+    }
+
+    /// Names the project the core serves and its folder, read anew at each use (R-127).
+    pub fn with_project(mut self, name: String, folder: PathBuf) -> HostLive {
+        self.served = Some((name, folder));
+        self
+    }
+
+    /// The folder of `project`, if it is the served one.
+    fn folder(&self, project: &str) -> Option<&Path> {
+        let (name, folder) = self.served.as_ref()?;
+        (name == project).then_some(folder.as_path())
+    }
+}
+
+impl Live for HostLive {
+    fn plan(&mut self, project: &str) -> Option<PlanFile> {
+        load_project(self.folder(project)?).ok().map(|files| files.plan)
+    }
+
+    fn asks(&mut self, session: &str) -> Vec<Ask> {
+        self.host.asks(session)
+    }
+
+    fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
+        let Some(folder) = self.folder(project) else {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        };
+        let files = load_project(folder).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, version).map_err(Refusal::Refused)?;
+        Ok(())
+    }
+
+    fn answer(&mut self, session: &str, reply: &OwnerReply) -> Result<(), Refusal> {
+        self.host.answer(session, reply.clone()).map_err(|why| {
+            // The host tells a missing session apart only by this text.
+            if why == format!("there is no live session {session}") {
+                Refusal::Unavailable(why)
+            } else {
+                Refusal::Refused(why)
+            }
+        })
+    }
+
+    fn close_sessions(&mut self, numbers: &[String]) {
+        for number in numbers {
+            self.host.close(number);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::host::Seen;
+    use crate::serve::tests::sample;
+    use crate::sessiontask::tests::launching;
+    use kapel_claude::Incoming;
+    use std::time::{Duration, Instant};
+
+    /// A stand-in that asks a question on a user message and echoes each answer it gets.
+    const ASKING: &str = r#"while read -r line; do case "$line" in
+        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?","options":[{"label":"Blue"},{"label":"Red"}],"multiSelect":true}]}}}' ;;
+        *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
+    esac; done"#;
+
+    /// Polls the host until it has shown `count` events.
+    fn polled(host: &Host, count: usize) -> Vec<Seen> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = Vec::new();
+        while seen.len() < count && Instant::now() < deadline {
+            seen.extend(host.drain().into_iter().map(|event| event.seen));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        seen
+    }
+
+    #[test]
+    fn answers_and_closes_reach_the_hosted_session() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(Host::new()?);
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into()];
+        host.launch(l)?;
+        let asked = polled(&host, 1);
+        assert!(matches!(asked.as_slice(), [Seen::Line(Incoming::CanUseTool { .. })]));
+        let mut live = HostLive::new(host.clone());
+        let question = Ask {
+            question: "a?".into(),
+            options: vec!["Blue".into(), "Red".into()],
+            multi: true,
+        };
+        assert_eq!(live.asks("7"), [question]);
+        let unknown = live.answer("8", &OwnerReply::Allow);
+        assert_eq!(unknown, Err(Refusal::Unavailable("there is no live session 8".into())));
+        let refused = live.answer("7", &OwnerReply::Allow);
+        assert_eq!(refused, Err(Refusal::Refused("a question needs a text answer".into())));
+        assert_eq!(live.answer("7", &OwnerReply::Text("Blue".into())), Ok(()));
+        assert_eq!(live.asks("7"), []);
+        let seen = polled(&host, 2);
+        assert!(
+            matches!(seen.as_slice(), [Seen::Answered, Seen::Line(Incoming::Other(echo))]
+            if echo.to_string().contains("Blue"))
+        );
+        live.close_sessions(&["7".into()]);
+        assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_served_project_has_a_plan_and_takes_a_version_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pageslive")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let host = Arc::new(Host::new()?);
+        assert_eq!(HostLive::new(host.clone()).plan("demo"), None);
+        let mut live = HostLive::new(host).with_project("demo".into(), repo.clone());
+        assert_eq!(live.plan("other"), None);
+        let units = live.plan("demo").map(|plan| plan.units.len());
+        assert_eq!(units, Some(1));
+        let unserved = live.version_answered(&mut core, "other", "1.0.0");
+        let why = "this core does not serve the project";
+        assert_eq!(unserved, Err(Refusal::Unavailable(why.into())));
+        let malformed = live.version_answered(&mut core, "demo", "x");
+        assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
+        std::fs::remove_file(repo.join("plan.toml"))?;
+        assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+}

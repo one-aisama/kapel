@@ -1,0 +1,170 @@
+//! Owner actions of the client link and the replies to notifications (R-124, R-125, R-134..R-138, R-142).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::DeviceFolder;
+
+/// The owner's reply to one notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum Reply {
+    Allow,
+    Deny { reason: String },
+    Text { text: String },
+    Answers { answers: BTreeMap<String, Vec<String>> },
+    Yes { text: String },
+    No { reason: String },
+    Choice { index: u32, text: String },
+}
+
+/// What the steps of a new project have collected (R-142).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewProject {
+    pub name: String,
+    pub connection: String,
+    pub device: String,
+    pub folder: String,
+    pub extra_connections: Vec<String>,
+    pub extra_devices: Vec<DeviceFolder>,
+    pub system: String,
+}
+
+/// One action of the owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    Answer {
+        notification: String,
+        reply: Reply,
+    },
+    ArchiveProject {
+        project: String,
+    },
+    ReturnProject {
+        project: String,
+    },
+    SwitchSystem {
+        project: String,
+        system: String,
+    },
+    WithdrawDevice {
+        device: String,
+    },
+    ReconnectDevice {
+        device: String,
+    },
+    ConnectEnvironment {
+        name: String,
+    },
+    DisconnectEnvironment {
+        name: String,
+    },
+    ArchiveSystem {
+        name: String,
+    },
+    CopySystem {
+        source: String,
+        name: String,
+        owner_word: Option<String>,
+    },
+    CreateProject {
+        project: NewProject,
+    },
+    CreateFolder {
+        device: String,
+        path: String,
+    },
+    SetSetting {
+        key: String,
+        value: String,
+    },
+    AnswerStep {
+        project: String,
+        step: String,
+        target: String,
+        reply: Reply,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_round_trips_through_one_json_line() -> Result<(), serde_json::Error> {
+        let s = || "a\nb".to_string();
+        let replies = [
+            Reply::Allow,
+            Reply::Deny { reason: s() },
+            Reply::Text { text: s() },
+            Reply::Answers {
+                answers: BTreeMap::from([(s(), vec![s()])]),
+            },
+            Reply::Yes { text: s() },
+            Reply::No { reason: s() },
+            Reply::Choice { index: 1, text: s() },
+        ];
+        let project = NewProject {
+            name: s(),
+            connection: s(),
+            device: s(),
+            folder: s(),
+            extra_connections: vec![s()],
+            extra_devices: vec![DeviceFolder {
+                device: s(),
+                folder: s(),
+            }],
+            system: s(),
+        };
+        let mut actions = vec![
+            Action::ArchiveProject { project: s() },
+            Action::ReturnProject { project: s() },
+            Action::SwitchSystem {
+                project: s(),
+                system: s(),
+            },
+            Action::WithdrawDevice { device: s() },
+            Action::ReconnectDevice { device: s() },
+            Action::ConnectEnvironment { name: s() },
+            Action::DisconnectEnvironment { name: s() },
+            Action::ArchiveSystem { name: s() },
+            Action::CopySystem {
+                source: s(),
+                name: s(),
+                owner_word: Some(s()),
+            },
+            Action::CopySystem {
+                source: s(),
+                name: s(),
+                owner_word: None,
+            },
+            Action::CreateProject { project },
+            Action::CreateFolder { device: s(), path: s() },
+            Action::SetSetting { key: s(), value: s() },
+            Action::AnswerStep {
+                project: s(),
+                step: s(),
+                target: s(),
+                reply: Reply::Yes { text: s() },
+            },
+        ];
+        actions.extend(replies.map(|reply| Action::Answer {
+            notification: s(),
+            reply,
+        }));
+        for action in actions {
+            let line = serde_json::to_string(&action)?;
+            assert!(!line.contains('\n'), "{line}");
+            assert_eq!(serde_json::from_str::<Action>(&line)?, action);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_action_is_refused() {
+        assert!(serde_json::from_str::<Action>(r#"{"action":"unknown"}"#).is_err());
+    }
+}

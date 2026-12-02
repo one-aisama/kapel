@@ -1,0 +1,352 @@
+//! The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133).
+
+use std::time::Duration;
+
+use kapel_device::sshrun::{self, SshOutput};
+use kapel_device::{Os, linux_script, quote_sh};
+use kapel_gate::steps::{Gate, outcome_of};
+use kapel_model::RunOutcome;
+use kapel_runs::local::Step;
+
+use crate::remoteclone::RemoteRepo;
+use crate::remotesandbox::sandbox_words;
+
+/// How long the home question and the probe may take.
+const SHORT_SECS: u64 = 120;
+
+/// The quoted sandbox words to put before a command run in `folder` on the device. `None` if
+/// the device cannot be asked or the sandbox does not work: a step never runs unsandboxed.
+pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
+    let ask = |script: &str| -> Option<SshOutput> {
+        let limit = Duration::from_secs(SHORT_SECS);
+        sshrun::run(&remote.device.target, &linux_script(script), b"", limit).ok()
+    };
+    let home = ask(r#"printf %s "$HOME""#)?;
+    let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
+    let (root, project) = (&remote.device.root, &remote.project);
+    let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
+    let wrap = sandbox_words(&home, folder, &cargo, &build)?;
+    let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
+    let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
+    let probe = ask(&format!(
+        "{make} && cd {} && timeout -k 5 30 {wrap} true",
+        quote_sh(folder)
+    ))?;
+    (probe.code == 0).then_some(wrap)
+}
+
+/// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
+/// goes through the limiter of the device; the connection is cut a little after the step's limit.
+pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
+    if step.timeout_secs == 0 {
+        return None;
+    }
+    let wrap = sandbox_prefix(remote, folder)?;
+    let limiter = if step.heavy {
+        remote.device.limiter.as_slice()
+    } else {
+        &[]
+    };
+    let words: String = limiter.iter().map(|word| format!("{} ", quote_sh(word))).collect();
+    let script = format!(
+        "cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
+        quote_sh(folder),
+        step.timeout_secs,
+        quote_sh(&step.run)
+    );
+    let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
+    let code = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit)
+        .ok()?
+        .code;
+    let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    // 124 is a timeout, 128+N a signal, 255 a lost connection.
+    (!matches!(code, 124 | 129..=192 | 255) && !busy).then_some(code)
+}
+
+/// One prepare of a cargo project in `folder`, outside the sandbox and the limiter (R-077): the
+/// fetch of its dependencies. `false` if it cannot be asked or does not succeed.
+fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
+    let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
+    // From `/`, never the project: cargo and rustup read config and toolchain files of the
+    // working directory, which would run the agent's code outside the sandbox.
+    let dir = quote_sh(folder);
+    let script = format!(
+        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi",
+        quote_sh(&cargo)
+    );
+    let limit = Duration::from_secs(600 + SHORT_SECS);
+    let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
+    done.is_ok_and(|done| done.code == 0)
+}
+
+/// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
+fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
+    let bad = |text: &str| text.contains(['"', '%', '\n']);
+    if step.timeout_secs == 0 || bad(&step.run) || bad(folder) {
+        return None;
+    }
+    let limiter = if step.heavy {
+        remote.device.limiter.as_slice()
+    } else {
+        &[]
+    };
+    let words: String = limiter.iter().map(|word| format!("{word} ")).collect();
+    let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\"", step.run);
+    let code = sshrun::run(
+        &remote.device.target,
+        &command,
+        b"",
+        Duration::from_secs(step.timeout_secs),
+    )
+    .ok()?
+    .code;
+    let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    (!busy).then_some(code)
+}
+
+/// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
+/// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
+/// step without the mark has no result (R-064, R-133).
+pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)]) -> Gate {
+    let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
+    let windows = remote.os == Os::Windows;
+    if !windows && !prepare(remote, folder) {
+        return gate;
+    }
+    for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
+        result.exit = match (windows, marked) {
+            (false, _) => run_step(remote, folder, step),
+            (true, true) => run_windows_step(remote, folder, step),
+            (true, false) => None,
+        };
+        if outcome_of(result.exit) != RunOutcome::Green {
+            break;
+        }
+    }
+    gate
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use kapel_device::sshconfig::SshDevice;
+    use kapel_device::{DeviceId, Kind, Os, SshTarget};
+    use std::path::Path;
+
+    /// The remote of a stand-in ssh that answers by the content of the command: the home question
+    /// gets `home`, any other command is logged and ends with `probe`.
+    fn remote(dir: &Path, home: &str, probe: &str) -> RemoteRepo {
+        let script = format!(
+            "for last; do :; done; case \"$last\" in *printf*) printf %s '{home}';; *) printf '%s\\n' \"$last\" >> '{0}/log'; {probe};; esac",
+            dir.display()
+        );
+        let ssh = dir.join("ssh");
+        // A child sh writes the script, so this process never holds it open for writing.
+        let written = std::process::Command::new("sh")
+            .args(["-c", r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod +x "$1""#, "sh"])
+            .arg(&ssh)
+            .arg(script)
+            .status()
+            .unwrap();
+        assert!(written.success());
+        let target = SshTarget::new("builder", "host.example", dir.join("key"), None).unwrap();
+        let device = SshDevice {
+            id: DeviceId::new("dev-a").unwrap(),
+            target: target.with_program(ssh.to_str().unwrap()),
+            root: "/srv/root".into(),
+            projects: vec!["proj-a".into()],
+            env_version: "0.1".into(),
+            kind: Kind::Own,
+            limiter: vec![],
+            busy_code: 78,
+        };
+        RemoteRepo {
+            device,
+            os: Os::Linux,
+            project: "proj-a".into(),
+        }
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kapel-remoterun-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_good_sandbox_gives_the_quoted_words() {
+        let dir = temp("good");
+        let prefix = sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1").unwrap();
+        assert!(prefix.starts_with("'env' '-i' "), "{prefix}");
+        assert!(prefix.ends_with(" '--'"), "{prefix}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failing_probe_gives_none() {
+        let dir = temp("probe");
+        assert_eq!(
+            sandbox_prefix(&remote(&dir, "/home/u", "exit 1"), "/srv/root/proj-a/U-1"),
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lost_connection_gives_none() {
+        let dir = temp("lost");
+        assert_eq!(
+            sandbox_prefix(&remote(&dir, "/home/u", "exit 255"), "/srv/root/proj-a/U-1"),
+            None
+        );
+        let lost = remote(&dir, "", "exit 0");
+        assert_eq!(sandbox_prefix(&lost, "/srv/root/proj-a/U-1"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_probe_is_the_only_command_sent_after_the_home_question() {
+        let dir = temp("order");
+        sandbox_prefix(&remote(&dir, "/home/u", "exit 0"), "/srv/root/proj-a/U-1");
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("timeout -k 5 30 ") && log.contains("mkdir -p"), "{log}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn step(heavy: bool, timeout_secs: u64) -> Step {
+        Step {
+            name: "s".into(),
+            run: "echo it's".into(),
+            heavy,
+            timeout_secs,
+        }
+    }
+
+    /// A remote whose probe passes and whose step ends with `code`.
+    fn ending(dir: &Path, code: i32) -> RemoteRepo {
+        remote(
+            dir,
+            "/home/u",
+            &format!("case \"$last\" in *mkdir*) exit 0;; esac; exit {code}"),
+        )
+    }
+
+    #[test]
+    fn a_step_is_green_or_red_by_its_code() {
+        let dir = temp("codes");
+        let folder = "/srv/root/proj-a/U-1";
+        assert_eq!(run_step(&ending(&dir, 0), folder, &step(false, 60)), Some(0));
+        assert_eq!(run_step(&ending(&dir, 1), folder, &step(false, 60)), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_timeout_or_a_signal_is_no_result() {
+        let dir = temp("signal");
+        let folder = "/srv/root/proj-a/U-1";
+        for code in [124, 137, 255] {
+            assert_eq!(run_step(&ending(&dir, code), folder, &step(false, 60)), None, "{code}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_busy_code_is_no_result_only_with_the_limiter() {
+        let dir = temp("busy");
+        let folder = "/srv/root/proj-a/U-1";
+        let mut busy = ending(&dir, 78);
+        assert_eq!(run_step(&busy, folder, &step(true, 60)), Some(78));
+        busy.device.limiter = vec!["limit".into(), "--".into()];
+        assert_eq!(run_step(&busy, folder, &step(true, 60)), None);
+        assert_eq!(run_step(&busy, folder, &step(false, 60)), Some(78));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_limiter_words_come_first_only_for_a_heavy_step() {
+        let dir = temp("words");
+        let mut remote = ending(&dir, 0);
+        remote.device.limiter = vec!["limit".into(), "--".into()];
+        let folder = "/srv/root/proj-a/U-1";
+        run_step(&remote, folder, &step(true, 60));
+        run_step(&remote, folder, &step(false, 60));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let runs: Vec<&str> = log.lines().filter(|line| !line.contains("mkdir")).collect();
+        assert_eq!(runs.len(), 2, "{log}");
+        let (limit, timeout) = (runs[0].find("limit"), runs[0].find("timeout -k 5 60 "));
+        assert!(limit.is_some() && limit < timeout, "{log}");
+        assert!(
+            !runs[1].contains("limit") && runs[1].contains("&& timeout -k 5 60 "),
+            "{log}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_zero_timeout_sends_nothing() {
+        let dir = temp("zero");
+        assert_eq!(run_step(&ending(&dir, 0), "/srv/root/proj-a/U-1", &step(true, 0)), None);
+        assert!(!dir.join("log").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_windows_step_not_marked_is_no_result_and_nothing_is_sent() {
+        let dir = temp("unmarked");
+        let mut remote = ending(&dir, 0);
+        remote.os = Os::Windows;
+        let gate = remote_gate(
+            &remote,
+            "C:/w/U-1",
+            &[(step(false, 60), false), (step(false, 60), true)],
+        );
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
+        assert!(!dir.join("log").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_marked_windows_step_is_green_or_red_by_its_code() {
+        let dir = temp("marked");
+        let mut remote = ending(&dir, 0);
+        remote.os = Os::Windows;
+        let marked = [(step(false, 60), true)];
+        assert_eq!(remote_gate(&remote, "C:/w/U-1", &marked).outcome(), RunOutcome::Green);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(
+            log.contains("cd /d \"C:/w/U-1\" && cmd /d /s /c \"echo it's\""),
+            "{log}"
+        );
+        let mut red = ending(&dir, 1);
+        red.os = Os::Windows;
+        assert_eq!(remote_gate(&red, "C:/w/U-1", &marked).outcome(), RunOutcome::Red);
+        let quoted = Step {
+            run: "echo \"x\"".into(),
+            ..step(false, 60)
+        };
+        assert_eq!(remote_gate(&remote, "C:/w/U-1", &[(quoted, true)]).steps[0].exit, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_prepare_is_no_result_and_no_step_is_sent() {
+        let dir = temp("prepare");
+        let probe = "case \"$last\" in *fetch*) exit 1;; esac; exit 0";
+        let remote = remote(&dir, "/home/u", probe);
+        let gate = remote_gate(&remote, "/srv/root/proj-a/U-1", &[(step(false, 60), false)]);
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(
+            log.contains("cargo fetch") && log.contains("/srv/root/proj-a.cargo"),
+            "{log}"
+        );
+        assert!(
+            log.contains("cd / &&") && log.contains("--manifest-path") && !log.contains("cd '/srv"),
+            "{log}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

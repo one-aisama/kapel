@@ -2,7 +2,16 @@
 
 pub mod change;
 pub mod class;
+pub mod codeprompt;
+pub mod coderules;
+pub mod counter;
+pub mod countersignal;
 pub mod devicecheck;
+pub mod generalrules;
 pub mod helpcount;
+pub mod onehome;
 pub mod package;
 pub mod rollback;
+pub mod rulefollowup;
+pub mod rulescore;
+pub mod violation;

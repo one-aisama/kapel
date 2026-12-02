@@ -1,0 +1,283 @@
+//! The units that wait for the center, read from the journal (R-014, R-091, R-119).
+
+use crate::linestart::open_run;
+use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
+use kapel_metrics::kind::RUN_FINISHED;
+use kapel_model::UnitStatus;
+use kapel_plan::PlanFile;
+use serde_json::Value;
+
+/// Why a unit waits for the center.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseKind {
+    Stuck,
+    RunFailed,
+    RolledBack,
+    MergeBlocked,
+    Answered,
+}
+
+impl CaseKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stuck => "stuck",
+            Self::RunFailed => "run_failed",
+            Self::RolledBack => "rolled_back",
+            Self::MergeBlocked => "merge_blocked",
+            Self::Answered => "answered",
+        }
+    }
+}
+
+/// A unit that waits for the center; `seq` is the journal seq of the event that made the case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Case {
+    pub unit: String,
+    pub kind: CaseKind,
+    pub seq: u64,
+}
+
+/// The open cases of the project: at most one per plan unit, in plan order.
+pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
+    let state = State::from_events(events);
+    let handled = |case: &Case| {
+        events.iter().map(Recorded::event).any(|e| {
+            matches!(e.kind.as_str(), "center_decision" | "center_gave_up")
+                && e.project == project
+                && e.unit.as_deref() == Some(case.unit.as_str())
+                && e.cause == Some(case.seq)
+        })
+    };
+    let units = plan.units.iter();
+    let cases = units.filter_map(|u| case_of(events, project, &u.id, state.status_in(project, &u.id)?));
+    cases.filter(|case| !handled(case)).collect()
+}
+
+/// The case of one unit, handled or not.
+fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -> Option<Case> {
+    let case = |kind, seq| {
+        let unit = unit.to_string();
+        Some(Case { unit, kind, seq })
+    };
+    let ours = |e: &Event, kind: &str| e.kind == kind && e.project == project && e.unit.as_deref() == Some(unit);
+    let says = |e: &Event, key: &str, want: &str| {
+        let value = e.data.as_ref().and_then(|d| d.get(key));
+        value.and_then(Value::as_str) == Some(want)
+    };
+    // An asked question comes first: the unit waits for the answer, then for the center to read it.
+    let asked = last_seq(events, |e| ours(e, "center_decision") && says(e, "outcome", "ask"));
+    if let Some(asked) = asked {
+        let answer = last_seq(events, |e| {
+            e.seq > asked && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
+        })?;
+        let read = last_seq(events, |e| e.seq > answer && ours(e, "center_decision")).is_some();
+        let closed = matches!(status, UnitStatus::Done | UnitStatus::Merged | UnitStatus::Dropped);
+        if !read && !closed {
+            return case(CaseKind::Answered, answer);
+        }
+    }
+    let latest = |kind: &str| {
+        last_seq(events, |e| {
+            e.kind == kind && e.project == project && e.unit.as_deref() == Some(unit)
+        })
+    };
+    let moved = latest(STATUS_KIND)?;
+    match status {
+        UnitStatus::Stuck => case(CaseKind::Stuck, moved),
+        UnitStatus::RolledBack => case(CaseKind::RolledBack, moved),
+        UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() => {
+            case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
+        }
+        UnitStatus::InMergeQueue => {
+            let blocked = last_seq(events, |e| e.seq > moved && ours(e, "merge_blocked"))?;
+            case(CaseKind::MergeBlocked, blocked)
+        }
+        _ => None,
+    }
+}
+
+/// The seq of the last event that is `wanted`.
+fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64> {
+    let mut back = events.iter().rev().map(Recorded::event);
+    back.find(|e| wanted(e)).map(|e| e.seq)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::draft_in;
+    use crate::runevents::{record_run_finished, record_run_started};
+    use crate::status::{record_move_in, status_event_in};
+    use crate::testdir::TestDir;
+    use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck};
+    use kapel_core::core::Core;
+    use kapel_model::{Role, RunOutcome};
+    use kapel_plan::{MoveProof, parse_plan};
+    use kapel_runs::run::RunId;
+    use serde_json::json;
+
+    type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn journal(name: &str) -> R<(TestDir, Core)> {
+        let dir = TestDir::new("centercase", name)?;
+        let core = Core::open(&dir.join("j.jsonl"))?;
+        Ok((dir, core))
+    }
+
+    /// Moves the unit along `path`; gives the seq of the last status event.
+    fn moves(core: &mut Core, unit: &str, path: &[UnitStatus]) -> R<u64> {
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let mut seq = 0;
+        for to in path {
+            let moved =
+                record_move_in(core, "kapel", unit, *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            seq = moved.event().seq;
+        }
+        Ok(seq)
+    }
+
+    /// Records an event of `project` about `unit`; gives its seq.
+    fn note(core: &mut Core, kind: &str, project: &str, unit: &str, data: Value) -> R<u64> {
+        let mut event = draft_in("kapel", kind, Role::Program, Some(unit), data);
+        event.project = project.to_string();
+        Ok(core.record(event)?.event().seq)
+    }
+
+    /// The open cases as "unit kind seq"; the plan lists U-2 before U-1.
+    fn cases(core: &Core, project: &str) -> R<Vec<String>> {
+        let unit = |id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
+        let plan = parse_plan(&format!("wave=1\n{}{}", unit("U-2"), unit("U-1"))).map_err(|e| format!("{e:?}"))?;
+        let found = open_cases(core.events_after(0), project, &plan).into_iter();
+        Ok(found
+            .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
+            .collect())
+    }
+
+    #[test]
+    fn stuck_and_rolled_back_units_are_cases_in_plan_order() -> R {
+        let (_dir, mut core) = journal("status")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let path = [InList, Running, AtGate, InMergeQueue, Merged, RolledBack];
+        let back = moves(&mut core, "U-2", &path)?;
+        let want = [format!("U-2 rolled_back {back}"), format!("U-1 stuck {stuck}")];
+        assert_eq!(cases(&core, "kapel")?, want);
+        Ok(())
+    }
+
+    #[test]
+    fn two_projects_sharing_a_unit_id_do_not_mix_their_cases() -> R {
+        let (_dir, mut core) = journal("two")?;
+        moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        core.record(
+            status_event_in("other", "U-1", None, InList, Role::Program, &proof).map_err(|e| format!("{e:?}"))?,
+        )?;
+        assert_eq!(cases(&core, "other")?, Vec::<String>::new());
+        record_run_started(&mut core, "other", RunId(1), "U-1", "d")?;
+        assert!(open_run(core.events_after(0), "kapel", "U-1").is_none());
+        assert!(open_run(core.events_after(0), "other", "U-1").is_some());
+        assert_eq!(cases(&core, "kapel")?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_finished_run_is_a_failed_one_only_without_an_open_run() -> R {
+        let (_dir, mut core) = journal("run")?;
+        moves(&mut core, "U-1", &[InList, Running])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        for run in [RunId(1), RunId(2)] {
+            record_run_started(&mut core, "kapel", run, "U-1", "d")?;
+            assert!(cases(&core, "kapel")?.is_empty());
+            record_run_finished(&mut core, "kapel", run, "U-1", Some("d"), RunOutcome::NoResult)?;
+            let finished = core.next_seq()? - 1;
+            assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {finished}")]);
+        }
+        let gate = moves(&mut core, "U-1", &[AtGate])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {gate}")]);
+        record_run_started(&mut core, "kapel", RunId(3), "U-1", "d")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_case_is_handled_only_by_a_matching_center_event() -> R {
+        let (_dir, mut core) = journal("handled")?;
+        let first = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        for kind in ["center_decision", "center_gave_up"] {
+            let seq = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+            let open = [format!("U-1 stuck {seq}")];
+            for (event_kind, project, unit, cause, handles) in [
+                ("note", "kapel", "U-1", Some(seq), false),
+                (kind, "other", "U-1", Some(seq), false),
+                (kind, "kapel", "U-2", Some(seq), false),
+                (kind, "kapel", "U-1", Some(first), false),
+                (kind, "kapel", "U-1", Some(seq), true),
+            ] {
+                let mut event = draft_in("kapel", event_kind, Role::Program, Some(unit), json!({}));
+                (event.project, event.cause) = (project.to_string(), cause);
+                core.record(event)?;
+                let want: &[String] = if handles { &[] } else { &open };
+                assert_eq!(cases(&core, "kapel")?, want, "{event_kind} {project} {unit} {cause:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_blocked_merge_is_a_case_until_the_unit_moves_on() -> R {
+        let (_dir, mut core) = journal("blocked")?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate])?;
+        note(&mut core, "merge_blocked", "kapel", "U-1", json!({}))?;
+        moves(&mut core, "U-1", &[InMergeQueue])?;
+        note(&mut core, "merge_blocked", "other", "U-1", json!({}))?;
+        note(&mut core, "merge_blocked", "kapel", "U-2", json!({}))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        for _ in 0..2 {
+            let seq = note(&mut core, "merge_blocked", "kapel", "U-1", json!({}))?;
+            assert_eq!(cases(&core, "kapel")?, [format!("U-1 merge_blocked {seq}")]);
+        }
+        moves(&mut core, "U-1", &[Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_asked_unit_waits_then_is_answered_until_the_next_decision() -> R {
+        let (_dir, mut core) = journal("asked")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let (stuck, ask) = ([format!("U-1 stuck {stuck}")], json!({"outcome": "ask"}));
+        let release = |unit: &str| json!({"unit_to_release": unit});
+        note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
+        note(&mut core, "center_decision", "other", "U-1", ask.clone())?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        note(&mut core, "center_decision", "kapel", "U-1", ask.clone())?;
+        note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-2"))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let answer = note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
+        note(&mut core, "center_decision", "other", "U-1", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 answered {answer}")]);
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("U-1"), json!({}));
+        gave_up.cause = Some(answer);
+        core.record(gave_up)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        note(
+            &mut core,
+            "center_decision",
+            "kapel",
+            "U-1",
+            json!({"outcome": "rework"}),
+        )?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        note(&mut core, "center_decision", "kapel", "U-1", ask)?;
+        note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+}

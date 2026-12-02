@@ -1,15 +1,25 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
+use kapel::detach::{RELAY, relay, start_core};
+use kapel::drive::{Driver, TURN, serve_loop};
+use kapel::localconfig::local_config_text;
+use kapel::localdevices::{connect_device, list_devices};
+use kapel::projectfiles::load_project;
+use kapel::serve::{local_driver, pages};
+use kapel::stop::stop;
+use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
+use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::protocol::Response;
-use kapel_core::server::{request, serve};
+use kapel_core::server::request;
+use kapel_project::card::ProjectKind;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] | status [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -18,35 +28,169 @@ enum Command {
     Serve {
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
+        /// The folder of the project whose build loop the core runs.
+        project: Option<PathBuf>,
+        /// The ssh device the project is built on.
+        device: Option<String>,
+    },
+    Start {
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
     },
     Status {
         socket: Option<PathBuf>,
     },
+    Stop {
+        socket: Option<PathBuf>,
+    },
+    Register {
+        project: PathBuf,
+        kind: ProjectKind,
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
+    Step {
+        step: String,
+        project: PathBuf,
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
+    DeviceList,
+    DeviceConnect {
+        id: String,
+        project: PathBuf,
+        journal: Option<PathBuf>,
+    },
+    /// Hidden: how `start` launches the core on Windows.
+    Relay,
 }
 
 /// Parses the arguments after the program name; the error is the usage text.
 fn parse(args: &[String]) -> Result<Command, &'static str> {
     let mut rest = args.iter().skip(1).map(String::as_str);
     let name = rest.next();
-    let (mut journal, mut socket) = (None, None);
-    while let Some(flag) = rest.next().filter(|_| matches!(name, Some("serve" | "status"))) {
+    if name == Some("device") {
+        return parse_device(rest);
+    }
+    let step = if name == Some("step") {
+        rest.next().map(String::from)
+    } else {
+        None
+    };
+    let (mut journal, mut socket, mut project, mut kind, mut device) = (None, None, None, None, None);
+    while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
-            "--journal" if name == Some("serve") => journal = Some(value),
+            "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
+            "--project" if matches!(name, Some("serve" | "register" | "step")) => project = Some(value),
+            "--device" if name == Some("serve") => device = Some(value.to_str().ok_or(USAGE)?.to_string()),
+            "--kind" if name == Some("register") => {
+                kind = Some(match value.to_str() {
+                    Some("new") => ProjectKind::New,
+                    Some("existing") => ProjectKind::Existing,
+                    _ => return Err(USAGE),
+                })
+            }
             _ => return Err(USAGE),
         }
     }
+    if device.is_some() && project.is_none() {
+        return Err(USAGE);
+    }
     match name {
         None | Some("--version") if rest.next().is_none() => Ok(Command::Version),
-        Some("serve") => Ok(Command::Serve { journal, socket }),
+        Some("serve") => Ok(Command::Serve {
+            journal,
+            socket,
+            project,
+            device,
+        }),
+        Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
+        Some("stop") => Ok(Command::Stop { socket }),
+        Some("register") => Ok(Command::Register {
+            project: project.ok_or(USAGE)?,
+            kind: kind.ok_or(USAGE)?,
+            journal,
+            socket,
+        }),
+        Some("step") => Ok(Command::Step {
+            step: step.ok_or(USAGE)?,
+            project: project.ok_or(USAGE)?,
+            journal,
+            socket,
+        }),
+        Some(RELAY) => Ok(Command::Relay),
         _ => Err(USAGE),
     }
 }
 
-/// Journal and socket paths from the user data and runtime directories; `None` without a home directory.
+/// Parses the arguments after `device`.
+fn parse_device<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Command, &'static str> {
+    match rest.next() {
+        Some("list") if rest.next().is_none() => Ok(Command::DeviceList),
+        Some("connect") => {
+            let id = rest.next().filter(|id| !id.starts_with('-')).ok_or(USAGE)?;
+            let (mut project, mut journal) = (None, None);
+            while let Some(flag) = rest.next() {
+                let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
+                match flag {
+                    "--project" => project = Some(value),
+                    "--journal" => journal = Some(value),
+                    _ => return Err(USAGE),
+                }
+            }
+            Ok(Command::DeviceConnect {
+                id: id.to_string(),
+                project: project.ok_or(USAGE)?,
+                journal,
+            })
+        }
+        _ => Err(USAGE),
+    }
+}
+
+/// Writes the ssh devices of the local config, one per line; exit code 1 when the config cannot be read.
+fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i32 {
+    match local_config_text(env).and_then(|config| list_devices(&config)) {
+        Ok(lines) => {
+            for line in lines {
+                let _ = writeln!(out, "{line}");
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("kapel device list: {e}");
+            1
+        }
+    }
+}
+
+/// Connects the device for the project of `project` on the journal of a stopped core, as `register` does.
+fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
+    let name = load_project(project)?.file.name;
+    let config = local_config_text(&|k| std::env::var(k).ok())?;
+    on_stopped_core(journal, socket, |core| connect_device(core, &config, id, &name))
+}
+
+/// Journal and socket paths by the rules of this system; `None` without a home directory.
 fn default_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
+    if cfg!(windows) {
+        windows_paths(env)
+    } else {
+        unix_paths(env)
+    }
+}
+
+/// Windows rules: both files in the per-user local data directory.
+fn windows_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
+    let dir = PathBuf::from(env("LOCALAPPDATA")?).join("kapel");
+    Some((dir.join("journal.jsonl"), dir.join("core.sock")))
+}
+
+/// Unix rules: the user data and runtime directories.
+fn unix_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
     let data = env("XDG_DATA_HOME").map_or_else(
         || env("HOME").map(|h| PathBuf::from(h).join(".local/share")),
         |d| Some(d.into()),
@@ -55,16 +199,77 @@ fn default_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathB
     Some((data.join("kapel/journal.jsonl"), runtime.join("kapel/core.sock")))
 }
 
-/// Opens the core on `journal` and serves it on `socket` until `stop` is set.
-fn serve_core(journal: &Path, socket: &Path, stop: Arc<AtomicBool>) -> Result<(), String> {
+/// Makes the driver on the opened core, so what it journals is in the served journal.
+type DriverBuilder = Box<dyn FnOnce(&mut Core) -> Result<Driver, String>>;
+
+/// Opens the core on `journal` and serves it on `socket` until `stop` is set, turning the driver if one is built.
+fn serve_core(
+    journal: &Path,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    build: Option<DriverBuilder>,
+) -> Result<(), String> {
     for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+    if UnixStream::connect(socket).is_ok() {
         return Err(format!("a core is already running on {}", socket.display()));
     }
-    let core = Core::open(journal).map_err(|e| e.to_string())?;
-    serve(core, socket, stop).map_err(|e| e.to_string())
+    let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
+    let config = local_config_text(&|name| std::env::var(name).ok())?;
+    let pairs = kapel::wire_secrets::secrets(env, &config)?;
+    let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
+    let driver = build.map(|build| build(&mut core)).transpose()?;
+    let pages = pages(driver.as_ref());
+    serve_loop(core, socket, stop, TURN, driver, pages).map_err(|e| e.to_string())
+}
+
+/// Makes sure a core answers on `socket`, starting a detached one if none does; exit code 1 when it cannot.
+fn start(journal: &Path, socket: &Path) -> i32 {
+    if UnixStream::connect(socket).is_ok() {
+        println!("kapel core is already running");
+        return 0;
+    }
+    let log = journal.with_file_name("core.log");
+    match launch(journal, socket, &log) {
+        Ok(pid) => {
+            println!("kapel core started, pid {pid}");
+            0
+        }
+        Err(e) => {
+            eprintln!("kapel start: {e}; see {}", log.display());
+            1
+        }
+    }
+}
+
+/// Starts `serve` and waits for its socket; a core that does not get there is killed.
+fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
+    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let args = [
+        "serve".into(),
+        "--journal".into(),
+        journal.into(),
+        "--socket".into(),
+        socket.into(),
+    ];
+    // Windows gets longer: the start goes through PowerShell, which is slow to start.
+    let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
+    let mut core = start_core(&std::env::current_exe()?, &args, log, deadline)?;
+    // The deadline is checked after a try: `start_core` may return at or past it with a healthy core.
+    while core.may_be_running() {
+        if UnixStream::connect(socket).is_ok() {
+            return Ok(core.pid);
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    core.kill();
+    Err(std::io::Error::other("the core did not start"))
 }
 
 /// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when no core answers.
@@ -73,14 +278,17 @@ fn status(socket: &Path, out: &mut impl Write) -> i32 {
         .ok()
         .and_then(|lines| {
             lines.iter().find_map(|l| match serde_json::from_str(l) {
-                Ok(Response::State { units, .. }) => Some(units),
+                Ok(Response::State { units, journal_fault }) => Some((units, journal_fault)),
                 _ => None,
             })
         });
-    let Some(units) = state else {
+    let Some((units, fault)) = state else {
         drop(writeln!(out, "kapel core is not running"));
         return 3;
     };
+    if let Some(line) = kapel::wire_health::fault_line(fault.as_deref()) {
+        let _ = writeln!(out, "{line}");
+    }
     for unit in units {
         let status = serde_json::to_value(unit.status).ok();
         let _ = writeln!(
@@ -99,23 +307,43 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     });
-    let (default_journal, default_socket) = default_paths(&|k| std::env::var(k).ok()).unzip();
+    let defaults = default_paths(&|k| std::env::var(k).ok());
+    let (default_journal, default_socket) = defaults.clone().unzip();
+    let paths = |journal: Option<PathBuf>, socket: Option<PathBuf>| {
+        journal
+            .or(defaults.clone().map(|d| d.0))
+            .zip(socket.or(defaults.clone().map(|d| d.1)))
+    };
     let code = match command {
         Command::Version => {
             println!("kapel {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        Command::Serve { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
-            (Some(journal), Some(socket)) => serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)))
-                .map_or_else(
+        Command::Serve {
+            journal,
+            socket,
+            project,
+            device,
+        } => match (journal.or(default_journal), socket.or(default_socket)) {
+            (Some(journal), Some(socket)) => {
+                let build = project.map(|dir| -> DriverBuilder { Box::new(|core| local_driver(core, dir, device)) });
+                serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build).map_or_else(
                     |e| {
                         eprintln!("kapel serve: {e}");
                         1
                     },
                     |()| 0,
-                ),
+                )
+            }
             _ => {
                 eprintln!("kapel serve: no home directory; pass --journal and --socket");
+                2
+            }
+        },
+        Command::Start { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
+            (Some(journal), Some(socket)) => start(&journal, &socket),
+            _ => {
+                eprintln!("kapel start: no home directory; pass --journal and --socket");
                 2
             }
         },
@@ -126,6 +354,32 @@ fn main() {
                 2
             }
         },
+        Command::Register {
+            project,
+            kind,
+            journal,
+            socket,
+        } => run("register", paths(journal, socket), |j, s| {
+            register(j, s, &project, kind)
+        }),
+        Command::Step {
+            step,
+            project,
+            journal,
+            socket,
+        } => run("step", paths(journal, socket), |j, s| run_step(j, s, &project, &step)),
+        Command::DeviceList => device_list(&|k| std::env::var(k).ok(), &mut std::io::stdout()),
+        Command::DeviceConnect { id, project, journal } => run("device connect", paths(journal, None), |j, s| {
+            device_connect(j, s, &id, &project)
+        }),
+        Command::Relay => relay().map_or(1, |()| 0),
+        Command::Stop { socket } => match socket.or(default_socket) {
+            Some(socket) => stop(&socket, &mut std::io::stdout()),
+            None => {
+                eprintln!("kapel stop: no home directory; pass --socket");
+                2
+            }
+        },
     };
     std::process::exit(code);
 }
@@ -133,6 +387,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_core::channel::is_socket;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -146,7 +401,9 @@ mod tests {
             parse(&args(&["kapel", "serve"])),
             Ok(Command::Serve {
                 journal: None,
-                socket: None
+                socket: None,
+                project: None,
+                device: None
             })
         );
         let flags = parse(&args(&["kapel", "serve", "--journal", "j", "--socket", "s"]));
@@ -154,9 +411,23 @@ mod tests {
             flags,
             Ok(Command::Serve {
                 journal: Some("j".into()),
-                socket: Some("s".into())
+                socket: Some("s".into()),
+                project: None,
+                device: None
             })
         );
+        let project = parse(&args(&["kapel", "serve", "--project", "d"]));
+        assert_eq!(
+            project,
+            Ok(Command::Serve {
+                journal: None,
+                socket: None,
+                project: Some("d".into()),
+                device: None
+            })
+        );
+        let device = parse(&args(&["kapel", "serve", "--project", "d", "--device", "x"]));
+        assert!(matches!(device, Ok(Command::Serve { device: Some(_), .. })));
         let status = parse(&args(&["kapel", "status", "--socket", "s"]));
         assert_eq!(
             status,
@@ -164,35 +435,134 @@ mod tests {
                 socket: Some("s".into())
             })
         );
+        let stop = parse(&args(&["kapel", "stop", "--socket", "s"]));
+        assert_eq!(
+            stop,
+            Ok(Command::Stop {
+                socket: Some("s".into())
+            })
+        );
+        let (reg, step) = (
+            parse(&args(&[
+                "kapel",
+                "register",
+                "--project",
+                "d",
+                "--kind",
+                "existing",
+                "--socket",
+                "s",
+            ])),
+            parse(&args(&["kapel", "step", "stack", "--project", "d", "--journal", "j"])),
+        );
+        assert_eq!(
+            reg,
+            Ok(Command::Register {
+                project: "d".into(),
+                kind: ProjectKind::Existing,
+                journal: None,
+                socket: Some("s".into())
+            })
+        );
+        assert_eq!(
+            step,
+            Ok(Command::Step {
+                step: "stack".into(),
+                project: "d".into(),
+                journal: Some("j".into()),
+                socket: None
+            })
+        );
         for bad in [
             &["kapel", "nope"][..],
+            &["kapel", "register", "--project", "d"],
+            &["kapel", "register", "--kind", "new"],
+            &["kapel", "register", "--project", "d", "--kind", "old"],
+            &["kapel", "step", "--project", "d"],
+            &["kapel", "step", "stack"],
+            &["kapel", "step", "stack", "--project", "d", "--kind", "new"],
             &["kapel", "status", "--journal", "j"],
+            &["kapel", "stop", "--journal", "j"],
             &["kapel", "serve", "--socket"],
+            &["kapel", "status", "--project", "d"],
+            &["kapel", "start", "--project", "d"],
+            &["kapel", "serve", "--device", "x"],
+            &["kapel", "register", "--project", "d", "--kind", "new", "--device", "x"],
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE));
         }
     }
 
     #[test]
-    fn default_paths_follow_the_xdg_variables_then_home() {
+    fn parses_the_device_commands_and_rejects_the_rest() {
+        assert_eq!(parse(&args(&["kapel", "device", "list"])), Ok(Command::DeviceList));
+        for (flags, journal) in [(&[][..], None), (&["--journal", "j"][..], Some("j".into()))] {
+            let mut line = args(&["kapel", "device", "connect", "dev-a", "--project", "d"]);
+            line.extend(args(flags));
+            let expected = Command::DeviceConnect {
+                id: "dev-a".into(),
+                project: "d".into(),
+                journal,
+            };
+            assert_eq!(parse(&line), Ok(expected));
+        }
+        for bad in [
+            &["kapel", "device"][..],
+            &["kapel", "device", "nope"],
+            &["kapel", "device", "list", "--journal", "j"],
+            &["kapel", "device", "connect"],
+            &["kapel", "device", "connect", "--project", "d"],
+            &["kapel", "device", "connect", "dev-a"],
+            &["kapel", "device", "connect", "dev-a", "--project"],
+            &["kapel", "device", "connect", "dev-a", "--project", "d", "--kind", "new"],
+        ] {
+            assert_eq!(parse(&args(bad)), Err(USAGE));
+        }
+    }
+
+    #[test]
+    fn unix_paths_follow_the_xdg_variables_then_home() {
         let xdg = |k: &str| {
             (k == "XDG_DATA_HOME")
                 .then(|| "/d".to_string())
                 .or((k == "XDG_RUNTIME_DIR").then(|| "/r".to_string()))
         };
         assert_eq!(
-            default_paths(&xdg),
+            unix_paths(&xdg),
             Some(("/d/kapel/journal.jsonl".into(), "/r/kapel/core.sock".into()))
         );
         let home = |k: &str| (k == "HOME").then(|| "/h".to_string());
         assert_eq!(
-            default_paths(&home),
+            unix_paths(&home),
             Some((
                 "/h/.local/share/kapel/journal.jsonl".into(),
                 "/h/.local/share/kapel/core.sock".into()
             ))
         );
-        assert_eq!(default_paths(&|_| None), None);
+        assert_eq!(unix_paths(&|_| None), None);
+    }
+
+    #[test]
+    fn windows_paths_are_in_the_local_app_data() {
+        let local = |k: &str| (k == "LOCALAPPDATA").then(|| "local".to_string());
+        let dir = PathBuf::from("local").join("kapel");
+        assert_eq!(
+            windows_paths(&local),
+            Some((dir.join("journal.jsonl"), dir.join("core.sock")))
+        );
+        let home = |k: &str| (k == "HOME").then(|| "/h".to_string());
+        assert_eq!(windows_paths(&home), None);
+    }
+
+    #[test]
+    fn default_paths_pick_the_rules_of_this_system() {
+        let all = |k: &str| Some(format!("/{k}"));
+        let expected = if cfg!(windows) {
+            windows_paths(&all)
+        } else {
+            unix_paths(&all)
+        };
+        assert_eq!(default_paths(&all), expected);
     }
 
     /// A test folder that is removed when it goes out of scope, also after a failed assert.
@@ -230,8 +600,8 @@ mod tests {
         drop(core);
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
-        let server = std::thread::spawn(move || serve_core(&j, &s, flag));
-        while !socket.exists() && !server.is_finished() {
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
+        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut out = Vec::new();
@@ -244,16 +614,37 @@ mod tests {
     }
 
     #[test]
+    fn a_served_core_answers_the_projects_page() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("pages")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
+        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let query = r#"{"type":"page","query":{"query":"projects"}}"#;
+        let answer = request(&socket, query, Duration::from_secs(5));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let served = server.join().map_err(|_| "server thread panicked")?;
+        served?;
+        let lines = answer?;
+        let page = lines.get(1).ok_or("no answer")?;
+        assert!(matches!(serde_json::from_str(page)?, Response::Page { .. }), "{page}");
+        Ok(())
+    }
+
+    #[test]
     fn a_second_serve_is_refused_and_leaves_the_journal_intact() -> Result<(), Box<dyn std::error::Error>> {
         let dir = temp("twice")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
-        let server = std::thread::spawn(move || serve_core(&j, &s, flag));
-        while !socket.exists() && !server.is_finished() {
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
+        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)));
+        let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), None);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let served = server.join().map_err(|_| "server thread panicked")?;
         served?;
@@ -262,6 +653,23 @@ mod tests {
         let seqs: Vec<u64> = core.events_after(0).iter().map(|r| r.event().seq).collect();
         assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
         assert!(seqs.len() >= 3);
+        Ok(())
+    }
+
+    #[test]
+    fn device_list_writes_the_devices_of_the_local_config() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("devices")?;
+        std::fs::create_dir_all(dir.join("kapel"))?;
+        let config = format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'user'\naddress = 'host'\nkey = '{}'\n\
+             root = '/work'\nprojects = ['proj-a']\nenv_version = '0.1'\n",
+            dir.join("test-key").display()
+        );
+        std::fs::write(dir.join("kapel/config.toml"), config)?;
+        let env = |k: &str| (k == "XDG_CONFIG_HOME").then(|| dir.display().to_string());
+        let mut out = Vec::new();
+        let code = device_list(&env, &mut out);
+        assert_eq!((code, String::from_utf8(out)?), (0, "dev-a own proj-a\n".to_string()));
         Ok(())
     }
 

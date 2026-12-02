@@ -1,0 +1,773 @@
+//! Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058).
+
+use std::collections::BTreeMap;
+use std::mem::take;
+use std::path::Path;
+use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kapel_core::core::Core;
+use kapel_device::card::Os;
+use kapel_gate::reviewtask::parse_verdict;
+use kapel_gate::steps::Gate;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
+use kapel_runs::local::GateRun;
+use kapel_runs::run::RunId;
+use kapel_wire::buildloop::Signal;
+use kapel_wire::gatefp::gate_env_key;
+use kapel_wire::linestart::open_run;
+use kapel_wire::reviewfacts::unit_verdict;
+use kapel_wire::systemchecks::system_checks;
+
+use crate::limiterwait::{SlotDesk, is_busy};
+use crate::reviewjournal::accepted_hand_in;
+use crate::wire_weakening::{Next, next, second_reviewer};
+
+/// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
+const RETRY_SECS: u64 = 5;
+
+/// What every pending review of one project shares.
+pub struct ReviewCtx<'a> {
+    pub repo: &'a Path,
+    pub project: &'a str,
+    pub env_version: &'a str,
+    pub system: Os,
+}
+
+/// Starts the gate of a unit's commit; gets the journal, as the core is borrowed during the call.
+pub type SpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str) -> JoinHandle<GateRun> + 'a;
+
+struct Pending {
+    commit: String,
+    base: String,
+    thread: Option<JoinHandle<GateRun>>,
+    /// The wait for the limiter, kept from the first busy answer until an attempt that is not busy.
+    wait: Option<SlotDesk>,
+    gate: Option<Gate>,
+    /// The package version of the unit's system when the gate started.
+    version: Option<u32>,
+    /// The reviewer's number, whether it passed the commit, and its reasons.
+    answer: Option<(String, bool, String)>,
+    /// Whether the second reviewer of weakened tests was asked for, and its verdict and reasons.
+    asked: bool,
+    second: Option<(bool, String)>,
+}
+
+/// The pending review of each unit.
+#[derive(Default)]
+pub struct Reviews {
+    pending: BTreeMap<String, Pending>,
+}
+
+impl Reviews {
+    pub fn handed_in(&mut self, unit: &str, commit: &str, base: &str) {
+        let review = Pending {
+            commit: commit.to_owned(),
+            base: base.to_owned(),
+            thread: None,
+            wait: None,
+            gate: None,
+            version: None,
+            answer: None,
+            asked: false,
+            second: None,
+        };
+        self.pending.insert(unit.to_owned(), review);
+    }
+
+    pub fn waits_for_review(&self, unit: &str) -> bool {
+        let waits = |review: &Pending| review.answer.is_none() || (review.asked && review.second.is_none());
+        self.pending.get(unit).is_some_and(waits)
+    }
+
+    /// Stores the verdict of the reviewer. No readable answer is never a pass: the unit goes to the center.
+    pub fn answer(
+        &mut self,
+        core: &mut Core,
+        ctx: &ReviewCtx,
+        unit: &str,
+        reviewer: &str,
+        text: Option<&str>,
+    ) -> Option<Signal> {
+        let review = self.pending.get_mut(unit)?;
+        let second = second_reviewer(core.events_after(0), ctx.project, unit, &review.commit);
+        let is_second = second.as_deref() == Some(reviewer);
+        if review.answer.is_some() && !is_second {
+            return None;
+        }
+        let Some((accepted, reasons)) = text.and_then(parse_verdict) else {
+            self.pending.remove(unit);
+            return Some(failed(core, ctx, unit, "the reviewer gave no readable verdict"));
+        };
+        if is_second {
+            review.second = Some((accepted, reasons));
+        } else {
+            review.answer = Some((reviewer.to_owned(), accepted, reasons));
+        }
+        None
+    }
+
+    /// Moves every pending review as far as the journal and its gate thread allow.
+    pub fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SpawnGate<'_>) -> Vec<Signal> {
+        let mut signals = Vec::new();
+        for (unit, mut review) in take(&mut self.pending) {
+            match review.step(core, ctx, &unit, spawn) {
+                Ok(Some(signal)) => {
+                    if matches!(signal, Signal::WeakeningReview { .. }) {
+                        self.pending.insert(unit, review);
+                    }
+                    signals.push(signal);
+                }
+                Ok(None) => {
+                    self.pending.insert(unit, review);
+                }
+                Err(reason) => signals.push(failed(core, ctx, &unit, &reason)),
+            }
+        }
+        signals
+    }
+}
+
+impl Pending {
+    /// The Gated signal once gate and answer are both there; an error ends the review without one.
+    fn step(
+        &mut self,
+        core: &mut Core,
+        ctx: &ReviewCtx,
+        unit: &str,
+        spawn: &mut SpawnGate<'_>,
+    ) -> Result<Option<Signal>, String> {
+        if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
+            return Ok(None);
+        }
+        if self.gate.is_none() {
+            match self.thread.take() {
+                None if self.wait.as_mut().is_some_and(|desk| desk.due(now_secs()).is_empty()) => {}
+                None => {
+                    self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
+                    self.thread = Some(spawn(core.events_after(0), unit, &self.commit));
+                }
+                Some(thread) if thread.is_finished() => {
+                    let run = thread.join().map_err(|_| "the gate thread panicked")?;
+                    if is_busy(&run) {
+                        self.slot_busy(core, ctx, unit);
+                        return Ok(None);
+                    }
+                    self.wait = None;
+                    if let Some(output) = run.prepare_output {
+                        let data = serde_json::json!({"output": output, "gate": "unit"});
+                        let mut event = program_event(ctx, "prepare_failed", unit, data);
+                        event.commit = Some(self.commit.clone());
+                        record(core, event);
+                    }
+                    crate::wire_guard::record_crashes(core, ctx.project, unit, self.version, &run.crashed);
+                    crate::wire_help::record_triggers(core, ctx.project, &run.gate);
+                    self.gate = Some(run.gate);
+                }
+                running => self.thread = running,
+            }
+        }
+        let (Some(gate), Some((reviewer, passed, reasons))) = (&self.gate, &self.answer) else {
+            return Ok(None);
+        };
+        let checks = system_checks(ctx.project, unit, core.events_after(0)).map_err(|error| error.to_string())?;
+        let env_version = gate_env_key(ctx.env_version, &checks);
+        let ctx = &ReviewCtx {
+            env_version: &env_version,
+            ..*ctx
+        };
+        let project = ctx.project;
+        let verdict = unit_verdict(
+            core.events_after(0),
+            project,
+            unit,
+            &self.commit,
+            &env_version,
+            reviewer,
+            *passed,
+            reasons,
+        )
+        .map_err(|error| error.to_string())?;
+        if verdict.accepted() {
+            let unit_commit = (unit, self.commit.as_str(), self.base.as_str());
+            match next(core, ctx, unit_commit, self.asked, self.second.as_ref())? {
+                Next::Gated => {}
+                Next::Wait => return Ok(None),
+                Next::Ask(signal) => {
+                    self.asked = true;
+                    return Ok(Some(*signal));
+                }
+            }
+        }
+        Ok(Some(Signal::Gated {
+            unit: unit.to_owned(),
+            repo: ctx.repo.to_path_buf(),
+            base: self.base.clone(),
+            commit: self.commit.clone(),
+            env_version: env_version.clone(),
+            system: ctx.system,
+            gate: gate.clone(),
+            verdict,
+        }))
+    }
+
+    /// A busy limiter is no gate result: the wait starts anew and is journaled once per hand-in.
+    fn slot_busy(&mut self, core: &mut Core, ctx: &ReviewCtx, unit: &str) {
+        let events = core.events_after(0);
+        let latest = || {
+            let own = events.iter().rev().map(Recorded::event);
+            let mut own = own.filter(|e| e.project == ctx.project && e.unit.as_deref() == Some(unit));
+            own.find_map(|e| e.run.as_deref()?.parse().ok()).map(RunId)
+        };
+        let run = open_run(events, ctx.project, unit).map(|(run, _)| run).or_else(latest);
+        if self.wait.is_none() {
+            let mut event = program_event(ctx, "run_waits", unit, serde_json::json!({"reason": "limiter busy"}));
+            event.run = run.map(|run| run.0.to_string());
+            record(core, event);
+        }
+        // Run numbers start at 1; 0 stands for a unit without a journaled run.
+        let run = run.unwrap_or(RunId(0));
+        let desk = self.wait.get_or_insert_with(|| SlotDesk::new(RETRY_SECS));
+        desk.free(run);
+        desk.busy(run, now_secs());
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Records why the review of a unit ended without a gate result, and sends the unit to the center.
+fn failed(core: &mut Core, ctx: &ReviewCtx, unit: &str, reason: &str) -> Signal {
+    let data = serde_json::json!({"reason": reason});
+    record(core, program_event(ctx, "review_failed", unit, data));
+    Signal::NoHandIn { unit: unit.to_owned() }
+}
+
+fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Value) -> Event {
+    Event {
+        seq: 0,
+        kind: kind.to_owned(),
+        project: ctx.project.to_owned(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: Some(unit.to_owned()),
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(data),
+    }
+}
+
+/// A journal fault stays set in the core; the review goes on.
+fn record(core: &mut Core, event: Event) {
+    let (kind, unit) = (event.kind.clone(), event.unit.clone());
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: {kind} of unit {unit:?} is not recorded: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_gate::steps::StepResult;
+    use serde_json::{Value, json};
+    use std::error::Error;
+    use std::path::PathBuf;
+
+    type R = Result<(), Box<dyn Error>>;
+
+    /// A core on a journal in a temp folder, which is removed on drop.
+    struct Temp(PathBuf, Core);
+
+    impl Temp {
+        fn new(label: &str) -> Result<Self, Box<dyn Error>> {
+            let dir = std::env::temp_dir().join(format!("kapel-reviews-{}-{label}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            let core = Core::open(&dir.join("j.jsonl"))?;
+            Ok(Self(dir, core))
+        }
+
+        fn write(&mut self, kind: &str, role: &str, data: Value) -> R {
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": role}, "data": data});
+            self.1.record(serde_json::from_value(event)?)?;
+            Ok(())
+        }
+
+        fn hand_in(&mut self) -> R {
+            let data = json!({"unit": "U-1", "commit": "c1", "session": "1"});
+            self.write("result_handed_in", "executor", data)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn ctx() -> ReviewCtx<'static> {
+        ReviewCtx {
+            repo: Path::new("repo"),
+            project: "p",
+            env_version: "env-1",
+            system: Os::Linux,
+        }
+    }
+
+    fn green() -> Gate {
+        let name = "test".to_owned();
+        Gate {
+            steps: vec![StepResult { name, exit: Some(0) }],
+        }
+    }
+
+    fn green_run() -> GateRun {
+        GateRun {
+            gate: green(),
+            prepare_output: None,
+            crashed: Vec::new(),
+            limiter_busy: false,
+        }
+    }
+
+    fn handed_in() -> Reviews {
+        let mut reviews = Reviews::default();
+        reviews.handed_in("U-1", "c1", "b0");
+        reviews
+    }
+
+    #[test]
+    fn the_gate_starts_after_the_journalled_hand_in_and_joins_a_pass() -> R {
+        let (mut temp, mut reviews) = (Temp::new("pass")?, handed_in());
+        let mut spawned = Vec::new();
+        let mut spawn = |_: &[Recorded], unit: &str, commit: &str| {
+            spawned.push(format!("{unit} {commit}"));
+            std::thread::spawn(green_run)
+        };
+        assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+        assert!(reviews.pending["U-1"].thread.is_none());
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        assert!(reviews.waits_for_review("U-1"));
+        let early = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        assert_eq!((early, reviews.waits_for_review("U-1")), (None, false));
+        let mut signals = Vec::new();
+        while signals.is_empty() {
+            signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        assert!(
+            matches!(signals.as_slice(), [Signal::Gated { unit, base, commit, gate, verdict, .. }]
+            if unit == "U-1" && base == "b0" && commit == "c1" && *gate == green() && verdict.accepted())
+        );
+        assert_eq!(spawned, ["U-1 c1"]);
+        assert!(reviews.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_prepare_is_recorded_once_and_only_with_its_output() -> R {
+        for (label, output) in [("prepare", Some("no network")), ("silent", None)] {
+            let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
+            temp.hand_in()?;
+            let mut spawn = |_: &[Recorded], _: &str, _: &str| {
+                let prepare_output = output.map(str::to_owned);
+                std::thread::spawn(|| GateRun {
+                    gate: green(),
+                    prepare_output,
+                    crashed: Vec::new(),
+                    limiter_busy: false,
+                })
+            };
+            while reviews.pending["U-1"].gate.is_none() {
+                reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+                std::thread::yield_now();
+            }
+            // A later pass of the same review, still without an answer, records nothing more.
+            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            let events = temp.1.events_after(0).iter().map(Recorded::event);
+            let got: Vec<_> = events
+                .filter(|event| event.kind == "prepare_failed")
+                .map(|e| {
+                    (
+                        e.who.role,
+                        e.project.as_str(),
+                        e.unit.as_deref(),
+                        e.commit.as_deref(),
+                        &e.data,
+                    )
+                })
+                .collect();
+            let data = output.map(|output| Some(json!({"output": output, "gate": "unit"})));
+            let want: Vec<_> = data
+                .iter()
+                .map(|data| (Role::Program, "p", Some("U-1"), Some("c1"), data))
+                .collect();
+            assert_eq!(got, want);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unreadable_answer_sends_the_unit_to_the_center_and_is_recorded() -> R {
+        let (mut temp, mut reviews) = (Temp::new("unreadable")?, handed_in());
+        let signal = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("looks good"));
+        assert_eq!(signal, Some(Signal::NoHandIn { unit: "U-1".into() }));
+        let last = temp.1.events_after(0).last().map(Recorded::event);
+        let last = last.map(|e| (e.kind.as_str(), e.who.role, e.unit.as_deref()));
+        assert_eq!(last, Some(("review_failed", Role::Program, Some("U-1"))));
+        assert_eq!(reviews.answer(&mut temp.1, &ctx(), "U-1", "2", None), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_readable_answer_is_stored_and_the_unit_no_longer_waits_for_a_review() -> R {
+        let (mut temp, mut reviews) = (Temp::new("readable")?, handed_in());
+        assert!(reviews.waits_for_review("U-1"));
+        let signal = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        assert_eq!((signal, reviews.waits_for_review("U-1")), (None, false));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_reviewer_start_sends_the_unit_to_the_center() -> R {
+        let (mut temp, mut reviews) = (Temp::new("rejected")?, handed_in());
+        temp.hand_in()?;
+        temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
+        let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _, _| std::thread::spawn(green_run));
+        assert_eq!(signals, [Signal::NoHandIn { unit: "U-1".into() }]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_crashed_system_check_is_recorded_and_the_unit_is_not_passed() -> R {
+        use kapel_env::change::Actor;
+        use kapel_env::package::{Package, Version};
+        use kapel_runs::local::Crashed;
+        use kapel_system::{edit::Edit, record::Author, system::System};
+        use kapel_wire::systemword::{Asked, change_system, create_system};
+        let (mut temp, mut reviews) = (Temp::new("crash")?, handed_in());
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package,
+        };
+        create_system(&mut temp.1, asked, web).map_err(|e| format!("{e:?}"))?;
+        change_system(&mut temp.1, asked, "web", &Edit::SetLogic("worse".into()), "tweak")
+            .map_err(|e| format!("{e:?}"))?;
+        let given = json!({"seq": 0, "kind": "unit_given_out", "project": "p", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        temp.1.record(serde_json::from_value(given)?)?;
+        temp.hand_in()?;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| {
+            std::thread::spawn(|| GateRun {
+                gate: Gate {
+                    steps: vec![StepResult {
+                        name: "system check style".into(),
+                        exit: Some(-9),
+                    }],
+                },
+                prepare_output: None,
+                crashed: vec![Crashed {
+                    step: "system check style".into(),
+                    exit: -9,
+                }],
+                limiter_busy: false,
+            })
+        };
+        while reviews.pending["U-1"].gate.is_none() {
+            reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        let kinds: Vec<_> = temp.1.events_after(0).iter().map(|r| r.event().kind.clone()).collect();
+        assert!(kinds.contains(&"guard_crashed".to_owned()));
+        assert!(kinds.contains(&"package_restored".to_owned()));
+        assert_ne!(reviews.pending["U-1"].gate, Some(green()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_limiter_is_a_wait_and_the_gate_is_retried() -> R {
+        let (mut temp, mut reviews) = (Temp::new("busy")?, handed_in());
+        temp.hand_in()?;
+        let started = json!({"seq": 0, "kind": "run_started", "project": "p", "unit": "U-1", "run": "7",
+            "device": "d", "who": {"role": "program"}});
+        temp.1.record(serde_json::from_value(started)?)?;
+        let reviewer = json!({"number": "2", "role": "reviewer"});
+        temp.write("session_created", "reviewer", reviewer)?;
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| {
+            spawned += 1;
+            let limiter_busy = spawned < 3;
+            std::thread::spawn(move || GateRun {
+                limiter_busy,
+                ..green_run()
+            })
+        };
+        for _ in 0..2 {
+            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            while reviews.pending["U-1"].thread.is_some() {
+                assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+                std::thread::yield_now();
+            }
+            // Before the wait is due nothing starts.
+            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            assert!(reviews.pending["U-1"].thread.is_none() && reviews.pending["U-1"].gate.is_none());
+            // Move the start of the wait into the past.
+            let review = reviews.pending.get_mut("U-1").ok_or("no review")?;
+            let desk = review.wait.as_mut().ok_or("no wait")?;
+            desk.free(RunId(7));
+            desk.busy(RunId(7), 0);
+        }
+        let mut signals = Vec::new();
+        while signals.is_empty() {
+            signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
+        assert_eq!(spawned, 3);
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let waits: Vec<_> = events.filter(|e| e.kind == "run_waits").collect();
+        let waits: Vec<_> = waits.iter().map(|e| (e.run.as_deref(), &e.data)).collect();
+        assert_eq!(waits, [(Some("7"), &Some(json!({"reason": "limiter busy"})))]);
+        Ok(())
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let who = ["-c", "user.name=t", "-c", "user.email=t"];
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(who)
+            .args(args)
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    }
+
+    fn advance(temp: &mut Temp, reviews: &mut Reviews, until_signal: bool) -> Vec<Signal> {
+        let ctx = ReviewCtx { repo: &temp.0, ..ctx() };
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| std::thread::spawn(green_run);
+        loop {
+            let signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
+            if !until_signal || !signals.is_empty() {
+                return signals;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// A unit that deletes its only test, passed by reviewer 2, and the second reviewer 3 started.
+    fn asked(label: &str) -> Result<(Temp, Reviews), Box<dyn Error>> {
+        let mut temp = Temp::new(label)?;
+        let dir = temp.0.clone();
+        git(&dir, &["init", "-q"])?;
+        std::fs::write(dir.join("a.rs"), "#[test]\nfn a() {\n    assert!(x);\n}\n")?;
+        git(&dir, &["add", "-A"])?;
+        git(&dir, &["commit", "-qm", "base"])?;
+        let base = git(&dir, &["rev-parse", "HEAD"])?;
+        std::fs::write(dir.join("a.rs"), "fn b() {}\n")?;
+        git(&dir, &["commit", "-qam", "unit"])?;
+        let commit = git(&dir, &["rev-parse", "HEAD"])?;
+        temp.write(
+            "result_handed_in",
+            "executor",
+            json!({"unit": "U-1", "commit": commit, "session": "1"}),
+        )?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let mut reviews = Reviews::default();
+        reviews.handed_in("U-1", &commit, &base);
+        let answer = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        assert_eq!(answer, None);
+        let signals = advance(&mut temp, &mut reviews, true);
+        assert!(matches!(signals.as_slice(), [Signal::WeakeningReview { .. }]));
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "3", "role": "reviewer"}),
+        )?;
+        let started = json!({"session": "3", "commit": commit});
+        let event = json!({"seq": 0, "kind": "weakening_review_started", "project": "p", "unit": "U-1",
+            "commit": commit, "who": {"role": "program"}, "data": started});
+        temp.1.record(serde_json::from_value(event)?)?;
+        Ok((temp, reviews))
+    }
+
+    fn weakening_reviews(temp: &Temp) -> Vec<Option<bool>> {
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let found = events.filter(|e| e.kind == "weakening_review");
+        found
+            .map(|e| e.data.as_ref().and_then(|d| d["accepted"].as_bool()))
+            .collect()
+    }
+
+    #[test]
+    fn an_accepted_second_answer_records_the_weakening_review_and_gives_gated() -> R {
+        let (mut temp, mut reviews) = asked("second-pass")?;
+        let answer = reviews.answer(&mut temp.1, &ctx(), "U-1", "3", Some("VERDICT: pass\nok"));
+        assert_eq!(answer, None);
+        let signals = advance(&mut temp, &mut reviews, false);
+        assert!(matches!(signals.as_slice(), [Signal::Gated { verdict, .. }] if verdict.accepted()));
+        assert_eq!(weakening_reviews(&temp), [Some(true)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_ordinary_reviewer_cannot_answer_for_the_second_one() -> R {
+        let (mut temp, mut reviews) = asked("second-number")?;
+        let answer = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nagain"));
+        assert_eq!(answer, None);
+        assert_eq!(advance(&mut temp, &mut reviews, false), []);
+        assert_eq!(
+            (reviews.waits_for_review("U-1"), weakening_reviews(&temp)),
+            (true, vec![])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_second_answer_never_opens_the_weakened_tests_step() -> R {
+        let (mut temp, mut reviews) = asked("second-fail")?;
+        let commit = git(&temp.0, &["rev-parse", "HEAD"])?;
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "3", Some("VERDICT: fail\nweak"));
+        advance(&mut temp, &mut reviews, false);
+        let events = temp.1.events_after(0);
+        let reviewed = crate::wire_weakening::already_reviewed(events, "p", "U-1", &commit, "env-1");
+        assert_eq!((weakening_reviews(&temp), reviewed), (vec![Some(false)], false));
+        Ok(())
+    }
+
+    /// Reviews unit U-1 once more under the journal as it is, and gives the Gated signal's env_version.
+    fn gated_env(temp: &mut Temp) -> Result<String, Box<dyn Error>> {
+        let mut reviews = handed_in();
+        assert_eq!(
+            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine")),
+            None
+        );
+        match advance(temp, &mut reviews, true).as_slice() {
+            [Signal::Gated { env_version, .. }] => Ok(env_version.clone()),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn a_changed_check_text_gives_another_gate_fingerprint() -> R {
+        use kapel_env::change::{Actor, Change};
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_gate::mark::{Fingerprint, GateMark};
+        use kapel_gate::results::RunDecision;
+        use kapel_gate::systemstore::OsResultStore;
+        use kapel_system::{record::Author, system::System};
+        use kapel_wire::systemword::{Asked, change_system_guard, create_system};
+
+        let mut temp = Temp::new("checks")?;
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let element = Element {
+            id: "tests".into(),
+            kind: ElementKind::Check,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "run tests".into(),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![element],
+            docs: vec![],
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package,
+        };
+        create_system(&mut temp.1, asked, web).map_err(|e| format!("{e:?}"))?;
+        let given = json!({"seq": 0, "kind": "unit_given_out", "project": "p", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        temp.1.record(serde_json::from_value(given)?)?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let first = gated_env(&mut temp)?;
+        let edit = Change::Edit {
+            new_text: "run more tests".into(),
+        };
+        change_system_guard(&mut temp.1, asked, "web", "tests", edit, "stricter").map_err(|e| format!("{e:?}"))?;
+        let second = gated_env(&mut temp)?;
+        assert_ne!(first, second);
+        assert!(first.starts_with("env-1+checks:") && second.starts_with("env-1+checks:"));
+        let mut store = OsResultStore::default();
+        let old = Fingerprint::of("c1", &first);
+        store.record(Os::Linux, GateMark::from_gate(&green(), old.clone()));
+        assert_ne!(store.decide(Os::Linux, &old), RunDecision::Start);
+        assert_eq!(
+            store.decide(Os::Linux, &Fingerprint::of("c1", &second)),
+            RunDecision::Start
+        );
+        Ok(())
+    }
+}

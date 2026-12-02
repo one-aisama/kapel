@@ -82,9 +82,13 @@ fn version_command(os: Os, key: &str, name: &str) -> String {
             r#"{PS} "if (Get-Command {name} -ErrorAction SilentlyContinue) {{ '{key}=' + ({name} --version 2>&1 | Select-Object -First 1) }}""#
         )
     } else {
-        format!(
-            r#"if command -v {name} >/dev/null 2>&1; then printf '{key}=%s\n' "$({name} --version 2>&1 | head -n 1)"; fi"#
-        )
+        // socat documents -V, not --version, and its version line is not necessarily the first.
+        let ask = if name == "socat" {
+            "socat -V 2>&1 | grep '^socat version' | head -n 1".to_string()
+        } else {
+            format!("{name} --version 2>&1 | head -n 1")
+        };
+        format!(r#"if command -v {name} >/dev/null 2>&1; then printf '{key}=%s\n' "$({ask})"; fi"#)
     }
 }
 
@@ -136,6 +140,8 @@ pub fn parse_probe(output: &str) -> Result<Probed, ProbeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card::parse_devices;
+    use crate::confirm::{ClaudePin, Verdict, confirm};
 
     const LINUX: &str = "# probe\nos=linux\nos_version=6.1\n\nmemory_mib=16384\ncores=8\ncpu_model=cpu-x\nprogram:git=git version 2.50\nclaude_version=2.1\n";
 
@@ -166,6 +172,36 @@ mod tests {
             probe_plan(Os::Windows, &[]).unwrap()[0]
                 .command
                 .starts_with("powershell")
+        );
+    }
+
+    #[test]
+    fn linux_socat_is_asked_with_capital_v_and_the_version_line() {
+        let command = |os, name: &str| probe_plan(os, &[name.to_string()]).unwrap().swap_remove(3).command;
+        let socat = command(Os::Linux, "socat");
+        let parts = [
+            "command -v socat",
+            "program:socat=",
+            "$(socat -V 2>&1 | grep '^socat version' | head -n 1)",
+        ];
+        assert!(parts.iter().all(|p| socat.contains(p)), "{socat}");
+        assert!(!socat.contains("--version"), "{socat}");
+        assert!(command(Os::Linux, "bwrap").contains("$(bwrap --version 2>&1 | head -n 1)"));
+        assert!(command(Os::Windows, "socat").contains("socat --version"));
+    }
+
+    #[test]
+    fn socat_version_line_confirms_the_card() {
+        let card = "[[device]]\nid = \"dev-a\"\nos = \"linux\"\nos_version = \"6.1\"\nmemory_mib = 16384\nenv_version = \"0.1\"\nprojects = []\nkind = \"own\"\n[device.processor]\ncores = 8\nmodel = \"cpu-x\"\n[device.programs]\nsocat = \"1.8.0\"\n";
+        let probe = LINUX.replace(
+            "program:git=git version 2.50",
+            "program:socat=socat version 1.8.0 on 01 Jan 2000 00:00:00",
+        );
+        let cards = parse_devices(card).unwrap();
+        let pin = ClaudePin("2.1".into());
+        assert_eq!(
+            confirm(&cards[0], &parse_probe(&probe).unwrap(), &pin),
+            Verdict::Confirmed
         );
     }
 

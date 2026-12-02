@@ -23,7 +23,21 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("usage_stop_percent", 99),
     // Seconds added after the usage window resets before agents wake (placeholder, refinable by metrics).
     ("wake_margin_secs", 300),
+    // Longest rules core in lines (R-085).
+    ("rules_core_limit", 200),
+    // Days a project build folder may stay unused before the program removes it (placeholder, refinable by metrics).
+    ("unused_build_days", 7),
+    // Seconds a gate step may run when the project declares no longest time (placeholder, refinable by metrics).
+    ("gate_check_timeout_secs", 600),
+    // Seconds a run may wait before it is raised in the order (R-066).
+    ("run_aging_secs", 600),
 ];
+
+/// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
+pub const PROJECT_WEIGHT_PREFIX: &str = "project_weight_";
+
+/// List settings: known names with no built-in default; the project's system sets the value (R-106).
+pub const LIST_SETTINGS: &[&str] = &["required_systems"];
 
 /// Why a settings operation was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +52,16 @@ pub enum SettingsError {
     SameValue(String),
     #[error("history of {name} does not match: was {was}, current {current}")]
     WasMismatch { name: String, was: u64, current: u64 },
+    #[error("history of {name} does not match: was {was:?}, current {current:?}")]
+    ListWasMismatch {
+        name: String,
+        was: Vec<String>,
+        current: Vec<String>,
+    },
+    #[error("list of {0} must not be empty")]
+    EmptyList(String),
+    #[error("list of {0} must not hold a blank item")]
+    BlankItem(String),
 }
 
 /// One recorded change of a setting.
@@ -52,11 +76,25 @@ pub struct Change {
     pub at_ms: u64,
 }
 
+/// One recorded change of a list setting; `was` is empty when the list was not set before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListChange {
+    pub name: String,
+    pub was: Vec<String>,
+    pub became: Vec<String>,
+    pub who: String,
+    pub why: String,
+    pub at_ms: u64,
+}
+
 /// Current setting values and the history of their changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     values: BTreeMap<String, u64>,
     history: Vec<Change>,
+    lists: BTreeMap<String, Vec<String>>,
+    list_history: Vec<ListChange>,
 }
 
 impl Default for Settings {
@@ -72,12 +110,15 @@ impl Settings {
         Settings {
             values,
             history: Vec::new(),
+            lists: BTreeMap::new(),
+            list_history: Vec::new(),
         }
     }
 
     /// Current value; `None` for an unknown name.
     pub fn get(&self, name: &str) -> Option<u64> {
-        self.values.get(name).copied()
+        let weight = name.starts_with(PROJECT_WEIGHT_PREFIX).then_some(1);
+        self.values.get(name).copied().or(weight)
     }
 
     /// Built-in default; `None` for an unknown name.
@@ -90,12 +131,7 @@ impl Settings {
         let was = self
             .get(name)
             .ok_or_else(|| SettingsError::UnknownName(name.to_string()))?;
-        if who.trim().is_empty() {
-            return Err(SettingsError::EmptyWho);
-        }
-        if why.trim().is_empty() {
-            return Err(SettingsError::EmptyWhy);
-        }
+        check_author(who, why)?;
         if was == new {
             return Err(SettingsError::SameValue(name.to_string()));
         }
@@ -121,6 +157,55 @@ impl Settings {
         self.history.iter().filter(move |c| c.name == name)
     }
 
+    /// Current list value; `None` until set and for an unknown name.
+    pub fn get_list(&self, name: &str) -> Option<&[String]> {
+        self.lists.get(name).map(Vec::as_slice)
+    }
+
+    /// Change a list value and record who, why and when; the order of items is part of the value.
+    pub fn change_list(
+        &mut self,
+        name: &str,
+        new: &[String],
+        who: &str,
+        why: &str,
+        at_ms: u64,
+    ) -> Result<(), SettingsError> {
+        if !LIST_SETTINGS.contains(&name) {
+            return Err(SettingsError::UnknownName(name.to_string()));
+        }
+        check_author(who, why)?;
+        if new.is_empty() {
+            return Err(SettingsError::EmptyList(name.to_string()));
+        }
+        if new.iter().any(|item| item.trim().is_empty()) {
+            return Err(SettingsError::BlankItem(name.to_string()));
+        }
+        if self.get_list(name) == Some(new) {
+            return Err(SettingsError::SameValue(name.to_string()));
+        }
+        let was = self.lists.insert(name.to_string(), new.to_vec()).unwrap_or_default();
+        self.list_history.push(ListChange {
+            name: name.into(),
+            was,
+            became: new.to_vec(),
+            who: who.into(),
+            why: why.into(),
+            at_ms,
+        });
+        Ok(())
+    }
+
+    /// All list changes in order.
+    pub fn list_history(&self) -> &[ListChange] {
+        &self.list_history
+    }
+
+    /// Changes of one list setting in order.
+    pub fn list_history_of<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a ListChange> {
+        self.list_history.iter().filter(move |c| c.name == name)
+    }
+
     /// Rebuild the state from a history; a change whose `was` differs from the replayed value is refused.
     pub fn replay(defaults: &[(&str, u64)], changes: &[Change]) -> Result<Settings, SettingsError> {
         let mut s = Settings::with_defaults(defaults);
@@ -139,6 +224,36 @@ impl Settings {
         }
         Ok(s)
     }
+
+    /// Apply a list history on top of this state; a change whose `was` differs from the current list is refused.
+    pub fn replay_lists(mut self, changes: &[ListChange]) -> Result<Settings, SettingsError> {
+        for c in changes {
+            if !LIST_SETTINGS.contains(&c.name.as_str()) {
+                return Err(SettingsError::UnknownName(c.name.clone()));
+            }
+            let current = self.get_list(&c.name).unwrap_or_default();
+            if current != c.was.as_slice() {
+                return Err(SettingsError::ListWasMismatch {
+                    name: c.name.clone(),
+                    was: c.was.clone(),
+                    current: current.to_vec(),
+                });
+            }
+            self.change_list(&c.name, &c.became, &c.who, &c.why, c.at_ms)?;
+        }
+        Ok(self)
+    }
+}
+
+/// Refuse a change that does not say who made it and why.
+fn check_author(who: &str, why: &str) -> Result<(), SettingsError> {
+    if who.trim().is_empty() {
+        return Err(SettingsError::EmptyWho);
+    }
+    if why.trim().is_empty() {
+        return Err(SettingsError::EmptyWhy);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -157,6 +272,8 @@ mod tests {
             ("stuck_red_attempts", 3),
             ("plan_volatility_percent", 50),
             ("owner_appeal_per_day", 20),
+            ("unused_build_days", 7),
+            ("gate_check_timeout_secs", 600),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
@@ -175,6 +292,16 @@ mod tests {
         assert_eq!(s.history()[0].name, "usage_stop_percent");
         assert_eq!(s.history()[0].was, 99);
         assert_eq!(s.history()[0].became, 95);
+    }
+
+    #[test]
+    fn rules_core_limit_default_and_recorded_change() {
+        assert_eq!(Settings::default_of("rules_core_limit"), Some(200));
+        let mut s = Settings::default();
+        assert_eq!(s.get("rules_core_limit"), Some(200));
+        assert_eq!(s.change("rules_core_limit", 150, "center", "shorter", 5), Ok(()));
+        let changes: Vec<(u64, u64)> = s.history_of("rules_core_limit").map(|c| (c.was, c.became)).collect();
+        assert_eq!(changes, vec![(200, 150)]);
     }
 
     #[test]
@@ -259,5 +386,146 @@ mod tests {
         let json = serde_json::to_string(&s.history()[0]).unwrap_or_default();
         assert_eq!(serde_json::from_str::<Change>(&json).ok().as_ref(), s.history().first());
         assert!(serde_json::from_str::<Change>(&json.replace('}', ",\"x\":1}")).is_err());
+    }
+
+    fn list(items: &[&str]) -> Vec<String> {
+        items.iter().map(|i| i.to_string()).collect()
+    }
+
+    #[test]
+    fn list_changes_are_recorded_and_order_counts() {
+        let mut s = Settings::default();
+        assert_eq!(s.get_list("required_systems"), None);
+        assert_eq!(s.get_list("nope"), None);
+        let first = list(&["linux", "windows"]);
+        let second = list(&["windows", "linux"]);
+        assert_eq!(s.change_list("required_systems", &first, "owner", "both", 3), Ok(()));
+        assert_eq!(s.change_list("required_systems", &second, "center", "order", 4), Ok(()));
+        assert_eq!(s.get_list("required_systems"), Some(second.as_slice()));
+        let want = ListChange {
+            name: "required_systems".into(),
+            was: Vec::new(),
+            became: first.clone(),
+            who: "owner".into(),
+            why: "both".into(),
+            at_ms: 3,
+        };
+        assert_eq!(s.list_history().first(), Some(&want));
+        assert_eq!(s.list_history().get(1).map(|c| &c.was), Some(&first));
+        assert_eq!(s.list_history_of("required_systems").count(), 2);
+        assert_eq!(s.list_history_of("nope").count(), 0);
+        assert!(s.history().is_empty());
+    }
+
+    #[test]
+    fn bad_list_changes_are_errors_and_keep_state() {
+        let name = "required_systems";
+        let mut s = Settings::default();
+        let one = list(&["linux"]);
+        assert_eq!(s.change_list(name, &one, "owner", "start", 1), Ok(()));
+        let before = s.clone();
+        let two = list(&["windows"]);
+        for unknown in ["nope", "merge_window"] {
+            let want = Err(SettingsError::UnknownName(unknown.into()));
+            assert_eq!(s.change_list(unknown, &two, "a", "b", 2), want);
+        }
+        assert_eq!(
+            s.change(name, 1, "a", "b", 2),
+            Err(SettingsError::UnknownName(name.into()))
+        );
+        assert_eq!(s.change_list(name, &two, " ", "b", 2), Err(SettingsError::EmptyWho));
+        assert_eq!(s.change_list(name, &two, "a", "", 2), Err(SettingsError::EmptyWhy));
+        let empty = Err(SettingsError::EmptyList(name.into()));
+        assert_eq!(s.change_list(name, &[], "a", "b", 2), empty);
+        let blank = Err(SettingsError::BlankItem(name.into()));
+        assert_eq!(s.change_list(name, &list(&["linux", " "]), "a", "b", 2), blank);
+        let same = Err(SettingsError::SameValue(name.into()));
+        assert_eq!(s.change_list(name, &one, "a", "b", 2), same);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn list_change_json_round_trip() {
+        let mut s = Settings::default();
+        let one = list(&["linux"]);
+        assert_eq!(s.change_list("required_systems", &one, "owner", "start", 1), Ok(()));
+        let json = serde_json::to_string(&s.list_history()[0]).unwrap_or_default();
+        let back = serde_json::from_str::<ListChange>(&json).ok();
+        assert_eq!(back.as_ref(), s.list_history().first());
+        let extra = format!("{},\"x\":1}}", json.trim_end_matches('}'));
+        assert!(serde_json::from_str::<ListChange>(&extra).is_err());
+    }
+
+    #[test]
+    fn empty_and_blank_are_refused_on_a_list_never_set() {
+        let name = "required_systems";
+        let mut s = Settings::default();
+        let before = s.clone();
+        let refused = [
+            (list(&[]), SettingsError::EmptyList(name.into())),
+            (list(&["linux", " "]), SettingsError::BlankItem(name.into())),
+        ];
+        for (new, error) in refused {
+            assert_eq!(s.change_list(name, &new, "a", "b", 1), Err(error));
+            assert_eq!(s, before);
+            assert_eq!(s.get_list(name), None);
+            assert!(s.history().is_empty());
+            assert!(s.list_history().is_empty());
+        }
+    }
+
+    fn two_list_changes() -> Settings {
+        let mut s = changed();
+        let (one, two) = (list(&["linux"]), list(&["linux", "windows"]));
+        assert_eq!(s.change_list("required_systems", &one, "owner", "start", 10), Ok(()));
+        assert_eq!(s.change_list("required_systems", &two, "center", "more", 11), Ok(()));
+        s
+    }
+
+    fn replay_both(s: &Settings, lists: &[ListChange]) -> Result<Settings, SettingsError> {
+        Settings::replay(DEFAULTS, s.history())?.replay_lists(lists)
+    }
+
+    #[test]
+    fn replay_lists_rebuilds_whole_state() {
+        let s = two_list_changes();
+        assert_eq!(replay_both(&s, s.list_history()), Ok(s));
+    }
+
+    #[test]
+    fn replay_lists_rejects_wrong_was() {
+        let s = two_list_changes();
+        for (index, current) in [(0, list(&[])), (1, list(&["linux"]))] {
+            let mut bad = s.list_history().to_vec();
+            bad[index].was = list(&["windows"]);
+            let want = SettingsError::ListWasMismatch {
+                name: "required_systems".into(),
+                was: list(&["windows"]),
+                current,
+            };
+            assert_eq!(replay_both(&s, &bad), Err(want));
+        }
+    }
+
+    #[test]
+    fn replay_lists_rejects_unknown_name_and_empty_list() {
+        let s = two_list_changes();
+        let mut bad = s.list_history().to_vec();
+        bad[1].became = Vec::new();
+        let empty = SettingsError::EmptyList("required_systems".into());
+        assert_eq!(replay_both(&s, &bad), Err(empty));
+        bad[0].name = "nope".into();
+        let unknown = SettingsError::UnknownName("nope".into());
+        assert_eq!(replay_both(&s, &bad), Err(unknown));
+    }
+
+    #[test]
+    fn replay_lists_refuses_unknown_name_before_comparing_was() {
+        let s = two_list_changes();
+        let mut bad = s.list_history().to_vec();
+        bad[0].name = "nope".into();
+        bad[0].was = list(&["windows"]);
+        let unknown = SettingsError::UnknownName("nope".into());
+        assert_eq!(replay_both(&s, &bad), Err(unknown));
     }
 }

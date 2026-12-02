@@ -47,6 +47,22 @@ pub enum VersionError {
     AlreadyStable,
 }
 
+impl fmt::Display for VersionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::BadVersion => "A version is three numbers separated by dots, without leading zeros.",
+            Self::AlreadyPublished => "This snapshot already has a version.",
+            Self::NoWord => "There is no word of the owner for this release.",
+            Self::WordMismatch => "The owner's word is about another version.",
+            Self::UnknownVersion => "The version is not in the fast channel.",
+            Self::ReasonRequired => "A refusal needs a reason.",
+            Self::AlreadyStable => "The version is already stable.",
+        })
+    }
+}
+
+impl std::error::Error for VersionError {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionRecord {
     pub version: Version,
@@ -216,6 +232,34 @@ mod tests {
         let w = word("0.1.0", false, None);
         assert_eq!(c.release(Some(&w), &v("0.1.0")), Err(VersionError::ReasonRequired));
         assert!(c.corrections.is_empty());
+    }
+
+    const ERRORS: [VersionError; 7] = [
+        VersionError::BadVersion,
+        VersionError::AlreadyPublished,
+        VersionError::NoWord,
+        VersionError::WordMismatch,
+        VersionError::UnknownVersion,
+        VersionError::ReasonRequired,
+        VersionError::AlreadyStable,
+    ];
+
+    #[test]
+    fn error_texts_are_non_empty_and_differ() {
+        let texts: Vec<String> = ERRORS.iter().map(ToString::to_string).collect();
+        for (i, text) in texts.iter().enumerate() {
+            assert!(!text.trim().is_empty());
+            assert!(!texts[..i].contains(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn error_passes_through_question_mark_as_boxed_error() {
+        fn parse(s: &str) -> Result<Version, Box<dyn std::error::Error>> {
+            Ok(s.parse::<Version>()?)
+        }
+        let err = parse("1.2").unwrap_err();
+        assert_eq!(err.to_string(), VersionError::BadVersion.to_string());
     }
 
     #[test]

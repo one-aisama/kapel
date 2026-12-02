@@ -9,12 +9,14 @@
 //! - `subscribe {from_seq}`: stream journal events after `from_seq` (only new ones when absent)
 //!   as `event` messages.
 //! - `command {command, args}`: command envelope, recorded as an owner action; answered by
-//!   `ack {seq}` or by `error`.
+//!   `ack {seq}` or by `error`. The command `stop` ends the core after its ack.
+//! - `page {query}`: one page of the client link; answered by `page` or by `error`.
+//! - `act {action}`: one owner action of the client link; answered by `done` or by `error`.
 //!
 //! Responses (core to client): `hello {version, core}`, `state {units, journal_fault?}`,
-//! `event {seq, at_ms, kind, unit}`, `ack {seq}`, `error {code, message}`.
+//! `event {seq, at_ms, kind, unit}`, `ack {seq}`, `page {page}`, `done {seq?}`, `error {code, message}`.
 //! Error codes: `bad_request`, `unsupported_version`, `not_ready`, `journal_unwritable`,
-//! `unknown_command`. Unknown message types and unknown fields are rejected.
+//! `unknown_command`, `refused`, `unavailable`. Unknown message types and unknown fields are rejected.
 
 use kapel_model::UnitStatus;
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,8 @@ pub enum Request {
     State {},
     Subscribe { from_seq: Option<u64> },
     Command { command: String, args: serde_json::Value },
+    Page { query: kapel_link::Query },
+    Act { action: kapel_link::Action },
 }
 
 /// Closed list of error codes.
@@ -41,12 +45,15 @@ pub enum ErrorCode {
     NotReady,
     JournalUnwritable,
     UnknownCommand,
+    Refused,
+    Unavailable,
 }
 
 /// One unit as shown to clients.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitView {
+    pub project: String,
     pub id: String,
     pub status: Option<UnitStatus>,
     pub last_move_ms: u64,
@@ -74,6 +81,12 @@ pub enum Response {
     },
     Ack {
         seq: u64,
+    },
+    Page {
+        page: Box<kapel_link::Page>,
+    },
+    Done {
+        seq: Option<u64>,
     },
     Error {
         code: ErrorCode,
@@ -117,6 +130,7 @@ mod tests {
             },
             Response::State {
                 units: vec![UnitView {
+                    project: "kapel".into(),
                     id: "U-1".into(),
                     status: Some(UnitStatus::Running),
                     last_move_ms: 5,

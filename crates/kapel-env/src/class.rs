@@ -57,6 +57,11 @@ pub enum CreateError {
     EmptyText,
 }
 
+/// True when an element text is empty or whitespace only, so it is refused.
+pub fn is_blank_text(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
 /// Creates an enabled element; the class must be requested and a forcing topic cannot be quality.
 pub fn create_element(
     id: &str,
@@ -68,7 +73,7 @@ pub fn create_element(
     if id.is_empty() {
         return Err(CreateError::EmptyId);
     }
-    if text.is_empty() {
+    if is_blank_text(text) {
         return Err(CreateError::EmptyText);
     }
     let class = requested.ok_or(CreateError::MissingClass)?;
@@ -131,6 +136,21 @@ mod tests {
             create_element("C-1", k, Topic::Other, q, ""),
             Err(CreateError::EmptyText)
         );
+    }
+
+    #[test]
+    fn blank_text_is_refused_at_creation() {
+        for blank in ["", "   ", "\t\n \u{a0}"] {
+            let r = create_element("G-1", ElementKind::Guard, Topic::Other, Some(Class::Quality), blank);
+            assert_eq!(r, Err(CreateError::EmptyText));
+        }
+    }
+
+    #[test]
+    fn surrounding_whitespace_is_stored_unchanged_at_creation() {
+        let text = "  rule\n";
+        let r = create_element("G-1", ElementKind::Guard, Topic::Other, Some(Class::Quality), text);
+        assert_eq!(r.map(|e| e.text), Ok(text.to_string()));
     }
 
     #[test]

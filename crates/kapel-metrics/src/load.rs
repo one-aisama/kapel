@@ -1,8 +1,9 @@
 //! Device load: the share of a time window each device spent running agents (R-105).
 
 use crate::MetricValue;
-use crate::kind::{RUN_FINISHED, RUN_STARTED};
+use crate::kind::{RUN_FINISHED, RUN_RETURNED, RUN_STARTED};
 use kapel_journal::Recorded;
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 /// One run on a device: when it started and, if it has ended, when it finished (ms).
@@ -13,7 +14,10 @@ pub struct RunSpan {
     pub finished_ms: Option<u64>,
 }
 
-/// Run spans from the journal, in order of start, keyed by (project, run). Only envelope fields are read.
+/// Run spans from the journal, in order of start, keyed by (project, run). Starts and finishes use only envelope fields.
+/// A return closes every open span whose run is the decimal text of its `data.run` (u64), at its journal time.
+/// Its project is not compared, as it is not the project of the run; if it names a device, only spans there are closed.
+/// A return without such a number or without an open match is skipped.
 /// A start of a still open key drops the earlier span, whose end is not known, even if the new start has no device.
 /// Starts without a run or device, and finishes without an open span, are skipped.
 pub fn run_spans(events: &[Recorded]) -> Vec<RunSpan> {
@@ -21,6 +25,23 @@ pub fn run_spans(events: &[Recorded]) -> Vec<RunSpan> {
     let mut open: HashMap<(&str, &str), usize> = HashMap::new();
     for recorded in events {
         let event = recorded.event();
+        if event.kind == RUN_RETURNED {
+            let number = event.data.as_ref().and_then(|data| data.get("run"));
+            if let Some(returned) = number.and_then(Value::as_u64).map(|n| n.to_string()) {
+                let named = event.device.as_deref().filter(|device| !device.is_empty());
+                open.retain(|&(_, run), &mut i| {
+                    let Some(Some(span)) = spans.get_mut(i) else {
+                        return true;
+                    };
+                    let hit = run == returned && named.is_none_or(|device| device == span.device);
+                    if hit {
+                        span.finished_ms = Some(recorded.at_ms());
+                    }
+                    !hit
+                });
+            }
+            continue;
+        }
         let Some(run) = event.run.as_deref().filter(|run| !run.is_empty()) else {
             continue;
         };
@@ -87,7 +108,50 @@ pub fn device_load(spans: &[RunSpan], from_ms: u64, to_ms: u64) -> BTreeMap<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testjournal::recorded;
+    use crate::testjournal::{appended, recorded};
+    use serde_json::json;
+
+    fn start(device: &str) -> Value {
+        json!({"kind": RUN_STARTED, "project": "p", "run": "7", "device": device, "who": {"role": "program"}})
+    }
+
+    fn give_back(device: Option<&str>, data: Value) -> Value {
+        json!({"kind": RUN_RETURNED, "project": "other", "device": device, "data": data, "who": {"role": "program"}})
+    }
+
+    #[test]
+    fn return_closes_the_span_at_its_time() {
+        let finish = json!({"kind": RUN_FINISHED, "project": "p", "run": "7", "who": {"role": "program"}});
+        for (name, device) in [("load-return", Some("a")), ("load-return-any", None)] {
+            let events = appended(
+                name,
+                vec![start("a"), give_back(device, json!({"run": 7})), finish.clone()],
+            );
+            let expected = span("a", events[0].at_ms(), Some(events[1].at_ms()));
+            assert_eq!(run_spans(&events), [expected]);
+        }
+    }
+
+    #[test]
+    fn start_after_return_keeps_both_spans() {
+        let given = vec![start("a"), give_back(Some("a"), json!({"run": 7})), start("b")];
+        let events = appended("load-return-again", given);
+        let closed = span("a", events[0].at_ms(), Some(events[1].at_ms()));
+        assert_eq!(run_spans(&events), [closed, span("b", events[2].at_ms(), None)]);
+    }
+
+    #[test]
+    fn return_without_a_match_closes_nothing() {
+        let given = vec![
+            start("a"),
+            give_back(Some("b"), json!({"run": 7})),
+            give_back(Some("a"), json!({})),
+            give_back(Some("a"), json!({"run": "7"})),
+            give_back(Some("a"), json!({"run": 8})),
+        ];
+        let events = appended("load-return-nothing", given);
+        assert_eq!(run_spans(&events), [span("a", events[0].at_ms(), None)]);
+    }
 
     #[test]
     fn start_and_finish_give_a_closed_span() {

@@ -1,0 +1,50 @@
+//! The metrics page of a project: the twenty metrics computed from its journal events (R-105).
+
+use kapel_journal::{KAPEL_WIDE, Recorded};
+use kapel_link::{MetricEntry, MetricFigure, MetricLine};
+use kapel_metrics::{MetricValue, Settings, Window};
+use kapel_wire::metricsreport::report;
+use kapel_wire::settingslog::settings_from_events;
+
+const SHORT_RUN: &str = "short_run_seconds";
+
+fn figure(value: MetricValue) -> MetricFigure {
+    match value {
+        MetricValue::Number(n) => MetricFigure::Number {
+            milli: (n * 1000.0).round() as i64,
+        },
+        MetricValue::Share { part, whole } => MetricFigure::Share { part, whole },
+        MetricValue::NotChecked => MetricFigure::NotChecked,
+        MetricValue::NoData => MetricFigure::NoData,
+    }
+}
+
+/// One line per metric, from the events of the project and the Kapel-wide ones over the whole journal.
+pub fn lines(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[String]) -> Vec<MetricLine> {
+    let own: Vec<Recorded> = events
+        .iter()
+        .filter(|r| r.event().project == project || r.event().project == KAPEL_WIDE)
+        .cloned()
+        .collect();
+    let settings = settings_from_events(&own, project).unwrap_or_default();
+    let short = settings.get(SHORT_RUN).or_else(|| Settings::default_of(SHORT_RUN));
+    let window = Window {
+        from_ms: 0,
+        to_ms: u64::MAX,
+    };
+    report(&own, project, now_ms, short.unwrap_or_default(), window, all_rules)
+        .into_iter()
+        .map(|row| MetricLine {
+            name: row.id.name().to_string(),
+            definition: row.id.definition().to_string(),
+            entries: row
+                .values
+                .into_iter()
+                .map(|(key, value)| MetricEntry {
+                    key,
+                    figure: figure(value),
+                })
+                .collect(),
+        })
+        .collect()
+}

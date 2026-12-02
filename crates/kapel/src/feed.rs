@@ -1,0 +1,669 @@
+//! The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058).
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
+
+use kapel_claude::Incoming;
+use kapel_core::core::Core;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
+use kapel_plan::{PlanFile, UsageReading};
+use kapel_project::localproject::LocalProject;
+use kapel_runs::local::{Limiter, Step};
+use kapel_sessions::{map_incoming, rejected_event};
+use kapel_wire::buildloop::Signal;
+use kapel_wire::fullrun::fold;
+use kapel_wire::guardcrash::guard_crashed_without_package;
+use kapel_wire::session::record_permission_answered;
+use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::systemchecks::system_checks;
+use serde_json::{Value, json};
+
+use crate::centerdesk::CenterDesk;
+use crate::drive::Feed;
+use crate::fullrunner::FullRunner;
+use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
+use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::localos::local_os;
+use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::ownerstops::OwnerStops;
+use crate::queued::next_queued;
+use crate::remoteclone::RemoteRepo;
+use crate::remotefeed::read_unit;
+use crate::resume::Resume;
+use crate::reviews::{ReviewCtx, Reviews};
+use crate::turns::{TurnEnd, executor_turn};
+use crate::unitdirs::{base_of, main_tip};
+use crate::usage::usage_reading;
+use crate::wire_rollback::Rollbacks;
+use crate::wire_rules::{keeper_steps, report_violations, rules_steps};
+use kapel_gate::reviewtask::parse_verdict;
+use kapel_metrics::settings::Settings;
+
+/// What the feed of one project is made from.
+pub struct FeedParts {
+    pub repo: PathBuf,
+    pub units: PathBuf,
+    pub project: LocalProject,
+    pub plan: PlanFile,
+    pub host: Arc<Host>,
+    pub limiter: Limiter,
+    pub assumed: Option<u32>,
+}
+
+/// The feed of a run on this device.
+pub struct LocalFeed {
+    parts: FeedParts,
+    reviews: Reviews,
+    /// Numbers of the sessions nudged, and of those whose end is handled.
+    nudged: HashSet<String>,
+    pub(crate) finished: HashSet<String>,
+    /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
+    stops: OwnerStops,
+    stopped: HashSet<String>,
+    /// The running merge with its unit, and the units whose merge is blocked.
+    merge: Option<(String, JoinHandle<Ran>)>,
+    pub(crate) held: HashSet<String>,
+    resume: Resume,
+    full: FullRunner,
+    rollbacks: Rollbacks,
+    center: Option<CenterDesk>,
+    reading: Option<UsageReading>,
+    /// Each code rule's id and optional check, for the violations a reviewer reports.
+    rules: Vec<(String, Option<String>)>,
+    remote: Option<Arc<RemoteRepo>>,
+}
+
+impl LocalFeed {
+    pub fn new(parts: FeedParts) -> Self {
+        Self {
+            parts,
+            reviews: Reviews::default(),
+            nudged: HashSet::new(),
+            finished: HashSet::new(),
+            stops: OwnerStops::default(),
+            stopped: HashSet::new(),
+            merge: None,
+            held: HashSet::new(),
+            resume: Resume::default(),
+            full: FullRunner::default(),
+            rollbacks: Rollbacks::default(),
+            center: None,
+            reading: None,
+            rules: Vec::new(),
+            remote: None,
+        }
+    }
+
+    /// Reads the hand-in of an executor from the remote unit folder.
+    pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
+        self.remote = Some(remote);
+        self
+    }
+
+    /// Tells the feed the code rules a reviewer may report as violated.
+    pub fn with_rules(mut self, rules: Vec<(String, Option<String>)>) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    /// Lets the center desk answer the units that wait for the center.
+    pub fn with_center(mut self, desk: CenterDesk) -> Self {
+        self.center = Some(desk);
+        self
+    }
+
+    /// Where an owner action writes what this run must stop.
+    pub fn stops(&self) -> OwnerStops {
+        self.stops.clone()
+    }
+
+    /// The end of a turn of a session that is not finished yet.
+    fn turn_ended(&mut self, core: &mut Core, tag: &Tag, is_error: bool, text: &str, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
+        if tag.record.role == Role::Reviewer {
+            let (ctx, text) = (context(&self.parts), (!is_error).then_some(text));
+            if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
+                report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
+            }
+            signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
+        } else {
+            let parts = &self.parts;
+            let base = base_of(&parts.units, unit);
+            let read = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
+            let read = read.and_then(|base| read_unit(self.remote.as_ref(), &parts.repo, &parts.units, unit, base));
+            match executor_turn(read, self.nudged.contains(number)) {
+                TurnEnd::HandIn(commit) => {
+                    self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
+                    let (session, unit) = (number.clone(), unit.clone());
+                    signals.push(Signal::HandedIn { session, unit, commit });
+                }
+                TurnEnd::Nudge(message) => {
+                    parts.host.send(number, &message);
+                    let data = json!({"session": number, "message": message});
+                    self.note(core, "executor_nudged", unit, data);
+                    self.nudged.insert(number.clone());
+                    return;
+                }
+                TurnEnd::GiveUp(reason) => {
+                    self.note(core, "executor_gave_up", unit, json!({"reason": reason}));
+                    signals.push(Signal::NoHandIn { unit: unit.clone() });
+                }
+            }
+        }
+        self.parts.host.close(number);
+        self.finished.insert(number.clone());
+    }
+
+    /// A session that ended before its turn did.
+    fn dropped(&mut self, core: &mut Core, tag: &Tag, why: Option<String>, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
+        let mut event = program_event(&self.parts, "session_dropped", unit, json!({"reason": why}));
+        (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
+        write(core, event);
+        self.abandoned(core, tag, signals);
+    }
+
+    /// A session that gives no answer any more: the unit goes on without it.
+    fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
+        let (number, unit) = (&tag.record.number, &tag.unit);
+        self.finished.insert(number.clone());
+        if tag.record.role != Role::Reviewer {
+            signals.push(Signal::NoHandIn { unit: unit.clone() });
+        } else if self.reviews.waits_for_review(unit) {
+            let ctx = context(&self.parts);
+            signals.extend(self.reviews.answer(core, &ctx, unit, number, None));
+        }
+    }
+
+    /// Settles a finished merge. The next one starts only when none was running at the call:
+    /// until the loop has the signals of a settled merge, its unit still looks queued (R-041).
+    fn merges(&mut self, core: &mut Core) -> Vec<Signal> {
+        if let Some((unit, thread)) = self.merge.take() {
+            if !thread.is_finished() {
+                self.merge = Some((unit, thread));
+                return Vec::new();
+            }
+            let ran = thread.join().map_err(|_| "the merge thread panicked".to_owned());
+            match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
+                Settled::Signals(signals) => return signals,
+                Settled::Retry(why) => eprintln!("kapel: the merge of unit {unit:?} runs again: {why}"),
+                Settled::Held(why) => self.hold(core, unit, &why),
+                // The picker leaves it out until it enters the queue again (R-134).
+                Settled::Left => {}
+            }
+            return Vec::new();
+        }
+        let parts = &self.parts;
+        if fold(core, &parts.project.name).open_red.is_some() {
+            return Vec::new();
+        }
+        let queued = next_queued(&parts.plan, core.events_after(0), &parts.project.name, &self.held);
+        let Some((unit, change)) = queued else {
+            return Vec::new();
+        };
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let ask = MergeAsk {
+            project: parts.project.name.clone(),
+            repo: parts.repo.clone(),
+            folder: parts
+                .units
+                .join(format!("merge-{unit}-{}-{number}", std::process::id())),
+            main_branch: parts.project.main_branch.clone(),
+            env_version: parts.project.env_version.clone(),
+            unit: unit.clone(),
+            change,
+            code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+        };
+        let thread = spawn_merge(ask, steps(parts, &unit, core.events_after(0)), parts.limiter.clone());
+        self.merge = Some((unit, thread));
+        Vec::new()
+    }
+
+    fn hold(&mut self, core: &mut Core, unit: String, why: &str) {
+        self.note(core, "merge_blocked", &unit, json!({"reason": why}));
+        self.held.insert(unit);
+    }
+
+    fn note(&self, core: &mut Core, kind: &str, unit: &str, data: Value) {
+        write(core, program_event(&self.parts, kind, unit, data));
+    }
+}
+
+impl Feed for LocalFeed {
+    fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
+        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
+        self.resume.reading(reading.as_ref());
+        self.reading = reading;
+        reading
+    }
+
+    fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
+        let parts = &self.parts;
+        let mut signals = self.resume.signals(core, &parts.project.name, &parts.plan);
+        self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
+        for HostEvent { tag, seen } in self.parts.host.drain() {
+            match seen {
+                Seen::Line(line) => {
+                    for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
+                        let mut event = new.into_event(0);
+                        event.unit = Some(tag.unit.clone());
+                        write(core, event);
+                    }
+                    if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
+                        && tag.record.role == Role::Center
+                    {
+                        for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
+                            if let Signal::Rework { unit } = &signal {
+                                self.held.remove(unit);
+                            }
+                            signals.push(signal);
+                        }
+                    } else if let Incoming::Result { is_error, text, .. } = &line
+                        && tag.record.role != Role::Center
+                        && !self.finished.contains(&tag.record.number)
+                        && !self.stopped.contains(&tag.record.number)
+                    {
+                        self.turn_ended(core, &tag, *is_error, text, &mut signals);
+                    }
+                }
+                Seen::Answered => {
+                    if let Err(error) = record_permission_answered(core, &tag.record, &self.parts.project.name) {
+                        eprintln!("kapel: an event is not recorded: {error}");
+                    }
+                }
+                Seen::Rejected(reason) => {
+                    let new = rejected_event(&tag.record, &self.parts.project.name, &reason);
+                    let mut event = new.into_event(0);
+                    event.unit = Some(tag.unit.clone());
+                    write(core, event);
+                    // A stopped executor gives no NoHandIn: its Closed event follows.
+                    if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
+                        self.abandoned(core, &tag, &mut signals);
+                    }
+                }
+                Seen::GuardCrashed(why) => {
+                    if let Err(error) =
+                        guard_crashed_without_package(core, &self.parts.project.name, "write guard", &why)
+                    {
+                        eprintln!("kapel: an event is not recorded: {error:?}");
+                    }
+                }
+                Seen::Closed(why) if tag.record.role == Role::Center => {
+                    if let Some(desk) = &mut self.center {
+                        desk.dropped(core, &tag.record.number, why);
+                    }
+                }
+                // The archive already ended the line of a stopped executor; a stopped reviewer is dropped.
+                Seen::Closed(_) if tag.record.role != Role::Reviewer && self.stopped.contains(&tag.record.number) => {
+                    self.finished.insert(tag.record.number);
+                }
+                Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
+                    self.dropped(core, &tag, why, &mut signals);
+                }
+                Seen::Closed(_) => {}
+            }
+        }
+        let (parts, ctx) = (&self.parts, context(&self.parts));
+        signals.extend(self.reviews.advance(core, &ctx, &mut |events, unit, commit| {
+            let (repo, units) = (parts.repo.clone(), parts.units.clone());
+            let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+            let (unit, commit) = (unit.to_owned(), commit.to_owned());
+            spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
+        }));
+        signals.extend(self.merges(core));
+        crate::wire_help::apply_not_helped(core, &self.parts.project.name);
+        signals.extend(self.full.advance(core, &self.parts));
+        let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
+        self.rollbacks
+            .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
+        if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
+            desk.advance(core, reading);
+        }
+        signals
+    }
+
+    fn base_tip(&mut self) -> Option<String> {
+        main_tip(&self.parts.repo, &self.parts.project.main_branch)
+    }
+
+    fn replan(&mut self, plan: &PlanFile) {
+        self.parts.plan = plan.clone();
+        if let Some(desk) = &mut self.center {
+            desk.replan(plan);
+        }
+    }
+}
+
+fn context(parts: &FeedParts) -> ReviewCtx<'_> {
+    ReviewCtx {
+        repo: &parts.repo,
+        project: &parts.project.name,
+        env_version: &parts.project.env_version,
+        system: local_os(),
+    }
+}
+
+/// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
+fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
+    let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
+    let check = entry.map_or("", |entry| &entry.check);
+    let system = system_checks(&parts.project.name, unit, events);
+    let name = "gate_check_timeout_secs";
+    let limit = settings_from_events(events, &parts.project.name)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default();
+    let mut all = rules_steps(&parts.project.name, events);
+    let project_steps = gate_steps(&parts.project, check, limit);
+    let longest = project_steps
+        .iter()
+        .map(|step| step.timeout_secs)
+        .max()
+        .unwrap_or(limit);
+    all.extend(keeper_steps(&parts.project.name, events, longest));
+    all.extend(with_system_checks(project_steps, check, system, limit));
+    all
+}
+
+pub(crate) fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
+    Event {
+        seq: 0,
+        kind: kind.to_owned(),
+        project: parts.project.name.clone(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: Some(unit.to_owned()),
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(data),
+    }
+}
+
+/// Records an event with the next seq; a failed write is only printed, the fault stays set in the core.
+fn write(core: &mut Core, event: Event) {
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[cfg(target_os = "linux")]
+    use kapel_journal::state::STATUS_KIND;
+    use std::process::Command;
+
+    /// A temp folder that is removed when dropped, also when an assert fails.
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn merges_starts_nothing_while_a_red_is_open() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-red-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, "status", "U-1", entered));
+        let handed = json!({"commit": "abc"});
+        write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
+        let red = json!({"number": 1, "units": ["U-1"]});
+        write(&mut core, program_event(&feed.parts, "snapshot_red", "U-1", red));
+        assert!(feed.merges(&mut core).is_empty());
+        assert!(feed.merge.is_none());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_unit_that_left_the_queue_during_its_merge_is_merged_after_it_enters_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = crate::mergejob::tests::Temp::forked("feed-left", "unit.rs")?;
+        let ran = temp.merge(30)?;
+        let change = ran.ask.change.clone();
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let note = |core: &mut Core, kind: &str, data: Value| {
+            write(core, program_event(&feed.parts, kind, "U-1", data));
+        };
+        note(&mut core, "result_handed_in", json!({"commit": change}));
+        note(&mut core, "queue_left", json!({}));
+        let thread = std::thread::spawn(move || ran);
+        while !thread.is_finished() {
+            std::thread::yield_now();
+        }
+        feed.merge = Some(("U-1".to_owned(), thread));
+        let recorded = core.events_after(0).len();
+        assert!(feed.merges(&mut core).is_empty());
+        assert!(feed.held.is_empty());
+        assert_eq!(core.events_after(0).len(), recorded);
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
+        assert!(feed.merges(&mut core).is_empty());
+        let (unit, thread) = feed.merge.take().ok_or("no merge started")?;
+        assert_eq!(unit, "U-1");
+        thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_executor_is_journaled_with_its_unit_and_gives_no_hand_in() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-rejected-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.pin = Some(crate::sessiontask::Pin {
+            version: Some("9.9".into()),
+            required: Vec::new(),
+        });
+        feed.parts.host.launch(launching)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut signals = Vec::new();
+        while !(signals.len() == 1 && feed.finished.contains("7")) && std::time::Instant::now() < deadline {
+            signals.extend(feed.signals(&mut core));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+        let events: Vec<&Event> = core.events_after(0).iter().map(|recorded| recorded.event()).collect();
+        let rejected = events.iter().find(|event| event.kind == "session_start_rejected");
+        let rejected = rejected.ok_or("no rejection in the journal")?;
+        assert_eq!(rejected.unit.as_deref(), Some("U-001"));
+        assert_eq!(
+            rejected.data.as_ref().map(|data| &data["reason"]),
+            Some(&json!("version_mismatch"))
+        );
+        assert!(events.iter().all(|event| event.kind != "session_dropped"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_request_its_rule_answered_is_journaled_as_answered() -> Result<(), Box<dyn std::error::Error>> {
+        const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
+            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+        ;; esac; done"#;
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-answered-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        for answers in [true, false] {
+            let mut feed = LocalFeed::new(FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            });
+            // The end of the turn is handled elsewhere: no nudge starts a second turn here.
+            feed.finished.insert("7".into());
+            let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
+            // The first call recovers a restart: it comes before any session of this run exists.
+            feed.signals(&mut core);
+            let mut launching = crate::sessiontask::tests::launching("sh")?;
+            launching.args = vec!["-c".into(), ASKING.into()];
+            if answers {
+                launching.rule = Box::new(|_| Some(kapel_claude::session::Answer::Allow));
+            }
+            kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
+            feed.parts.host.launch(launching)?;
+            let ended = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "session_result");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !ended(&core) && std::time::Instant::now() < deadline {
+                feed.signals(&mut core);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+            let asked = kinds.iter().position(|kind| *kind == "permission_request");
+            let asked = asked.ok_or("no request in the journal")?;
+            if answers {
+                assert_eq!(
+                    kinds[asked..],
+                    ["permission_request", "permission_answered", "session_result"]
+                );
+                let registry = kapel_wire::session::registry_of(&core);
+                assert!(registry.anomalies().is_empty());
+            } else {
+                assert_eq!(kinds[asked..], ["permission_request", "session_result"]);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_idle_feed_gives_no_signal_the_tip_of_main_and_the_assumed_usage() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.arg("-C")
+                .arg(&dir.0)
+                .args(["-c", "user.name=t", "-c", "user.email=t@localhost"]);
+            git.args(args).output()
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"])?;
+        let tip = String::from_utf8(git(&["rev-parse", "main"])?.stdout)?
+            .trim()
+            .to_owned();
+        assert!(!tip.is_empty());
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: Some(42),
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        assert!(feed.signals(&mut core).is_empty());
+        assert_eq!(feed.base_tip(), Some(tip));
+        assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        Ok(())
+    }
+}

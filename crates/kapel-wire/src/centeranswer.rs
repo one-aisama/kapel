@@ -1,0 +1,385 @@
+//! The final text of a center session, parsed into its decision (R-043).
+
+use kapel_plan::Settings;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// Tells the center how to write the final text that [`parse_decision`] reads.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>`, then one JSON object and nothing after it.
+
+Do the unit again; the note is not blank:
+DECISION: rework
+{"note":"keep the old function and fix its bounds check"}
+
+Cut the unit finer: 2 or more parts; each has a title, what, one or more files, a check and a size (estimated added lines of code and tests, above 0, not above the cut target):
+DECISION: cut
+{"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
+
+Withdraw the unit; the reason is not blank:
+DECISION: withdraw
+{"reason":"another unit already does this"}
+
+Ask the owner: 2 or 3 options; recommended is the index of one, from 0. With "withdraw_item":true (the question is whether to withdraw the item) both may be left out:
+DECISION: ask
+{"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
+"#;
+
+/// One of the finer units that a cut puts in place of a unit (R-035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub title: String,
+    pub what: String,
+    pub files: Vec<String>,
+    /// Estimated added lines of code and tests.
+    pub size: u32,
+    pub check: String,
+}
+
+/// What the center decided about a unit that waits for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    Rework {
+        note: String,
+    },
+    /// The unit is replaced by finer ones (R-035).
+    Cut {
+        reason: String,
+        parts: Vec<Part>,
+    },
+    Withdraw {
+        reason: String,
+    },
+    /// A question to the owner; `recommended` is an index into `options`, counted from 0 (R-019, R-045).
+    Ask {
+        question: String,
+        options: Vec<String>,
+        recommended: usize,
+        withdraw_item: bool,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rework {
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cut {
+    reason: String,
+    parts: Vec<Part>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Withdraw {
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ask {
+    question: String,
+    #[serde(default)]
+    options: Vec<String>,
+    recommended: Option<usize>,
+    #[serde(default)]
+    withdraw_item: bool,
+}
+
+/// Reads a first line `DECISION: <variant>` followed by one JSON object with that variant's fields.
+pub fn parse_decision(text: &str) -> Result<Decision, String> {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    match first.trim_end() {
+        "DECISION: rework" => {
+            let Rework { note } = object(rest)?;
+            Ok(Decision::Rework {
+                note: filled("note", note)?,
+            })
+        }
+        "DECISION: cut" => cut(object(rest)?),
+        "DECISION: withdraw" => {
+            let Withdraw { reason } = object(rest)?;
+            Ok(Decision::Withdraw {
+                reason: filled("reason", reason)?,
+            })
+        }
+        "DECISION: ask" => ask(object(rest)?),
+        other => Err(format!(
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw` or `DECISION: ask`, got `{other}`"
+        )),
+    }
+}
+
+/// Refuses a cut with a part estimated above the cut target (R-035).
+pub fn check_cut(parts: &[Part], target: u32) -> Result<(), String> {
+    let sizes: Vec<u32> = parts.iter().map(|part| part.size).collect();
+    let settings = Settings {
+        cut_target_lines: target,
+        ..Settings::default()
+    };
+    kapel_plan::check_cut(&sizes, &settings).map_err(|refusal| refusal.to_string())
+}
+
+fn cut(body: Cut) -> Result<Decision, String> {
+    let reason = filled("reason", body.reason)?;
+    if body.parts.len() < 2 {
+        return Err("a cut needs at least 2 parts".to_string());
+    }
+    for (index, part) in body.parts.iter().enumerate() {
+        whole(part).map_err(|why| format!("part {index}: {why}"))?;
+    }
+    Ok(Decision::Cut {
+        reason,
+        parts: body.parts,
+    })
+}
+
+fn whole(part: &Part) -> Result<(), String> {
+    let texts = [("title", &part.title), ("what", &part.what), ("check", &part.check)];
+    for (field, text) in texts {
+        filled(field, text.clone())?;
+    }
+    if part.files.is_empty() || part.files.iter().any(|f| f.trim().is_empty()) {
+        return Err("the files must be 1 or more non-blank paths".to_string());
+    }
+    if part.size == 0 {
+        return Err("the size is 0".to_string());
+    }
+    Ok(())
+}
+
+fn ask(body: Ask) -> Result<Decision, String> {
+    let question = filled("question", body.question)?;
+    let (options, recommended) = (body.options, body.recommended);
+    if !body.withdraw_item {
+        if !(2..=3).contains(&options.len()) || options.iter().any(|o| o.trim().is_empty()) {
+            return Err("the options must be 2 or 3 non-blank texts".to_string());
+        }
+        if recommended.is_none_or(|i| i >= options.len()) {
+            return Err("recommended must be the index of one option, from 0".to_string());
+        }
+    }
+    Ok(Decision::Ask {
+        question,
+        options,
+        recommended: recommended.unwrap_or(0),
+        withdraw_item: body.withdraw_item,
+    })
+}
+
+fn object<T: DeserializeOwned>(rest: &str) -> Result<T, String> {
+    let body = rest.trim();
+    // serde also reads a struct from an array, so the object form is checked here.
+    if !body.starts_with('{') {
+        return Err("the decision body must be one JSON object".to_string());
+    }
+    serde_json::from_str(body).map_err(|e| format!("bad decision JSON: {e}"))
+}
+
+fn filled(field: &str, value: String) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(format!("the {field} is blank"));
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(cases: &[&str], why: &str) {
+        for text in cases {
+            let got = parse_decision(text);
+            assert!(matches!(&got, Err(e) if e.contains(why)), "{text:?}: {got:?}");
+        }
+    }
+
+    fn asked(fields: &str) -> String {
+        format!("DECISION: ask\n{{\"question\":\"which?\",{fields}}}")
+    }
+
+    #[test]
+    fn both_decisions_are_read() {
+        let rework = Decision::Rework {
+            note: "split it".to_string(),
+        };
+        let withdraw = Decision::Withdraw {
+            reason: "not needed".to_string(),
+        };
+        let cases = [
+            ("DECISION: rework\n{\"note\":\"split it\"}", &rework),
+            ("DECISION: rework \t\r\n\n  {\n\"note\": \"split it\"\n}\n\n", &rework),
+            ("DECISION: withdraw\n{\"reason\":\"not needed\"}", &withdraw),
+        ];
+        for (text, want) in cases {
+            assert_eq!(parse_decision(text).as_ref(), Ok(want), "{text:?}");
+        }
+    }
+
+    type Spoil = fn(&mut Part);
+
+    fn part(title: &str, size: u32) -> Part {
+        Part {
+            title: title.to_string(),
+            what: "do it".to_string(),
+            files: vec!["a.rs".to_string()],
+            size,
+            check: "cargo test".to_string(),
+        }
+    }
+
+    fn cut_text(reason: &str, parts: &[Part]) -> String {
+        let body = serde_json::json!({"reason": reason, "parts": parts});
+        format!("DECISION: cut\n{body}")
+    }
+
+    #[test]
+    fn a_cut_is_read_and_a_bad_one_refused() {
+        let parts = vec![part("one", 1), part("two", 200)];
+        let text = cut_text("too big", &parts);
+        let reason = "too big".to_string();
+        assert_eq!(parse_decision(&text), Ok(Decision::Cut { reason, parts }));
+        refused(&[&cut_text(" ", &[part("a", 1), part("b", 1)])], "reason is blank");
+        refused(&[&cut_text("r", &[part("a", 1)])], "at least 2 parts");
+        let spoils: [(Spoil, &str); 7] = [
+            (|p| p.title = " ".to_string(), "title is blank"),
+            (|p| p.what.clear(), "what is blank"),
+            (|p| p.check = "\t".to_string(), "check is blank"),
+            (|p| p.files.clear(), "files must"),
+            (|p| p.files.push(" ".to_string()), "files must"),
+            (|p| p.size = 0, "size is 0"),
+            (|p| p.title.clear(), "part 1"),
+        ];
+        for (spoil, why) in spoils {
+            let mut bad = part("b", 1);
+            spoil(&mut bad);
+            refused(&[&cut_text("r", &[part("a", 1), bad])], why);
+        }
+        let extra = text.replace("\"size\":1,", "\"size\":1,\"limit\":9,");
+        refused(&[&extra], "bad decision JSON");
+    }
+
+    #[test]
+    fn a_part_above_the_cut_target_is_refused() {
+        let parts = [part("a", 100), part("b", 101)];
+        assert_eq!(check_cut(&parts, 101), Ok(()));
+        let got = check_cut(&parts, 100);
+        assert!(matches!(&got, Err(e) if e.contains("part 1")), "{got:?}");
+    }
+
+    #[test]
+    fn each_example_of_the_answer_format_is_read() {
+        let lines: Vec<&str> = ANSWER_FORMAT.lines().collect();
+        let mut read = Vec::new();
+        for pair in lines.windows(2).filter(|pair| pair[1].starts_with('{')) {
+            let got = parse_decision(&pair.join("\n"));
+            assert!(got.is_ok(), "{pair:?}: {got:?}");
+            read.push(pair[0]);
+        }
+        let want = ["rework", "cut", "withdraw", "ask"].map(|v| format!("DECISION: {v}"));
+        assert_eq!(read, want);
+    }
+
+    #[test]
+    fn a_question_is_read() {
+        let cases: [(&str, &[&str], usize, bool); 4] = [
+            (r#""options":["a","b"],"recommended":0"#, &["a", "b"], 0, false),
+            (
+                r#""options":["a","b","c"],"recommended":2,"withdraw_item":false"#,
+                &["a", "b", "c"],
+                2,
+                false,
+            ),
+            (r#""withdraw_item":true"#, &[], 0, true),
+            (
+                r#""options":["a","b"],"recommended":1,"withdraw_item":true"#,
+                &["a", "b"],
+                1,
+                true,
+            ),
+        ];
+        for (fields, options, recommended, withdraw_item) in cases {
+            let want = Decision::Ask {
+                question: "which?".to_string(),
+                options: options.iter().map(|o| o.to_string()).collect(),
+                recommended,
+                withdraw_item,
+            };
+            assert_eq!(parse_decision(&asked(fields)), Ok(want), "{fields}");
+        }
+    }
+
+    #[test]
+    fn a_bad_question_is_refused() {
+        let blank = "DECISION: ask\n{\"question\":\" \\t\",\"withdraw_item\":true}";
+        refused(&[blank], "question is blank");
+        let cases = [
+            (r#""recommended":0"#, "2 or 3"),
+            (r#""options":["a"],"recommended":0"#, "2 or 3"),
+            (r#""options":["a","b","c","d"],"recommended":0"#, "2 or 3"),
+            (r#""options":["a"," "],"recommended":0"#, "2 or 3"),
+            (r#""options":["a","b"]"#, "recommended must"),
+            (r#""options":["a","b"],"recommended":2"#, "recommended must"),
+            (r#""options":["a","b"],"recommended":-1"#, "bad decision JSON"),
+            (r#""withdraw_item":true,"note":"x""#, "bad decision JSON"),
+        ];
+        for (fields, why) in cases {
+            refused(&[&asked(fields)], why);
+        }
+    }
+
+    #[test]
+    fn other_first_lines_are_refused() {
+        refused(
+            &[
+                "",
+                "DECISION: defer\n{\"reason\":\"x\"}",
+                "decision: rework\n{\"note\":\"x\"}",
+                " DECISION: rework\n{\"note\":\"x\"}",
+                "\nDECISION: rework\n{\"note\":\"x\"}",
+                "DECISION: rework {\"note\":\"x\"}",
+                "Done.\nDECISION: rework\n{\"note\":\"x\"}",
+            ],
+            "first line",
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_not_an_object_is_refused() {
+        refused(
+            &[
+                "DECISION: rework",
+                "DECISION: rework\n[\"x\"]",
+                "DECISION: withdraw\n\"x\"",
+            ],
+            "one JSON object",
+        );
+    }
+
+    #[test]
+    fn bad_json_and_wrong_fields_are_refused() {
+        refused(
+            &[
+                "DECISION: rework\n{\"note\":",
+                "DECISION: rework\n{}",
+                "DECISION: rework\n{\"note\":1}",
+                "DECISION: rework\n{\"reason\":\"x\"}",
+                "DECISION: withdraw\n{\"note\":\"x\"}",
+                "DECISION: withdraw\n{\"reason\":\"x\",\"note\":\"y\"}",
+                "DECISION: rework\n{\"note\":\"x\",\"note\":\"y\"}",
+                "DECISION: rework\n{\"note\":\"x\"} {\"note\":\"y\"}",
+                "DECISION: rework\n{\"note\":\"x\"}\nThanks.",
+            ],
+            "bad decision JSON",
+        );
+    }
+
+    #[test]
+    fn blank_texts_are_refused() {
+        refused(&["DECISION: rework\n{\"note\":\"\"}"], "note is blank");
+        refused(&["DECISION: withdraw\n{\"reason\":\" \\n\\t\"}"], "reason is blank");
+    }
+}

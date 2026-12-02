@@ -16,5 +16,29 @@ name = "kapel"
 path = "src/main.rs"
 
 [dependencies]
+kapel-claude = { path = "../kapel-claude" }
 kapel-core = { path = "../kapel-core" }
+kapel-device = { path = "../kapel-device" }
+kapel-env = { path = "../kapel-env" }
+kapel-gate = { path = "../kapel-gate" }
+kapel-journal = { path = "../kapel-journal" }
+kapel-link = { path = "../kapel-link" }
+kapel-merge = { path = "../kapel-merge" }
+kapel-metrics = { path = "../kapel-metrics" }
+kapel-model = { path = "../kapel-model" }
+kapel-pages = { path = "../kapel-pages" }
+kapel-plan = { path = "../kapel-plan" }
+kapel-project = { path = "../kapel-project" }
+kapel-reqs = { path = "../kapel-reqs" }
+kapel-runs = { path = "../kapel-runs" }
+kapel-sessions = { path = "../kapel-sessions" }
+kapel-wire = { path = "../kapel-wire" }
+kapel-word = { path = "../kapel-word" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
+toml = "0.8"
+
+[dev-dependencies]
+kapel-system = { path = "../kapel-system" }

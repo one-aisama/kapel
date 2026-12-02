@@ -9,11 +9,15 @@ pub enum Incoming {
         session_id: String,
         model: String,
         capabilities: Vec<String>,
+        /// The `claude_code_version` of the line; empty when the key is absent.
+        version: String,
     },
     Result {
         subtype: String,
         is_error: bool,
         session_id: String,
+        /// Final text of the turn; empty when the line has none (error results).
+        text: String,
     },
     CanUseTool {
         request_id: String,
@@ -63,11 +67,13 @@ pub fn parse_line(line: &str) -> Result<Incoming, ParseError> {
                 session_id: s(&v, "session_id"),
                 model: s(&v, "model"),
                 capabilities: caps(&j(&v, "capabilities")).unwrap_or_default(),
+                version: s(&v, "claude_code_version"),
             },
             ("result", sub, _) => Incoming::Result {
                 subtype: sub.into(),
                 is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
                 session_id: s(&v, "session_id"),
+                text: s(&v, "result"),
             },
             ("control_request", _, "can_use_tool") => Incoming::CanUseTool {
                 request_id: s(&v, "request_id"),

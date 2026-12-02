@@ -1,7 +1,8 @@
 //! Wiring of the wake decision for a waiting session to the journal (R-091).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
+use kapel_journal::KAPEL_WIDE;
 use kapel_metrics::settings::Settings;
 use kapel_model::Role;
 use kapel_sessions::{WaitDecision, WaitInput, decide_wait};
@@ -37,19 +38,19 @@ pub fn decide_for_session(
         WaitDecision::EndAndStartFresh => "end_and_start_fresh",
     };
     let data = json!({"session": session, "decision": name, "idle_secs": idle_secs});
-    core.record(draft("wake_decision", Role::Program, None, data))?;
+    core.record(draft_in(KAPEL_WIDE, "wake_decision", Role::Program, None, data))?;
     Ok(decision)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
-    fn open(name: &str) -> Result<Core, CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-waker-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        Core::open(&dir.join("journal.jsonl"))
+    fn open(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("waker", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn count(core: &Core) -> usize {
@@ -61,7 +62,7 @@ mod tests {
 
     #[test]
     fn keep_waiting_records_nothing() -> Result<(), CoreError> {
-        let mut core = open("keep")?;
+        let (_dir, mut core) = open("keep")?;
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 0, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::KeepWaiting);
         assert_eq!(count(&core), 0);
@@ -70,16 +71,18 @@ mod tests {
 
     #[test]
     fn wake_now_records_one_event() -> Result<(), CoreError> {
-        let mut core = open("wake")?;
+        let (_dir, mut core) = open("wake")?;
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 3500, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::WakeNow);
         assert_eq!(count(&core), 1);
+        let project = core.events_after(0).last().map(|r| r.event().project.as_str());
+        assert_eq!(project, Some(KAPEL_WIDE));
         Ok(())
     }
 
     #[test]
     fn end_and_start_fresh_records_one_event() -> Result<(), CoreError> {
-        let mut core = open("fresh")?;
+        let (_dir, mut core) = open("fresh")?;
         let d = decide_for_session(&mut core, &Settings::default(), "s1", 0, 300, Some(3600), 1.0, 2.0)?;
         assert_eq!(d, WaitDecision::EndAndStartFresh);
         assert_eq!(count(&core), 1);
@@ -88,7 +91,7 @@ mod tests {
 
     #[test]
     fn changed_margin_moves_the_boundary() -> Result<(), CoreError> {
-        let mut core = open("margin")?;
+        let (_dir, mut core) = open("margin")?;
         let small = Settings::with_defaults(&[("wake_margin_secs", 30)]);
         let d = decide_for_session(&mut core, &small, "s1", 3500, 3600, Some(10), 1.0, 5.0)?;
         assert_eq!(d, WaitDecision::KeepWaiting);

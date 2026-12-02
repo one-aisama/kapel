@@ -1,17 +1,17 @@
-//! Unix socket server of the core and a sync client helper; the Windows named pipe is a later unit.
+//! Local socket server of the core and a sync client helper, on Linux and Windows.
 
+use crate::channel::{self, UnixListener, UnixStream};
 use crate::codec::encode_line;
 use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
-use crate::handler::{Session, pending_events, respond_line};
+use crate::handler::{Session, pending_events, respond_line_with};
+use crate::pages::{NoPages, Pages};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often a client loop and the accept loop look at the stop flag.
 const POLL: Duration = Duration::from_millis(20);
@@ -26,19 +26,47 @@ fn timed_out(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-/// Serves one client until it disconnects or `stop` is set: answers, then the events it subscribed to.
-fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(POLL))?;
+/// An accept error of one connection that closed too early, or of an interrupted call: the listener itself still works.
+fn transient_accept(e: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+    matches!(e.kind(), ConnectionAborted | ConnectionReset | Interrupted)
+}
+
+/// Writes `lines` in blocking mode; the stream is non-blocking again afterwards.
+fn send(out: &mut UnixStream, lines: &[String]) -> io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    out.set_nonblocking(false)?;
+    for l in lines {
+        out.write_all(l.as_bytes())?;
+    }
+    out.set_nonblocking(true)
+}
+
+/// Serves one admitted client until it disconnects or `stop` is set: answers, then the events it subscribed to.
+/// After the client's `stop` command was recorded, it writes the ack and then sets `stop`.
+fn serve_client(
+    core: &Mutex<Core>,
+    pages: &Mutex<Box<dyn Pages>>,
+    mut stream: UnixStream,
+    socket: &Path,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    channel::admit(&mut stream, socket)?;
+    // No receive timeout: on Windows a timed-out receive leaves the socket state indeterminate. The reader is a clone of
+    // this socket and shares its mode: non-blocking for the reads, blocking for the writes.
+    stream.set_nonblocking(true)?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
     let (mut session, mut line) = (Session::default(), Vec::new());
     while !stop.load(Ordering::Relaxed) {
-        let complete = match reader.read_until(b'\n', &mut line) {
-            Ok(0) => return Ok(()),
-            Ok(_) => line.ends_with(b"\n"),
-            Err(e) if timed_out(&e) => false,
+        // A partial line stays in `line` for the next round.
+        let (complete, idle) = match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => (line.ends_with(b"\n"), false),
+            Err(e) if timed_out(&e) => (false, true),
             Err(e) => return Err(e),
         };
         let mut lines = Vec::new();
@@ -46,7 +74,9 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
             let mut core = core.lock().map_err(busy)?;
             if complete {
                 let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
-                lines = respond_line(&mut core, &mut session, text);
+                // Lock order: always the core first, then the hook.
+                let mut pages = pages.lock().map_err(busy)?;
+                lines = respond_line_with(&mut core, &mut session, text, pages.as_mut());
                 line.clear();
             }
             lines.extend(
@@ -55,38 +85,99 @@ fn serve_client(core: &Mutex<Core>, stream: UnixStream, stop: &AtomicBool) -> io
                     .filter_map(|r| encode_line(r).ok()),
             );
         }
-        for l in lines {
-            out.write_all(l.as_bytes())?;
+        let sent = send(&mut out, &lines);
+        // Also after a failed write: the command is already recorded.
+        if session.stop_requested {
+            stop.store(true, Ordering::Relaxed);
+        }
+        sent?;
+        if idle {
+            std::thread::sleep(POLL);
         }
     }
+    // On Windows a client was seen to get a reset, not the end of the stream, when the handles were only dropped.
+    // The error is ignored: the client may already be gone.
+    drop(out.shutdown(std::net::Shutdown::Write));
     Ok(())
 }
 
-/// Serves the core on a Unix socket until `stop` is set, then records `core_stopped` and removes the socket.
+/// Sets the stop flag when dropped: also when a panic of the tick unwinds and poisons the lock.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Calls `tick` at once and then every `every` until `stop` is set or the lock is poisoned; either way `stop` ends set.
+fn run_ticks(core: &Mutex<Core>, stop: &AtomicBool, every: Duration, mut tick: impl FnMut(&mut Core)) {
+    let _stop_on_exit = StopOnDrop(stop);
+    while !stop.load(Ordering::Relaxed) {
+        let Ok(mut locked) = core.lock() else { return };
+        tick(&mut locked);
+        drop(locked);
+        let rest = Instant::now();
+        while !stop.load(Ordering::Relaxed) && rest.elapsed() < every {
+            std::thread::sleep(POLL.min(every.saturating_sub(rest.elapsed())));
+        }
+    }
+}
+
+/// Serves the core on a local socket until `stop` is set, then records `core_stopped` and removes the socket.
 /// A stale socket file is replaced; one a live core answers on is `AddrInUse`.
 pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
-    if socket.exists() {
-        if !std::fs::symlink_metadata(socket)?.file_type().is_socket() {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file"));
-        }
-        if UnixStream::connect(socket).is_ok() {
-            return Err(io::ErrorKind::AddrInUse.into());
-        }
-        std::fs::remove_file(socket)?;
+    serve_ticking(core, socket, stop, Duration::MAX, |_| {})
+}
+
+/// Like `serve`; once the socket is bound it also calls `tick` at once and then every `every`, with or without clients
+/// (R-010). The core is locked only during a call, and subscribers get the events a call records.
+pub fn serve_ticking(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    tick: impl FnMut(&mut Core) + Send,
+) -> io::Result<()> {
+    serve_pages(core, socket, stop, every, tick, Box::new(NoPages))
+}
+
+/// Like `serve_ticking`, with `pages` answering the page queries and owner actions of the clients (R-125).
+pub fn serve_pages(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    tick: impl FnMut(&mut Core) + Send,
+    pages: Box<dyn Pages>,
+) -> io::Result<()> {
+    // Not `Path::exists`: on Windows it can fail for a socket file.
+    match channel::is_socket(socket) {
+        Ok(false) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket file")),
+        Ok(true) if UnixStream::connect(socket).is_ok() => return Err(io::ErrorKind::AddrInUse.into()),
+        Ok(true) => channel::remove(socket)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     let listener = UnixListener::bind(socket)?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    if let Err(e) = channel::owner_only(socket) {
+        // The first error is the one to report.
+        drop(channel::remove(socket));
+        return Err(e);
+    }
     listener.set_nonblocking(true)?;
-    let (core, stop) = (Mutex::new(core), &*stop);
+    let (core, pages, stop) = (Mutex::new(core), Mutex::new(pages), &*stop);
     let mut result = Ok(());
     std::thread::scope(|scope| {
+        let ticked = &core;
+        scope.spawn(move || run_ticks(ticked, stop, every, tick));
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    let core = &core;
-                    scope.spawn(move || drop(serve_client(core, stream, stop)));
+                    let (core, pages) = (&core, &pages);
+                    scope.spawn(move || drop(serve_client(core, pages, stream, socket, stop)));
                 }
-                Err(e) if timed_out(&e) => std::thread::sleep(POLL),
+                Err(e) if timed_out(&e) || transient_accept(&e) => std::thread::sleep(POLL),
                 Err(e) => {
                     result = Err(e);
                     stop.store(true, Ordering::Relaxed);
@@ -98,13 +189,13 @@ pub fn serve(core: Core, socket: &Path, stop: Arc<AtomicBool>) -> io::Result<()>
         .into_inner()
         .map_err(busy)
         .and_then(|mut c| c.record(core_stopped_cleanly()).map(drop).map_err(busy));
-    drop(std::fs::remove_file(socket));
+    drop(channel::remove(socket));
     result.and(stopped)
 }
 
 /// Sends `hello` and then `line` to the core on `socket`; returns every reply line until the core closes.
 pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<String>> {
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = channel::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     writeln!(stream, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{line}")?;
@@ -116,17 +207,26 @@ pub fn request(socket: &Path, line: &str, timeout: Duration) -> io::Result<Vec<S
 mod tests {
     use super::*;
     use crate::core::TmpDir;
+    use crate::failures::guard_crashed;
+    use std::sync::mpsc::{Receiver, channel as queue};
     use std::thread::JoinHandle;
-    use std::time::Instant;
 
     type R = Result<(), Box<dyn std::error::Error>>;
     const STATE: &str = "{\"type\":\"state\"}";
-    const WAIT: Duration = Duration::from_secs(3);
+    /// A guard against a hang, not a speed limit: on a busy disk the journal syncs can take seconds.
+    const WAIT: Duration = Duration::from_secs(60);
 
     struct Live(TmpDir, std::path::PathBuf, Arc<AtomicBool>, JoinHandle<io::Result<()>>);
 
     /// Starts a server on a journal that holds unit U-1.
     fn start(name: &str) -> Result<Live, Box<dyn std::error::Error>> {
+        start_with(name, serve)
+    }
+
+    fn start_with(
+        name: &str,
+        run: impl FnOnce(Core, &Path, Arc<AtomicBool>) -> io::Result<()> + Send + 'static,
+    ) -> Result<Live, Box<dyn std::error::Error>> {
         let dir = TmpDir::new("server", name)?;
         let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
         let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
@@ -134,9 +234,9 @@ mod tests {
         core.append(serde_json::from_value(unit)?)?;
         let (socket, stop) = (dir.join("s.sock"), Arc::new(AtomicBool::new(false)));
         let (s, t) = (socket.clone(), stop.clone());
-        let handle = std::thread::spawn(move || serve(core, &s, t));
+        let handle = std::thread::spawn(move || run(core, &s, t));
         let started = Instant::now();
-        while !socket.exists() && started.elapsed() < WAIT {
+        while !channel::is_socket(&socket).unwrap_or(false) && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(Live(dir, socket, stop, handle))
@@ -148,11 +248,97 @@ mod tests {
         while !live.3.is_finished() && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(live.3.is_finished(), "stop did not end the server");
+        let waited = started.elapsed();
+        assert!(live.3.is_finished(), "stop did not end the server, waited {waited:?}");
         live.3.join().map_err(|_| "server panicked")??;
-        assert!(!live.1.exists());
+        let left = channel::is_socket(&live.1).map_err(|e| e.kind());
+        assert_eq!(left, Err(io::ErrorKind::NotFound));
         drop(live.0);
         Ok(())
+    }
+
+    /// Starts a server whose tick records an event and sends its seq.
+    fn start_recording(name: &str, every: Duration) -> Result<(Live, Receiver<u64>), Box<dyn std::error::Error>> {
+        let (sent, seqs) = queue();
+        let tick = move |core: &mut Core| {
+            if let Ok(rec) = core.record(guard_crashed("tick", None)) {
+                // The test may have stopped listening.
+                sent.send(rec.event().seq).ok();
+            }
+        };
+        let live = start_with(name, move |c, s, t| serve_ticking(c, s, t, every, tick))?;
+        Ok((live, seqs))
+    }
+
+    /// Connects, subscribes after `from_seq` and returns the seqs of the next `count` events; then disconnects.
+    fn read_events(socket: &Path, from_seq: u64, count: usize) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+        let mut client = channel::connect(socket)?;
+        client.set_read_timeout(Some(WAIT))?;
+        writeln!(client, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}")?;
+        writeln!(client, "{{\"type\":\"subscribe\",\"from_seq\":{from_seq}}}")?;
+        let mut seqs = Vec::new();
+        for line in BufReader::new(client).lines().skip(1).take(count) {
+            let event: serde_json::Value = serde_json::from_str(&line?)?;
+            seqs.push(event["seq"].as_u64().ok_or("not an event")?);
+        }
+        Ok(seqs)
+    }
+
+    #[test]
+    fn tick_records_repeatedly_with_no_client() -> R {
+        let (live, seqs) = start_recording("alone", Duration::from_millis(30))?;
+        let first = seqs.recv_timeout(WAIT)?;
+        assert_eq!(seqs.recv_timeout(WAIT)?, first + 1);
+        assert_eq!(seqs.recv_timeout(WAIT)?, first + 2);
+        finish(live)
+    }
+
+    #[test]
+    fn a_returning_client_sees_events_recorded_while_away() -> R {
+        let (live, seqs) = start_recording("away", Duration::from_millis(30))?;
+        seqs.recv_timeout(WAIT)?;
+        seqs.recv_timeout(WAIT)?;
+        let seen = read_events(&live.1, 0, 3)?;
+        assert_eq!(seen, [1, 2, 3]);
+        // Everything queued so far may predate the disconnect; the two after it do not.
+        while seqs.try_recv().is_ok() {}
+        seqs.recv_timeout(WAIT)?;
+        let away = seqs.recv_timeout(WAIT)?;
+        let later = read_events(&live.1, 3, usize::try_from(away - 3)?)?;
+        assert_eq!(later, (4..=away).collect::<Vec<_>>());
+        finish(live)
+    }
+
+    #[test]
+    fn stop_ends_a_server_with_an_hour_period_quickly() -> R {
+        let (live, seqs) = start_recording("hour", Duration::from_secs(3600))?;
+        seqs.recv_timeout(WAIT)?;
+        assert!(seqs.recv_timeout(Duration::from_millis(100)).is_err());
+        finish(live)
+    }
+
+    #[test]
+    fn a_refused_serve_never_ticks() -> R {
+        let dir = TmpDir::new("server", "noticks")?;
+        let file = dir.join("not-a-socket");
+        std::fs::write(&file, "data")?;
+        let mut ticks = 0;
+        let core = Core::open(&dir.join("a.jsonl"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        assert!(serve_ticking(core, &file, stop, Duration::ZERO, |_| ticks += 1).is_err());
+        assert_eq!(ticks, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn only_errors_of_one_connection_or_call_are_transient_for_accept() {
+        use io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted, Other, PermissionDenied};
+        for kind in [ConnectionAborted, ConnectionReset, Interrupted] {
+            assert!(transient_accept(&kind.into()), "{kind:?}");
+        }
+        for kind in [PermissionDenied, Other] {
+            assert!(!transient_accept(&kind.into()), "{kind:?}");
+        }
     }
 
     #[test]
@@ -160,14 +346,56 @@ mod tests {
         let live = start("state")?;
         let lines = request(&live.1, STATE, WAIT)?;
         assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
-        assert_eq!(std::fs::metadata(&live.1)?.permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&live.1)?.permissions().mode() & 0o777, 0o600);
+        }
+        finish(live)
+    }
+
+    #[test]
+    fn stop_command_is_acked_and_stops_the_server_cleanly() -> R {
+        let live = start("stopcommand")?;
+        let lines = request(&live.1, "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}", WAIT)?;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("\"hello\"") && lines[1].contains("\"ack\""),
+            "{lines:?}"
+        );
+        let started = Instant::now();
+        while !live.3.is_finished() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let waited = started.elapsed();
+        assert!(
+            live.3.is_finished(),
+            "the stop command did not end the server, waited {waited:?}"
+        );
+        let left = channel::is_socket(&live.1).map_err(|e| e.kind());
+        assert_eq!(left, Err(io::ErrorKind::NotFound));
+        let journal = Core::open_quiet(&live.0.join("j.jsonl"))?;
+        let events = journal.events_after(0);
+        let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
+        assert!(kinds.ends_with(&["owner_command", "core_stopped"]), "{kinds:?}");
+        finish(live)
+    }
+
+    #[test]
+    fn another_command_leaves_the_server_running() -> R {
+        let live = start("pause")?;
+        let pause = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+        assert!(request(&live.1, pause, WAIT)?[1].contains("\"ack\""));
+        std::thread::sleep(POLL * 5);
+        assert!(!live.2.load(Ordering::Relaxed));
+        assert_eq!(request(&live.1, STATE, WAIT)?.len(), 2);
         finish(live)
     }
 
     #[test]
     fn command_is_acked_and_reaches_a_subscriber() -> R {
         let live = start("command")?;
-        let mut sub = UnixStream::connect(&live.1)?;
+        let mut sub = channel::connect(&live.1)?;
         sub.set_read_timeout(Some(WAIT))?;
         writeln!(sub, "{{\"type\":\"hello\",\"version\":1}}\n{{\"type\":\"subscribe\"}}")?;
         let mut reader = BufReader::new(sub);
@@ -222,7 +450,7 @@ mod tests {
     #[test]
     fn two_clients_at_once_both_get_answers() -> R {
         let live = start("two")?;
-        let a = UnixStream::connect(&live.1)?;
+        let a = channel::connect(&live.1)?;
         let other = std::thread::spawn({
             let socket = live.1.clone();
             move || request(&socket, STATE, WAIT)
@@ -230,6 +458,38 @@ mod tests {
         assert_eq!(request(&live.1, STATE, WAIT)?.len(), 2);
         assert_eq!(other.join().map_err(|_| "client panicked")??.len(), 2);
         drop(a);
+        finish(live)
+    }
+
+    #[test]
+    fn an_idle_client_stays_connected_and_a_split_line_arrives_whole() -> R {
+        let live = start("idle")?;
+        let mut client = channel::connect(&live.1)?;
+        client.set_read_timeout(Some(WAIT))?;
+        std::thread::sleep(Duration::from_millis(500));
+        let (head, tail) = STATE.split_at(STATE.len() / 2);
+        write!(client, "{{\"type\":\"hello\",\"version\":{PROTOCOL_VERSION}}}\n{head}")?;
+        std::thread::sleep(Duration::from_millis(100));
+        writeln!(client, "{tail}")?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        let lines = BufReader::new(client).lines().collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("\"hello\"") && lines[1].contains("U-1"), "{lines:?}");
+        finish(live)
+    }
+
+    #[test]
+    fn eight_clients_at_once_all_get_answers() -> R {
+        let live = start("eight")?;
+        let clients: Vec<_> = (0..8)
+            .map(|_| {
+                let socket = live.1.clone();
+                std::thread::spawn(move || request(&socket, STATE, WAIT))
+            })
+            .collect();
+        for client in clients {
+            assert_eq!(client.join().map_err(|_| "client panicked")??.len(), 2);
+        }
         finish(live)
     }
 }

@@ -1,6 +1,6 @@
 //! Active lines, runs and merges with the session that started each (R-016).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
@@ -34,8 +34,9 @@ pub struct Active {
 }
 
 /// The `active_started` event; `started_by` is the number of the starting session.
-pub fn active_started_event(kind: ActiveKind, id: &str, unit: Option<&str>, started_by: &str) -> Event {
-    draft(
+pub fn active_started_event(project: &str, kind: ActiveKind, id: &str, unit: Option<&str>, started_by: &str) -> Event {
+    draft_in(
+        project,
         "active_started",
         Role::Program,
         unit,
@@ -44,8 +45,9 @@ pub fn active_started_event(kind: ActiveKind, id: &str, unit: Option<&str>, star
 }
 
 /// The `active_ended` event.
-pub fn active_ended_event(kind: ActiveKind, id: &str) -> Event {
-    draft(
+pub fn active_ended_event(project: &str, kind: ActiveKind, id: &str) -> Event {
+    draft_in(
+        project,
         "active_ended",
         Role::Program,
         None,
@@ -56,6 +58,7 @@ pub fn active_ended_event(kind: ActiveKind, id: &str) -> Event {
 /// Appends `active_started`; an empty starter is refused.
 pub fn record_active_started(
     core: &mut Core,
+    project: &str,
     kind: ActiveKind,
     id: &str,
     unit: Option<&str>,
@@ -66,12 +69,13 @@ pub fn record_active_started(
             "an active item needs the session that started it".into(),
         ));
     }
-    core.record(active_started_event(kind, id, unit, started_by)).map(drop)
+    core.record(active_started_event(project, kind, id, unit, started_by))
+        .map(drop)
 }
 
 /// Appends `active_ended`.
-pub fn record_active_ended(core: &mut Core, kind: ActiveKind, id: &str) -> Result<(), CoreError> {
-    core.record(active_ended_event(kind, id)).map(drop)
+pub fn record_active_ended(core: &mut Core, project: &str, kind: ActiveKind, id: &str) -> Result<(), CoreError> {
+    core.record(active_ended_event(project, kind, id)).map(drop)
 }
 
 /// The items started and not yet ended, in start order.
@@ -112,12 +116,12 @@ pub fn active_now(events: &[Recorded]) -> Vec<Active> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
 
-    fn core(name: &str) -> Result<(Core, std::path::PathBuf), CoreError> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-active-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        Ok((Core::open(&dir.join("journal.jsonl"))?, dir))
+    fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
+        let dir = TestDir::new("active", name).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn active(kind: ActiveKind, id: &str, unit: Option<&str>, by: &str) -> Active {
@@ -131,12 +135,11 @@ mod tests {
 
     #[test]
     fn lines_and_a_run_are_listed_with_their_starters() -> Result<(), CoreError> {
-        let (mut core, dir) = core("list")?;
-        record_active_started(&mut core, ActiveKind::Line, "L1", Some("U-1"), "3")?;
-        record_active_started(&mut core, ActiveKind::Line, "L2", Some("U-2"), "4")?;
-        record_active_started(&mut core, ActiveKind::Run, "r1", None, "5")?;
+        let (_dir, mut core) = core("list")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "L1", Some("U-1"), "3")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "L2", Some("U-2"), "4")?;
+        record_active_started(&mut core, "p", ActiveKind::Run, "r1", None, "5")?;
         let got = active_now(core.events_after(1));
-        let _ = std::fs::remove_dir_all(dir);
         let want = vec![
             active(ActiveKind::Line, "L1", Some("U-1"), "3"),
             active(ActiveKind::Line, "L2", Some("U-2"), "4"),
@@ -148,24 +151,42 @@ mod tests {
 
     #[test]
     fn an_ended_line_is_dropped() -> Result<(), CoreError> {
-        let (mut core, dir) = core("ended")?;
-        record_active_started(&mut core, ActiveKind::Line, "L1", None, "3")?;
-        record_active_started(&mut core, ActiveKind::Line, "L2", None, "4")?;
-        record_active_ended(&mut core, ActiveKind::Line, "L1")?;
+        let (_dir, mut core) = core("ended")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "L1", None, "3")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "L2", None, "4")?;
+        record_active_ended(&mut core, "p", ActiveKind::Line, "L1")?;
         let got = active_now(core.events_after(1));
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(got, vec![active(ActiveKind::Line, "L2", None, "4")]);
         Ok(())
     }
 
     #[test]
     fn an_empty_starter_is_refused() -> Result<(), CoreError> {
-        let (mut core, dir) = core("empty")?;
-        let refused = record_active_started(&mut core, ActiveKind::Merge, "m1", None, "");
+        let (_dir, mut core) = core("empty")?;
+        let refused = record_active_started(&mut core, "p", ActiveKind::Merge, "m1", None, "");
         let listed = active_now(core.events_after(1));
-        let _ = std::fs::remove_dir_all(dir);
         assert!(refused.is_err());
         assert!(listed.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn each_event_carries_its_own_project() -> Result<(), CoreError> {
+        let (_dir, mut core) = core("projects")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "L1", None, "3")?;
+        record_active_started(&mut core, "q", ActiveKind::Line, "L2", None, "4")?;
+        record_active_ended(&mut core, "q", ActiveKind::Line, "L2")?;
+        record_active_ended(&mut core, "p", ActiveKind::Line, "L1")?;
+        let seen: Vec<_> = (core.events_after(1).iter())
+            .map(|r| (r.event().kind.as_str(), r.event().project.as_str()))
+            .collect();
+        let want = [
+            ("active_started", "p"),
+            ("active_started", "q"),
+            ("active_ended", "q"),
+            ("active_ended", "p"),
+        ];
+        assert_eq!(seen, want);
         Ok(())
     }
 }

@@ -1,0 +1,12 @@
+//! Crate kapel-code: Kapel's code tools as pure logic.
+
+pub mod codemap;
+pub mod diff;
+pub mod judgments;
+pub mod mapfs;
+pub mod mask;
+pub mod mutants;
+pub mod ruleskeeper;
+pub mod testchange;
+pub mod testsigns;
+pub mod types;

@@ -1,0 +1,182 @@
+//! A new project gets no unit before its skeleton is ready (R-110, R-091).
+
+use kapel_journal::Recorded;
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::registry;
+use kapel_project::steplog::progress;
+use kapel_project::template::Step;
+
+/// Whether the project is registered as new and has not passed the Skeleton step, which is journaled only
+/// after a green build, linter and tests. Unregistered and existing projects are not gated here.
+pub fn awaits_skeleton(project: &str, events: &[Recorded]) -> bool {
+    let registered = registry(events).into_iter().find(|reg| reg.card.name == project);
+    // Plan is the only step after Skeleton; no next step means all are passed.
+    registered.is_some_and(|reg| reg.card.kind == ProjectKind::New)
+        && !matches!(progress(project, events).next(), None | Some(Step::Plan))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buildloop::tests::StandIn;
+    use crate::buildloop::{Signal, StepOutcome, step};
+    use crate::giveout::GiveOutInputs;
+    use crate::pick::{LoopContext, enlist, give_out_ready};
+    use crate::status::record_move_in;
+    use crate::testdir::TestDir;
+    use kapel_core::core::Core;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
+    use kapel_metrics::settings::Settings;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::{MoveProof, PlanFile, UsageReading, parse_plan};
+    use kapel_project::registry::{register_next, registration_event};
+    use kapel_project::steplog::step_event;
+    use kapel_runs::run::RunId;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    const PLAN: &str = r#"
+        wave = 1
+        item = [{ id = "P-1", title = "t", parent = ["R-1"], wave = 1 }]
+        [[unit]]
+        id = "U-1"
+        item = "P-1"
+        title = "t"
+        files = ["a.rs"]
+        size = 50
+        check = "cargo test"
+        what = "w"
+    "#;
+
+    fn who() -> Who {
+        Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    fn register(core: &mut Core, kind: ProjectKind) -> Outcome {
+        let default = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register_next(&[], "demo", kind, &default).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who())?)?;
+        Ok(())
+    }
+
+    fn next(core: &mut Core, plan: &PlanFile) -> Result<Vec<StepOutcome>, Box<dyn std::error::Error>> {
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let reading = UsageReading { percent: 10 };
+        let done = step(core, &ctx, &mut StandIn(None), reading, Signal::Next);
+        Ok(done.map_err(|e| format!("{e:?}"))?)
+    }
+
+    fn started() -> StepOutcome {
+        StepOutcome::Started {
+            unit: "U-1".into(),
+            run: RunId(1),
+        }
+    }
+
+    #[test]
+    fn a_new_project_gets_its_first_unit_only_after_the_skeleton_step() -> Outcome {
+        let dir = TestDir::new("skeletongate", "new")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        register(&mut core, ProjectKind::New)?;
+        for passed in Step::all().into_iter().take_while(|s| *s != Step::Skeleton) {
+            core.record(step_event("demo", passed, who()))?;
+        }
+        enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        let recorded = core.events_after(0).len();
+        let project = "demo".into();
+        assert_eq!(next(&mut core, &plan)?, [StepOutcome::AwaitingSkeleton { project }]);
+        // Nothing recorded means no move, no run and no session.
+        assert_eq!(core.events_after(0).len(), recorded);
+        core.record(step_event("demo", Step::Skeleton, who()))?;
+        assert_eq!(next(&mut core, &plan)?, [started()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gated_new_project_with_nothing_ready_is_idle() -> Outcome {
+        for (name, path) in [
+            ("running", &[UnitStatus::Running][..]),
+            ("stuck", &[UnitStatus::Running, UnitStatus::Stuck][..]),
+        ] {
+            let dir = TestDir::new("skeletongate", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            register(&mut core, ProjectKind::New)?;
+            enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            for to in path {
+                record_move_in(&mut core, "demo", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            // The gate is closed, so only the lack of a ready unit keeps it silent.
+            assert!(awaits_skeleton("demo", core.events_after(0)), "{name}");
+            let recorded = core.events_after(0).len();
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &Settings::default(),
+                running_subcenters: &[],
+            };
+            let reading = UsageReading { percent: 10 };
+            let picked = give_out_ready(&mut core, &ctx, reading).map_err(|e| format!("{e:?}"))?;
+            assert!(!picked.awaiting_skeleton, "{name}");
+            assert_eq!(picked.unit, None, "{name}");
+            assert!(picked.refused.is_empty(), "{name}");
+            assert_eq!(next(&mut core, &plan)?, [StepOutcome::Idle], "{name}");
+            assert_eq!(core.events_after(0).len(), recorded, "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unregistered_and_existing_projects_are_not_gated() -> Outcome {
+        for (name, kind) in [("unregistered", None), ("existing", Some(ProjectKind::Existing))] {
+            let dir = TestDir::new("skeletongate", name)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            if let Some(kind) = kind {
+                register(&mut core, kind)?;
+            }
+            assert_eq!(next(&mut core, &plan)?, [started()], "{name}");
+        }
+        Ok(())
+    }
+}

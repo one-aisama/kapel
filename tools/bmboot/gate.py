@@ -21,7 +21,7 @@ ALLOWED_IPS = {"127.0.0.1", "0.0.0.0"}
 LOCALES = "locales/"
 
 
-def sh(cmd, heavy=False, secs=110, tries=15, pause=20):
+def sh(cmd, heavy=False, secs=240, tries=15, pause=20):  # 110 s timed out under load at ~1900 tests (2026-12-02)
     """Run a step. A heavy step with no free slot (the limiter's busy code) is tried again every `pause` seconds,
     `tries` times, so the gate itself waits a few minutes for room instead of giving no_result at once."""
     prefix, lim_env, busy = config.limiter() if heavy else ([], {}, None)
@@ -33,7 +33,10 @@ def sh(cmd, heavy=False, secs=110, tries=15, pause=20):
             break
         time.sleep(pause)
     out = (p.stdout + p.stderr).strip().splitlines()
-    return p.returncode, "\n".join(out[-25:])
+    # The failing tests are named first: the last 25 lines alone often cut their names off (2026-12-01).
+    failed = [l for l in out if re.match(r"^(---- .+ stdout ----|test .+ \.\.\. FAILED|thread .+ panicked at )", l)][:20]
+    head = ["failing:", *failed, "last lines:"] if p.returncode and failed else []
+    return p.returncode, "\n".join(head + out[-25:])
 
 
 def no_result_codes():
@@ -129,13 +132,26 @@ def modules_check():
     return (1 if missing else 0), "\n".join(f"{m}: not declared by any mod, so it is not built" for m in missing)
 
 
+def covered_by_workspace_tests(check):
+    """True for `cargo test -p <crate>...` (at most one plain test-name filter, no other options), or several joined by &&."""
+    one = r"cargo test(?: -p [A-Za-z0-9_-]+)+(?: [A-Za-z0-9_:]+)?"
+    return re.fullmatch(rf"{one}(?: && {one})*", check.strip()) is not None
+
+
 def steps(unit_check):
     s = []
     if os.path.exists("Cargo.toml"):
         s += [("format", "cargo fmt --all -- --check", False),
+              # Cargo.lock must match the manifests: a unit that adds a dependency without its lock line left main's
+              # lock to be rewritten by the next build in the main folder, which blocked every merge (2026-12-02)
+              ("lock file", "cargo metadata --locked --offline --format-version 1", False),
               ("lint and types", "cargo clippy --workspace --all-targets -- -D warnings", True),
               ("tests", "cargo test --workspace", True)]
-    if unit_check:
+    if unit_check and covered_by_workspace_tests(unit_check) and os.path.exists("Cargo.toml"):
+        # `cargo test -p <crate> [filter]` is a subset of the workspace tests that just ran: running it again cost
+        # about 18 s on every unit gate and every merge (2026-12-01).
+        s.append(("unit check", lambda: (0, "covered by the workspace tests"), False))
+    elif unit_check:
         s.append(("unit check", unit_check, "cargo" in unit_check))
     s.append(("every file is built", modules_check, False))
     s.append(("code map", lambda: codemap.run(check=True), False))
