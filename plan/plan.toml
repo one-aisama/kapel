@@ -14663,3 +14663,45 @@ files = ["crates/kapel/tests/red_full_run.rs"]
 size = 100
 check = "cargo test -p kapel --test red_full_run"
 what = """R-079, R-041, R-078. New test crates/kapel/tests/red_full_run.rs (Linux, same shape and stand-in claude as tests/local_run.rs; ONE test with short helpers, every wait has a deadline): two units merge, the second breaks the check of the first; the full run is red, the journal has snapshot_red, snapshot_bisected naming the second unit, unit_rolled_back with the snapshot number, main moved by the revert, and the second unit is RolledBack. If the product cannot pass the test, fix the wiring in the smallest way and say what was broken. Draft: the dropped unit's code is on branch unit/U-1140 (`git show unit/U-1140:crates/kapel/tests/red_full_run.rs`); keep it as short as possible."""
+
+# ---------- units added by a sub-center for item P-037: the owner's template-step word and the live session hook of the pages: first caller of the session host answer (center request and the scope of the stopped sub-center)
+
+[[unit]]
+id = "U-1266"
+item = "P-037"
+title = "Link action: the owner's word on a template step"
+deps = ["U-1258"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-108, R-110, R-124: crates/kapel-link/src/action.rs: Action gains AnswerStep{project: String, step: String, target: String, reply: Reply} (the step is the snake_case name of kapel_project::template::Step); add it to the round-trip test. crates/kapel-pages/src/backend.rs: act dispatches it to stepword::answer_step (an unknown step name is Refused with the name). Test: the round trip; a Yes on the stack step through Pages::act reaches the journal as an owner word."""
+
+[[unit]]
+id = "U-1267"
+item = "P-037"
+title = "kapel: the live hook of the pages over the session host"
+deps = ["U-1266"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-125, R-139, R-010: new module crates/kapel/src/pageslive.rs (add kapel-pages as a dependency of crates/kapel and update Cargo.lock): `pub struct HostLive { host: Arc<Host> }` implementing kapel_pages::live::Live: answer(session, reply) calls Host::answer (the first caller of it outside tests; a host refusal text is Refused, a missing live session is Unavailable); close_sessions(numbers) calls Host::close for each number. Everything else keeps the trait defaults. Test with a stand-in session of the host tests (see crates/kapel/src/host.rs tests and sessiontask tests): an answer reaches the stand-in session; an answer for an unknown session is Unavailable; close_sessions ends the session."""
+
+[[unit]]
+id = "U-1268"
+item = "P-037"
+title = "kapel serve: the core serves the pages over the session host"
+deps = ["U-1267"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/main.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-125, R-010: crates/kapel/src/drive.rs: serve_loop takes the pages hook (Box<dyn Pages>) and calls kapel_core::server::serve_pages instead of serve_ticking; the serving command (crates/kapel/src/serve.rs, main.rs) builds kapel_pages::backend::Backend with HostLive on the same Host the driver's feed uses (hand the Arc<Host> out of the driver builder), and a core with no driver passes the backend with no live host (kapel_pages::live::NoLive). Existing serve tests keep passing. Test: a client on the socket asks the projects page of a served core and gets an answer, not the 'serves no pages' refusal."""
+
+[[unit]]
+id = "U-1269"
+item = "P-037"
+title = "kapel: end-to-end test of the owner's answer reaching a session"
+deps = ["U-1268"]
+files = ["crates/kapel/tests/owner_answer.rs"]
+size = 90
+check = "cargo test -p kapel --test owner_answer"
+what = """R-139, R-124: new test file crates/kapel/tests/owner_answer.rs: a served core with a hosted stand-in claude session that asks for a permission; the client link sends Action::Answer for notification session/<number> with Reply::Allow over the socket; the stand-in receives the allow; the journal holds the permission answered event; the same answer sent twice is refused the second time. Use the stand-in claude of the existing end-to-end tests of crates/kapel/tests. No product code change unless the test shows a defect (then report it in the unit summary)."""
