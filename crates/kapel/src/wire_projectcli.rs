@@ -27,7 +27,7 @@ fn who(role: Role) -> Who {
 }
 
 /// Runs `work` on the journal of a stopped core and records the clean stop afterwards, whatever `work` returned.
-fn on_stopped_core(
+pub fn on_stopped_core(
     journal: &Path,
     socket: &Path,
     work: impl FnOnce(&mut Core) -> Result<String, String>,

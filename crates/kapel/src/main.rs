@@ -7,10 +7,9 @@ use kapel::localdevices::{connect_device, list_devices};
 use kapel::projectfiles::load_project;
 use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
-use kapel::wire_projectcli::{register, run, run_step};
+use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
-use kapel_core::failures::core_stopped_cleanly;
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
@@ -172,22 +171,7 @@ fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i3
 fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
     let name = load_project(project)?.file.name;
     let config = local_config_text(&|k| std::env::var(k).ok())?;
-    if UnixStream::connect(socket).is_ok() {
-        return Err(format!(
-            "a core answers on {}: the journal has one writer",
-            socket.display()
-        ));
-    }
-    if let Some(folder) = journal.parent() {
-        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
-    let mut core = Core::open(journal).map_err(|e| format!("{}: {e:?}", journal.display()))?;
-    let result = connect_device(&mut core, &config, id, &name);
-    let stopped = core
-        .record(core_stopped_cleanly())
-        .map(drop)
-        .map_err(|e| format!("{e:?}"));
-    result.and_then(|text| stopped.map(|()| text))
+    on_stopped_core(journal, socket, |core| connect_device(core, &config, id, &name))
 }
 
 /// Journal and socket paths by the rules of this system; `None` without a home directory.
