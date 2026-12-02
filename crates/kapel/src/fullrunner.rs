@@ -279,6 +279,10 @@ mod tests {
             (&data["snapshot"], &data["unit"], &data["probes"]),
             (&json!(1), &json!("U-1"), &json!(1))
         );
+        let merged = events.iter().find(|event| event.kind == "main_move_started");
+        let merged = merged.and_then(|event| event.data.as_ref()).ok_or("no merge of U-1")?;
+        assert_eq!(data["commit"], merged["new"]);
+        assert!(events.iter().any(|event| event.kind == "fix_unit_needed"));
         assert!(fold(&core, &parts.project.name).open_red.is_none());
         Ok(())
     }
