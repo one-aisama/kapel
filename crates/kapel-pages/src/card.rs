@@ -1,10 +1,11 @@
-//! The State tab of a project card, folded from the journal (R-127).
+//! The State and Information tabs of a project card, folded from the journal (R-127).
 
 use kapel_journal::{Recorded, State};
-use kapel_link::ProjectState;
-use kapel_link::projects::{ModelTokens, StatusCount};
+use kapel_link::projects::{DeviceFolder, Limit, ModelTokens, StatusCount};
+use kapel_link::{ProjectInfo, ProjectState};
 use kapel_metrics::kind::{RUN_QUEUED, TOKENS_USED};
-use kapel_sessions::Registry;
+use kapel_model::Role;
+use kapel_sessions::{Entry, Registry};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The State tab: active sessions, token use by model and unit counts by status.
@@ -27,6 +28,44 @@ pub fn project_state(events: &[Recorded], project: &str, now_ms: u64) -> Project
             .into_iter()
             .map(|(status, count)| StatusCount { status, count })
             .collect(),
+    }
+}
+
+/// The Information tab: folders, center models, token use and the last limit.
+pub fn project_info(events: &[Recorded], project: &str, _now_ms: u64) -> ProjectInfo {
+    let registry = Registry::from_events(events);
+    let own: Vec<&Entry> = registry.list().into_iter().filter(|e| e.project == project).collect();
+    let mut folders: Vec<DeviceFolder> = Vec::new();
+    for e in &own {
+        let folder = DeviceFolder {
+            device: e.record.device.clone(),
+            folder: e.record.folder.clone(),
+        };
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    let models: BTreeSet<&str> = own
+        .iter()
+        .filter(|e| e.record.role == Role::Center)
+        .map(|e| e.record.model.as_str())
+        .collect();
+    let numbers: BTreeSet<&str> = own.iter().map(|e| e.record.number.as_str()).collect();
+    let last = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "rate_limit")
+        .rfind(|e| e.who.session.as_deref().is_some_and(|s| numbers.contains(s)) || e.project == project);
+    let limit = last.and_then(|e| e.data.as_ref()).map(|data| Limit {
+        status: data["status"].as_str().unwrap_or_default().to_owned(),
+        resets_at: data["resets_at"].as_u64(),
+    });
+    ProjectInfo {
+        folders,
+        repository: None,
+        center_models: models.into_iter().map(str::to_owned).collect(),
+        tokens: token_sums(events, project),
+        limit,
     }
 }
 
@@ -155,6 +194,42 @@ mod tests {
             count,
         };
         assert_eq!(state.units, [count("merged", 2), count("running", 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_information_tab_gives_folders_models_tokens_and_limit() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-info-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (number, role, model, folder) in [("1", "center", "opus", "f1"), ("2", "executor", "sonnet", "f2")] {
+            let data = json!({
+                "number": number, "device": "d", "folder": folder, "role": role, "model": model,
+                "effort": "low", "permissions": "default", "variant": "executor",
+                "system": {"name": "web", "package_version": "1"}, "started_by": null,
+            });
+            let who = json!({"role": role, "session": number});
+            put(&mut core, "p", "session_created", None, who, data)?;
+        }
+        let opus = json!({"role": "executor", "model": {"value": "opus"}});
+        put(&mut core, "p", "tokens_used", None, opus, json!({"tokens": 5}))?;
+        let who = json!({"role": "executor", "session": "2"});
+        let limit = json!({"status": "rejected", "resets_at": 99});
+        put(&mut core, "q", "rate_limit", None, who, limit)?;
+        let info = project_info(core.events_after(0), "p", 0);
+        let folder = |folder: &str| DeviceFolder {
+            device: "d".into(),
+            folder: folder.into(),
+        };
+        assert_eq!(info.folders, [folder("f1"), folder("f2")]);
+        assert_eq!(info.repository, None);
+        assert_eq!(info.center_models, ["opus"]);
+        assert_eq!(info.tokens.len(), 2);
+        let limit = Limit {
+            status: "rejected".into(),
+            resets_at: Some(99),
+        };
+        assert_eq!(info.limit, Some(limit));
         Ok(())
     }
 }
