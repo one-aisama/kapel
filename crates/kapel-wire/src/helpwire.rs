@@ -68,8 +68,8 @@ fn stats_of(core: &Core, project: &str, check: &str) -> CheckStats {
     }
 }
 
-/// After a mark: a quality check above the limit is switched off with a record; a security check and a
-/// check already disabled are left alone for now (R-089).
+/// After a mark: a quality check above the limit is switched off with a record; a security check stays on and
+/// only gets the needs-fix record (R-089).
 pub fn judge(core: &mut Core, project: &str, check: &str, limit_percent: u32) -> Result<(), HelpError> {
     let stats = stats_of(core, project, check);
     let mut store = systems_from_journal(core.events_after(0)).map_err(|e| HelpError::Switch(format!("{e:?}")))?;
@@ -84,7 +84,7 @@ pub fn judge(core: &mut Core, project: &str, check: &str, limit_percent: u32) ->
     };
     let record = match evaluate(&element, &stats, limit_percent) {
         Verdict::Fine => return Ok(()),
-        Verdict::SecurityProtected { .. } => return Ok(()),
+        Verdict::SecurityProtected { event } => event,
         Verdict::SwitchOff { record } => {
             let who = Who {
                 role: Role::Center,
@@ -154,14 +154,19 @@ mod tests {
     }
 
     /// A journal with system "web" holding one quality check, triggered 100 times and marked `marks` times.
-    fn core_with_check(name: &str, marks: u32) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+    fn core_with_check(name: &str, class: Class, marks: u32) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
         let dir = TestDir::new("helpwire", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let topic = if class == Class::Security {
+            Topic::Secrets
+        } else {
+            Topic::Other
+        };
         let element = Element {
             id: "style".into(),
             kind: ElementKind::Check,
-            class: Class::Quality,
-            topic: Topic::Other,
+            class,
+            topic,
             enabled: true,
             text: "run style".into(),
         };
@@ -219,7 +224,7 @@ mod tests {
 
     #[test]
     fn eleven_marks_of_a_hundred_switch_a_quality_check_off_with_a_record() -> Result<(), Box<dyn std::error::Error>> {
-        let (_dir, mut core) = core_with_check("eleven", 10)?;
+        let (_dir, mut core) = core_with_check("eleven", Class::Quality, 10)?;
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 1);
         assert!(system_checks("kapel", "U-1", core.events_after(0))?.is_empty());
@@ -230,8 +235,18 @@ mod tests {
 
     #[test]
     fn ten_marks_of_a_hundred_do_nothing() -> Result<(), Box<dyn std::error::Error>> {
-        let (_dir, mut core) = core_with_check("ten", 9)?;
+        let (_dir, mut core) = core_with_check("ten", Class::Quality, 9)?;
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(count(&core, "check_switched_off"), 0);
+        assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_security_check_stays_on_and_gets_the_needs_fix_record() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = core_with_check("security", Class::Security, 10)?;
+        mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(count(&core, "security_check_needs_fix"), 1);
         assert_eq!(count(&core, "check_switched_off"), 0);
         assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
         Ok(())
