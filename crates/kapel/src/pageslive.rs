@@ -5,6 +5,7 @@ use crate::projectfiles::load_project;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_link::Ask;
 use kapel_pages::live::Live;
 use kapel_plan::PlanFile;
 use kapel_sessions::OwnerReply;
@@ -39,6 +40,10 @@ impl HostLive {
 impl Live for HostLive {
     fn plan(&mut self, project: &str) -> Option<PlanFile> {
         load_project(self.folder(project)?).ok().map(|files| files.plan)
+    }
+
+    fn asks(&mut self, session: &str) -> Vec<Ask> {
+        self.host.asks(session)
     }
 
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
@@ -79,7 +84,7 @@ mod tests {
 
     /// A stand-in that asks a question on a user message and echoes each answer it gets.
     const ASKING: &str = r#"while read -r line; do case "$line" in
-        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}' ;;
+        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?","options":[{"label":"Blue"},{"label":"Red"}],"multiSelect":true}]}}}' ;;
         *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
     esac; done"#;
 
@@ -103,11 +108,18 @@ mod tests {
         let asked = polled(&host, 1);
         assert!(matches!(asked.as_slice(), [Seen::Line(Incoming::CanUseTool { .. })]));
         let mut live = HostLive::new(host.clone());
+        let question = Ask {
+            question: "a?".into(),
+            options: vec!["Blue".into(), "Red".into()],
+            multi: true,
+        };
+        assert_eq!(live.asks("7"), [question]);
         let unknown = live.answer("8", &OwnerReply::Allow);
         assert_eq!(unknown, Err(Refusal::Unavailable("there is no live session 8".into())));
         let refused = live.answer("7", &OwnerReply::Allow);
         assert_eq!(refused, Err(Refusal::Refused("a question needs a text answer".into())));
         assert_eq!(live.answer("7", &OwnerReply::Text("Blue".into())), Ok(()));
+        assert_eq!(live.asks("7"), []);
         let seen = polled(&host, 2);
         assert!(
             matches!(seen.as_slice(), [Seen::Answered, Seen::Line(Incoming::Other(echo))]

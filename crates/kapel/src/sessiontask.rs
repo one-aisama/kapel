@@ -3,12 +3,15 @@
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
+use kapel_link::Ask;
 use kapel_sessions::{
-    DeviceCaps, OpenRequests, OwnerReply, RejectReason, SessionRecord, StartCheck, answer_open, check_start,
+    DeviceCaps, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck, answer_open,
+    check_start,
 };
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Which session an event belongs to: its record and its unit.
@@ -115,12 +118,49 @@ fn watched(mut rule: Rule, answered: Arc<AtomicBool>, crashed: mpsc::Sender<Stri
     })
 }
 
+/// The questions of each live session's oldest open request, by session number (R-124, R-139).
+/// A session whose oldest open request is no question, or that has none, has no entry.
+pub(crate) type Asked = Arc<Mutex<HashMap<String, Vec<Ask>>>>;
+
+/// The questions of `request`; none if it is not a question.
+fn questions(request: Option<&Incoming>) -> Vec<Ask> {
+    let Some(Incoming::CanUseTool { tool_name, input, .. }) = request else {
+        return Vec::new();
+    };
+    if tool_name != QUESTION_TOOL {
+        return Vec::new();
+    }
+    let all = input["questions"].as_array().into_iter().flatten();
+    all.filter_map(|question| {
+        let options = question["options"].as_array().into_iter().flatten();
+        Some(Ask {
+            question: question["question"].as_str()?.to_string(),
+            options: options.filter_map(|o| o["label"].as_str().map(String::from)).collect(),
+            multi: question["multiSelect"] == true,
+        })
+    })
+    .collect()
+}
+
+/// Brings the entry of session `number` in `asked` up to date with its open requests.
+fn publish(asked: &Asked, number: &str, open: &OpenRequests) {
+    let now = questions(open.oldest(number));
+    // The map stays usable whatever a panicking holder of the lock did.
+    let mut asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    if now.is_empty() {
+        asked.remove(number);
+    } else {
+        asked.insert(number.to_string(), now);
+    }
+}
+
 /// The life of one session: from its start to its Closed event.
 pub(crate) async fn run(
     mut l: Launching,
     reply: Reply,
     mut commands: UnboundedReceiver<Command>,
     seen: mpsc::Sender<HostEvent>,
+    asked: Asked,
 ) {
     let (tag, pin) = (l.tag.clone(), l.pin.clone());
     let answered = Arc::new(AtomicBool::new(false));
@@ -152,7 +192,8 @@ pub(crate) async fn run(
                 Some(Command::Answer(owner, reply)) => {
                     let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
                     if outcome.is_ok() {
-                        // Before the reply: the event is there when the caller goes on.
+                        // Before the reply: both are there when the caller goes on.
+                        publish(&asked, &tag.record.number, &open);
                         emit(Seen::Answered);
                     }
                     drop(reply.send(outcome.map_err(|e| e.to_string())));
@@ -163,10 +204,11 @@ pub(crate) async fn run(
                 Some(Ok(line)) => {
                     let rejected = pin.as_ref().and_then(|pin| pin.rejects(&tag.record, &line));
                     // `next()` asks the rule about a permission request just before it returns it.
-                    let asked = matches!(line, Incoming::CanUseTool { .. });
-                    let ruled = asked && answered.load(Ordering::Relaxed);
-                    if asked && !ruled {
+                    let asking = matches!(line, Incoming::CanUseTool { .. });
+                    let ruled = asking && answered.load(Ordering::Relaxed);
+                    if asking && !ruled {
                         open.hold(&tag.record.number, &line);
+                        publish(&asked, &tag.record.number, &open);
                     }
                     emit(Seen::Line(line));
                     if ruled {
@@ -186,6 +228,8 @@ pub(crate) async fn run(
             emit(Seen::GuardCrashed(why));
         }
     };
+    open.forget(&tag.record.number);
+    publish(&asked, &tag.record.number, &open);
     // The process may have exited already; there is nothing to do about a failed kill.
     drop(session.close().await);
     emit(Seen::Closed(error));
@@ -271,7 +315,7 @@ pub(crate) mod tests {
         let (answer, reply) = mpsc::channel();
         let (commands, received) = unbounded_channel();
         let (seen, events) = mpsc::channel();
-        let task = std::thread::spawn(move || runtime.block_on(run(l, answer, received, seen)));
+        let task = std::thread::spawn(move || runtime.block_on(run(l, answer, received, seen, Asked::default())));
         Ok(Hosted {
             reply,
             commands,
