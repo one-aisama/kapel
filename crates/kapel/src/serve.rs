@@ -15,6 +15,7 @@ pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
 use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::executor;
 use crate::wire_devices::local_device_added;
@@ -92,7 +93,8 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
-/// The desk measures the load of this device and of the ssh devices of the local config (R-067).
+/// The desk measures the load of this device and of the ssh devices of the local config (R-067),
+/// and checks a vanished one of them again before it takes it back (R-062, R-063).
 fn with_device_desk(
     core: &mut Core,
     driver: Driver,
@@ -102,7 +104,14 @@ fn with_device_desk(
 ) -> Result<Driver, String> {
     let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
     let devices = driver.ssh_devices().to_vec();
-    let mut desk = desk.with_meter(Box::new(Meters { devices }));
+    let check = Rechecker {
+        devices: devices.clone(),
+        claude: "claude".to_string(),
+        project: name.to_owned(),
+    };
+    let mut desk = desk
+        .with_meter(Box::new(Meters { devices }))
+        .with_recheck(Box::new(check));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
     }

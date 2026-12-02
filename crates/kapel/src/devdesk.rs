@@ -1,9 +1,10 @@
-//! The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-063, R-067, R-068, R-072).
+//! The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-062, R-063, R-067, R-068, R-072).
 
 use crate::devbeat::{Alive, Beater};
 use crate::devload::{LoadBeat, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
+use crate::devreturn::{Recheck, Returns};
 use crate::runmirror::RunMirror;
 use crate::runorder::{next_waiting, rule_from_settings};
 use crate::runplace::{Decision, first_to_start};
@@ -12,7 +13,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_device::fit::Load;
 use kapel_device::silent::heartbeat_withdrawn;
 use kapel_device::waitreason::WaitReason;
-use kapel_device::{DeviceCard, DeviceId};
+use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_wire::inbox::waiting_from_events;
 use kapel_word::{Inbox, InboxItem};
@@ -38,6 +39,7 @@ pub struct DeviceDesk {
     waits: Waits,
     meter: Option<(Box<dyn Meter + Send>, LoadBeat)>,
     alive: Box<dyn Alive + Send>,
+    recheck: Option<(Box<dyn Recheck + Send>, Returns)>,
     project: String,
     sessions: Option<String>,
 }
@@ -63,6 +65,7 @@ impl DeviceDesk {
             waits: Waits::default(),
             meter: None,
             alive,
+            recheck: None,
             project: project.to_owned(),
             sessions: None,
         })
@@ -80,6 +83,12 @@ impl DeviceDesk {
         self
     }
 
+    /// R-062, R-063: every tick checks a vanished device that answers again and takes it back when it passes.
+    pub fn with_recheck(mut self, check: Box<dyn Recheck + Send>) -> Self {
+        self.recheck = Some((check, Returns::default()));
+        self
+    }
+
     /// One round: the pool from the journal, the run list, the sign of life, the device loss, the load and the next start.
     pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
         let silent = setting(settings, "device_silent_secs");
@@ -89,8 +98,10 @@ impl DeviceDesk {
         }
         self.rebuild_pool(core);
         self.mirror.follow(core, &self.pool.pool)?;
+        let vanished = self.vanished();
         let probe = setting(settings, "device_probe_secs");
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
+        self.take_back(core, &vanished)?;
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
         if let Some((meter, beat)) = &mut self.meter {
             let every = setting(settings, "device_load_secs");
@@ -139,6 +150,25 @@ impl DeviceDesk {
         }
     }
 
+    fn vanished(&self) -> Vec<String> {
+        let pool = &self.pool.pool;
+        let gone = |name: &&str| DeviceId::new(*name).is_ok_and(|id| pool.state(&id) == Some(PoolState::Vanished));
+        pool.all_ids().into_iter().filter(gone).map(str::to_owned).collect()
+    }
+
+    /// R-062, R-063: the devices of `vanished` that answered are checked; the round sees those taken back.
+    fn take_back(&mut self, core: &mut Core, vanished: &[String]) -> Result<(), CoreError> {
+        let Some((check, returns)) = &mut self.recheck else {
+            return Ok(());
+        };
+        let back = returns.bring_back(core, &self.pool.pool, vanished, check.as_mut())?;
+        if !back.is_empty() {
+            self.mirror.follow(core, &self.pool.pool)?;
+            self.rebuild_pool(core);
+        }
+        Ok(())
+    }
+
     /// The pool from the journal again, keeping each later sign of life: a rebuild knows only journal times.
     fn rebuild_pool(&mut self, core: &Core) {
         let mut fresh = DevicePool::rebuild(core.events_after(0), &self.project);
@@ -165,6 +195,7 @@ fn setting(settings: &Settings, name: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devjournal::card_data;
     use kapel_runs::run::RunId;
     use kapel_wire::device::device_event;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
@@ -186,6 +217,15 @@ mod tests {
     impl Meter for Reports {
         fn measure(&mut self, _card: &DeviceCard) -> Option<Load> {
             self.0.next()
+        }
+    }
+
+    /// Answers every check of a returned device with the same outcome.
+    struct Checks(Result<(), &'static str>);
+
+    impl Recheck for Checks {
+        fn recheck(&mut self, card: &DeviceCard) -> Option<Result<serde_json::Value, String>> {
+            Some(self.0.map(|()| card_data(card)).map_err(str::to_owned))
         }
     }
 
@@ -321,6 +361,39 @@ mod tests {
         let below = desk.tick(&mut core, &settings, LATE)?;
         assert_eq!(below, Verdict::Waits(WaitReason::Busy));
         assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
+        Ok(())
+    }
+
+    /// Two ticks over a journal where device `a` vanished and answers again: the pool and the events after the loss.
+    fn returned(tag: &str, check: Checks) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
+        let mut core = journal(tag)?;
+        let id = DeviceId::new("a").map_err(|e| e.to_string())?;
+        core.record(device_event("device_vanished", &id, json!({})))?;
+        let before = core.events_after(0).len();
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_recheck(Box::new(check));
+        let settings = Settings::default();
+        desk.tick(&mut core, &settings, LATE)?;
+        desk.tick(&mut core, &settings, LATE + 30)?;
+        let pool = desk.pool.pool.in_pool_ids().into_iter().map(str::to_owned).collect();
+        let events = core.events_after(0).iter().skip(before);
+        let kinds = events.map(|r| r.event().kind.clone());
+        Ok((pool, kinds.filter(|kind| kind.starts_with("device_")).collect()))
+    }
+
+    #[test]
+    fn a_vanished_device_that_passes_the_check_is_back_in_the_pool() -> R {
+        let (pool, kinds) = returned("back", Checks(Ok(())))?;
+        assert_eq!(pool, ["a"]);
+        assert_eq!(kinds, ["device_added", "device_confirmed"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_vanished_device_that_fails_the_check_stays_out() -> R {
+        let (pool, kinds) = returned("refused", Checks(Err("memory_overstated")))?;
+        assert!(pool.is_empty());
+        assert_eq!(kinds, ["device_rejected"]);
         Ok(())
     }
 
