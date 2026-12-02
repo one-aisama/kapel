@@ -16,6 +16,7 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::session::record_permission_answered;
+use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
@@ -33,6 +34,7 @@ use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
+use kapel_metrics::settings::Settings;
 
 /// What the feed of one project is made from.
 pub struct FeedParts {
@@ -307,7 +309,13 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
     let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
     let check = entry.map_or("", |entry| &entry.check);
     let system = system_checks(&parts.project.name, unit, events);
-    with_system_checks(gate_steps(&parts.project, check), check, system)
+    let name = "gate_check_timeout_secs";
+    let limit = settings_from_events(events, &parts.project.name)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default();
+    with_system_checks(gate_steps(&parts.project, check, limit), check, system, limit)
 }
 
 fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
