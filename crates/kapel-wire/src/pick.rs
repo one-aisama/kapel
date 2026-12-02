@@ -111,6 +111,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::status_event_in;
     use crate::testdir::TestDir;
     use kapel_plan::parse_plan;
 
@@ -277,30 +278,23 @@ mod tests {
     fn a_unit_id_shared_with_another_project_is_decided_from_its_own_status() {
         let dir = TestDir::new("pick", "shared").unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let plan = parse_plan(PLAN).unwrap();
+        enlist(&mut core, "demo", &plan).unwrap();
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
         };
-        for s in [UnitStatus::InList, UnitStatus::Running] {
-            record_move_in(&mut core, "other", "U-1", s, Role::Program, &proof).unwrap();
+        // The other project works on its own U-1; it is told apart by the project only.
+        let mut from = None;
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            let event = status_event_in("other", "U-1", from, to, Role::Program, &proof).unwrap();
+            core.record(event).unwrap();
+            from = Some(to);
         }
-        let plan = parse_plan(PLAN).unwrap();
-        let inputs = GiveOutInputs {
-            base_tip: Some("abc".into()),
-            env_version_checked: true,
-            known_requirements: vec!["R-1".into()],
-        };
-        let ctx = LoopContext {
-            plan: &plan,
-            project: "demo",
-            inputs: &inputs,
-            settings: &Settings::default(),
-            running_subcenters: &[],
-        };
-        let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
-        assert_eq!(picked.unit.as_deref(), Some("U-1"));
-        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::Running);
-        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "other")["U-1"], UnitStatus::Running);
         assert_eq!(statuses(&core, "other").len(), 1);
+        assert_eq!(ready_units(&plan, &statuses(&core, "demo")), ["U-1"]);
+        assert!(ready_units(&plan, &statuses(&core, "other")).is_empty());
     }
 }

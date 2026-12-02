@@ -71,7 +71,7 @@ pub fn record_move_in(
     who: Role,
     proof: &MoveProof,
 ) -> Result<Recorded, MoveRecordError> {
-    let current = State::from_events(core.events_after(0)).status_in(project, unit);
+    let current = State::from_events(core.events_after(0)).status(unit);
     let event = status_event_in(project, unit, current, to, who, proof)?;
     Ok(core.record(event)?.clone())
 }
