@@ -13858,3 +13858,25 @@ files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/systemgat
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-100. Only tests: in gateresult.rs, systemgate.rs, gatepath.rs, skeletongate.rs, mergerun.rs, mergeapply.rs, giveout.rs, mergeadmit.rs, lifecycle_tests.rs, lifecycle_system_tests.rs and crates/kapel-wire/tests/loop.rs replace every test call of status::record_move by record_move_in with the project the test already uses ("demo" or the like), and every test State::from_events(..).status(id) by status_in(project, id). No production change. If a file also appears in another unit of item P-041 that is not merged yet, leave that file out and name it in the summary. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+# ---------- units added by a sub-center for item P-041: SC-76: project keying, last stages
+
+[[unit]]
+id = "U-1192"
+item = "P-041"
+title = "Callers of the unit list build the status map of one project"
+deps = ["U-1190", "U-1185"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/mergeapply.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel-wire && cargo test -p kapel"
+what = """R-100. Core::units() lists one entry per (project, unit id) and UnitView has a `project` field. Every caller that turns the list into a map by unit id or looks a unit up by id must now take only the entries of its project: pick::statuses (give_out_ready passes ctx.project), giveout::give_out_next facts, mergeapply::finish_and_give_out, and crates/kapel/src/feed.rs (the queued-unit search, with parts.project.name). Add the project parameter where a function has none; update callers and tests. Test: two projects share U-1 with different statuses; give-out of one project is decided from its own status only. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id; no compatibility with old journals. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1193"
+item = "P-041"
+title = "Switch status moves to the project key and remove the project-blind functions"
+deps = ["U-1192", "U-1179", "U-1180", "U-1181", "U-1182", "U-1183", "U-1184", "U-1186", "U-1187", "U-1188", "U-1189", "U-1191"]
+files = ["crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/base.rs", "crates/kapel-journal/src/state.rs"]
+size = 100
+check = "cargo test -p kapel-wire && cargo test -p kapel-journal"
+what = """R-100. Last stage of the keying. status::record_move_in and status_event callers read the current status with State::status_in(project, unit); delete status::record_move, status::status_event and base::draft (everything uses the _in forms); in kapel-journal State delete the project-blind unit, status and last_move_ms and the map behind them (the project-keyed ones stay; rename nothing). Fix every remaining caller the compiler names (grep the whole workspace: crates/kapel, kapel-project, kapel-sessions too, and code other sub-centers added meanwhile), using the project the code already has. Tests that wrote with the old functions use the _in forms with their project. Keep the unit small: if it does not fit, commit what you have and propose the cut. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id; no compatibility with old journals. Existing checks must not be weakened."""
