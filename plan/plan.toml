@@ -11427,7 +11427,7 @@ what = """src/pages/newproject.rs (R-142): steps in this order name, primary con
 id = "U-967"
 item = "P-038"
 title = "TUI pickers of additional connections and devices"
-deps = ["U-966"]
+deps = ["U-1428"]
 files = ["crates/kapel-tui/src/pages/pick.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
 size = 80
 check = "cargo test -p kapel-tui"
@@ -16349,3 +16349,45 @@ files = ["crates/kapel-tui/src/sample/newproject.rs", "crates/kapel-tui/src/samp
 size = 95
 check = "cargo test -p kapel-tui"
 what = """In src/sample/newproject.rs (with src/sample/projects.rs and src/sample/sessions.rs): create_project adds the project and its creation session. Test: the created project has its connections and folders and the session is in the primary folder. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs create)."""
+
+# ---------- cut of U-966 by the center: cut before work, likely over the size limit (SC-73c). U-966 dropped; cut before work.
+
+[[unit]]
+id = "U-1425"
+item = "P-038"
+title = "TUI new project form: draft and view"
+deps = ["U-1424"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/newproject.rs (R-142): NewProjectDraft state and the view of the steps in this order: name, primary connection, device, folder, additional connections, additional devices with folders, system, and a create row; defaults: device is the home device of the primary connection until chosen by hand, folder under the work folder by the name. Test: steps in order with defaults. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs NewProject and form_view)."""
+
+[[unit]]
+id = "U-1426"
+item = "P-038"
+title = "TUI new project form: choice keys"
+deps = ["U-1425"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In src/pages/newproject.rs: typing the name, left and right change primary connection (only connected ones), device and system, Enter goes to the next step; hints per step. Test: a changed primary changes the default device until the device is chosen by hand. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs form_key)."""
+
+[[unit]]
+id = "U-1427"
+item = "P-038"
+title = "TUI new project form: folder and extras"
+deps = ["U-1426"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In src/pages/newproject.rs: the folder is typed or browsed with the right arrow (opens Page::Folders), right on the extras opens the pickers, Backspace removes the last extra; extras equal to the primary connection or main device are dropped. Tests: backspace and dropping. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs form_key and tidy)."""
+
+[[unit]]
+id = "U-1428"
+item = "P-038"
+title = "TUI new project form: create"
+deps = ["U-1427"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """In src/pages/newproject.rs: the create row calls create_project and opens the creation session; the draft is reset. Test: creation opens the session in the folder. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs create)."""
