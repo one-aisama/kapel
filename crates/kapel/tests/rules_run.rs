@@ -119,7 +119,7 @@ fn served(
     files: &[(&str, &str)],
     kind: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    Ok(served_events(name, extra, files, 1)?
+    Ok(served_events(name, extra, files, (1, ""))?
         .iter()
         .rev()
         .find(|e| e.kind == kind)
@@ -127,12 +127,12 @@ fn served(
         .unwrap_or_default())
 }
 
-/// Serves a project as above for `secs`; gives the journal's events.
+/// Serves a project as above for `secs`, or until an event of kind `stop` is journaled; gives the journal's events.
 fn served_events(
     name: &str,
     extra: &str,
     files: &[(&str, &str)],
-    secs: u64,
+    (secs, stop): (u64, &str),
 ) -> Result<Vec<kapel_journal::Event>, Box<dyn std::error::Error>> {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
     let repo = dir.0.join("repo");
@@ -169,7 +169,7 @@ fn served_events(
     };
     let mut driver = build_driver(&mut core, options)?;
     let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end {
+    while Instant::now() < end && !core.events_after(0).iter().any(|r| r.event().kind == stop) {
         drop(driver.turn(&mut core));
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -209,15 +209,17 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
         |id: &str| format!(r#"[{{"id": "{id}", "scope": "project_only", "text": "Never frobnicate the widgets."}}]"#);
     let (one, two) = (text("r-1"), text("r-2"));
     let files = [("rules.json", one.as_str()), ("more.json", two.as_str())];
-    let events = served_events("nodone", "", &files, 8)?;
-    assert!(events.iter().any(|e| e.kind == "rules_one_home_checked"));
-    let status = |e: &kapel_journal::Event| e.data.as_ref().and_then(|d| d["status"].as_str().map(str::to_owned));
-    let seen: Vec<String> = events
+    let events = served_events("nodone", "", &files, (60, "gate_result"))?;
+    let gate = events
         .iter()
-        .filter(|e| e.kind == "status")
-        .filter_map(status)
-        .collect();
-    assert!(!seen.is_empty());
-    assert!(!seen.iter().any(|s| s == "merged" || s == "done"), "{seen:?}");
+        .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));
+    let data = gate.and_then(|e| e.data.clone()).unwrap_or_default();
+    assert!(data["outcome"] == "red", "{data}");
+    assert!(data["failed_steps"].to_string().contains("rules one home"), "{data}");
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.kind == "status" && e.data.as_ref().is_some_and(|d| d["status"] == "merged"))
+    );
     Ok(())
 }
