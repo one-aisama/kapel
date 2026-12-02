@@ -1,11 +1,12 @@
-//! The sessions page: live sessions by project, system and outside ones, the journal (R-126).
+//! The sessions page: live sessions by project, system and outside ones, the journal, and a
+//! peek that answers a question (R-124, R-126).
 
 use crate::app::App;
 use crate::data::sessions::{Place, SessionInfo, SessionState};
-use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, matches, text};
+use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 use crate::tree::tree;
 
@@ -115,6 +116,64 @@ fn page_of(app: &App, win: &Win) -> (Vec<Row>, Vec<String>) {
     build(&app.source.sessions(), &projects, &win.query)
 }
 
+/// The session under the cursor of the window.
+fn selected(app: &App, win: &Win) -> Option<SessionInfo> {
+    let id = page_of(app, win).1.into_iter().nth(win.sel)?;
+    app.source.sessions().into_iter().find(|s| s.id == id)
+}
+
+/// The panel of a peek: who and where, the last answer, the question with its answer keys.
+fn panel(app: &App, session: &SessionInfo) -> Vec<Row> {
+    let peek = app.source.peek(&session.id);
+    let place = format!("  ·  {}  ·  {}", session.connection, session.dir);
+    let last = peek.last_answer.unwrap_or_else(|| "—".to_owned());
+    let mut rows = vec![
+        text_cells(vec![cs(&session.name, theme::bright()), cs(place, theme::dim())]),
+        text_cells(vec![cs(t("sessions.last_answer"), theme::dim()), c(last)]),
+    ];
+    let Some(question) = peek.question else {
+        rows.push(text(t("sessions.no_question")));
+        return rows;
+    };
+    let label = cs(t("sessions.question"), theme::dim());
+    rows.push(text_cells(vec![label, cs(question.text, theme::bright())]));
+    let numbered = question.options.into_iter().enumerate();
+    let answers: Vec<_> = numbered.map(|(k, word)| ((k + 1).to_string(), word)).collect();
+    rows.push(keys(&answers));
+    rows
+}
+
+/// Answers the question of the peeked session; `option` counts from 0.
+fn answer(app: &mut App, session: &SessionInfo, option: usize) {
+    let question = app.source.peek(&session.id).question;
+    if question.is_none_or(|q| option >= q.options.len()) {
+        return app.say(t("sessions.no_option"));
+    }
+    match app.source.answer(&session.id, option) {
+        Ok(()) => app.say(fill("sessions.answered", &[("name", &session.name)])),
+        Err(_) => app.say(t("sessions.refused")),
+    }
+}
+
+/// The keys of the window, which differ while peeking.
+fn page_hints(peek: bool) -> Vec<(String, String)> {
+    if peek {
+        return hints(&[
+            ("1–9", &t("sessions.hint_answer")),
+            ("Space", &t("sessions.hint_hide")),
+            ("Enter", &t("sessions.hint_open")),
+            ("Esc", &t("sessions.hint_back")),
+        ]);
+    }
+    hints(&[
+        ("↑↓", &t("sessions.hint_select")),
+        ("Space", &t("sessions.hint_peek")),
+        ("Enter", &t("sessions.hint_open")),
+        ("/", &t("sessions.hint_search")),
+        ("Esc", &t("sessions.hint_close")),
+    ])
+}
+
 /// The page.
 pub struct Sessions;
 
@@ -124,15 +183,12 @@ impl PageImpl for Sessions {
     }
 
     fn view(&self, app: &App, win: &Win) -> View {
+        let peeked = selected(app, win).filter(|_| win.peek);
         View {
             search: true,
             rows: page_of(app, win).0,
-            hints: hints(&[
-                ("↑↓", &t("sessions.hint_select")),
-                ("Enter", &t("sessions.hint_open")),
-                ("/", &t("sessions.hint_search")),
-                ("Esc", &t("sessions.hint_close")),
-            ]),
+            panel: peeked.map(|s| panel(app, &s)).unwrap_or_default(),
+            hints: page_hints(win.peek),
             ..View::default()
         }
     }
@@ -140,6 +196,23 @@ impl PageImpl for Sessions {
     fn enter(&self, app: &mut App, win: &Win) {
         if let Some(id) = page_of(app, win).1.get(win.sel) {
             app.open_session(id);
+        }
+    }
+
+    /// Space shows or hides the peek; while it is shown, digits answer its question.
+    fn action(&self, app: &mut App, win: &Win, key: char) {
+        match key {
+            ' ' => {
+                if let Some(w) = app.win_mut() {
+                    w.peek = !w.peek;
+                }
+            }
+            '1'..='9' if win.peek => {
+                if let Some(session) = selected(app, win) {
+                    answer(app, &session, usize::from(key as u8 - b'1'));
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -258,5 +331,30 @@ mod tests {
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_ref(), ids.first());
         assert_eq!(app.cur_session().map(|s| s.name), Some("Warehouse".to_owned()));
+    }
+
+    #[test]
+    fn a_peek_answer_closes_the_question() {
+        let mut app = sample_app();
+        app.go(Page::Sessions);
+        let view = |app: &App| app.win().map(|w| Sessions.view(app, w)).unwrap_or_default();
+        assert!(view(&app).panel.is_empty());
+        typed(&mut app, " ");
+        let peeked = view(&app);
+        assert_eq!(peeked.panel.len(), 4);
+        assert_eq!(peeked.hints, page_hints(true));
+        assert_ne!(peeked.hints, page_hints(false));
+        typed(&mut app, "9");
+        assert_eq!(app.toast, Some(t("sessions.no_option")));
+        assert!(app.source.peek("shop-bot").question.is_some());
+        typed(&mut app, "1");
+        assert!(app.source.peek("shop-bot").question.is_none());
+        let shown = view(&app).panel;
+        assert_eq!(
+            shown.last().map(|r| r.cells[0].text.clone()),
+            Some(t("sessions.no_question"))
+        );
+        typed(&mut app, " ");
+        assert!(view(&app).panel.is_empty());
     }
 }
