@@ -39,6 +39,7 @@ pub mod wire_devices;
 pub mod wire_health;
 pub mod wire_projectcli;
 pub mod wire_register;
+pub mod wire_rules;
 pub mod wire_secrets;
 pub mod wire_settings;
 pub mod wire_skeleton;
