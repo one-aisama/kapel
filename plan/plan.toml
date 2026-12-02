@@ -15058,7 +15058,7 @@ what = """R-009, R-139: the Live hook becomes `outside(&mut self, events: &[Reco
 id = "U-1303"
 item = "P-037"
 title = "kapel: the sessions started outside Kapel, read from the harness listing"
-deps = ["U-1301", "U-1302"]
+deps = ["U-1447", "U-1302"]
 files = ["crates/kapel/src/pagesoutside.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -16579,3 +16579,25 @@ files = ["crates/kapel/src/recheck.rs", "crates/kapel/src/serve.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-062, R-063, R-008. recheck.rs: the check of a returned ssh device uses remoteconnect::judge (the same judgment as connect, with the pin of the local config), so a device whose claude version no longer matches is not taken back; the reason is the journal_reason of every mismatch. Rechecker gets the text of the local config (or the pin) from serve.rs with_device_desk. Test over a stand-in ssh: a device reporting another claude version than the configured pin is rejected, the matching one passes."""
+
+# ---------- cut of U-1301 by the center: over the size limit (190 lines, limit 150). U-1301 dropped; its draft is on unit/U-1301.
+
+[[unit]]
+id = "U-1446"
+item = "P-037"
+title = "kapel serve: the live hook starts the creation session of a new project"
+deps = ["U-1393"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-142: HostLive keeps the default start_creation_session, so on a served core a new project gets no creation session. The Driver keeps what crate::pagescreation needs (session host, claude program, pin, and the model and effort of the center role of the served project, else of its executor role), set in crates/kapel/src/serve.rs; serve::pages gives it to HostLive, which overrides start_creation_session with crate::pagescreation::launch_creation. A short unit test in pageslive.rs: without the parts the start is Unavailable. No end-to-end test here."""
+
+[[unit]]
+id = "U-1447"
+item = "P-037"
+title = "kapel serve: a project created through the socket gets its creation session"
+deps = ["U-1446"]
+files = ["crates/kapel/tests/page_create.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: end-to-end test in a new file crates/kapel/tests/page_create.rs: Action::CreateProject through the real socket with a stand-in claude program starts it in the chosen folder, the journal holds the session and no creation_session_failed; a chosen folder that does not exist leaves that event with the reason. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the file under 150 lines."""
