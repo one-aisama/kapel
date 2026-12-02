@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use kapel_env::class::{Class, ElementKind, Topic, create_element};
-use kapel_env::devicecheck::{DeviceReport, EnvEvent, Gate, check_device, gate_event};
+use kapel_env::devicecheck::{DeviceReport, Gate, check_device, gate_event};
 use kapel_env::generalrules::general_code_rules;
 use kapel_env::package::{InstallPlan, Package, Version, plan_install};
+use kapel_journal::{Event, KAPEL_WIDE, Who};
+use kapel_model::Role;
 use kapel_project::localproject::LocalProject;
 
 const DEVICE: &str = "local";
@@ -85,8 +87,28 @@ pub fn ensure(units: &Path, project: &LocalProject) -> Result<Gate, String> {
 }
 
 /// The program event `unit_withheld` for a blocked gate.
-pub fn blocked_event(gate: &Gate) -> Option<EnvEvent> {
-    gate_event(gate, DEVICE)
+pub fn blocked_event(gate: &Gate) -> Option<Event> {
+    let e = gate_event(gate, DEVICE)?;
+    Some(Event {
+        seq: 0,
+        kind: e.kind,
+        project: KAPEL_WIDE.to_string(),
+        who: Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        },
+        unit: None,
+        attempt: None,
+        run: None,
+        device: Some(e.device),
+        commit: None,
+        package_version: e.package_version,
+        outcome: None,
+        cause: None,
+        data: Some(e.data),
+    })
 }
 
 #[cfg(test)]
@@ -133,10 +155,12 @@ mod tests {
         let gate = ensure(&units, &project(2)).unwrap_or_else(|e| unreachable!("{e}"));
         let event = blocked_event(&gate).unwrap_or_else(|| unreachable!());
         assert_eq!(event.kind, "unit_withheld");
-        assert_eq!(event.device, "local");
+        assert_eq!(event.who.role, Role::Program);
+        assert_eq!(event.device.as_deref(), Some("local"));
         assert_eq!(event.package_version.as_deref(), Some("3"));
-        assert_eq!(event.data["reason"], "package version");
-        assert_eq!(event.data["expected"], 2);
+        let data = event.data.unwrap_or_default();
+        assert_eq!(data["reason"], "package version");
+        assert_eq!(data["expected"], 2);
     }
 
     #[test]
