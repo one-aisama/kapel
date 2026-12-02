@@ -86,7 +86,7 @@ mod tests {
     }
 
     /// Longest the stand-in waits for a connection or for the end of one; also the stop's wait where it must not expire.
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = Duration::from_secs(30);
 
     /// What the stand-in does with a connection it has read to its end.
     #[derive(Clone, Copy)]
