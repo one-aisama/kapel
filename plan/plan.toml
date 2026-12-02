@@ -14264,3 +14264,15 @@ files = ["crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/lib.rs", 
 size = 90
 check = "cargo test -p kapel-pages"
 what = """R-108, R-110, R-124: new module crates/kapel-pages/src/stepword.rs. `pub fn answer_step(core: &mut Core, project: &str, step: kapel_project::template::Step, target: &str, reply: &kapel_link::Reply, now_ms: u64) -> Result<kapel_link::Done, Refusal>`. Only the steps that wait for the owner's word are accepted: ViewConfirmation (word kind View) and Stack (word kind Stack); any other step is Refused. Replies: Yes{text} gives verdict Yes, No{reason} gives verdict No with the reason, anything else is Refused. The subject is the project and the given target (the caller passes the retelling target for the view step, and kapel_project::stack::StackRecord::target() for the stack step; a blank target is Refused). Build the word with kapel_word::OwnerWord::new as the existing end-to-end test of the project steps does by hand (read crates/kapel/tests/project_steps.rs, crates/kapel-project/src/stepcheck.rs) and record it with kapel_wire::word::record_word; Done.seq is that event's seq. Add the dependencies the module needs to the crate manifest and Cargo.lock. Tests use a Core on a temp journal. Test: a Yes on the view step records a word that retelling::confirmed accepts for the same target; a No is recorded and does not confirm; the stack step records a word on target stack; a step that needs no word is refused and journals nothing."""
+
+# ---------- units added by a sub-center for item P-043: main is red on Windows: the rollback end-to-end test runs its gate through the step runner, which needs the timeout tool and bash, so the gate never passes there
+
+[[unit]]
+id = "U-1229"
+item = "P-043"
+title = "Rollback end-to-end test runs on Linux only"
+deps = []
+files = ["crates/kapel/src/wire_rollback.rs"]
+size = 15
+check = "cargo test -p kapel wire_rollback"
+what = """The gate step runner of the runs crate starts every step as the timeout tool plus bash, which exist as such only on Linux (its own tests are cfg target_os linux for this reason). The test a_no_with_rollback_takes_the_change_back_through_the_queue in wire_rollback.rs waits 60 s on Windows and fails. Mark that test, and the imports, the PROJECT constant and the git helper only it uses, with cfg(target_os = "linux") so the Windows build has no unused items. Change nothing else."""
