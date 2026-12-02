@@ -37,6 +37,7 @@ pub mod pagescreation;
 pub mod pagesdevices;
 pub mod pagesfolders;
 pub mod pageslive;
+pub mod pagesoutside;
 pub mod pagessshfolders;
 pub mod placer;
 pub mod projectfiles;
