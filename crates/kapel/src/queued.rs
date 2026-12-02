@@ -18,17 +18,17 @@ pub fn next_queued(
     let state = State::from_events(events);
     plan.units
         .iter()
-        .filter(|unit| state.status(&unit.id) == Some(UnitStatus::InMergeQueue) && !held.contains(&unit.id))
-        .filter(|unit| !left_queue(events, &unit.id))
+        .filter(|unit| state.status_in(project, &unit.id) == Some(UnitStatus::InMergeQueue) && !held.contains(&unit.id))
+        .filter(|unit| !left_queue(events, project, &unit.id))
         .find_map(|unit| Some((unit.id.clone(), handed_in(events, project, &unit.id)?)))
 }
 
 /// Whether the latest word on `unit` and the merge queue is that it left: a withdraw can record
 /// `queue_left` and keep the status, and admission then refuses the unit (R-134).
-fn left_queue(events: &[Recorded], unit: &str) -> bool {
+fn left_queue(events: &[Recorded], project: &str, unit: &str) -> bool {
     let entered = serde_json::json!(UnitStatus::InMergeQueue);
     let of_unit = events.iter().rev().map(Recorded::event);
-    let mut of_unit = of_unit.filter(|event| event.unit.as_deref() == Some(unit));
+    let mut of_unit = of_unit.filter(|event| event.project == project && event.unit.as_deref() == Some(unit));
     let latest = of_unit.find_map(|event| {
         let status = event.data.as_ref().and_then(|data| data.get("status"));
         let enters = event.kind == STATUS_KIND && status == Some(&entered);
