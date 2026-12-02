@@ -22,14 +22,10 @@ pub struct CreationParts {
     pub pin: Option<Pin>,
 }
 
-/// Builds the start of the center session that creates the project `new`, already recorded in `events`,
-/// in its chosen folder. Nothing is launched.
+/// Builds, without launching it, the start of the center session that creates the recorded project `new`.
 pub fn creation_start(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Started, String> {
     if new.device != "local" {
-        let device = &new.device;
-        return Err(format!(
-            "a creation session starts only on this device, not on {device}"
-        ));
+        return Err(format!("a creation session starts only here, not on {}", new.device));
     }
     ensure_folder(Path::new(&new.folder), false).map_err(|e| format!("{}: {e}", new.folder))?;
     let mut recorded = events.iter().map(|r| r.event());
@@ -77,10 +73,9 @@ fn prompt(new: &NewProject) -> String {
 
 fn listed(items: &[String]) -> String {
     if items.is_empty() {
-        "none".into()
-    } else {
-        items.join(", ")
+        return "none".into();
     }
+    items.join(", ")
 }
 
 #[cfg(all(test, unix))]
@@ -139,19 +134,13 @@ mod tests {
         let started = creation_start(&parts, core.events_after(0), &new)?;
         let record = &started.record;
         assert_eq!(record.number, format!("creation-{seq}"));
-        assert_eq!(
-            (record.role, record.folder.as_str()),
-            (Role::Center, new.folder.as_str())
-        );
-        assert_eq!(
-            (record.model.as_str(), record.connection.as_deref()),
-            ("model-c", Some("conn-a"))
-        );
+        assert_eq!(record.role, Role::Center);
+        assert_eq!(record.folder, new.folder);
+        assert_eq!(record.model, "model-c");
+        assert_eq!(record.connection.as_deref(), Some("conn-a"));
+        assert_eq!(record.system.name, "web");
         let version = registration.package.version.0.to_string();
-        assert_eq!(
-            (record.system.name.as_str(), record.system.package_version.as_str()),
-            ("web", version.as_str())
-        );
+        assert_eq!(record.system.package_version, version);
         for part in ["demo", &new.folder, "web", "conn-b", "far (/work/far)"] {
             assert!(started.prompt.contains(part), "{part}: {}", started.prompt);
         }
