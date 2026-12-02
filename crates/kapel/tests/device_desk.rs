@@ -11,7 +11,7 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceId, PoolState};
 use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
-use kapel_model::UnitStatus;
+use kapel_model::{RunOutcome, UnitStatus};
 use kapel_runs::run::RunId;
 use kapel_wire::device::device_event;
 use kapel_wire::runevents::record_run_queued;
@@ -179,9 +179,15 @@ fn a_lost_device_returns_its_run_and_stays_vanished_after_a_restart() -> R {
     let data = returned[0].data.as_ref().ok_or("no data")?;
     assert_eq!(
         (data["run"].to_string(), data["cause"].as_str()),
-        (run, Some("device_lost"))
+        (run.clone(), Some("device_lost"))
     );
-    assert!(of_kind(&core, "run_finished").is_empty());
+    // The feed settles the lost line in the same turn: its run is closed with no result.
+    let finished = of_kind(&core, "run_finished");
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert_eq!(
+        (finished[0].run.as_ref(), finished[0].outcome),
+        (Some(&run), Some(RunOutcome::NoResult))
+    );
     let state = State::from_events(core.events_after(0));
     assert_eq!(state.status_in("sample", "U-1"), Some(UnitStatus::Running));
 
