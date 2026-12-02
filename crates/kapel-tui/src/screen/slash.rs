@@ -1,6 +1,6 @@
 //! The command list above the input: the commands, their matching, keys, run and drawing (R-120, R-121).
 
-use super::{Lay, home};
+use super::{Lay, home, input};
 use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::draw::widgets::{fill, put, rule, width};
@@ -96,8 +96,8 @@ pub fn run(app: &mut App) {
         return;
     };
     let (name, args, _, harness) = CMDS[at];
-    // The commands of the harness do nothing yet.
     if harness {
+        session_command(app, name);
         return;
     }
     close(app);
@@ -111,6 +111,25 @@ pub fn run(app: &mut App) {
                 home::open_item(app, item);
             }
         }
+    }
+}
+
+/// Hands the command and the typed arguments to the current session; a refused one stays in
+/// the input line.
+fn session_command(app: &mut App, name: &str) {
+    let Some(id) = app.session.clone() else {
+        app.say(t("shell.no_session"));
+        return;
+    };
+    let typed = app.input.split_once(char::is_whitespace);
+    let args = typed.map_or("", |(_, rest)| rest.trim()).to_owned();
+    match app.source.session_command(&id, name, &args) {
+        Ok(()) => {
+            close(app);
+            app.scroll = 0;
+            app.home = false;
+        }
+        Err(refusal) => input::refused(app, refusal),
     }
 }
 
@@ -234,6 +253,13 @@ mod tests {
     fn a_project_command_with_a_name_opens_the_tab() {
         let app = entered("/project shop-bot structure", 0);
         assert_eq!(top(&app), Some((Page::Project("shop-bot".to_owned()), 2)));
+    }
+
+    #[test]
+    fn a_refused_harness_command_stays_in_the_input() {
+        let app = entered("/compact", 0);
+        assert_eq!(app.input, "/compact");
+        assert_eq!(app.toast, Some(t("work.refused_unavailable")));
     }
 
     #[test]
