@@ -46,9 +46,13 @@ pub struct ServeOptions {
 
 /// The pages of a served core: live facts come from the driver's session host, none without one (R-125).
 pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
-    match driver.and_then(Driver::host) {
-        Some(host) => Box::new(Backend::new(HostLive::new(host))),
-        None => Box::new(Backend::new(NoLive)),
+    let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
+        return Box::new(Backend::new(NoLive));
+    };
+    let live = HostLive::new(host);
+    match driver.served() {
+        Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
+        None => Box::new(Backend::new(live)),
     }
 }
 
@@ -192,7 +196,8 @@ pub fn build_with(
         known_requirements,
     };
     let (executor, feed) = (executor, Box::new(feed));
-    Ok(Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host))
+    let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
+    Ok(driver.with_folder(project))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
@@ -215,7 +220,7 @@ fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -246,7 +251,7 @@ what = "w"
 "#;
 
     /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
+    pub(crate) struct Dir(pub(crate) PathBuf);
 
     impl Drop for Dir {
         fn drop(&mut self) {
@@ -255,7 +260,7 @@ what = "w"
     }
 
     /// A sample project folder with a repository, in a temp folder of this case.
-    fn sample(case: &str) -> Result<(Dir, PathBuf), Box<dyn std::error::Error>> {
+    pub(crate) fn sample(case: &str) -> Result<(Dir, PathBuf), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
         let repo = dir.0.join("repo");
         std::fs::create_dir_all(repo.join(".kapel"))?;
