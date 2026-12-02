@@ -467,7 +467,7 @@
 | `crates/kapel/src/devjournal.rs` | The outcome of the local device check in the journal, with the full card (R-061, R-062, R-099). |
 | `crates/kapel/src/devload.rs` | Load of the devices: measured by the serve program itself on the cadence of the settings (R-067, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
-| `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, confirmed for the local device, shown as views (R-060, R-062, R-067). |
+| `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, shown as views (R-060, R-062, R-067). |
 | `crates/kapel/src/devprobe.rs` | The probe of this device itself: its system, memory and processor (R-061, R-062). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |

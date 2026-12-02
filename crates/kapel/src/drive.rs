@@ -580,6 +580,8 @@ mod tests {
                 "programs": {"git": "2"}, "env_version": "1", "projects": ["demo"], "kind": "own",
             });
             core.record(device_event("device_added", &id, card)).unwrap();
+            let confirmed = device_event("device_confirmed", &id, serde_json::json!({}));
+            core.record(confirmed).unwrap();
             record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
             let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
             if busy {
