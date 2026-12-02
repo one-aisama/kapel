@@ -1,3 +1,5 @@
 # TUI texts of the area `work` (English).
 background = "Processes: jobs {jobs} · queued {queued} · merges {merges}"
 above = "↑ lines above: {count}"
+question = "Approval"
+answer = "answer: {number} {option}"
