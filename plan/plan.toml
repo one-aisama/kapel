@@ -14252,3 +14252,15 @@ files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/feed.rs", "crates/k
 size = 90
 check = "cargo test -p kapel"
 what = """R-085, R-086. In wire_rules.rs add rules_steps(core, project) reading the latest rules_core_checked and rules_one_home_checked records of the project from the journal: for each red verdict a step placed first, named `rules core` or `rules one home`, whose run is `false`; green adds none. Use it where feed.rs builds the gate steps (small edit of feed.rs). Test in tests/rules_run.rs: a rule duplicated in two files and the unit does not reach Done. Draft: the dropped unit's code is on branch unit/U-1115 (`git show unit/U-1115:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-037: the owner's answer to a template step records its word through the pages backend (center request)
+
+[[unit]]
+id = "U-1228"
+item = "P-037"
+title = "Owner answer to a template step records the word"
+deps = ["U-1209"]
+files = ["crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-108, R-110, R-124: new module crates/kapel-pages/src/stepword.rs. `pub fn answer_step(core: &mut Core, project: &str, step: kapel_project::template::Step, target: &str, reply: &kapel_link::Reply, now_ms: u64) -> Result<kapel_link::Done, Refusal>`. Only the steps that wait for the owner's word are accepted: ViewConfirmation (word kind View) and Stack (word kind Stack); any other step is Refused. Replies: Yes{text} gives verdict Yes, No{reason} gives verdict No with the reason, anything else is Refused. The subject is the project and the given target (the caller passes the retelling target for the view step, and kapel_project::stack::StackRecord::target() for the stack step; a blank target is Refused). Build the word with kapel_word::OwnerWord::new as the existing end-to-end test of the project steps does by hand (read crates/kapel/tests/project_steps.rs, crates/kapel-project/src/stepcheck.rs) and record it with kapel_wire::word::record_word; Done.seq is that event's seq. Add the dependencies the module needs to the crate manifest and Cargo.lock. Tests use a Core on a temp journal. Test: a Yes on the view step records a word that retelling::confirmed accepts for the same target; a No is recorded and does not confirm; the stack step records a word on target stack; a step that needs no word is refused and journals nothing."""
