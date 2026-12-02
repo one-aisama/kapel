@@ -45,6 +45,7 @@ mod reviewjournal;
 pub mod reviews;
 pub mod rollbackjob;
 pub mod runmirror;
+pub mod runneeds;
 pub mod runorder;
 pub mod runplace;
 pub mod runwait;
