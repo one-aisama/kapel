@@ -9,14 +9,18 @@ use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
+use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::executor;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
+use kapel_core::pages::Pages;
 use kapel_journal::Who;
 use kapel_model::Role;
+use kapel_pages::backend::Backend;
+use kapel_pages::live::NoLive;
 use kapel_project::card::ProjectKind;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
@@ -35,6 +39,14 @@ pub struct ServeOptions {
     /// The text of the local machine config.
     pub config_text: String,
     pub claude: String,
+}
+
+/// The pages of a served core: live facts come from the driver's session host, none without one (R-125).
+pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
+    match driver.and_then(Driver::host) {
+        Some(host) => Box::new(Backend::new(HostLive::new(host))),
+        None => Box::new(Backend::new(NoLive)),
+    }
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
@@ -140,7 +152,7 @@ pub fn build_with(
         units,
         project: file,
         plan: plan.clone(),
-        host,
+        host: host.clone(),
         limiter,
         assumed,
     });
@@ -159,7 +171,7 @@ pub fn build_with(
         known_requirements,
     };
     let (executor, feed) = (executor, Box::new(feed));
-    Ok(Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed))
+    Ok(Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.

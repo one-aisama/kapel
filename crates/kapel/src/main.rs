@@ -2,7 +2,7 @@
 
 use kapel::detach::{RELAY, relay, start_core};
 use kapel::drive::{Driver, TURN, serve_loop};
-use kapel::serve::local_driver;
+use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
 use kapel::wire_projectcli::{register, run, run_step};
 use kapel_core::channel::UnixStream;
@@ -160,7 +160,8 @@ fn serve_core(
     let pairs = kapel::wire_secrets::secrets(env, &config)?;
     let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
     let driver = build.map(|build| build(&mut core)).transpose()?;
-    serve_loop(core, socket, stop, TURN, driver).map_err(|e| e.to_string())
+    let pages = pages(driver.as_ref());
+    serve_loop(core, socket, stop, TURN, driver, pages).map_err(|e| e.to_string())
 }
 
 /// Makes sure a core answers on `socket`, starting a detached one if none does; exit code 1 when it cannot.
@@ -518,6 +519,27 @@ mod tests {
         let served = server.join().map_err(|_| "server thread panicked")?;
         served?;
         assert_eq!((code, String::from_utf8(out)?), (0, "U-1 running\n".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_served_core_answers_the_projects_page() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("pages")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
+        let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
+        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let query = r#"{"type":"page","query":{"query":"projects"}}"#;
+        let answer = request(&socket, query, Duration::from_secs(5));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let served = server.join().map_err(|_| "server thread panicked")?;
+        served?;
+        let lines = answer?;
+        let page = lines.get(1).ok_or("no answer")?;
+        assert!(matches!(serde_json::from_str(page)?, Response::Page { .. }), "{page}");
         Ok(())
     }
 

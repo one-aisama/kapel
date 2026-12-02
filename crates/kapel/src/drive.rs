@@ -1,10 +1,12 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
 use crate::cleaning::Cleaner;
+use crate::host::Host;
 use crate::journalgate::JournalGate;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
-use kapel_core::server::serve_ticking;
+use kapel_core::pages::Pages;
+use kapel_core::server::serve_pages;
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
@@ -21,20 +23,23 @@ use std::time::{Duration, SystemTime};
 pub const TURN: Duration = Duration::from_secs(2);
 
 /// Serves the core until `stop` is set; a driver is also turned every `every`, with or without clients (R-010).
+/// `pages` answers the page queries and owner actions of the clients (R-125).
 pub fn serve_loop(
     core: Core,
     socket: &Path,
     stop: Arc<AtomicBool>,
     every: Duration,
     driver: Option<Driver>,
+    pages: Box<dyn Pages>,
 ) -> io::Result<()> {
     let (mut driver, mut watch) = (driver, HealthWatch::default());
-    serve_ticking(core, socket, stop, every, move |core| {
+    let tick = move |core: &mut Core| {
         health_tick(core, &mut watch);
         if let Some(driver) = driver.as_mut() {
             report(&driver.turn(core));
         }
-    })
+    };
+    serve_pages(core, socket, stop, every, tick, pages)
 }
 
 /// Prints to stderr, one line each, what a turn could not do or leaves to the center.
@@ -79,6 +84,8 @@ pub struct Driver {
     unchanged: Option<(u64, UsageReading, Option<String>)>,
     /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
     cleaner: Option<Cleaner>,
+    /// The session host the executor and the feed run on, if they run on one.
+    host: Option<Arc<Host>>,
 }
 
 impl Driver {
@@ -103,6 +110,7 @@ impl Driver {
             journal: JournalGate::default(),
             unchanged: None,
             cleaner: None,
+            host: None,
         }
     }
 
@@ -110,6 +118,17 @@ impl Driver {
     pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
         self.cleaner = Some(Cleaner::new(data_home));
         self
+    }
+
+    /// Keeps the session host of the executor and the feed, for the pages of the served core (R-125).
+    pub fn with_host(mut self, host: Arc<Host>) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// The session host given to [`Driver::with_host`].
+    pub fn host(&self) -> Option<Arc<Host>> {
+        self.host.clone()
     }
 
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
@@ -169,6 +188,7 @@ fn is_start(outcome: &StepOutcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_core::pages::NoPages;
     use kapel_wire::linestart::ExecutorStart;
     use std::collections::VecDeque;
     use std::sync::atomic::Ordering;
@@ -359,7 +379,8 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (socket, flag) = (dir.join("core.sock"), stop.clone());
         let every = Duration::from_millis(10);
-        let server = std::thread::spawn(move || serve_loop(core, &socket, flag, every, Some(driver)));
+        let server =
+            std::thread::spawn(move || serve_loop(core, &socket, flag, every, Some(driver), Box::new(NoPages)));
         let deadline = Instant::now() + Duration::from_secs(10);
         let shows_running = || std::fs::read_to_string(&journal).is_ok_and(|t| t.contains(r#""status":"running""#));
         while !shows_running() && !server.is_finished() && Instant::now() < deadline {

@@ -3,6 +3,7 @@
 use kapel::drive::{Driver, Feed, serve_loop};
 use kapel_core::channel::is_socket;
 use kapel_core::core::Core;
+use kapel_core::pages::NoPages;
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
 use kapel_gate::mark::{Fingerprint, GateMark};
@@ -186,7 +187,7 @@ fn a_unit_advances_with_no_client_connected() -> R {
     let (s, stop) = (socket.clone(), server.stop.clone());
     let every = Duration::from_millis(20);
     server.thread = Some(std::thread::spawn(move || {
-        serve_loop(core, &s, stop, every, Some(driver))
+        serve_loop(core, &s, stop, every, Some(driver), Box::new(NoPages))
     }));
     wait_for("the socket", || is_socket(&socket).unwrap_or(false))?;
     wait_for("the running unit", || shared.running.load(SeqCst))?;
