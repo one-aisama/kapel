@@ -13990,3 +13990,15 @@ files = ["crates/kapel/src/reviews.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-054. Tests in crates/kapel/src/reviews.rs (or a tests module it already has) on a real journal and a small repository: an accepted answer of the second reviewer records the weakening review and gives Gated; the ordinary reviewer's number cannot answer for the second one; a failed answer never opens the weakened tests step. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-013: SC-80: the stop tests survive a long stall on Windows
+
+[[unit]]
+id = "U-1204"
+item = "P-013"
+title = "kapel: the stop tests' stand-in waits longer than a loaded Windows machine stalls"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 5
+check = "cargo test -p kapel --lib stop"
+what = """R-116. On Windows main was red once in stop::tests::a_close_without_an_answer_fails with the error code 10060 (a timed out read or accept after the stand-in's 5 second PATIENCE). The failure was not reproduced on Windows (the stop tests alone, and the whole kapel library tests twice, pass); a failure needs both sides of the test to time out, so the machine stalled for more than 5 seconds under load. In crates/kapel/src/stop.rs tests raise PATIENCE (the longest the stand-in waits for a connection or for the end of one, and the stop's wait where it must not expire) from 5 seconds to 30 seconds; PATIENCE is only an upper bound, the tests that expect the wait to expire keep SHORT (200 ms), so what the tests check does not change. Check that every assertion that compares an elapsed time to PATIENCE still holds (no_answer_within_the_wait_fails_with_nothing_on_stdout asserts elapsed < PATIENCE, which is still true). No product code changes."""
