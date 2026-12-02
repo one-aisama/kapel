@@ -9,5 +9,6 @@ pub mod lifecycle;
 pub mod live;
 pub mod notices;
 pub mod projects;
+pub mod stepword;
 pub mod structure;
 pub mod tree;
