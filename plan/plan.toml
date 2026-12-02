@@ -13714,3 +13714,15 @@ files = ["crates/kapel/tests/journal_fault.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-118. End-to-end test crates/kapel/tests/journal_fault.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): run until the journal shows the unit in the merge queue, set the fault with core.fail_journal_for_tests and make the journal file read-only (chmod 0o400; skip with a message if the file can still be opened for writing, e.g. as root), turn the driver several times: main does not move and the unit is not done; make it writable again: the unit reaches Done, the journal has journal_recovered and merge_refused. Draft: the dropped unit's code is on branch unit/U-1093 (`git show unit/U-1093:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-007: SC-80 urgent: a test must not write core dumps
+
+[[unit]]
+id = "U-1178"
+item = "P-007"
+title = "kapel-runs: the signal test kills with a signal that writes no core dump"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 5
+check = "cargo test -p kapel-runs"
+what = """The test a_step_killed_by_a_signal_is_no_result in crates/kapel-runs/src/local.rs runs `kill -SEGV $$`, which makes a real core dump of the shell on every test run. Replace the step with `kill -KILL $$` (exit by a signal that writes no core dump; the meaning stays: a step ended by a signal has no result). Nothing else in the workspace sends SEGV, ABRT or QUIT (checked); no other change."""
