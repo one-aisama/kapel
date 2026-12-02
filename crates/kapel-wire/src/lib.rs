@@ -27,6 +27,7 @@ pub mod envlife;
 pub mod envsessions;
 pub mod failure;
 pub mod freshtree;
+pub mod fullrun;
 mod gated;
 pub mod gatepath;
 pub mod gateresult;
