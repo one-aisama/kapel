@@ -10,6 +10,8 @@ use kapel_journal::{Event, KAPEL_WIDE, Who};
 use kapel_model::Role;
 use kapel_project::localproject::LocalProject;
 
+use crate::drive::EnvCheck;
+
 const DEVICE: &str = "local";
 
 fn file(units: &Path) -> PathBuf {
@@ -111,6 +113,19 @@ pub fn blocked_event(gate: &Gate) -> Option<Event> {
     })
 }
 
+/// The driver's check on this device: installs now, and again after a block so that a later turn passes.
+pub(crate) fn driver_check(units: PathBuf, project: LocalProject) -> Result<EnvCheck, String> {
+    ensure(&units, &project)?;
+    let expected = package(&project)?.version;
+    Ok(Box::new(move || {
+        let event = blocked_event(&check(&units, expected))?;
+        if let Err(error) = ensure(&units, &project) {
+            eprintln!("kapel serve: the environment package is not installed: {error}");
+        }
+        Some(event)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +176,18 @@ mod tests {
         let data = event.data.unwrap_or_default();
         assert_eq!(data["reason"], "package version");
         assert_eq!(data["expected"], 2);
+    }
+
+    #[test]
+    fn the_driver_check_withholds_once_for_an_older_version() {
+        let units = dir("driver");
+        let mut check = driver_check(units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(check(), None);
+        let older = package(&project(1)).unwrap_or_else(|e| unreachable!("{e}"));
+        let text = serde_json::to_string(&older).unwrap_or_default();
+        std::fs::write(file(&units), text).unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(check().map(|e| e.kind), Some("unit_withheld".to_string()));
+        assert_eq!(check(), None);
     }
 
     #[test]
