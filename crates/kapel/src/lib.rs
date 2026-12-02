@@ -12,6 +12,7 @@ pub mod feed;
 pub mod gatejob;
 pub mod harness;
 pub mod host;
+pub mod journalgate;
 pub mod localconfig;
 mod localos;
 pub mod mergejob;
