@@ -352,7 +352,7 @@ fn git<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, MergeRunError>
 mod tests {
     use super::*;
     use crate::projectlife::leave_merge_queue;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_gate::steps::StepResult;
@@ -630,7 +630,7 @@ mod tests {
         };
         let enter = |core: &mut Core, path: &[UnitStatus]| {
             let mut moves = path.iter();
-            moves.try_for_each(|&to| record_move(core, "U-1", to, Role::Program, &proof).map(drop))
+            moves.try_for_each(|&to| record_move_in(core, "demo", "U-1", to, Role::Program, &proof).map(drop))
         };
         enter(&mut core, &[InList, Running, AtGate, InMergeQueue]).map_err(|e| format!("{e:?}"))?;
         leave_merge_queue(&mut core, "demo", "U-1")?;
