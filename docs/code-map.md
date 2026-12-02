@@ -292,6 +292,7 @@
 | `crates/kapel-tui/src/draw/view.rs` | The view model of a window page and the fitting of its table columns (R-122, R-129). |
 | `crates/kapel-tui/src/draw/widgets.rs` | Small drawing helpers shared by the screens: text fitting, clipped writes and key hints (R-121). |
 | `crates/kapel-tui/src/draw/window.rs` | Window rectangle and frame (R-121, R-129). |
+| `crates/kapel-tui/src/keys.rs` | Keys of the interface: the global ones and where the others go (R-121). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | Stub of the info tab of the card page; its content comes in a later unit. |
@@ -334,6 +335,8 @@
 | `crates/kapel-tui/src/sample/sessions.rs` | Sample data of the Sessions page. |
 | `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
+| `crates/kapel-tui/src/screen/input.rs` | Keys of the screen when no window is open (R-121). |
+| `crates/kapel-tui/src/screen/mod.rs` | The screen under the windows: the home screen and the work area (R-120, R-129). |
 | `crates/kapel-tui/src/source.rs` | The data source of the pages: all area traits in one, and the offline source (R-125). |
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
