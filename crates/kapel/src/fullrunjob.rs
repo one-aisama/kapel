@@ -18,11 +18,11 @@ pub fn full_steps(project: &LocalProject, plan: &PlanFile, merged: &[String], ev
     for unit in merged {
         match (system_checks(&project.name, unit, events), &mut checks) {
             (Ok(found), Ok(all)) => {
-                for new in found {
-                    if !all.iter().any(|old| old.id == new.id) {
-                        all.push(new);
-                    }
-                }
+                let fresh: Vec<_> = found
+                    .into_iter()
+                    .filter(|new| !all.iter().any(|old| old.id == new.id))
+                    .collect();
+                all.extend(fresh);
             }
             (Err(error), _) => checks = Err(error),
             (Ok(_), Err(_)) => {}
@@ -140,12 +140,11 @@ mod tests {
         .map_err(|e| format!("{e:?}"))?;
         let merged = ["U-1".to_owned(), "U-2".to_owned()];
         let steps = full_steps(&project, &plan, &merged, &[]);
-        let names: Vec<_> = steps.iter().map(|step| step.name.as_str()).collect();
-        assert_eq!(names, ["fmt", "unit check U-1"]);
-        assert_eq!(
-            (steps[1].run.as_str(), steps[1].heavy, steps[1].timeout_secs),
-            ("a", true, 60)
-        );
+        let got: Vec<_> = steps
+            .iter()
+            .map(|s| (s.name.as_str(), s.run.as_str(), s.heavy, s.timeout_secs))
+            .collect();
+        assert_eq!(got, [("fmt", "fmt it", false, 60), ("unit check U-1", "a", true, 60)]);
         Ok(())
     }
 
