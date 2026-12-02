@@ -329,15 +329,20 @@ impl Core {
         Ok(())
     }
 
-    /// All units named by events, sorted by id, rebuilt from the recorded events.
+    /// All (project, unit) pairs named by events, sorted by project then id, rebuilt from the recorded events.
     pub fn units(&self) -> Vec<UnitView> {
         let state = State::from_events(&self.events);
-        let ids: BTreeSet<&String> = self.events.iter().filter_map(|r| r.event().unit.as_ref()).collect();
-        ids.into_iter()
-            .map(|id| UnitView {
+        let keys: BTreeSet<(&String, &String)> = self
+            .events
+            .iter()
+            .filter_map(|r| r.event().unit.as_ref().map(|unit| (&r.event().project, unit)))
+            .collect();
+        keys.into_iter()
+            .map(|(project, id)| UnitView {
+                project: project.clone(),
                 id: id.clone(),
-                status: state.status(id),
-                last_move_ms: state.last_move_ms(id).unwrap_or(0),
+                status: state.status_in(project, id),
+                last_move_ms: state.last_move_ms_in(project, id).unwrap_or(0),
             })
             .collect()
     }
@@ -733,6 +738,24 @@ mod tests {
     }
 
     #[test]
+    fn two_projects_sharing_a_unit_id_are_listed_apart() -> R {
+        let dir = tmp("shared")?;
+        let mut core = Core::open_quiet(&dir.join("j.jsonl"))?;
+        let mut web = unit_ev(1, "status", "U-1", Some("running"))?;
+        web.project = "web".to_string();
+        core.append(web)?;
+        core.append(unit_ev(2, "status", "U-1", Some("done"))?)?;
+        let got: Vec<_> = core.units().into_iter().map(|u| (u.project, u.id, u.status)).collect();
+        let want = [("kapel", Some(UnitStatus::Done)), ("web", Some(UnitStatus::Running))];
+        let want: Vec<_> = want
+            .into_iter()
+            .map(|(p, s)| (p.to_string(), "U-1".to_string(), s))
+            .collect();
+        assert_eq!(got, want);
+        Ok(())
+    }
+
+    #[test]
     fn units_survive_reopen_and_agree_with_state() -> R {
         let dir = tmp("reopen")?;
         let path = dir.join("j.jsonl");
@@ -752,8 +775,8 @@ mod tests {
         assert_eq!(ids, ["U-1", "U-2", "U-3"]);
         let state = State::from_file(&path)?;
         for u in &before {
-            assert_eq!(state.status(&u.id), u.status);
-            assert_eq!(state.last_move_ms(&u.id), Some(u.last_move_ms));
+            assert_eq!(state.status_in(&u.project, &u.id), u.status);
+            assert_eq!(state.last_move_ms_in(&u.project, &u.id), Some(u.last_move_ms));
         }
         assert_eq!(before[1].status, Some(UnitStatus::Done));
         assert_eq!(before[2].status, None);
