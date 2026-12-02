@@ -5,6 +5,7 @@ use crate::centerlaunch::CenterParts;
 use crate::devbeat::{Alive, LocalAlive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
+use crate::devjournal::record_local_check;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
@@ -70,14 +71,18 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
     let claude = "claude";
-    let name = load_project(&project)?.file.name;
-    let version = check_local_device(claude, &name)?;
+    let file = load_project(&project)?.file;
+    let name = file.name;
+    let config_text = local_config_text(&|name| std::env::var(name).ok())?;
+    let check = check_local_device(claude, &name, &file.env_version, &config_text)?;
     let options = ServeOptions {
         project,
-        config_text: local_config_text(&|name| std::env::var(name).ok())?,
+        config_text,
         claude: claude.to_string(),
     };
-    let driver = build_with(core, options, Some(version), None)?;
+    let driver = build_with(core, options, check.claude_version.clone(), None)?;
+    record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))?;
+    check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
     with_device_desk(core, driver, &name, Box::new(LocalAlive))
 }
