@@ -1,4 +1,4 @@
-//! A new project is registered, waits for the skeleton and refuses skipped steps (R-108, R-109, R-110).
+//! A new project is registered, refuses skipped steps, passes the template steps in order and then gets its first unit (R-108, R-109, R-110).
 #![cfg(target_os = "linux")]
 
 use kapel::serve::{ServeOptions, build_driver};
@@ -6,8 +6,12 @@ use kapel::wire_projectcli::{register, step};
 use kapel::wire_steps::StepEnv;
 use kapel_core::core::Core;
 use kapel_project::card::ProjectKind;
+use kapel_project::retelling::Retelling;
+use kapel_project::stack::StackRecord;
 use kapel_runs::local::Limiter;
 use kapel_wire::buildloop::StepOutcome;
+use kapel_wire::word::record_word;
+use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -35,8 +39,14 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 
 const REQS: &str = "### R-001 One\n- What: a thing\n- Check: test: it\n- Source: notes\n- Origin: derived\n";
 
-/// The template files of the steps the test records out of turn.
-const TEMPLATE: [(&str, &str); 3] = [
+/// The files of .kapel/template/ that the steps up to the skeleton read.
+const TEMPLATE: [(&str, &str); 6] = [
+    (
+        "description.toml",
+        "task = \"t\"\ngoal = \"g\"\nin_scope = [\"a\"]\nout_of_scope = [\"b\"]\nconstraints = [\"c\"]\nunclear = []\nscenarios = [{ text = \"s\", check = \"c\" }]",
+    ),
+    ("principles.toml", "principles = [\"tests first\"]"),
+    ("retelling.toml", "number = 1\ntext = \"a thing\""),
     (
         "stack.toml",
         "context = \"c\"\noptions = [{ name = \"Rust\", comparison = \"fast\" }, { name = \"Go\", comparison = \"simple\" }]\nrecommended = 0\nconsequences = \"x\"\ndecision = { owner = { option = 0 } }",
@@ -116,7 +126,7 @@ fn turns(
 }
 
 #[test]
-fn a_new_project_waits_for_the_skeleton_and_refuses_skipped_steps() -> R {
+fn a_new_project_refuses_skipped_steps_passes_the_template_steps_and_gets_its_first_unit() -> R {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-project-steps-{}", std::process::id())));
     let repo = dir.0.join("repo");
     std::fs::create_dir_all(repo.join(".kapel/template"))?;
@@ -160,8 +170,45 @@ fn a_new_project_waits_for_the_skeleton_and_refuses_skipped_steps() -> R {
         let refused = step(&journal, &socket, &repo, early, &env).err();
         assert!(refused.is_some_and(|e| e.contains("refused")), "{early}");
     }
+    assert!(data_of(&Core::open(&journal)?, "project_step_done").is_empty());
+
+    // The program has no command that records the owner's word: the test writes it to the journal.
+    let retelling = toml::from_str::<Retelling>(TEMPLATE[2].1)?;
+    let owner_words = [
+        ("view_confirmation", WordKind::View, retelling.target()),
+        ("stack", WordKind::Stack, StackRecord::target().to_string()),
+    ];
+    let order = [
+        "description",
+        "principles",
+        "requirements",
+        "view_confirmation",
+        "base_version",
+        "stack",
+        "structure",
+        "skeleton",
+    ];
+    for name in order {
+        if let Some((_, kind, target)) = owner_words.iter().find(|(step_name, ..)| *step_name == name) {
+            let subject = Subject {
+                project: "sample".into(),
+                target: target.clone(),
+            };
+            let word = OwnerWord::new(*kind, "yes".into(), subject, 1, Some(Verdict::Yes), None, None);
+            record_word(&mut Core::open(&journal)?, &word.map_err(|e| format!("{e:?}"))?)?;
+        }
+        step(&journal, &socket, &repo, name, &env)?;
+    }
+
+    let started = |results: &[StepOutcome]| results.iter().any(|r| matches!(r, StepOutcome::Started { .. }));
+    let first = turns(&journal, &repo, &claude, started)?;
+    assert!(started(&first), "{first:?}");
     let core = Core::open(&journal)?;
-    assert!(data_of(&core, "project_step_done").is_empty());
+    let done: Vec<_> = data_of(&core, "project_step_done")
+        .iter()
+        .map(|d| d["step"].clone())
+        .collect();
+    assert_eq!(done, order);
     assert_eq!(data_of(&core, "project_registered").len(), 1);
     Ok(())
 }
