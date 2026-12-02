@@ -36,6 +36,7 @@ impl From<MoveRecordError> for GiveOutError {
 }
 
 /// Checks usage, then the give-out conditions; on success records the unit as running (R-091, R-039).
+#[allow(clippy::too_many_arguments, reason = "the signature is fixed by the unit task")]
 pub fn give_out_next(
     core: &mut Core,
     project: &str,
