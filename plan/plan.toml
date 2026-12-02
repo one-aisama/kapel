@@ -11639,7 +11639,7 @@ what = """R-142, R-120: new module crates/kapel-pages/src/create.rs. live.rs: Li
 id = "U-988"
 item = "P-037"
 title = "Pages backend takes every owner action, tested over a real socket"
-deps = ["U-987", "U-916"]
+deps = ["U-1236", "U-916"]
 files = ["crates/kapel-pages/src/backend.rs", "crates/kapel-pages/tests/link_socket.rs"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -12203,7 +12203,7 @@ what = """R-142, R-099. In projectfolders.rs: `pub fn project_folders(project: &
 id = "U-1039"
 item = "P-037"
 title = "Archive tells Live which units left the merge queue"
-deps = ["U-987"]
+deps = ["U-1236"]
 files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lifecycle.rs"]
 size = 35
 check = "cargo test -p kapel-pages"
@@ -14332,3 +14332,25 @@ files = ["crates/kapel-tui/src/sample/work.rs", "crates/kapel-tui/src/sample/pro
 size = 40
 check = "cargo test -p kapel-tui"
 what = """In src/sample/work.rs the sample background() of the work area counts the sample jobs (merges counted apart from jobs), through a function of src/sample/processes.rs. Test: background counts merges apart from jobs. Draft: the dropped unit's code is on branch unit/U-935 (`git show unit/U-935:<path>`); take only this part."""
+
+# ---------- cut of U-987 by the center: over the size limit (180 lines, limit 150). U-987 dropped; its draft is on unit/U-987.
+
+[[unit]]
+id = "U-1235"
+item = "P-037"
+title = "New project choices and folder creation on Live"
+deps = ["U-986"]
+files = ["crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-142, R-120: new module crates/kapel-pages/src/create.rs. live.rs: Live gains `fn create_folder(&mut self, device:&str, path:&str) -> Result<(), Refusal>` (default Unavailable). `pub fn choices(events) -> NewProjectChoices` from connect::connections (only connected), connect::devices (not retired) and the systems that are not archived. backend.rs answers Query::NewProjectChoices with it. Tests use a Core on a temp journal (the crate's own temp folder guard, removed on drop). Test: choices lists a connected connection, a device that is not retired and a system that is not archived, and leaves out a disconnected connection, a retired device and an archived system. Draft: the dropped unit's code is on branch unit/U-987 (`git show unit/U-987:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1236"
+item = "P-037"
+title = "Owner action: create a project"
+deps = ["U-1235"]
+files = ["crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/card.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-142, R-120: create.rs: Live gains `fn start_creation_session(&mut self, project:&str, new: &kapel_link::NewProject) -> Result<(), Refusal>` (default Unavailable). `pub fn create(core, live, new: &NewProject) -> Result<Done, Refusal>`: Refused unless name, connection, device, folder, system are not blank, the connection is connected, every extra connection too, and the system exists and is not archived, and the name is not registered. In one core.batch: kapel_project::registry::register_next (ProjectKind::New, the package of the chosen system) and registration_event by the owner, kapel_wire::projectlife::switch_project_system, and an event project_created (project = name, owner) whose data is the whole NewProject. After the batch call live.start_creation_session; its refusal does not undo the project: return Done with the registration seq. card.rs: project_info also lists the folders of the project's project_created event first, without repeats. Test: a created project is on the projects page with its system and folders and Live got the creation session; a blank folder, a disconnected connection and a repeated name are refused and journal nothing. Draft: the dropped unit's code is on branch unit/U-987 (`git show unit/U-987:<path>`); take only this part."""
