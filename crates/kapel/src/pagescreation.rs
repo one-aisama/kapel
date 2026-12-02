@@ -1,7 +1,10 @@
-//! The creation session of a new project: what its start asks for and what is refused (R-142).
+//! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
-use crate::host::Host;
+use crate::claudeargs::claude_args;
+use crate::host::{Host, Launching, Tag};
+use crate::localos::local_os;
 use crate::sessiontask::Pin;
+use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_model::Role;
@@ -9,7 +12,9 @@ use kapel_project::folders::ensure_folder;
 use kapel_project::registry::registry;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{Effort, NewSession, Permissions, StartItem, SystemRef, WorkerRequest, start_center};
+use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{center_rules, start_center};
+use kapel_wire::session::record_created;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -56,6 +61,33 @@ pub fn creation_start(parts: &CreationParts, events: &[Recorded], new: &NewProje
     Ok(started)
 }
 
+/// Launches the creation session of `new` on this device and records it; a session that cannot be recorded is closed.
+pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject) -> Result<SessionRecord, String> {
+    let started = creation_start(parts, core.events_after(0), new)?;
+    let launch = started.launch(local_os(), center_rules()).map_err(|e| e.to_string())?;
+    let record = started.record;
+    let folder = Path::new(&record.folder);
+    parts.host.launch(Launching {
+        tag: Tag {
+            record: record.clone(),
+            unit: String::new(),
+        },
+        program: "sh".into(),
+        args: claude_args(&record, &parts.claude, folder, launch.args),
+        hooks: launch.hooks,
+        rule: launch.rule,
+        prompt: started.prompt,
+        pin: parts.pin.clone(),
+    })?;
+    if let Err(error) = record_created(core, &record, &new.name) {
+        parts.host.close(&record.number);
+        return Err(format!(
+            "the creation session is closed, it cannot be recorded: {error}"
+        ));
+    }
+    Ok(record)
+}
+
 /// The first prompt of the creation session.
 fn prompt(new: &NewProject) -> String {
     let devices = new.extra_devices.iter();
@@ -83,11 +115,70 @@ mod tests {
     use super::*;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
-    use kapel_core::core::Core;
     use kapel_journal::Who;
     use kapel_link::DeviceFolder;
     use kapel_project::card::ProjectKind;
     use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_creation_session_runs_in_the_chosen_folder_and_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationlaunch")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let claude = dir.0.join("claude");
+        let script = r#"#!/bin/sh
+{ pwd -P; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
+} > "$0.part" && mv "$0.part" "$0.seen"
+cat > /dev/null
+"#;
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: claude.to_string_lossy().into_owned(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let record = launch_creation(&parts, &mut core, &new)?;
+        let seen_file = dir.0.join("claude.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        assert_eq!(
+            seen.lines().next().map(Path::new),
+            Some(folder.canonicalize()?.as_path())
+        );
+        assert!(seen.contains("Create the new project"), "{seen}");
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let event = events
+            .find(|e| e.kind == "session_created")
+            .ok_or("no session record")?;
+        assert_eq!(event.project, "demo");
+        let data = event.data.as_ref().ok_or("no data")?;
+        assert_eq!(data["number"], record.number.as_str());
+        assert_eq!(data["connection"], "conn-a");
+        Ok(())
+    }
 
     #[test]
     fn a_creation_start_is_built_for_the_chosen_folder_and_only_here() -> Result<(), Box<dyn std::error::Error>> {
