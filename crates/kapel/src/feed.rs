@@ -15,6 +15,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
+use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
@@ -279,6 +280,13 @@ impl Feed for LocalFeed {
                     // A stopped executor gives no NoHandIn: its Closed event follows.
                     if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
                         self.abandoned(core, &tag, &mut signals);
+                    }
+                }
+                Seen::GuardCrashed(why) => {
+                    if let Err(error) =
+                        guard_crashed_without_package(core, &self.parts.project.name, "write guard", &why)
+                    {
+                        eprintln!("kapel: an event is not recorded: {error:?}");
                     }
                 }
                 Seen::Closed(why) if tag.record.role == Role::Center => {

@@ -2,10 +2,11 @@
 
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
-use kapel_claude::session::{Rule, Session, SessionError};
+use kapel_claude::session::{Answer, Rule, Session, SessionError};
 use kapel_sessions::{
     DeviceCaps, OpenRequests, OwnerReply, RejectReason, SessionRecord, StartCheck, answer_open, check_start,
 };
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -65,6 +66,8 @@ pub enum Seen {
     Answered,
     /// The init line just shown fails the pin; the session ends.
     Rejected(RejectReason),
+    /// The session's rule panicked; the request was denied (R-096, R-117).
+    GuardCrashed(String),
     Closed(Option<String>),
 }
 
@@ -94,9 +97,19 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
 }
 
 /// `rule`, with `answered` telling whether it answered the last request it was asked about.
-fn watched(mut rule: Rule, answered: Arc<AtomicBool>) -> Rule {
+/// A rule that panics denies the request and reports why on `crashed`.
+fn watched(mut rule: Rule, answered: Arc<AtomicBool>, crashed: mpsc::Sender<String>) -> Rule {
     Box::new(move |request| {
-        let answer = rule(request);
+        let answer = catch_unwind(AssertUnwindSafe(|| rule(request))).unwrap_or_else(|panic| {
+            let why = panic.downcast_ref::<&str>().map(|s| s.to_string());
+            let why = why.or_else(|| panic.downcast_ref::<String>().cloned());
+            drop(crashed.send(why.unwrap_or_else(|| "the guard panicked".into())));
+            let reason = "the write guard crashed".to_string();
+            Some(match request {
+                Incoming::HookCallback { .. } => Answer::HookDeny(reason),
+                _ => Answer::Deny(reason),
+            })
+        });
         answered.store(answer.is_some(), Ordering::Relaxed);
         answer
     })
@@ -111,7 +124,8 @@ pub(crate) async fn run(
 ) {
     let (tag, pin) = (l.tag.clone(), l.pin.clone());
     let answered = Arc::new(AtomicBool::new(false));
-    l.rule = watched(l.rule, answered.clone());
+    let (crashes, crashed) = mpsc::channel();
+    l.rule = watched(l.rule, answered.clone(), crashes);
     let mut open = OpenRequests::default();
     let mut session = match start(l).await {
         Ok(session) => session,
@@ -167,6 +181,9 @@ pub(crate) async fn run(
                 Some(Err(e)) => break Some(e.to_string()),
                 None => break None,
             },
+        }
+        for why in crashed.try_iter() {
+            emit(Seen::GuardCrashed(why));
         }
     };
     // The process may have exited already; there is nothing to do about a failed kill.
@@ -322,6 +339,29 @@ pub(crate) mod tests {
             assert!(done(&next(&session)?));
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_panicking_rule_denies_the_request_and_reports_the_crash() {
+        let (crashes, crashed) = mpsc::channel();
+        let mut rule = watched(
+            Box::new(|_| panic!("broken")),
+            Arc::new(AtomicBool::new(false)),
+            crashes,
+        );
+        let hook = Incoming::HookCallback {
+            request_id: "r".into(),
+            callback_id: "c".into(),
+            input: serde_json::Value::Null,
+        };
+        let tool = Incoming::CanUseTool {
+            request_id: "r".into(),
+            tool_name: "Write".into(),
+            input: serde_json::Value::Null,
+        };
+        assert!(matches!(rule(&hook), Some(Answer::HookDeny(_))));
+        assert!(matches!(rule(&tool), Some(Answer::Deny(_))));
+        assert_eq!(crashed.try_iter().collect::<Vec<_>>(), ["broken", "broken"]);
     }
 
     #[test]
