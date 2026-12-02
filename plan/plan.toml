@@ -13059,7 +13059,7 @@ what = """R-094. In wire_rules.rs: when feed.rs builds the gate steps of a unit,
 id = "U-1118"
 item = "P-044"
 title = "kapel serve: red system checks count as triggers and did-not-help commands are applied"
-deps = ["U-1117", "U-1195"]
+deps = ["U-1117", "U-1211"]
 files = ["crates/kapel/src/wire_help.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/help_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -14056,3 +14056,25 @@ files = ["crates/kapel-pages/src/answer.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
 what = """R-124, R-139: answer.rs: the "inbox/<id>" path: rebuild the kapel_word InboxItem from the item's inbox_item_added data (it must be open per waiting_from_events, else Refused), add it to a fresh Inbox and answer it as the owner through Inbox::answer with a WordRecorder (read kapel-word/src/authority.rs): Yes{text} -> verdict Yes; No{reason} -> verdict No with that reason as text and reason; Text{text} -> no verdict, no choice; Choice{index,text} -> that choice; other replies Refused; any AnswerError is Refused with its Debug text (a plan item change cannot be rebuilt and is Refused with that reason). Record in one core.batch: kapel_wire::word::record_word of the word and kapel_wire::inbox::record_answer. Test: a version release answered Yes gives an owner_word and inbox_item_answered and leaves the list; a second answer is refused."""
+
+# ---------- cut of U-1195 by the center: over the size limit (176 lines, limit 150). U-1195 dropped; its draft is on unit/U-1195.
+
+[[unit]]
+id = "U-1210"
+item = "P-044"
+title = "kapel-wire: a quality check with too many did-not-help marks is switched off with a record"
+deps = ["U-1194"]
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-089. In helpwire.rs add a private stats_of(core, project, check) -> helpcount::CheckStats built from the journal counts, and judge(core, project, check, limit_percent: u32) after a mark: finds the element of that id among the checks of the systems in the journal (systemword::systems_from_journal), evaluates with helpcount::evaluate. SwitchOff: switch the element off with SystemStore::switch_element (Actor::Center), journal its system_changed event the way other system changes are journaled in this crate, and record the check_switched_off record. A check already disabled is not switched again. For SecurityProtected do nothing yet. mark_not_helped calls judge with helpcount::DEFAULT_LIMIT_PERCENT. Tests: 11 marks of 100 triggers switch a quality check off with a record and system_checks no longer lists it; 10 of 100 does nothing. Keep the test setup helper small. Draft: the dropped unit's code is on branch unit/U-1195 (`git show unit/U-1195:crates/kapel-wire/src/helpwire.rs`); take only this part."""
+
+[[unit]]
+id = "U-1211"
+item = "P-044"
+title = "kapel-wire: a security check with too many did-not-help marks stays on and is recorded as needing a fix"
+deps = ["U-1210"]
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-089. In helpwire.rs judge: for the SecurityProtected outcome of helpcount::evaluate record security_check_needs_fix only and do not switch the check off. Test: a security check with 11 marks of 100 triggers stays on and gets the needs-fix record. Draft: the dropped unit's code is on branch unit/U-1195 (`git show unit/U-1195:crates/kapel-wire/src/helpwire.rs`); take only this part."""
