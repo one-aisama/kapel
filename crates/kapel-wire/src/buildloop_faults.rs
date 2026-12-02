@@ -214,7 +214,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
             if name == "fullrun" && n == 0 {
                 let state = State::from_events(core.events_after(0));
                 for unit in ["U-2", "U-3"] {
-                    assert_eq!(state.status(unit), Some(UnitStatus::InList), "{unit}");
+                    assert_eq!(state.status_in("demo", unit), Some(UnitStatus::InList), "{unit}");
                 }
             }
         }

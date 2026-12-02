@@ -25,7 +25,7 @@ pub(crate) fn end_run(
     to: UnitStatus,
 ) -> Result<(), LoopError> {
     let events = core.events_after(0);
-    let Some((run, device)) = open_run(events, unit).filter(|_| is_running(events, unit)) else {
+    let Some((run, device)) = open_run(events, unit).filter(|_| is_running(events, project, unit)) else {
         return Err(LoopError::NotRunning(unit.to_string()));
     };
     record_run_finished(core, project, run, unit, Some(&device), outcome)?;

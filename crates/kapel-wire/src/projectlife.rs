@@ -197,7 +197,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::start_line;
     use crate::pick::LoopContext;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
@@ -434,7 +434,7 @@ mod tests {
         // U-1 hands its result in; U-2 is working; U-3 waits for an answer.
         for unit in ["U-1", "U-2", "U-3"] {
             for to in [UnitStatus::InList, UnitStatus::Running] {
-                record_move(&mut core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, "demo", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             start_line(&mut core, "demo", &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
             if unit == "U-1" {
@@ -446,7 +446,8 @@ mod tests {
                 step(&mut core, &ctx, &mut StandIn(None), reading(), signal).map_err(|e| format!("{e:?}"))?;
             }
         }
-        record_move(&mut core, "U-3", UnitStatus::WaitsAnswer, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        record_move_in(&mut core, "demo", "U-3", UnitStatus::WaitsAnswer, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
 
         archive_project(&mut core, &mut RunList::default(), "demo", who(Role::Owner))?;
         return_project(&mut core, "demo", who(Role::Owner))?;
@@ -500,12 +501,19 @@ mod tests {
         };
         for (project, unit) in [("p", "U-1"), ("q", "U-2")] {
             for to in [UnitStatus::InList, UnitStatus::Running] {
-                record_move(&mut core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, project, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             start_line(&mut core, project, &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
             end_run(&mut core, project, unit, RunOutcome::Green, UnitStatus::AtGate).map_err(|e| format!("{e:?}"))?;
-            record_move(&mut core, unit, UnitStatus::InMergeQueue, Role::Program, &proof)
-                .map_err(|e| format!("{e:?}"))?;
+            record_move_in(
+                &mut core,
+                project,
+                unit,
+                UnitStatus::InMergeQueue,
+                Role::Program,
+                &proof,
+            )
+            .map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
 
