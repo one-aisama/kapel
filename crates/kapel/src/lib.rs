@@ -27,6 +27,7 @@ pub mod stop;
 pub mod turns;
 pub mod unitdirs;
 pub mod usage;
+pub mod wire_basereview;
 pub mod wire_health;
 pub mod wire_register;
 pub mod wire_secrets;
