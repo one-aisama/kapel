@@ -119,9 +119,8 @@ mod tests {
         core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
     }
 
-    #[test]
-    fn one_center_session_runs_and_its_decision_frees_the_desk() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{}", std::process::id()));
+    fn stuck_unit(tag: &str) -> Result<(std::path::PathBuf, Core, CenterParts), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("units/U-1"))?;
         let claude = dir.join("claude");
         let write = r#"printf '#!/bin/sh\ncat > /dev/null\n' > "$1" && chmod +x "$1""#;
@@ -150,6 +149,12 @@ mod tests {
             host: Arc::new(Host::new()?),
             pin: None,
         };
+        Ok((dir, core, parts))
+    }
+
+    #[test]
+    fn one_center_session_runs_and_its_decision_frees_the_desk() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("desk")?;
         let mut desk = CenterDesk::new(parts, 80);
         desk.advance(&mut core, UsageReading { percent: 80 });
         assert_eq!(called(&core, "center_called"), 0);
@@ -160,6 +165,31 @@ mod tests {
         assert!(desk.turn_ended(&mut core, "other", false, "x").is_empty() && desk.open.is_some());
         desk.turn_ended(&mut core, &number, false, "DECISION: rework\n{\"note\":\"try again\"}");
         assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_feed_with_a_desk_calls_the_center_for_a_stuck_unit_on_its_second_look()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::drive::Feed;
+        use crate::feed::{FeedParts, LocalFeed};
+        let (dir, mut core, parts) = stuck_unit("feed")?;
+        let feed_parts = FeedParts {
+            repo: parts.repo.clone(),
+            units: parts.units.clone(),
+            project: parts.project.clone(),
+            plan: parts.plan.clone(),
+            host: parts.host.clone(),
+            limiter: toml::from_str("")?,
+            assumed: Some(10),
+        };
+        let mut feed = LocalFeed::new(feed_parts).with_center(CenterDesk::new(parts, 80));
+        for _ in 0..2 {
+            feed.reading(&mut core);
+            feed.signals(&mut core);
+            assert_eq!(called(&core, "center_called"), 1);
+        }
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
