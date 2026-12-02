@@ -15506,7 +15506,7 @@ what = """R-060, R-061, R-063. New module kapel fleet.rs. `pub fn fleet(config_t
 id = "U-1346"
 item = "P-047"
 title = "the fleet harness: an executor goes to the picked device"
-deps = ["U-1343", "U-1344", "U-1345"]
+deps = ["U-1373", "U-1344", "U-1345"]
 files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
@@ -15536,7 +15536,7 @@ what = """R-005, R-058, R-063. LocalFeed keeps one remote repository (with_remot
 id = "U-1349"
 item = "P-047"
 title = "the device desk offers its devices to the harness and holds a line no device can take"
-deps = ["U-1343", "U-1335"]
+deps = ["U-1373", "U-1335"]
 files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/drive.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -15767,3 +15767,35 @@ files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs", "crates/kap
 size = 60
 check = "cargo test -p kapel"
 what = """R-063, R-064, R-115. In LocalFeed::signals of feed.rs call lostfeed::signals before the resume signals and append the resume's to its result, so that a retried unit is given out by resume::Resume::signals in the same or the next turn. Adjust the lost-device test of tests/device_desk.rs: the lost run is now closed with no result and the unit stays Running. Add to lostfeed.rs the test that a unit out of retries (device_loss_retries 0) has its session closed and gives NoHandIn, and show in a test that the resume then signals a Rework for a retried unit even after it had already recovered. Draft: the dropped unit's code is on branch unit/U-1341 (`git show unit/U-1341:<path>`); take only this part."""
+
+# ---------- cut of U-1343 by the center: over the size limit (196 lines, limit 150). U-1343 dropped; its draft is on unit/U-1343.
+
+[[unit]]
+id = "U-1371"
+item = "P-047"
+title = "the offer of the desk and the pick of a device"
+deps = []
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-067, R-115. New public module kapel placer.rs: the desk offers, the harness picks. `pub struct Offer { pub views: Vec<DeviceView>, pub cards: BTreeMap<String, DeviceCard>, pub running: BTreeMap<String, usize>, pub avoid: BTreeMap<String, Vec<String>>, pub min_free_cpu: u8 }` (Default) and `#[derive(Clone, Default)] pub struct Placer` (Arc<Mutex<Offer>> inside; a poisoned lock is taken over) with `publish(offer)` and `pick(&self, project, unit) -> Result<String, String>`: the views whose card admits the project (kapel_device::fit::admits) and fit default requirements (kapel_runs::device::fit == Fits); devices in avoid[unit] are used only when no other fits; among those the fewest running runs, then the name; the picked device's running count goes up by one in the offer, so two picks of one turn spread. No fitting device: an error saying that no device can take the line. Only two tests: fewest runs then name with picks spreading; an avoided device used only when no other fits. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1372"
+item = "P-047"
+title = "the placer says whether a device can take a line"
+deps = ["U-1371"]
+files = ["crates/kapel/src/placer.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-067, R-068. In placer.rs add `pub fn can_take(&self, project: &str) -> bool`: true when some device of the offer would be picked for the project. Tests: only a device that admits the project and has free processor takes a line (pick and can_take, also for another project); a poisoned lock is taken over. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1373"
+item = "P-047"
+title = "the devices a unit should avoid, read from the journal"
+deps = ["U-1372"]
+files = ["crates/kapel/src/placer.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-064, R-115, R-063. In placer.rs add `pub fn avoided(events: &[Recorded], project: &str) -> BTreeMap<String, Vec<String>>`: per unit the devices of the run_returned events of its runs (data.run matched to run_queued of the project), except returns older than a later device_confirmed of that device. One test: returns are avoided per unit, another project's run is not counted, a confirmation lifts the avoidance, a later return restores it. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
