@@ -11407,7 +11407,7 @@ what = """src/pages/systems.rs: list with the projects using each system or that
 id = "U-965"
 item = "P-038"
 title = "TUI new project data: folders on devices and creation"
-deps = ["U-964"]
+deps = ["U-1421"]
 files = ["crates/kapel-tui/src/data/newproject.rs", "crates/kapel-tui/src/sample/newproject.rs", "crates/kapel-tui/src/sample/projects.rs", "crates/kapel-tui/src/sample/sessions.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16285,3 +16285,35 @@ files = ["crates/kapel-tui/src/sample/systems.rs", "crates/kapel-tui/src/sample/
 size = 95
 check = "cargo test -p kapel-tui"
 what = """In src/sample/systems.rs (and src/sample/sessions.rs for the new session): copy_system, archive_system and start_system_session of the sample source. Tests: archive refused while used; copy appears with its history line; a started session exists in the sessions. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/systems.rs actions)."""
+
+# ---------- cut of U-964 by the center: cut before work, likely over the size limit (SC-73c). U-964 dropped; cut before work.
+
+[[unit]]
+id = "U-1419"
+item = "P-038"
+title = "TUI systems list"
+deps = ["U-1418"]
+files = ["crates/kapel-tui/src/pages/systems.rs", "locales/tui/systems.ru.toml", "locales/tui/systems.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/systems.rs: list with the projects using each system or that none does, search, a last row for a new system (starts a system session and opens it). Test: rows and the new row. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/systems.rs list)."""
+
+[[unit]]
+id = "U-1420"
+item = "P-038"
+title = "TUI system page: tabs"
+deps = ["U-1419"]
+files = ["crates/kapel-tui/src/pages/system.rs", "locales/tui/systems.ru.toml", "locales/tui/systems.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/system.rs: tabs Parts, History, Sessions with their rows; Enter on a session opens it; pending security request line. Test: the three tabs of a sample system. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/systems.rs system_view)."""
+
+[[unit]]
+id = "U-1421"
+item = "P-038"
+title = "TUI system page: change, copy and archive"
+deps = ["U-1420"]
+files = ["crates/kapel-tui/src/pages/system.rs", "locales/tui/systems.ru.toml", "locales/tui/systems.en.toml"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """In src/pages/system.rs: 'e' starts a change session, 'k' copies, 'a' twice archives (a refusal names the projects). Tests: archive refused while used; copy appears in the list. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/systems.rs action)."""
