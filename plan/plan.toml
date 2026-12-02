@@ -13266,7 +13266,7 @@ what = """R-078, R-055. New module crates/kapel/src/fullrunjob.rs, not yet hooke
 id = "U-1137"
 item = "P-008"
 title = "kapel: the local run does the real full run in place of the constant green"
-deps = ["U-1136"]
+deps = ["U-1225"]
 files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/local_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -14208,3 +14208,25 @@ files = ["crates/kapel/src/remoteharness.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-005, R-015, R-057. In remoteharness.rs fill launch for an executor: when the core's <units>/<unit>.base file is absent, take the tip of the main branch (unitdirs::main_tip), remote.create(repo, unit, tip) and only then write the base file; when present, reuse the folder (rework). Then started.launch(remote.os, rules) as LocalHarness does, flags from claude_flags with the launch args, and on Linux linux_launch, on Windows launcher_text + windows_launch with the launcher at <root>/<project>/<unit>.<session number>.cmd (outside the unit folder). claude is "claude" on Windows; on Linux the claude word from the harness parts. Same stand-in ssh as the first part. Test (unix, Linux remote): an executor launch through the stand-in with a stand-in claude makes the remote folder, writes the base and starts claude in it with --setting-sources= and --settings. Draft: the dropped unit's code is on branch unit/U-902 (`git show unit/U-902:<path>`); take only this part."""
+
+# ---------- cut of U-1136 by the center: SC-80B: over the size limit (about 241 counted lines). U-1136 dropped; its draft is on unit/U-1136.
+
+[[unit]]
+id = "U-1224"
+item = "P-008"
+title = "kapel: the steps of a full run and the reuse of the same input"
+deps = ["U-1200"]
+files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-078, R-055. New module crates/kapel/src/fullrunjob.rs, not yet hooked in. (1) full_steps(project, plan, units merged into the tree, events): the project's gate steps (gatejob::gate_steps(project, "")), then the system checks of the merged units (kapel_wire::systemchecks::system_checks, one step per check id, same shape as gatejob::with_system_checks; unknown checks stay the never-run step, so the run is not green) and then the plan check of EVERY unit merged into the tree (one step 'unit check <id>' per distinct non-blank command, heavy, the longest timeout or 600). (2) Reuse: the merge gate records (next unit) a program event merge_checked with commit = the merge commit and data {env_version, steps: [command strings that ran green]}; reused(events, head, env_version, steps) is true only when such an event for exactly this commit and env version holds every command of steps, none of them blank; provide the writer record_merge_checked. Tests: the steps of two merged units; reuse true only for superset, same commit and same env version. Draft: the dropped unit's code is on branch unit/U-1136 (`git show unit/U-1136:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1225"
+item = "P-008"
+title = "kapel: the thread of a full run on a fresh clone of the head"
+deps = ["U-1224"]
+files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/mergejob.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-078, R-055. In crates/kapel/src/fullrunjob.rs add spawn_full_run(repo, folder, head, steps, limiter, project) -> JoinHandle<GateRun>: a fresh clone of exactly head (kapel_wire::unitclone::create_unit_folder with a name its check_names accepts), run with run_gate_report in the same sandbox as the merge gate (make mergejob::merge_sandbox pub(crate); no sandbox means Gate::planned, never green), clone removed afterwards. Tests: a thread run on a small repository is green, red, and no result for an unknown head. Draft: the dropped unit's code is on branch unit/U-1136 (`git show unit/U-1136:<path>`); take only this part."""
