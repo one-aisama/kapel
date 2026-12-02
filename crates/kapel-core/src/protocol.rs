@@ -53,6 +53,7 @@ pub enum ErrorCode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitView {
+    pub project: String,
     pub id: String,
     pub status: Option<UnitStatus>,
     pub last_move_ms: u64,
@@ -129,6 +130,7 @@ mod tests {
             },
             Response::State {
                 units: vec![UnitView {
+                    project: "kapel".into(),
                     id: "U-1".into(),
                     status: Some(UnitStatus::Running),
                     last_move_ms: 5,
