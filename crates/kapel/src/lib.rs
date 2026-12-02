@@ -17,6 +17,7 @@ pub mod devprobe;
 pub mod drive;
 pub mod envcheck;
 pub mod feed;
+pub mod fleet;
 pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatejob;
