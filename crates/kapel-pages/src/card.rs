@@ -2,7 +2,7 @@
 
 use kapel_journal::{Recorded, State};
 use kapel_link::projects::{DeviceFolder, Limit, ModelTokens, StatusCount};
-use kapel_link::{ProjectInfo, ProjectState};
+use kapel_link::{NewProject, ProjectInfo, ProjectState};
 use kapel_metrics::kind::{RUN_QUEUED, TOKENS_USED};
 use kapel_model::Role;
 use kapel_sessions::{Entry, Registry};
@@ -35,12 +35,17 @@ pub fn project_state(events: &[Recorded], project: &str, now_ms: u64) -> Project
 pub fn project_info(events: &[Recorded], project: &str, _now_ms: u64) -> ProjectInfo {
     let registry = Registry::from_events(events);
     let own: Vec<&Entry> = registry.list().into_iter().filter(|e| e.project == project).collect();
+    let mut created = events.iter().map(Recorded::event);
+    let created = created.find(|e| e.kind == "project_created" && e.project == project);
+    let created = created.and_then(|e| serde_json::from_value::<NewProject>(e.data.clone()?).ok());
     let mut folders: Vec<DeviceFolder> = Vec::new();
-    for e in &own {
-        let folder = DeviceFolder {
-            device: e.record.device.clone(),
-            folder: e.record.folder.clone(),
-        };
+    let first = created.iter().flat_map(|new| {
+        let primary = (new.device.clone(), new.folder.clone());
+        std::iter::once(primary).chain(new.extra_devices.iter().map(|d| (d.device.clone(), d.folder.clone())))
+    });
+    let seen = own.iter().map(|e| (e.record.device.clone(), e.record.folder.clone()));
+    for (device, folder) in first.chain(seen) {
+        let folder = DeviceFolder { device, folder };
         if !folders.contains(&folder) {
             folders.push(folder);
         }
