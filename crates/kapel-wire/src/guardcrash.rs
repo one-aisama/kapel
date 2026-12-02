@@ -44,7 +44,8 @@ pub fn check_crashed(
     let (kind, data) = match attempt {
         Ok(Err(RestoreRefused::NotCurrent)) => return Ok(()),
         Ok(Ok(draft)) => {
-            let data = json!({"system": system, "from": ran_version, "to": draft.package_version, "check": check_id});
+            let to = draft.package_version.parse::<u32>().ok();
+            let data = json!({"system": system, "from": ran_version, "to": to, "check": check_id});
             let seq = core.next_seq().map_err(LiveError::Journal)?;
             core.append(draft.into_event(seq, project))
                 .map_err(LiveError::Journal)?;
@@ -127,6 +128,13 @@ mod tests {
         }
         assert_eq!((count(&core, "guard_crashed"), count(&core, "system_changed")), (2, 2));
         assert_eq!(count(&core, "package_restored"), 1);
+        assert_eq!(count(&core, "package_restore_failed"), 0);
+        let restored = core
+            .events_after(0)
+            .iter()
+            .find(|r| r.event().kind == "package_restored");
+        let data = restored.map(|r| r.event().data.clone()).flatten();
+        assert_eq!(data, Some(json!({"system": "web", "from": 2, "to": 3, "check": "c1"})));
         let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
         assert_eq!(store.get("web").map(|e| e.system().version().0), Some(3));
         Ok(())
