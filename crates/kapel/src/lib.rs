@@ -41,3 +41,4 @@ pub mod wire_settings;
 pub mod wire_skeleton;
 pub mod wire_steps;
 pub mod wire_versions;
+pub mod wire_weakening;

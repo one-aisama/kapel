@@ -436,3 +436,4 @@
 | `crates/kapel/src/wire_skeleton.rs` | The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110). |
 | `crates/kapel/src/wire_steps.rs` | Template step evidence read from the project folder and checked for the journal (R-109, R-023). |
 | `crates/kapel/src/wire_versions.rs` | A merged green commit gets its version number in the journal (R-080). |
+| `crates/kapel/src/wire_weakening.rs` | The logic of the separate review of weakened tests of a commit (R-054), not yet hooked into the reviews. |
