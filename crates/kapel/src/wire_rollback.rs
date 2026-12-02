@@ -132,6 +132,27 @@ fn note(core: &mut Core, project: &str, kind: &str, data: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_project::localproject::parse_project;
+    use kapel_wire::versions::publish_version;
+    use kapel_wire::word::record_word;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+
+    const PROJECT: &str = "name = \"p\"\nplan = \"plan.toml\"\nrequirements = \"reqs.md\"\nmain_branch = \"main\"\n\
+        units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\non_stable_no = \"rollback\"\n\
+        gate = [{ name = \"a\", run = \"true\", timeout = 60 }]\n\
+        roles.executor = { model = \"m\", effort = \"low\" }\nroles.reviewer = { model = \"m\", effort = \"low\" }\n";
+
+    fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, std::io::Error> {
+        let config = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@x",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        Command::new("git").arg("-C").arg(repo).args(config).args(args).output()
+    }
 
     #[test]
     fn a_restore_is_pending_until_its_end_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
@@ -153,6 +174,80 @@ mod tests {
             json!({"version": "0.1.1", "reason": "x"}),
         );
         assert_eq!(pending(core.events_after(0), "p"), None);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_with_rollback_takes_the_change_back_through_the_queue() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-rollback-{}", std::process::id()));
+        let (repo, units) = (dir.join("repo"), dir.join("units"));
+        std::fs::create_dir_all(&repo)?;
+        std::fs::create_dir_all(&units)?;
+        git(&repo, &["init", "-q", "-b", "main"])?;
+        let mut commits = Vec::new();
+        for file in ["x.txt", "y.txt"] {
+            std::fs::write(repo.join(file), "1\n")?;
+            git(&repo, &["add", "-A"])?;
+            git(&repo, &["commit", "-qm", file])?;
+            commits.push(
+                String::from_utf8(git(&repo, &["rev-parse", "HEAD"])?.stdout)?
+                    .trim()
+                    .to_owned(),
+            );
+        }
+        let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
+        for (at_ms, commit) in (1..).zip(&commits) {
+            let version = publish_version(&mut core, "p", commit)?;
+            let subject = Subject {
+                project: "p".into(),
+                target: version.to_string(),
+            };
+            let word = OwnerWord::new(
+                WordKind::Version,
+                "yes".into(),
+                subject,
+                at_ms,
+                Some(Verdict::Yes),
+                None,
+                None,
+            );
+            record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+            crate::wire_versions::answer_version(&mut core, &project, &version.to_string())?;
+        }
+        let subject = Subject {
+            project: "p".into(),
+            target: "0.1.1".into(),
+        };
+        let no = OwnerWord::new(
+            WordKind::Version,
+            "no".into(),
+            subject,
+            3,
+            Some(Verdict::No),
+            Some("bad".into()),
+            None,
+        );
+        record_word(&mut core, &no.map_err(|e| format!("{e:?}"))?)?;
+        crate::wire_versions::answer_version(&mut core, &project, "0.1.1")?;
+        let steps = [Step {
+            name: "a".into(),
+            run: "true".into(),
+            heavy: false,
+            timeout_secs: 60,
+        }];
+        let (mut rollbacks, limiter) = (Rollbacks::default(), Limiter::default());
+        let merged = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "rollback_merged");
+        for _ in 0..600 {
+            rollbacks.step(&mut core, &repo, &units, &project, &steps, &limiter);
+            if merged(&core) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(merged(&core));
+        assert!(git(&repo, &["cat-file", "-e", "main:x.txt"])?.status.success());
+        assert!(!git(&repo, &["cat-file", "-e", "main:y.txt"])?.status.success());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
