@@ -43,11 +43,11 @@ fn orphan_units(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), C
     let state = State::from_events(&before);
     let waiting = to_give_out(&before, project, plan);
     for unit in plan.units.iter().map(|u| u.id.as_str()) {
-        if state.status(unit) != Some(UnitStatus::Running) {
+        if state.status_in(project, unit) != Some(UnitStatus::Running) {
             continue;
         }
         let queued: Vec<&Event> = (before.iter().map(Recorded::event))
-            .filter(|e| e.kind == kind::RUN_QUEUED && e.unit.as_deref() == Some(unit))
+            .filter(|e| e.kind == kind::RUN_QUEUED && e.project == project && e.unit.as_deref() == Some(unit))
             .collect();
         let open: Vec<RunId> = (queued.iter())
             .filter(|e| e.project == project && run_event(&before, project, kind::RUN_FINISHED, &e.run).is_none())
@@ -81,7 +81,7 @@ pub fn to_give_out(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<S
         marks.next().is_some_and(|e| e.kind == ORPHANED)
     };
     (plan.units.iter().map(|u| u.id.as_str()))
-        .filter(|unit| state.status(unit) == Some(UnitStatus::Running) && orphaned(unit))
+        .filter(|unit| state.status_in(project, unit) == Some(UnitStatus::Running) && orphaned(unit))
         .map(str::to_string)
         .collect()
 }
@@ -208,7 +208,8 @@ mod tests {
         let units = ids.map(|id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n"));
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{}", units.concat())).map_err(|e| format!("{e:?}"))?;
         for unit in ids {
-            let mut event = program_event("p", "status", Some(unit));
+            let project = if unit == "U-5" { "other" } else { "p" };
+            let mut event = program_event(project, "status", Some(unit));
             event.data = Some(json!({"status": "running"}));
             core.record(event)?;
         }
@@ -254,6 +255,24 @@ mod tests {
             record_run_queued(&mut core, "p", RunId(run), unit)?;
         }
         assert!(to_give_out(core.events_after(0), "p", &plan).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_id_shared_by_two_projects_is_not_mixed() -> R {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-shared-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
+        for (project, status) in [("p", "running"), ("other", "merged")] {
+            let mut event = program_event(project, "status", Some("U-1"));
+            event.data = Some(json!({"status": status}));
+            core.record(event)?;
+        }
+        core.record(program_event("p", ORPHANED, Some("U-1")))?;
+        assert_eq!(to_give_out(core.events_after(0), "p", &plan), ["U-1"]);
+        assert!(to_give_out(core.events_after(0), "other", &plan).is_empty());
         Ok(())
     }
 }

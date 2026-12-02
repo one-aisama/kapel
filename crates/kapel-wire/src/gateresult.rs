@@ -74,10 +74,11 @@ pub fn settle_at_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::record_move;
+    use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
+    use kapel_journal::State;
     use serde_json::Value;
 
     fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
@@ -166,7 +167,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
-            record_move(core, "U-1", to, Role::Program, &proof)?;
+            record_move_in(core, "demo", "U-1", to, Role::Program, &proof)?;
         }
         Ok(())
     }
@@ -183,6 +184,22 @@ mod tests {
         let settled = core.events_after(0).iter().rev().take(3);
         let projects: Vec<&str> = settled.map(|r| r.event().project.as_str()).collect();
         assert_eq!(projects, ["demo"; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn two_projects_sharing_a_unit_id_keep_their_statuses_apart() -> Result<(), MoveRecordError> {
+        let (_dir, mut core) = core("two-projects")?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        at_gate(&mut core)?;
+        let first = status_event_in("other", "U-1", None, UnitStatus::InList, Role::Program, &proof)?;
+        core.record(first)?;
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("demo", "U-1"), Some(UnitStatus::AtGate));
+        assert_eq!(state.status_in("other", "U-1"), Some(UnitStatus::InList));
         Ok(())
     }
 

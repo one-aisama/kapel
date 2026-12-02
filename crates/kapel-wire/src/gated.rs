@@ -25,7 +25,7 @@ pub(crate) fn end_run(
     to: UnitStatus,
 ) -> Result<(), LoopError> {
     let events = core.events_after(0);
-    let Some((run, device)) = open_run(events, unit).filter(|_| is_running(events, unit)) else {
+    let Some((run, device)) = open_run(events, project, unit).filter(|_| is_running(events, project, unit)) else {
         return Err(LoopError::NotRunning(unit.to_string()));
     };
     record_run_finished(core, project, run, unit, Some(&device), outcome)?;
@@ -170,11 +170,14 @@ mod tests {
         let done = run.send(signal.clone()).map_err(|e| format!("{e:?}"))?;
         assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
         let events = run.core.events_after(0);
-        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Stuck));
+        assert_eq!(
+            State::from_events(events).status_in("demo", "U-1"),
+            Some(UnitStatus::Stuck)
+        );
         let finished = events.iter().map(|r| r.event()).filter(|e| e.kind == "run_finished");
         let finished: Vec<_> = finished.map(|e| (e.outcome, e.device.as_deref())).collect();
         assert_eq!(finished, [(Some(RunOutcome::NoResult), Some("dev-a"))]);
-        assert!(open_run(events, "U-1").is_none());
+        assert!(open_run(events, "demo", "U-1").is_none());
         assert!(active_now(events).is_empty());
         let recorded = events.len();
         let again = run.send(signal);
@@ -193,8 +196,11 @@ mod tests {
         assert!(matches!(done, Err(LoopError::GatePath(GatePathError::Required(e))) if e == unset));
         let events = run.core.events_after(0);
         assert_eq!(events.len(), recorded);
-        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Running));
-        assert!(open_run(events, "U-1").is_some());
+        assert_eq!(
+            State::from_events(events).status_in("demo", "U-1"),
+            Some(UnitStatus::Running)
+        );
+        assert!(open_run(events, "demo", "U-1").is_some());
         Ok(())
     }
 
@@ -213,7 +219,10 @@ mod tests {
         let done = done.map_err(|e| format!("{e:?}"))?;
         assert_eq!(done, [StepOutcome::Queued { unit: "U-1".into() }]);
         let events = run.core.events_after(0);
-        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::InMergeQueue));
+        assert_eq!(
+            State::from_events(events).status_in("demo", "U-1"),
+            Some(UnitStatus::InMergeQueue)
+        );
         let of_kind = |kind| events.iter().map(|r| r.event()).filter(move |e| e.kind == kind);
         let marks: Vec<_> = of_kind("system_gate_result").collect();
         assert!(matches!(marks.as_slice(), [e] if e.unit.as_deref() == Some("U-1")));
@@ -231,7 +240,7 @@ mod tests {
         );
         let finished: Vec<_> = of_kind("run_finished").map(|e| e.outcome).collect();
         assert_eq!(finished, [Some(RunOutcome::Green)]);
-        assert!(open_run(events, "U-1").is_none());
+        assert!(open_run(events, "demo", "U-1").is_none());
         // The same signal again: the run is over, so nothing more is recorded.
         let recorded = events.len();
         let again = run.send(green_linux(&repo, &base, &tip)?);
@@ -266,11 +275,15 @@ mod tests {
             let done = run.send(signal).map_err(|e| format!("{e:?}"))?;
             assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }], "{name}");
             let events = run.core.events_after(0);
-            assert_eq!(State::from_events(events).status("U-1"), Some(status), "{name}");
+            assert_eq!(
+                State::from_events(events).status_in("demo", "U-1"),
+                Some(status),
+                "{name}"
+            );
             let finished = events.iter().map(|r| r.event()).filter(|e| e.kind == "run_finished");
             let finished: Vec<_> = finished.map(|e| e.outcome).collect();
             assert_eq!(finished, [Some(outcome)], "{name}");
-            assert!(open_run(events, "U-1").is_none(), "{name}");
+            assert!(open_run(events, "demo", "U-1").is_none(), "{name}");
         }
         Ok(())
     }

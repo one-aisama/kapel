@@ -265,7 +265,7 @@ pub(crate) mod tests {
     use crate::handin::accept_hand_in;
     use crate::linestart::{LineStart, start_line};
     use crate::pick::LoopContext;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -357,7 +357,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -401,7 +401,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
@@ -430,7 +430,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -500,7 +500,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
@@ -683,7 +683,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut append = |kind: &str, role, data| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
             let mut event = crate::base::draft(kind, role, Some("U-001"), data);
@@ -806,7 +806,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut data = crate::base::draft(
             "result_handed_in",
@@ -854,7 +854,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
         assert!(executor.admit("U-002", core.events_after(0)).is_err());

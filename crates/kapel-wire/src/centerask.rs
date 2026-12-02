@@ -3,7 +3,7 @@
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::inbox::record_item;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use kapel_core::core::Core;
 use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
@@ -43,7 +43,7 @@ pub fn apply_ask(
         InboxItem::question(&id, project, question, unit, options, recommended, waits).map_err(refused)?
     };
     core.batch(|core| {
-        let status = State::from_events(core.events_after(0)).status(unit);
+        let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "ask", "question": question, "options": options,
             "recommended": recommended, "withdraw_item": withdraw_item, "item_id": id});
         record_decision(core, project, session, case, data)?;
@@ -53,7 +53,7 @@ pub fn apply_ask(
                 merged: false,
                 full_run_green: false,
             };
-            let moved = record_move(core, unit, UnitStatus::WaitsAnswer, Role::Program, &proof);
+            let moved = record_move_in(core, project, unit, UnitStatus::WaitsAnswer, Role::Program, &proof);
             moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         Ok(())
@@ -86,7 +86,7 @@ mod tests {
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let go = |core: &mut Core, path: &[UnitStatus]| -> R {
             for to in path {
-                record_move(core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             Ok(())
         };
@@ -112,7 +112,11 @@ mod tests {
             let (_dir, mut core, plan, case) = with_case(&row.to_string(), path)?;
             ask(&mut core, &plan, &case, 2, withdraw).map_err(|e| format!("{e:?}"))?;
             let events = core.events_after(0);
-            assert_eq!(State::from_events(events).status("U-1"), Some(status), "row {row}");
+            assert_eq!(
+                State::from_events(events).status_in("web", "U-1"),
+                Some(status),
+                "row {row}"
+            );
             let waiting = waiting_from_events(events);
             let id = format!("center-{}", case.seq);
             let got = waiting

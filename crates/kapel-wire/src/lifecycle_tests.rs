@@ -104,7 +104,7 @@ fn an_archive_stops_the_project_and_keeps_it_readable_until_the_return() -> Fall
         let state = State::from_events(core.events_after(0));
         let units = plan.units.iter();
         units
-            .filter_map(|u| Some((u.id.clone(), state.status(&u.id)?)))
+            .filter_map(|u| Some((u.id.clone(), state.status_in("demo", &u.id)?)))
             .collect()
     };
     let statuses_before = statuses(&core);

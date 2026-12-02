@@ -4,7 +4,7 @@ use crate::centeranswer::{Part, check_cut};
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::plan::record_plan_change;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use kapel_core::core::Core;
 use kapel_gate::counter::CounterSettings;
 use kapel_journal::{Recorded, State};
@@ -30,7 +30,7 @@ pub fn apply_cut(
         };
         let ids: Vec<String> = (1..=parts.len()).map(|n| format!("{unit}-{n}")).collect();
         let state = State::from_events(core.events_after(0));
-        let taken = |id: &&String| plan.units.iter().any(|u| u.id == **id) || state.status(id).is_some();
+        let taken = |id: &&String| plan.units.iter().any(|u| u.id == **id) || state.status_in(project, id).is_some();
         if let Some(id) = ids.iter().find(taken) {
             return Err(ApplyError::Refused(format!("the part id {id} is already taken")));
         }
@@ -45,7 +45,7 @@ pub fn apply_cut(
             merged: false,
             full_run_green: false,
         };
-        let moved = record_move(core, unit, UnitStatus::Dropped, Role::Center, &proof);
+        let moved = record_move_in(core, project, unit, UnitStatus::Dropped, Role::Center, &proof);
         moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         let parent = [old.item.clone()];
         let added = ids.iter().map(|id| ("added", id.as_str()));
@@ -101,7 +101,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [InList, Running, Stuck] {
-            record_move(core, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(core, "web", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         Ok(())
     }
@@ -127,7 +127,7 @@ mod tests {
         let before = core.events_after(0).len();
         assert_eq!(cut(&mut core, &plan, "U-1", 1), Ok(()));
         let state = State::from_events(core.events_after(0));
-        assert_eq!(state.status("U-1"), Some(Dropped));
+        assert_eq!(state.status_in("web", "U-1"), Some(Dropped));
         let new: Vec<_> = core.events_after(0).iter().skip(before).map(Recorded::event).collect();
         let kinds: Vec<&str> = new.iter().map(|e| e.kind.as_str()).collect();
         assert_eq!(kinds[..2], ["center_decision", "stuck_analysis"]);

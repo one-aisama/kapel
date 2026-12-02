@@ -16,6 +16,7 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::session::record_permission_answered;
+use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
@@ -33,6 +34,8 @@ use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
+use crate::wire_rollback::Rollbacks;
+use kapel_metrics::settings::Settings;
 
 /// What the feed of one project is made from.
 pub struct FeedParts {
@@ -59,6 +62,7 @@ pub struct LocalFeed {
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
     resume: Resume,
+    rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     reading: Option<UsageReading>,
 }
@@ -75,6 +79,7 @@ impl LocalFeed {
             merge: None,
             held: HashSet::new(),
             resume: Resume::default(),
+            rollbacks: Rollbacks::default(),
             center: None,
             reading: None,
         }
@@ -275,6 +280,9 @@ impl Feed for LocalFeed {
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
+        let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
+        self.rollbacks
+            .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
             desk.advance(core, reading);
         }
@@ -283,6 +291,13 @@ impl Feed for LocalFeed {
 
     fn base_tip(&mut self) -> Option<String> {
         main_tip(&self.parts.repo, &self.parts.project.main_branch)
+    }
+
+    fn replan(&mut self, plan: &PlanFile) {
+        self.parts.plan = plan.clone();
+        if let Some(desk) = &mut self.center {
+            desk.replan(plan);
+        }
     }
 }
 
@@ -300,7 +315,13 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
     let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
     let check = entry.map_or("", |entry| &entry.check);
     let system = system_checks(&parts.project.name, unit, events);
-    with_system_checks(gate_steps(&parts.project, check), check, system)
+    let name = "gate_check_timeout_secs";
+    let limit = settings_from_events(events, &parts.project.name)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default();
+    with_system_checks(gate_steps(&parts.project, check, limit), check, system, limit)
 }
 
 fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {

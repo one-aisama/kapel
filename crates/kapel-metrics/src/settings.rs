@@ -27,6 +27,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("rules_core_limit", 200),
     // Days a project build folder may stay unused before the program removes it (placeholder, refinable by metrics).
     ("unused_build_days", 7),
+    // Seconds a gate step may run when the project declares no longest time (placeholder, refinable by metrics).
+    ("gate_check_timeout_secs", 600),
 ];
 
 /// List settings: known names with no built-in default; the project's system sets the value (R-106).
@@ -265,6 +267,7 @@ mod tests {
             ("plan_volatility_percent", 50),
             ("owner_appeal_per_day", 20),
             ("unused_build_days", 7),
+            ("gate_check_timeout_secs", 600),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
