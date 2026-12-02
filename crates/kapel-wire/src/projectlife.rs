@@ -133,14 +133,8 @@ fn project_units(events: &[Recorded], project: &str) -> BTreeSet<String> {
 /// started: the run has no result and the unit stays running, so that it can be reworked after a return (R-091, R-016).
 fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeError> {
     for unit in project_units(core.events_after(0), project) {
-        let of_project: Vec<Recorded> = core
-            .events_after(0)
-            .iter()
-            .filter(|r| r.event().project == project)
-            .cloned()
-            .collect();
-        let events = of_project.as_slice();
-        let Some((run, device)) = open_run(events, &unit) else {
+        let events = core.events_after(0);
+        let Some((run, device)) = open_run(events, project, &unit) else {
             continue;
         };
         let id = run.0.to_string();
@@ -158,7 +152,7 @@ fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeEr
         if since_start.any(of_unit) {
             continue;
         }
-        let waits = State::from_events(core.events_after(0)).status_in(project, &unit) == Some(UnitStatus::WaitsAnswer);
+        let waits = State::from_events(events).status_in(project, &unit) == Some(UnitStatus::WaitsAnswer);
         record_run_finished(core, project, run, &unit, Some(&device), RunOutcome::NoResult)?;
         record_active_ended(core, project, ActiveKind::Line, &id)?;
         if waits {
@@ -203,7 +197,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::start_line;
     use crate::pick::LoopContext;
-    use crate::status::status_event_in;
+    use crate::status::{record_move_in, status_event_in};
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
@@ -460,7 +454,7 @@ mod tests {
         return_project(&mut core, "demo", who(Role::Owner))?;
 
         let events = core.events_after(0);
-        assert!(open_run(events, "U-1").is_some());
+        assert!(open_run(events, "demo", "U-1").is_some());
         let lines: Vec<_> = active_now(events).into_iter().map(|a| a.unit).collect();
         assert_eq!(lines, [Some("U-1".to_string())]);
         let finished = events
@@ -534,7 +528,7 @@ mod tests {
             .map(|e| (e.project.as_str(), e.unit.as_deref()))
             .collect();
         assert_eq!(left, [("p", Some("U-1"))]);
-        assert!(open_run(events, "U-1").is_none());
+        assert!(open_run(events, "p", "U-1").is_none());
         let state = State::from_events(events);
         assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Running));
         assert_eq!(state.status_in("q", "U-2"), Some(UnitStatus::InMergeQueue));

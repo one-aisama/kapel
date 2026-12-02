@@ -2,20 +2,171 @@
 
 use super::hit::Hit;
 use super::modal::Marks;
+use super::rows::{Kind, Row};
+use super::table::draw_row;
 use super::view::View;
-use super::window::Frame;
+use super::widgets::{put, rule};
+use super::window::{Frame, draw_keys};
+use crate::theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 /// Draws the rows of the view into `area`: the rows between the borders that are left under
-/// the tab and search rows. Empty for now.
+/// the tab and search rows. The lower panel stands under a rule when there is room for it;
+/// the list above it scrolls so that the selected item and its answer keys stay visible.
 pub fn body(
-    _buf: &mut Buffer,
-    _frame: &Frame,
-    _area: Rect,
-    _view: &View,
-    _sel: usize,
-    _hits: &mut Vec<(Rect, Hit)>,
-    _marks: &mut Marks,
+    buf: &mut Buffer,
+    fr: &Frame,
+    area: Rect,
+    view: &View,
+    sel: usize,
+    hits: &mut Vec<(Rect, Hit)>,
+    marks: &mut Marks,
 ) {
+    let mut list_h = usize::from(area.height);
+    let panel_h = if view.panel.is_empty() { 0 } else { view.panel.len() + 1 };
+    if panel_h > 0 && list_h > panel_h + 2 {
+        list_h -= panel_h;
+        let py = area.y + u16::try_from(list_h).unwrap_or(0);
+        rule(buf, area.x, py, area.width);
+        for (i, row) in view.panel.iter().enumerate() {
+            let y = py + 1 + u16::try_from(i).unwrap_or(0);
+            body_row(buf, fr, y, row, false, None, hits, marks);
+        }
+    }
+    list(buf, fr, (area.y, list_h), view, sel, hits, marks);
+}
+
+/// The scrolling list of rows, starting at the row `y` and `list_h` rows high.
+fn list(
+    buf: &mut Buffer,
+    fr: &Frame,
+    (y, list_h): (u16, usize),
+    view: &View,
+    sel: usize,
+    hits: &mut Vec<(Rect, Hit)>,
+    marks: &mut Marks,
+) {
+    let selectable = view.selectable();
+    let sel = sel.min(selectable.saturating_sub(1));
+    let items = view.rows.iter().enumerate().filter(|(_, r)| r.kind == Kind::Item);
+    let sel_row = items.map(|(i, _)| i).nth(sel).unwrap_or(0);
+    let keys_below = view.rows.get(sel_row + 1).is_some_and(|r| r.kind == Kind::Keys);
+    let last = sel_row + usize::from(keys_below);
+    let off = if selectable == 0 {
+        sel.min(view.rows.len().saturating_sub(list_h))
+    } else {
+        (last + 1).saturating_sub(list_h)
+    };
+    let before = view.rows.iter().take(off).filter(|r| r.kind == Kind::Item).count();
+    let (mut next, mut owner) = (before, before.checked_sub(1));
+    for (i, row) in view.rows.iter().skip(off).take(list_h).enumerate() {
+        let ry = y + u16::try_from(i).unwrap_or(0);
+        let selected = row.kind == Kind::Item && selectable > 0 && next == sel;
+        body_row(buf, fr, ry, row, selected, owner, hits, marks);
+        if row.kind == Kind::Item {
+            hits.push((Rect::new(fr.cx0, ry, fr.content_w(), 1), Hit::Row(next)));
+            owner = Some(next);
+            next += 1;
+        }
+    }
+    if view.rows.len() > list_h && list_h > 0 {
+        let thumb = (list_h * list_h / view.rows.len()).max(1);
+        let max_off = view.rows.len() - list_h;
+        let pos = (off * (list_h - thumb)).checked_div(max_off).unwrap_or(0);
+        for k in 0..thumb {
+            put(
+                buf,
+                fr.cx1,
+                y + u16::try_from(pos + k).unwrap_or(0),
+                "┃",
+                theme::dim(),
+                1,
+            );
+        }
+    }
+}
+
+/// Draws one row; answer keys belong to the item `owner` above them.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one row needs the buffer, frame, place, hits and marks"
+)]
+fn body_row(
+    buf: &mut Buffer,
+    fr: &Frame,
+    y: u16,
+    row: &Row,
+    selected: bool,
+    owner: Option<usize>,
+    hits: &mut Vec<(Rect, Hit)>,
+    marks: &mut Marks,
+) {
+    if row.kind == Kind::Keys {
+        for (rect, ch) in draw_keys(buf, fr, y, row) {
+            hits.extend(owner.map(|i| (rect, Hit::Answer(i, ch))));
+        }
+    } else if let Some(x) = draw_row(buf, fr, y, row, selected) {
+        marks.state.push((y, x));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::rows::{c, item, keys, text};
+
+    const FR: Frame = Frame { cx0: 3, cx1: 40 };
+
+    fn numbered(n: usize) -> View {
+        let rows = (0..n).map(|k| item(vec![c(format!("desk-linux-{k}")), c("up")]));
+        View {
+            rows: rows.collect(),
+            ..View::default()
+        }
+    }
+
+    fn drawn(view: &View, sel: usize, h: u16) -> (Buffer, Vec<(Rect, Hit)>, Marks) {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 44, h));
+        let (mut hits, mut marks) = (Vec::new(), Marks::default());
+        let area = Rect::new(1, 0, 42, h);
+        body(&mut buf, &FR, area, view, sel, &mut hits, &mut marks);
+        (buf, hits, marks)
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_the_selection() {
+        let (buf, hits, _) = drawn(&numbered(30), 20, 6);
+        let shown: Vec<_> = hits.iter().map(|(_, h)| *h).collect();
+        assert_eq!(shown, (15..21).map(Hit::Row).collect::<Vec<_>>());
+        assert_eq!(buf[(FR.cx0, 5)].symbol(), "›");
+        assert_eq!(buf[(FR.cx1, 3)].symbol(), "┃");
+    }
+
+    #[test]
+    fn state_cells_end_at_one_x_and_the_border_stays_clear() {
+        let mut view = numbered(4);
+        view.panel = vec![text("note")];
+        let (buf, _, marks) = drawn(&view, 1, 12);
+        assert_eq!(marks.state.len(), 4);
+        assert!(marks.state.iter().all(|&(_, x)| x == FR.xr()));
+        for y in 0..12 {
+            assert_eq!(buf[(0, y)].symbol(), " ");
+            assert_eq!(buf[(43, y)].symbol(), " ");
+            assert_eq!(buf[(FR.cx1, y)].symbol(), if y == 10 { "─" } else { " " });
+        }
+        assert_eq!(buf[(1, 10)].symbol(), "─");
+    }
+
+    #[test]
+    fn answer_hits_point_to_the_item_above_the_keys() {
+        let mut view = numbered(3);
+        let pair = [("1".to_owned(), "yes".to_owned())];
+        view.rows.insert(2, keys(&pair));
+        let (_, hits, _) = drawn(&view, 1, 4);
+        let answers: Vec<_> = hits.iter().filter(|(_, h)| matches!(h, Hit::Answer(..))).collect();
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].1, Hit::Answer(1, '1'));
+        assert_eq!(answers[0].0.y, 2);
+    }
 }

@@ -1,6 +1,7 @@
 //! Sample data: stand-in content for every area.
 
 pub mod card;
+pub mod cardinfo;
 pub mod devices;
 pub mod harness;
 pub mod newproject;

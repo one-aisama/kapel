@@ -1,0 +1,195 @@
+//! The project's own code rules reach the executor's starting prompt in a local run (R-095);
+//! a rules core over its limit and a duplicated rule are journaled red (R-085, R-086).
+#![cfg(target_os = "linux")]
+
+use kapel::serve::{ServeOptions, build_driver};
+use kapel_core::core::Core;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+type R = Result<(), Box<dyn std::error::Error>>;
+
+const PROJECT: &str = r#"
+name = "sample"
+plan = "plan.toml"
+requirements = "reqs.md"
+main_branch = "main"
+units_folder = "../units"
+required_systems = ["linux"]
+env_version = "1"
+code_rules = ["rules.json"]
+gate = [{ name = "a", run = "test -f a.txt", timeout = 60 }]
+roles.executor = { model = "m1", effort = "low" }
+roles.reviewer = { model = "m1", effort = "low" }
+"#;
+
+const PLAN: &str = r#"
+wave = 1
+item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
+"#;
+
+const RULES: &str =
+    r#"[{"id": "own-1", "scope": "project_only", "text": "Never frobnicate the widgets.", "check": "true"}]"#;
+
+/// Saves every line it reads, and its arguments, to the file named by its first argument.
+const CLAUDE: &str = r#"#!/bin/sh
+out="$1"
+echo "$@" >> "$out"
+while read -r line; do
+    echo "$line" >> "$out"
+done
+"#;
+
+/// A temp folder that is removed when dropped, also when an assert fails.
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+/// Runs git in `repo`, which must succeed.
+fn git(repo: &Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(repo);
+    git.args([
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@localhost",
+        "-c",
+        "commit.gpgsign=false",
+    ]);
+    let status = git.args(args).status();
+    assert!(status.is_ok_and(|s| s.success()), "git {args:?}");
+}
+
+#[test]
+fn the_executor_prompt_holds_the_project_rule() -> R {
+    // Declared first: it is removed after the driver has killed its sessions.
+    let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-run-{}", std::process::id())));
+    let repo = dir.0.join("repo");
+    std::fs::create_dir_all(repo.join(".kapel"))?;
+    for (file, text) in [
+        (".kapel/project.toml", PROJECT),
+        ("plan.toml", PLAN),
+        ("reqs.md", "### R-001 One\n- What: a thing\n"),
+        ("rules.json", RULES),
+        ("a.txt", "a\n"),
+    ] {
+        std::fs::write(repo.join(file), text)?;
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "start"]);
+    // Outside the unit folder, so the stand-in's record is not part of any commit.
+    let saved = dir.0.join("saved.txt");
+    let claude = dir.0.join("claude");
+    let script = CLAUDE.replace("out=\"$1\"", &format!("out='{}'", saved.display()));
+    // A child writes the script: no handle of this process can keep it busy when it is run.
+    let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+    let mut sh = Command::new("sh");
+    sh.args(["-c", write, "sh", &script]).arg(&claude);
+    assert!(sh.status()?.success());
+
+    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let options = ServeOptions {
+        project: repo,
+        config_text: "usage_assumed_percent = 10".into(),
+        claude: claude.to_string_lossy().into_owned(),
+    };
+    let mut driver = build_driver(&mut core, options)?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let seen = || std::fs::read_to_string(&saved).unwrap_or_default();
+    while !seen().contains("Never frobnicate the widgets.") && Instant::now() < deadline {
+        drop(driver.turn(&mut core));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(seen().contains("Never frobnicate the widgets."), "saved: {}", seen());
+    Ok(())
+}
+
+/// Serves a project with the given extra settings and rules files; runs turns for a second; gives the data of the latest event of `kind`.
+fn served(
+    name: &str,
+    extra: &str,
+    files: &[(&str, &str)],
+    kind: &str,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
+    let repo = dir.0.join("repo");
+    std::fs::create_dir_all(repo.join(".kapel"))?;
+    let names: Vec<String> = files.iter().map(|(name, _)| format!("{name:?}")).collect();
+    let project = PROJECT.replace("[\"rules.json\"]", &format!("[{}]", names.join(", "))) + extra;
+    let plan = PLAN.replace("U-1", "U-2");
+    let own = [
+        (".kapel/project.toml", project.as_str()),
+        ("plan.toml", &plan),
+        ("reqs.md", "### R-001 One\n- What: a thing\n"),
+        ("a.txt", "a\n"),
+    ];
+    for (file, text) in own.iter().chain(files) {
+        std::fs::write(repo.join(file), text)?;
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "start"]);
+    let claude = dir.0.join("claude");
+    let work = "echo b > b.txt && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm work";
+    let script = format!(
+        "#!/bin/sh\nwhile read -r l; do case \"$l\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\n{work}\nprintf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m1\",\"capabilities\":[]}}' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"VERDICT: pass\"}}'\ndone\n"
+    );
+    let mut sh = Command::new("sh");
+    sh.args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh", &script])
+        .arg(&claude);
+    assert!(sh.status()?.success());
+    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let options = ServeOptions {
+        project: repo,
+        config_text: "usage_assumed_percent = 10".into(),
+        claude: claude.to_string_lossy().into_owned(),
+    };
+    let mut driver = build_driver(&mut core, options)?;
+    let end = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < end {
+        drop(driver.turn(&mut core));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let found = core
+        .events_after(0)
+        .iter()
+        .rev()
+        .map(|r| r.event())
+        .find(|e| e.kind == kind);
+    Ok(found.and_then(|e| e.data.clone()).unwrap_or_default())
+}
+
+#[test]
+fn a_rule_in_two_files_is_red_naming_both() -> R {
+    let text =
+        |id: &str| format!(r#"[{{"id": "{id}", "scope": "project_only", "text": "Never frobnicate the widgets."}}]"#);
+    let (one, two) = (text("r-1"), text("r-2"));
+    let files = [("rules.json", one.as_str()), ("more.json", two.as_str())];
+    let home = served("dup", "", &files, "rules_one_home_checked")?;
+    let named = home["findings"].to_string();
+    assert!(
+        home["red"] == true && named.contains("rules.json") && named.contains("more.json"),
+        "{home}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_limit_of_one_records_a_red_core() -> R {
+    let core = served(
+        "limit",
+        "rules_core_limit = 1\n",
+        &[("rules.json", RULES)],
+        "rules_core_checked",
+    )?;
+    assert!(core["red"] == true && core["limit"] == 1, "{core}");
+    Ok(())
+}

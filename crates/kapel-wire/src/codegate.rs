@@ -87,12 +87,17 @@ pub fn record_weakening_review(
 }
 
 /// True when the latest weakening review of this unit and tip accepted it; the ordinary review never counts.
-pub fn weakening_reviewed(events: &[kapel_journal::Recorded], unit: &str, tip: &Fingerprint) -> bool {
+pub fn weakening_reviewed(events: &[kapel_journal::Recorded], project: &str, unit: &str, tip: &Fingerprint) -> bool {
     let latest = events
         .iter()
         .rev()
         .map(kapel_journal::Recorded::event)
-        .filter(|e| e.kind == REVIEW_KIND && e.who.role == Role::Reviewer && e.unit.as_deref() == Some(unit))
+        .filter(|e| {
+            e.kind == REVIEW_KIND
+                && e.who.role == Role::Reviewer
+                && e.project == project
+                && e.unit.as_deref() == Some(unit)
+        })
         .filter_map(|e| e.data.as_ref())
         .find(|data| data["fingerprint"].as_str() == Some(tip.as_str()));
     latest.is_some_and(|data| data["accepted"].as_bool() == Some(true))
@@ -248,6 +253,25 @@ mod tests {
     }
 
     #[test]
+    fn weakening_review_of_one_project_does_not_count_for_another() -> Outcome {
+        let dir = TestDir::new("codegate", "projects")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let tip = Fingerprint::of("abc", "1");
+        let facts = ReviewerFacts {
+            reviewer_session: "r".into(),
+            executor_session: "e".into(),
+            reviewer_started_at: 2,
+            commit_at: 1,
+            history_items: 0,
+        };
+        let verdict = Verdict::record(&facts, tip.clone(), true, "text").map_err(|e| format!("{e:?}"))?;
+        assert!(record_weakening_review(&mut core, "demo", "U-1", &verdict, &tip)?);
+        assert!(weakening_reviewed(core.events_after(0), "demo", "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "other", "U-1", &tip));
+        Ok(())
+    }
+
+    #[test]
     fn only_the_latest_weakening_review_of_the_unit_and_tip_counts() -> Outcome {
         let dir = TestDir::new("codegate", "review")?;
         let path = dir.join("j.jsonl");
@@ -264,10 +288,10 @@ mod tests {
             Verdict::record(&facts, fp.clone(), accepted, "text").map_err(|e| format!("{e:?}"))
         };
         crate::gateresult::record_review(&mut core, "demo", "U-1", &verdict(&tip, true)?, &tip)?;
-        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "demo", "U-1", &tip));
         let forged = json!({"fingerprint": tip.as_str(), "accepted": true});
         core.record(draft_in("demo", REVIEW_KIND, Role::Program, Some("U-1"), forged))?;
-        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "demo", "U-1", &tip));
         let before = core.events_after(0).len();
         assert!(!record_weakening_review(
             &mut core,
@@ -284,7 +308,7 @@ mod tests {
             &verdict(&old, true)?,
             &old
         )?);
-        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "demo", "U-1", &tip));
         assert!(record_weakening_review(
             &mut core,
             "demo",
@@ -292,8 +316,8 @@ mod tests {
             &verdict(&tip, true)?,
             &tip
         )?);
-        assert!(weakening_reviewed(core.events_after(0), "U-1", &tip));
-        assert!(!weakening_reviewed(core.events_after(0), "U-2", &tip));
+        assert!(weakening_reviewed(core.events_after(0), "demo", "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "demo", "U-2", &tip));
         assert!(!record_weakening_review(
             &mut core,
             "demo",
@@ -301,7 +325,7 @@ mod tests {
             &verdict(&tip, false)?,
             &tip
         )?);
-        assert!(!weakening_reviewed(core.events_after(0), "U-1", &tip));
+        assert!(!weakening_reviewed(core.events_after(0), "demo", "U-1", &tip));
         drop(core);
         let core = Core::open(&path)?;
         let events = core.events_after(0).iter().rev().map(|r| r.event());

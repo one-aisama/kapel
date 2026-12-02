@@ -177,7 +177,7 @@ pub fn settle_on_systems(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use Os::{Linux, Windows};
     use kapel_gate::review::ReviewerFacts;
@@ -308,7 +308,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
-            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut store = OsResultStore::default();
         for &(system, exit) in runs {
@@ -319,7 +319,7 @@ mod tests {
         settings.change_list("required_systems", &words, "owner", "start", 1)?;
         let to = settle_on_systems(&mut core, "demo", "U-1", &store, &settings, &accepted()?, &fp())
             .map_err(|e| format!("{e:?}"))?;
-        let status = State::from_events(core.events_after(0)).status("U-1");
+        let status = State::from_events(core.events_after(0)).status_in("demo", "U-1");
         let mut events = core.events_after(0).iter().map(|r| r.event());
         let gate = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.clone());
         Ok((to, status, gate.ok_or("no gate_result")?))
