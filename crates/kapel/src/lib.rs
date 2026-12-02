@@ -2,6 +2,7 @@
 
 pub mod centerlaunch;
 mod claudeargs;
+pub mod cleaning;
 pub mod detach;
 pub mod devcheck;
 pub mod drive;
