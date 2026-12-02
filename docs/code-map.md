@@ -321,7 +321,7 @@
 | `crates/kapel-tui/src/pages/processes.rs` | Stub of the processes page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/projects.rs` | The projects page: the list of projects with search and filter (R-120, R-122). |
 | `crates/kapel-tui/src/pages/quit.rs` | The quit window: closing the interface takes two presses of Enter (R-124). |
-| `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal (R-126). |
+| `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126). |
 | `crates/kapel-tui/src/pages/settings.rs` | Stub of the settings page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/switch.rs` | Stub of the switch page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/system.rs` | Stub of the system page; its content comes in a later unit. |

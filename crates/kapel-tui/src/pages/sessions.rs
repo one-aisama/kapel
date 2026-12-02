@@ -1,5 +1,4 @@
-//! The sessions page: live sessions by project, system and outside ones, the journal, and a
-//! peek that answers a question (R-124, R-126).
+//! The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126).
 
 use crate::app::App;
 use crate::data::sessions::{Place, SessionInfo, SessionState};
