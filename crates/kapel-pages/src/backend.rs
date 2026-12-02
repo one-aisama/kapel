@@ -1,7 +1,7 @@
 //! The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127).
 
 use crate::live::Live;
-use crate::{card, connect, jobs, notices, projects, structure, tree};
+use crate::{card, connect, jobs, notices, projects, structure, tree, tuisettings};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_link::{DeviceRow, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings, Query};
@@ -105,6 +105,7 @@ impl<L: Live> Backend<L> {
                 }
                 Page::Notifications(items)
             }
+            (Query::Settings, _) => Page::Settings(tuisettings::rows(events)),
             (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
             _ => return Err(Refusal::Unavailable("not served yet".to_string())),
         })

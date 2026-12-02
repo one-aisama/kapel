@@ -12,3 +12,4 @@ pub mod notices;
 pub mod projects;
 pub mod structure;
 pub mod tree;
+pub mod tuisettings;
