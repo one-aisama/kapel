@@ -30,6 +30,7 @@ pub mod remoteharness;
 pub mod remotelaunch;
 pub mod remoterun;
 pub mod remotesandbox;
+pub mod remoteserve;
 pub mod resume;
 mod reviewjournal;
 pub mod reviews;

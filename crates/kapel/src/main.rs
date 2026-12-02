@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -27,6 +27,8 @@ enum Command {
         socket: Option<PathBuf>,
         /// The folder of the project whose build loop the core runs.
         project: Option<PathBuf>,
+        /// The ssh device the project is built on.
+        device: Option<String>,
     },
     Start {
         journal: Option<PathBuf>,
@@ -63,13 +65,14 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     } else {
         None
     };
-    let (mut journal, mut socket, mut project, mut kind) = (None, None, None, None);
+    let (mut journal, mut socket, mut project, mut kind, mut device) = (None, None, None, None, None);
     while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
             "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
             "--project" if matches!(name, Some("serve" | "register" | "step")) => project = Some(value),
+            "--device" if name == Some("serve") => device = Some(value.to_str().ok_or(USAGE)?.to_string()),
             "--kind" if name == Some("register") => {
                 kind = Some(match value.to_str() {
                     Some("new") => ProjectKind::New,
@@ -80,12 +83,16 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
             _ => return Err(USAGE),
         }
     }
+    if device.is_some() && project.is_none() {
+        return Err(USAGE);
+    }
     match name {
         None | Some("--version") if rest.next().is_none() => Ok(Command::Version),
         Some("serve") => Ok(Command::Serve {
             journal,
             socket,
             project,
+            device,
         }),
         Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
@@ -255,9 +262,10 @@ fn main() {
             journal,
             socket,
             project,
+            device,
         } => match (journal.or(default_journal), socket.or(default_socket)) {
             (Some(journal), Some(socket)) => {
-                let build = project.map(|dir| -> DriverBuilder { Box::new(|core| local_driver(core, dir)) });
+                let build = project.map(|dir| -> DriverBuilder { Box::new(|core| local_driver(core, dir, device)) });
                 serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build).map_or_else(
                     |e| {
                         eprintln!("kapel serve: {e}");
@@ -329,7 +337,8 @@ mod tests {
             Ok(Command::Serve {
                 journal: None,
                 socket: None,
-                project: None
+                project: None,
+                device: None
             })
         );
         let flags = parse(&args(&["kapel", "serve", "--journal", "j", "--socket", "s"]));
@@ -338,7 +347,8 @@ mod tests {
             Ok(Command::Serve {
                 journal: Some("j".into()),
                 socket: Some("s".into()),
-                project: None
+                project: None,
+                device: None
             })
         );
         let project = parse(&args(&["kapel", "serve", "--project", "d"]));
@@ -347,9 +357,12 @@ mod tests {
             Ok(Command::Serve {
                 journal: None,
                 socket: None,
-                project: Some("d".into())
+                project: Some("d".into()),
+                device: None
             })
         );
+        let device = parse(&args(&["kapel", "serve", "--project", "d", "--device", "x"]));
+        assert!(matches!(device, Ok(Command::Serve { device: Some(_), .. })));
         let status = parse(&args(&["kapel", "status", "--socket", "s"]));
         assert_eq!(
             status,
@@ -408,6 +421,8 @@ mod tests {
             &["kapel", "serve", "--socket"],
             &["kapel", "status", "--project", "d"],
             &["kapel", "start", "--project", "d"],
+            &["kapel", "serve", "--device", "x"],
+            &["kapel", "register", "--project", "d", "--kind", "new", "--device", "x"],
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE));
         }
