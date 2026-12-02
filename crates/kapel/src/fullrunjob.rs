@@ -1,14 +1,21 @@
 //! The steps of a full run after a merge, and the reuse of an input that ran green (R-078, R-055).
 
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+
 use kapel_core::core::Core;
+use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::Step;
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, system_checks};
+use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::{gate_steps, with_system_checks};
+use crate::mergejob::merge_sandbox;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
 /// every merged unit (once per distinct command): a later merge may break an earlier unit's check.
@@ -93,9 +100,40 @@ pub fn record_merge_checked(core: &mut Core, project: &str, commit: &str, env_ve
     }
 }
 
+/// Runs `steps` on a fresh clone of exactly `head` in `folder`, in the sandbox of the merge gate,
+/// and removes the clone. No clone or no sandbox gives a planned gate, never green.
+pub fn spawn_full_run(
+    repo: PathBuf,
+    folder: PathBuf,
+    head: String,
+    steps: Vec<Step>,
+    limiter: Limiter,
+    project: String,
+) -> JoinHandle<GateRun> {
+    std::thread::spawn(move || {
+        let planned = |steps: &[Step]| GateRun {
+            gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+            prepare_output: None,
+            crashed: Vec::new(),
+        };
+        if let Err(error) = create_unit_folder(&repo, &folder, "full-run", &head) {
+            eprintln!("kapel: no full run for {head:?}: {error}");
+            return planned(&steps);
+        }
+        let run = match merge_sandbox(Sandbox::default(), &project, &folder) {
+            Some(sandbox) => run_gate_report(&folder, &steps, &limiter, &sandbox),
+            None => planned(&steps),
+        };
+        // A failed removal must not change the result of the run.
+        drop(std::fs::remove_dir_all(&folder));
+        run
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_model::RunOutcome;
     use kapel_plan::parse_plan;
     use kapel_project::localproject::parse_project;
 
@@ -162,6 +200,60 @@ mod tests {
         assert!(want("c1", "1", &["a"]) && want("c1", "1", &["b", "a"]));
         assert!(!want("c1", "1", &["a", "c"]) && !want("c2", "1", &["a"]) && !want("c1", "2", &["a"]));
         assert!(!want("c1", "1", &["a", " "]));
+        drop(std::fs::remove_dir_all(&temp));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_thread_run_is_green_red_or_no_result() -> Outcome {
+        let temp = std::env::temp_dir().join(format!("kapel-fullrun-thread-{}", std::process::id()));
+        let repo = temp.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        std::fs::write(repo.join("a.txt"), "a\n")?;
+        let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()?;
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "a.txt"])?;
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "a",
+        ])?;
+        let head = git(&["rev-parse", "HEAD"])?;
+        let run = |head: &str, check: &str| {
+            let step = Step {
+                name: "s".to_owned(),
+                run: check.to_owned(),
+                heavy: false,
+                timeout_secs: 30,
+            };
+            let (folder, limiter) = (temp.join("clone"), Limiter::default());
+            let thread = spawn_full_run(
+                repo.clone(),
+                folder,
+                head.to_owned(),
+                vec![step],
+                limiter,
+                "demo".to_owned(),
+            );
+            thread.join().map(|run| run.gate.outcome())
+        };
+        assert!(matches!(run(&head, "test -f a.txt"), Ok(RunOutcome::Green)));
+        assert!(matches!(run(&head, "test -f b.txt"), Ok(RunOutcome::Red)));
+        assert!(matches!(run("no-such-commit", "true"), Ok(RunOutcome::NoResult)));
+        assert!(!temp.join("clone").exists());
         drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
