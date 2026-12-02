@@ -34,14 +34,17 @@ fn checked(remote: &RemoteRepo, args: &[&str], input: &[u8]) -> Result<Vec<u8>, 
     Ok(output.stdout)
 }
 
-/// The installed package; a missing ref is `None`, anything unreadable or invalid an error.
+/// The installed package; a missing repository or ref is `None`, anything unreadable or invalid an error.
+/// Reading creates nothing on the device.
 pub fn installed(remote: &RemoteRepo) -> Result<Option<Package>, String> {
     let repository = repository(remote)?;
-    // Init is harmless on an existing repository and makes the missing one, with its parents.
-    checked(remote, &["init", "-q", "--bare", &repository], b"")?;
-    let dir = format!("--git-dir={repository}");
-    let output = remote.git(&[&dir, "cat-file", "blob", REF], &[], b"")?;
+    // `-C` tells an absent folder from one that is there but is no repository.
+    let args = ["-C", &repository, "--git-dir=.", "cat-file", "blob", REF];
+    let output = remote.git(&args, &[], b"")?;
     if output.code != 0 {
+        if output.stderr == format!("fatal: cannot change to '{repository}': No such file or directory") {
+            return Ok(None);
+        }
         // Only git's exact words for an absent ref; a broken ref adds a warning and stays an error.
         if output.stderr == format!("fatal: Not a valid object name {REF}") {
             return Ok(None);
@@ -64,7 +67,10 @@ pub fn ensure(remote: &RemoteRepo, project: &LocalProject) -> Result<(), String>
     if plan.needs_owner_word() {
         return Err("install needs the owner's word".into());
     }
-    let dir = format!("--git-dir={}", repository(remote)?);
+    let repository = repository(remote)?;
+    // Init is harmless on an existing repository and makes the missing one, with its parents.
+    checked(remote, &["init", "-q", "--bare", &repository], b"")?;
+    let dir = format!("--git-dir={repository}");
     let text = serde_json::to_vec(&target).map_err(|e| e.to_string())?;
     let id = checked(remote, &[&dir, "hash-object", "-w", "--stdin"], &text)?;
     let id = String::from_utf8_lossy(&id);
@@ -129,6 +135,8 @@ mod tests {
         let remote = fixture.remote();
         assert_eq!(installed(&remote), Ok(None));
         assert_eq!(check(&remote, Version(2)), blocked(2, None));
+        // Neither read left a repository, or a folder for it, on the device.
+        assert!(!fixture.0.join("root").exists());
         assert_eq!(ensure(&remote, &project(2)), Ok(()));
         assert_eq!(check(&remote, Version(2)), Gate::Allowed);
         assert_eq!(installed(&remote), envcheck::package(&project(2)).map(Some));
@@ -151,6 +159,21 @@ mod tests {
         assert_eq!(ensure(&remote, &project(3)), Ok(()));
         assert_eq!(ensure(&remote, &project(2)), Ok(()));
         assert_eq!(check(&remote, Version(2)), blocked(2, Some(3)));
+    }
+
+    #[test]
+    fn the_driver_check_withholds_once_for_an_older_version() {
+        let fixture = Fixture::new("env-driver", LOCAL_SH);
+        let remote = Arc::new(fixture.remote());
+        let mut check = driver_check(remote.clone(), project(2)).unwrap();
+        assert_eq!(check(), None);
+        // The device goes back to an older package.
+        std::fs::remove_dir_all(repository(&remote).unwrap()).unwrap();
+        assert_eq!(ensure(&remote, &project(1)), Ok(()));
+        let event = check().unwrap();
+        assert_eq!(event.kind, "unit_withheld");
+        assert_eq!(event.device.as_deref(), Some("dev-a"));
+        assert_eq!(check(), None);
     }
 
     #[test]
