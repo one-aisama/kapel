@@ -11177,7 +11177,7 @@ what = """src/screen/conversation.rs: session line with name, state, connection 
 id = "U-942"
 item = "P-038"
 title = "TUI input line keys of the work area"
-deps = ["U-941"]
+deps = ["U-1314"]
 files = ["crates/kapel-tui/src/screen/input.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
 size = 90
 check = "cargo test -p kapel-tui"
@@ -15139,3 +15139,45 @@ files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/tests/red_full_run.rs"]
 size = 15
 check = "cargo test -p kapel"
 what = """R-079, R-051. Review notes, tests only. In the test module of crates/kapel/src/fullrunner.rs the case where the guilty unit is found: assert that the commit field of snapshot_bisected equals the merge commit of U-1 (the head the snapshot was taken at) and assert that fix_unit_needed was written (the wait loop has a deadline, so reaching it is not proof). In crates/kapel/tests/red_full_run.rs assert that snapshot_bisected is recorded exactly once, as for the other records."""
+
+# ---------- cut of U-941 by the center: over the size limit (233 lines, limit 150). U-941 dropped; its draft is on unit/U-941.
+
+[[unit]]
+id = "U-1311"
+item = "P-038"
+title = "TUI work area: session line and status line"
+deps = ["U-940"]
+files = ["crates/kapel-tui/src/screen/conversation.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/screen/conversation.rs: draw with the session line (name, state, connection and the switcher with Prev and Next hits) and the status line of background jobs, queued and merges. No conversation messages yet. Works with no current session. Test: the offline source renders without a session. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs session_line, conv_lines, status_line, input_box). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files (locales/tui/work.ru.toml and work.en.toml), no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-941 (`git show unit/U-941:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1312"
+item = "P-038"
+title = "TUI work area: conversation lines wrapped and scrolled from the bottom"
+deps = ["U-1311"]
+files = ["crates/kapel-tui/src/screen/conversation.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In src/screen/conversation.rs: the conversation lines (user, agent, tool, diff, note) wrapped to the width and scrolled from the bottom, the scroll stopping at the first line. A question message shows only its text for now. Tests: a sample message is shown; the scroll clamps. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs session_line, conv_lines, status_line, input_box). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files (locales/tui/work.ru.toml and work.en.toml), no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-941 (`git show unit/U-941:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1313"
+item = "P-038"
+title = "TUI work area: the question box, open and answered"
+deps = ["U-1312"]
+files = ["crates/kapel-tui/src/screen/conversation.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In src/screen/conversation.rs: the question box of a conversation message with its options, open and answered. Test: the sample conversation ends in the open question box. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs session_line, conv_lines, status_line, input_box). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files (locales/tui/work.ru.toml and work.en.toml), no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-941 (`git show unit/U-941:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1314"
+item = "P-038"
+title = "TUI work area: the input box"
+deps = ["U-1313"]
+files = ["crates/kapel-tui/src/screen/inputbox.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/input.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """New src/screen/inputbox.rs (module in src/screen/mod.rs, called from draw instead of the draw_box stub of screen/input.rs, which is removed if then unused): the input box with model, effort and connection on its lower border and the typed text. Test: the typed text and the model are on the frame of a sample session. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs session_line, conv_lines, status_line, input_box). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files (locales/tui/work.ru.toml and work.en.toml), no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-941 (`git show unit/U-941:<path>`); take only this part."""
