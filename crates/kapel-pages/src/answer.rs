@@ -59,7 +59,6 @@ fn answer_session(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notices::notifications;
     use serde_json::{Value, json};
 
     struct TestDir(std::path::PathBuf);
