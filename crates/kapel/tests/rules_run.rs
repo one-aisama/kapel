@@ -4,6 +4,7 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -155,7 +156,7 @@ fn served_events(
     let claude = dir.0.join("claude");
     let work = "echo b > b.txt && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm work";
     let script = format!(
-        "#!/bin/sh\nwhile read -r l; do case \"$l\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\n{work}\nprintf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m1\",\"capabilities\":[]}}' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"VERDICT: pass\"}}'\ndone\n"
+        "#!/bin/sh\nwhile read -r l; do case \"$l\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\n{work}\nprintf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m1\",\"capabilities\":[]}}' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"VERDICT: pass\\nVIOLATED: own-1 | b.txt\"}}'\ndone\n"
     );
     let mut sh = Command::new("sh");
     sh.args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh", &script])
@@ -221,5 +222,17 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
             .iter()
             .any(|e| e.kind == "status" && e.data.as_ref().is_some_and(|d| d["status"] == "merged"))
     );
+    Ok(())
+}
+
+#[test]
+fn a_reported_violation_is_journaled_and_planned() -> R {
+    let events = served_events("violated", "", &[("rules.json", RULES)], (60, "rule_item_added"))?;
+    let kind = |kind: &str| events.iter().find(|e| e.kind == kind).and_then(|e| e.data.clone());
+    assert!(
+        kind("rule_violated").is_some_and(|d| d["rule"] == "own-1"),
+        "{events:?}"
+    );
+    assert!(kind("rule_item_added").is_some_and(|d| d["parent"] == json!(["own-1"])));
     Ok(())
 }

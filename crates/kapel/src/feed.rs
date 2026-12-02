@@ -35,7 +35,8 @@ use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
 use crate::wire_rollback::Rollbacks;
-use crate::wire_rules::rules_steps;
+use crate::wire_rules::{report_violations, rules_steps};
+use kapel_gate::reviewtask::parse_verdict;
 use kapel_metrics::settings::Settings;
 
 /// What the feed of one project is made from.
@@ -66,6 +67,8 @@ pub struct LocalFeed {
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     reading: Option<UsageReading>,
+    /// Each code rule's id and optional check, for the violations a reviewer reports.
+    rules: Vec<(String, Option<String>)>,
 }
 
 impl LocalFeed {
@@ -83,7 +86,14 @@ impl LocalFeed {
             rollbacks: Rollbacks::default(),
             center: None,
             reading: None,
+            rules: Vec::new(),
         }
+    }
+
+    /// Tells the feed the code rules a reviewer may report as violated.
+    pub fn with_rules(mut self, rules: Vec<(String, Option<String>)>) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// Lets the center desk answer the units that wait for the center.
@@ -102,6 +112,9 @@ impl LocalFeed {
         let (number, unit) = (&tag.record.number, &tag.unit);
         if tag.record.role == Role::Reviewer {
             let (ctx, text) = (context(&self.parts), (!is_error).then_some(text));
+            if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
+                report_violations(core, &ctx.project, &self.parts.plan, &self.rules, text);
+            }
             signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
         } else {
             let parts = &self.parts;

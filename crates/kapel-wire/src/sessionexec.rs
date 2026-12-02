@@ -4,6 +4,7 @@ use crate::buildloop::SubcenterAsk;
 use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::sessionconn::on_connection;
+use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
@@ -137,6 +138,10 @@ impl<H: Harness> SessionExecutor<H> {
             })?;
         on_connection(&mut started.record, &self.project, events);
         started.prompt.push_str(extra);
+        if let Some(section) = prompt_section(&self.rules) {
+            let ask = "For each rule above that the change violates, add a line `VIOLATED: <rule id> | <place>` after the verdict line.";
+            started.prompt.push_str(&format!("\n{section}\n\n{ask}\n"));
+        }
         self.launch_recorded(&started, Some(unit))?;
         Ok(started.record)
     }
