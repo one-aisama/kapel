@@ -132,16 +132,22 @@ fn note(core: &mut Core, project: &str, kind: &str, data: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use kapel_project::localproject::parse_project;
+    #[cfg(target_os = "linux")]
     use kapel_wire::versions::publish_version;
+    #[cfg(target_os = "linux")]
     use kapel_wire::word::record_word;
+    #[cfg(target_os = "linux")]
     use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 
+    #[cfg(target_os = "linux")]
     const PROJECT: &str = "name = \"p\"\nplan = \"plan.toml\"\nrequirements = \"reqs.md\"\nmain_branch = \"main\"\n\
         units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\non_stable_no = \"rollback\"\n\
         gate = [{ name = \"a\", run = \"true\", timeout = 60 }]\n\
         roles.executor = { model = \"m\", effort = \"low\" }\nroles.reviewer = { model = \"m\", effort = \"low\" }\n";
 
+    #[cfg(target_os = "linux")]
     fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, std::io::Error> {
         let config = [
             "-c",
@@ -178,6 +184,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_no_with_rollback_takes_the_change_back_through_the_queue() -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-rollback-{}", std::process::id()));
