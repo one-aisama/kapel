@@ -31,5 +31,6 @@ pub mod wire_basereview;
 pub mod wire_health;
 pub mod wire_register;
 pub mod wire_secrets;
+pub mod wire_settings;
 pub mod wire_skeleton;
 pub mod wire_steps;

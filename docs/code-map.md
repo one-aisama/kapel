@@ -411,5 +411,6 @@
 | `crates/kapel/src/wire_health.rs` | The top line of `kapel status` that shows a journal write failure, and the serving loop's retry of it (R-103). |
 | `crates/kapel/src/wire_register.rs` | Registration of a project in the common journal, with the default environment package (R-108). |
 | `crates/kapel/src/wire_secrets.rs` | Finds the secret values of the environment that the journal must never hold (R-102). |
+| `crates/kapel/src/wire_settings.rs` | Rebuilds the settings from the journal, so that a recorded change reaches the running loop (R-106). |
 | `crates/kapel/src/wire_skeleton.rs` | The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110). |
 | `crates/kapel/src/wire_steps.rs` | Template step evidence read from the project folder and checked for the journal (R-109, R-023). |

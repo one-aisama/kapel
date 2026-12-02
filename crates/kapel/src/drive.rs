@@ -65,6 +65,8 @@ pub struct Driver {
     project: String,
     inputs: GiveOutInputs,
     settings: Settings,
+    /// The last settings error printed, so that it is printed once.
+    settings_error: Option<String>,
     running_subcenters: Vec<String>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
@@ -87,6 +89,7 @@ impl Driver {
             project,
             inputs,
             settings,
+            settings_error: None,
             running_subcenters,
             executor,
             feed,
@@ -102,6 +105,7 @@ impl Driver {
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
+        crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let signals = self.feed.signals(core);
         self.inputs.base_tip = self.feed.base_tip();
         let ctx = LoopContext {
