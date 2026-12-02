@@ -4,6 +4,7 @@
 use kapel::serve::{ServeOptions, build_driver};
 use kapel::wire_versions::answer_version;
 use kapel_core::core::Core;
+use kapel_journal::state::STATUS_KIND;
 use kapel_model::UnitStatus;
 use kapel_project::localproject::parse_project;
 use kapel_wire::versions::channels_from_journal;
@@ -142,7 +143,26 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     let reviewer = find("session_created", Some("reviewer"))?;
     let verdict = find("review_verdict", None)?;
     let merged = find("merged", None)?;
-    let order = [executor.0, handed_in.0, reviewer.0, verdict.0, merged.0];
+    let taken = find("snapshot_taken", None)?;
+    let green = find("snapshot_green", None)?;
+    let done_at = events
+        .iter()
+        .position(|e| {
+            e.kind == STATUS_KIND
+                && e.unit.as_deref() == Some("U-1")
+                && e.data.as_ref().is_some_and(|d| d["status"] == "done")
+        })
+        .ok_or("no Done status in the journal")?;
+    let order = [
+        executor.0,
+        handed_in.0,
+        reviewer.0,
+        verdict.0,
+        merged.0,
+        taken.0,
+        green.0,
+        done_at,
+    ];
     assert!(order.is_sorted(), "{order:?}: {kinds:#?}");
     let number = |data: &serde_json::Value| data["number"].as_str().and_then(|n| n.parse::<u64>().ok());
     assert!(number(&executor.1).is_some() && number(&reviewer.1) > number(&executor.1));

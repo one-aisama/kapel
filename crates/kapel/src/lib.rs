@@ -10,6 +10,7 @@ pub mod drive;
 pub mod envcheck;
 pub mod feed;
 pub mod fullrunjob;
+pub mod fullrunner;
 pub mod gatejob;
 pub mod harness;
 pub mod host;
