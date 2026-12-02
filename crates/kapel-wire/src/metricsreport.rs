@@ -2,9 +2,11 @@
 
 use kapel_journal::Recorded;
 use kapel_metrics::{
-    EventView, MetricId, MetricValue, Window, attempts_per_unit, failed_release_share, green_share, guard_triggers,
-    items_without_parent, mean_recovery, owner_appeals, plan_growth, plan_volatility, rework_share, run_times,
-    short_run_waiting, waiting_per_unit,
+    EventView, LoadedRules, MetricId, MetricValue, Window, attempts_per_unit, check_counts, code_map_staleness,
+    codemap_times, context_size, context_sizes, device_load, did_not_help_share, failed_release_share, finished_runs,
+    green_share, guard_triggers, items_without_parent, loaded_rules, mean_recovery, overall_did_not_help,
+    owner_appeals, plan_growth, plan_volatility, project_share, rework_share, rule_violations, rules_loaded, run_spans,
+    run_times, short_run_waiting, violated_rules, waiting_per_unit,
 };
 use std::collections::BTreeMap;
 
@@ -50,6 +52,46 @@ pub fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, wind
         ),
         single(MetricId::OwnerAppeals, count(owner_appeals(&views, window))),
         single(MetricId::GuardTriggers, count(guard_triggers(&views, window))),
+    ];
+    rows.into_iter()
+        .map(|r| match (events.is_empty(), r.values.is_empty()) {
+            (false, false) => r,
+            _ => single(r.id, MetricValue::NoData),
+        })
+        .collect()
+}
+
+/// The seven remaining non-cost metrics of R-105; an empty journal gives `NoData` rows.
+pub fn report_rest(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[String]) -> Vec<MetricRow> {
+    let at = |r: Option<&Recorded>| r.map_or(0, Recorded::at_ms);
+    let load = device_load(&run_spans(events), at(events.first()), at(events.last()));
+    let times = codemap_times(events, project);
+    let counts = check_counts(events);
+    let mut helped = did_not_help_share(&counts);
+    helped.insert(String::new(), overall_did_not_help(&counts));
+    let violations = rule_violations(&violated_rules(events));
+    let loaded = loaded_rules(&rules_loaded(events)).into_iter().map(|(session, l)| {
+        let value = match l {
+            LoadedRules::Rules(set) => MetricValue::Share {
+                part: all_rules.iter().filter(|r| set.contains(*r)).count() as u64,
+                whole: all_rules.len() as u64,
+            },
+            LoadedRules::NoData => MetricValue::NoData,
+        };
+        (session, value)
+    });
+    let numbers = |map: BTreeMap<String, u64>| map.into_iter().map(|(k, v)| (k, MetricValue::Number(v as f64)));
+    let rows = vec![
+        row(MetricId::DeviceLoad, load),
+        row(MetricId::ProjectShare, project_share(&finished_runs(events))),
+        single(
+            MetricId::CodeMapFreshness,
+            code_map_staleness(&times.built_ms, &times.merged_ms, now_ms),
+        ),
+        row(MetricId::DidNotHelpShare, helped),
+        row(MetricId::RuleViolations, numbers(violations)),
+        row(MetricId::LoadedRules, loaded),
+        row(MetricId::PermanentContextSize, context_size(&context_sizes(events))),
     ];
     rows.into_iter()
         .map(|r| match (events.is_empty(), r.values.is_empty()) {
@@ -175,6 +217,54 @@ mod tests {
     fn empty_journal_gives_no_data_rows() {
         let rows = report_core(&[], 1000, 3600, ALL);
         assert_eq!(rows.len(), 12);
+        assert!(rows.iter().all(|r| r.values.get("") == Some(&MetricValue::NoData)));
+    }
+
+    #[test]
+    fn reference_values_of_the_remaining_metrics() -> Result<(), Box<dyn Error>> {
+        let run = |kind: &str, unit: &str, p: &str| {
+            ev(kind, json!({"unit": unit, "run": "r1", "device": "d1", "project": p}))
+        };
+        let mut started = ev("session_started", json!({"data": {"context_chars": 100}}));
+        started["who"] = json!({"role": "center", "session": "s9"});
+        let mut loaded = ev("rules_loaded", json!({"data": {"rules": ["a"]}}));
+        loaded["who"] = json!({"role": "executor", "session": "s1"});
+        let recs = written(
+            "rest",
+            vec![
+                run("run_started", "U-1", "p"),
+                run("run_finished", "U-1", "p"),
+                run("run_finished", "U-2", "q"),
+                ev("codemap_built", json!({})),
+                ev("check_triggered", json!({"data": {"check": "c"}})),
+                ev("check_marked", json!({"data": {"check": "c", "reason": "x"}})),
+                ev("rule_violated", json!({"data": {"rule": "a"}})),
+                loaded,
+                started,
+            ],
+        )?;
+        let at = |i: usize| recs.get(i).map_or(0, Recorded::at_ms);
+        let rules = ["a".to_string(), "b".to_string()];
+        let rows = report_rest(&recs, "p", at(8), &rules);
+        let share = |part, whole| Some(MetricValue::Share { part, whole });
+        let num = |n: f64| Some(MetricValue::Number(n));
+        assert_eq!(
+            value(&rows, MetricId::DeviceLoad, "d1"),
+            share(at(1) - at(0), at(8) - at(0))
+        );
+        assert_eq!(value(&rows, MetricId::ProjectShare, "q"), share(1, 2));
+        assert_eq!(value(&rows, MetricId::DidNotHelpShare, "c"), share(1, 1));
+        assert_eq!(value(&rows, MetricId::RuleViolations, "a"), num(1.0));
+        assert_eq!(value(&rows, MetricId::LoadedRules, "s1"), share(1, 2));
+        assert_eq!(value(&rows, MetricId::PermanentContextSize, "center"), num(100.0));
+        assert!(value(&rows, MetricId::CodeMapFreshness, "").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn empty_journal_gives_no_data_for_the_remaining_metrics() {
+        let rows = report_rest(&[], "p", 1000, &[]);
+        assert_eq!(rows.len(), 7);
         assert!(rows.iter().all(|r| r.values.get("") == Some(&MetricValue::NoData)));
     }
 }
