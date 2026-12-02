@@ -11387,7 +11387,7 @@ what = """connect/harnesses.rs: table harness, account, model, state, a last row
 id = "U-963"
 item = "P-038"
 title = "TUI systems data"
-deps = ["U-962"]
+deps = ["U-1415"]
 files = ["crates/kapel-tui/src/data/systems.rs", "crates/kapel-tui/src/sample/systems.rs", "crates/kapel-tui/src/sample/sessions.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16221,3 +16221,35 @@ files = ["crates/kapel-tui/src/sample/harness.rs"]
 size = 60
 check = "cargo test -p kapel-tui"
 what = """In src/sample/harness.rs: connect_harness adds the next account of the kind, disconnect switches a connection off. Tests: a new connection gets the next account; disconnect twice is Already. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/connect.rs IdeNew and action x)."""
+
+# ---------- cut of U-962 by the center: cut before work, likely over the size limit (SC-73c). U-962 dropped; cut before work.
+
+[[unit]]
+id = "U-1413"
+item = "P-038"
+title = "TUI connect page: IDE tab"
+deps = ["U-1412"]
+files = ["crates/kapel-tui/src/pages/connect/harnesses.rs", "crates/kapel-tui/src/pages/connect.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """src/pages/connect/harnesses.rs: table harness, account, model, state with search and a last row to connect; Enter opens the connection or the new-connection page. Test: rows of the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/connect.rs ide_items)."""
+
+[[unit]]
+id = "U-1414"
+item = "P-038"
+title = "TUI connection page"
+deps = ["U-1413"]
+files = ["crates/kapel-tui/src/pages/harness.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """src/pages/harness.rs: details of the connection and the capabilities checked at connect; 'x' twice disconnects. Test: details and two-press disconnect. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/connect.rs ide_view)."""
+
+[[unit]]
+id = "U-1415"
+item = "P-038"
+title = "TUI new connection page"
+deps = ["U-1414"]
+files = ["crates/kapel-tui/src/pages/harness_new.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 65
+check = "cargo test -p kapel-tui"
+what = """src/pages/harness_new.rs: harness kinds with account counts, Enter connects another account and returns to the IDE tab. Test: counts per harness, the new account appears. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/connect.rs IdeNew)."""
