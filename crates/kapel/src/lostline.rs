@@ -2,12 +2,15 @@
 
 use crate::recover::program_event;
 use kapel_core::core::{Core, CoreError};
+use kapel_device::DeviceId;
 use kapel_journal::{Event, Recorded, State};
 use kapel_metrics::kind;
 use kapel_model::{RunOutcome, UnitStatus};
 use kapel_runs::outcome::DEVICE_LOST;
 use kapel_runs::run::RunId;
 use kapel_wire::active::{ActiveKind, active_now, record_active_ended};
+use kapel_wire::device::device_event;
+use kapel_wire::linestart::open_run;
 use kapel_wire::runevents::record_run_finished;
 use serde_json::{Value, json};
 
@@ -18,6 +21,24 @@ pub enum LostLine {
     Retry { unit: String, device: String },
     /// The unit used up its retries; nothing was written.
     GiveUp { unit: String, device: String },
+}
+
+/// Records the unit's open run on `device` as returned because the connection broke (R-063, R-064); tells whether it
+/// recorded. A run on another device or already returned is left alone.
+pub fn broken_connection(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<bool, CoreError> {
+    let Some((run, _)) = open_run(core.events_after(0), project, unit).filter(|(_, on)| on == device) else {
+        return Ok(false);
+    };
+    let mut events = core.events_after(0).iter().map(Recorded::event);
+    if events
+        .any(|e| e.kind == kind::RUN_RETURNED && e.data.as_ref().and_then(|d| d.get("run")?.as_u64()) == Some(run.0))
+    {
+        return Ok(false);
+    }
+    let id = DeviceId::new(device).map_err(|e| CoreError::JournalFault(e.to_string()))?;
+    let data = json!({"run": run.0, "cause": DEVICE_LOST});
+    core.record(device_event(kind::RUN_RETURNED, &id, data))?;
+    Ok(true)
 }
 
 /// Settles every open run of the project that was returned because its device was lost. A run whose result was
@@ -87,8 +108,8 @@ mod tests {
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    /// A fresh journal where run 1 of running unit U-1 has a line on device `a` and was returned as lost.
-    fn setup(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
+    /// A fresh journal where run 1 of running unit U-1 has a line on device `a`.
+    fn running(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
         let path = std::env::temp_dir().join(format!("kapel-lostline-{}-{name}.jsonl", std::process::id()));
         let _gone = std::fs::remove_file(&path);
         let mut core = Core::open(&path)?;
@@ -98,6 +119,12 @@ mod tests {
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
         record_active_started(&mut core, "p", ActiveKind::Line, "1", Some("U-1"), "1")?;
+        Ok(core)
+    }
+
+    /// The journal of `running` where run 1 was returned as lost.
+    fn setup(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
+        let mut core = running(name)?;
         let mut returned = program_event("", kind::RUN_RETURNED, None);
         returned.device = Some("a".into());
         returned.data = Some(json!({"run": 1, "cause": DEVICE_LOST}));
@@ -124,6 +151,28 @@ mod tests {
         let count = core.events_after(0).len();
         assert!(settle_lost(&mut core, "p", 1)?.is_empty());
         assert_eq!(core.events_after(0).len(), count);
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_connection_is_returned_once_and_retried() -> R {
+        let mut core = running("broken")?;
+        let count = core.events_after(0).len();
+        assert!(!broken_connection(&mut core, "p", "U-1", "b")?);
+        assert_eq!(core.events_after(0).len(), count);
+        assert!(broken_connection(&mut core, "p", "U-1", "a")?);
+        let events = core.events_after(0);
+        assert_eq!(events.len(), count + 1);
+        let returned = events.last().ok_or("empty journal")?.event();
+        assert_eq!(
+            (returned.kind.as_str(), returned.device.as_deref()),
+            (kind::RUN_RETURNED, Some("a"))
+        );
+        assert_eq!(returned.data, Some(json!({"run": 1, "cause": "device_lost"})));
+        assert!(!broken_connection(&mut core, "p", "U-1", "a")?);
+        assert_eq!(core.events_after(0).len(), count + 1);
+        let (unit, device) = ("U-1".to_string(), "a".to_string());
+        assert_eq!(settle_lost(&mut core, "p", 1)?, [LostLine::Retry { unit, device }]);
         Ok(())
     }
 
