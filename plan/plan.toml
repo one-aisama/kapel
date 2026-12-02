@@ -14909,3 +14909,35 @@ files = ["crates/kapel/tests/device_desk.rs"]
 size = 70
 check = "cargo test -p kapel --test device_desk"
 what = """R-063, R-064, R-115. Add to crates/kapel/tests/device_desk.rs the second test: a stand-in Alive that stops answering: after the threshold a `device_vanished` event is journaled, the running run is finished with no result and the unit is not stuck or failed by it; opening again on the same journal still shows the device vanished. Assert on journal events read back. Draft: the dropped unit's code is on branch unit/U-1251 (`git show unit/U-1251:crates/kapel/tests/device_desk.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-046: SC-74d: journal fault and live metrics served through the client link (R-103, R-105)
+
+[[unit]]
+id = "U-1289"
+item = "P-046"
+title = "Client link: the health page shows the journal write fault"
+deps = []
+files = ["crates/kapel-link/src/health.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel/tests/health_page.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-103: the core's State reply carries journal_fault but the client link (kapel-link pages) has no way to show it. New file crates/kapel-link/src/health.rs (module in lib.rs): `struct Health { journal_fault: Option<String> }` with the derives of the other page types; Query::Health and Page::Health(Health) (add to the round-trip test of query.rs). crates/kapel-pages/src/backend.rs answers Query::Health with core.journal_fault(). End-to-end test in a new file crates/kapel/tests/health_page.rs: a core served on a real socket with the pages backend, queried with kapel_core::client::CoreLink: a healthy core answers none; after the journal write is broken for real (as crates/kapel/tests/health_status.rs does) the page carries the message."""
+
+[[unit]]
+id = "U-1290"
+item = "P-046"
+title = "Client link: the message types of the metrics page"
+deps = ["U-1289"]
+files = ["crates/kapel-link/src/metrics.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs"]
+size = 80
+check = "cargo test -p kapel-link"
+what = """R-105, R-107: new file crates/kapel-link/src/metrics.rs (module in lib.rs, types re-exported): `enum MetricFigure { Number { milli: i64 }, Share { part: u64, whole: u64 }, NotChecked, NoData }` (a number is carried in thousandths so the types stay Eq like Page), `struct MetricEntry { key: String, figure: MetricFigure }`, `struct MetricLine { name: String, definition: String, entries: Vec<MetricEntry> }`; serde as the other link types (snake_case, deny_unknown_fields on structs). Query::ProjectMetrics { project } and Page::ProjectMetrics(Vec<MetricLine>). Tests: the page and the query round-trip through one JSON line, with every figure variant; add the query to the round-trip list of query.rs."""
+
+[[unit]]
+id = "U-1291"
+item = "P-046"
+title = "Pages backend serves the metrics of a project from the journal"
+deps = ["U-1290"]
+files = ["crates/kapel-pages/src/metrics.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-105: new file crates/kapel-pages/src/metrics.rs (module in lib.rs): `fn lines(events, project, now_ms, all_rules: &[String]) -> Vec<MetricLine>` calls kapel_wire::metricsreport::report with the setting short_run_seconds of the project (kapel_wire::settingslog::settings_from_events, the default when the replay fails) and a window over the whole journal, and maps each row to a MetricLine (name and definition from MetricId, NotChecked stays NotChecked, a Number becomes thousandths, rounded). Events of other projects must not count: pass report only the events of the project plus the Kapel-wide ones (kapel_journal::KAPEL_WIDE). Hook-ins: crates/kapel-pages/src/live.rs gets `fn rules(&mut self, _project: &str) -> Vec<String>` (default empty: the ids of the project's code rules), backend.rs answers Query::ProjectMetrics. Tests: through Backend on a temp journal: one line per metric of MetricId::ALL in order; a known event set gives a known value; an empty journal gives NoData lines; an event of another project does not count."""
