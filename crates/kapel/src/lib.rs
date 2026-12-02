@@ -6,6 +6,7 @@ mod claudeargs;
 pub mod cleaning;
 pub mod detach;
 pub mod devcheck;
+pub mod devicecli;
 pub mod drive;
 pub mod envcheck;
 pub mod feed;
