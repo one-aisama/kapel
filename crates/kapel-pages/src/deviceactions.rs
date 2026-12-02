@@ -27,7 +27,7 @@ fn device_id(device: &str) -> Result<DeviceId, Refusal> {
 /// Withdraws the device; runs waiting for it lose the pin.
 pub fn withdraw(core: &mut Core, list: &mut RunList, live: &mut dyn Live, device: &str) -> Result<Done, Refusal> {
     let id = device_id(device)?;
-    let mut pool = rebuild_pool(&live.device_cards(), core.events_after(0));
+    let mut pool = rebuild_pool(&live.device_cards(core.events_after(0)), core.events_after(0));
     let known = core
         .events_after(0)
         .iter()
@@ -45,7 +45,7 @@ pub fn withdraw(core: &mut Core, list: &mut RunList, live: &mut dyn Live, device
 /// Connects a withdrawn device again; `now_ms` is the time in milliseconds.
 pub fn reconnect(core: &mut Core, live: &mut dyn Live, device: &str, now_ms: u64) -> Result<Done, Refusal> {
     let id = device_id(device)?;
-    let cards = live.device_cards();
+    let cards = live.device_cards(core.events_after(0));
     let card = cards.iter().find(|c| c.id == id).cloned();
     let card = card.ok_or_else(|| Refusal::Unavailable("no card of this device".to_string()))?;
     let mut pool = rebuild_pool(&cards, core.events_after(0));
@@ -81,7 +81,7 @@ mod tests {
     use kapel_device::{DeviceCard, parse_devices};
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
-    use kapel_journal::Who;
+    use kapel_journal::{Recorded, Who};
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
     use kapel_project::registry::{register_next, registration_event};
@@ -102,7 +102,7 @@ mod tests {
     struct Cards(Vec<DeviceCard>);
 
     impl Live for Cards {
-        fn device_cards(&mut self) -> Vec<DeviceCard> {
+        fn device_cards(&mut self, _events: &[Recorded]) -> Vec<DeviceCard> {
             self.0.clone()
         }
     }
