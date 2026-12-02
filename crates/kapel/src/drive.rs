@@ -14,8 +14,10 @@ use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
+use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -85,8 +87,9 @@ struct EnvGate {
 }
 
 impl EnvGate {
-    /// Asks the check and records a new withheld answer; true when the version is the expected one.
-    fn pass(&mut self, core: &mut Core) -> bool {
+    /// Asks the check and records a new withheld answer, with an inbox item of `project` when only the owner can
+    /// repair the package (R-017); true when the version is the expected one.
+    fn pass(&mut self, core: &mut Core, project: &str) -> bool {
         let answer = (self.check)();
         self.withheld = answer.is_some();
         let Some(event) = answer else {
@@ -95,12 +98,46 @@ impl EnvGate {
         };
         let key = (event.package_version.clone(), event.data.clone());
         if self.recorded.as_ref() != Some(&key) {
+            let item = owner_item(project, &event);
             match core.record(event) {
-                Ok(_) => self.recorded = Some(key),
+                Ok(_) => {
+                    self.recorded = Some(key);
+                    if let Some(item) = item {
+                        ask_owner(core, &item);
+                    }
+                }
                 Err(error) => eprintln!("kapel serve: a withheld unit is not recorded: {error}"),
             }
         }
         false
+    }
+}
+
+/// The inbox item for a withheld answer that has `needs_owner`; its id stays the same across restarts.
+fn owner_item(project: &str, event: &Event) -> Option<InboxItem> {
+    let data = event.data.as_ref()?;
+    let why = data.get("needs_owner")?.as_str()?;
+    let device = event.device.as_deref()?;
+    let version = event.package_version.as_deref().unwrap_or("none");
+    let state = match (why, data.get("expected")) {
+        ("newer", Some(expected)) => format!("newer than the project (installed {version}, expected {expected})"),
+        _ => why.to_string(),
+    };
+    let id = format!("environment-package-{device}-{why}-{version}");
+    let title = format!("Environment package on device {device}: {state}");
+    InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, device).ok()
+}
+
+/// Journals the item unless one with the same id still waits.
+fn ask_owner(core: &mut Core, item: &InboxItem) {
+    if waiting_from_events(core.events_after(0))
+        .iter()
+        .any(|w| w.id == item.id)
+    {
+        return;
+    }
+    if let Err(error) = record_item(core, item) {
+        eprintln!("kapel serve: a withheld unit is not listed in the notifications: {error}");
     }
 }
 
@@ -275,7 +312,7 @@ impl Driver {
             && (!signals.is_empty() || next_due || env.withheld)
         {
             let was_withheld = env.withheld;
-            self.inputs.env_version_checked = env.pass(core);
+            self.inputs.env_version_checked = env.pass(core, &self.project);
             if was_withheld && self.inputs.env_version_checked {
                 self.unchanged = None;
             }
@@ -447,6 +484,43 @@ mod tests {
         assert_eq!(events.filter(|r| r.event().kind == "unit_withheld").count(), 1);
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_package_only_the_owner_can_repair_waits_once_in_the_inbox() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let plain = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
+            "who": {"role": "program"}, "device": "dev-a", "package_version": "3", "data": {"expected": 2}});
+        let plain: Event = serde_json::from_value(plain).unwrap();
+        let mut newer = plain.clone();
+        newer.data = Some(serde_json::json!({"expected": 2, "needs_owner": "newer"}));
+        // The pass between the two forgets the recorded answer, so only the waiting item stops a second one.
+        let mut answers = VecDeque::from([Some(plain), Some(newer.clone()), None, Some(newer)]);
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 4].into())),
+        );
+        let mut driver = driver.with_env_check(Box::new(move || answers.pop_front().flatten()));
+        for items in [0, 1, 1, 1] {
+            driver.turn(&mut core);
+            assert_eq!(waiting_from_events(core.events_after(0)).len(), items);
+        }
+        let events = || core.events_after(0).iter().map(|r| r.event().kind.as_str());
+        assert_eq!(events().filter(|k| *k == "unit_withheld").count(), 3);
+        assert_eq!(events().filter(|k| *k == "inbox_item_added").count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
