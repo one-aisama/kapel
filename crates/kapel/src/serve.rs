@@ -117,7 +117,9 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         host: host.clone(),
         pin,
     };
-    let rules = crate::wire_rules::load_rules(&repo, &file)?.rules;
+    let loaded = crate::wire_rules::load_rules(&repo, &file)?;
+    crate::wire_rules::check_rules(core, &file, &loaded, &mut settings)?;
+    let rules = loaded.rules;
     let harness = LocalHarness::new(parts, next);
     let executor = SessionExecutor::new(harness, name.clone(), plan.clone(), rules, None);
     let mut feed = LocalFeed::new(FeedParts {

@@ -1,10 +1,21 @@
 //! The code rules of the executor: the built-in general ones, then the project's own files (R-095).
 
+use kapel_core::core::Core;
+use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::{CodeRule, CodeRules, RuleScope};
 use kapel_env::generalrules::general_code_rules;
+use kapel_env::onehome::{PlacedText, find};
+use kapel_env::rulescore::check_core;
+use kapel_metrics::Settings;
 use kapel_project::localproject::LocalProject;
+use kapel_project::rulessource::OwnRules;
+use kapel_wire::rulescheck::{change_core_limit, recheck_rules_core};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LIMIT: &str = "rules_core_limit";
 
 /// One rule as written in a project's rules file.
 #[derive(Deserialize)]
@@ -42,4 +53,66 @@ pub fn load_rules(repo: &Path, file: &LocalProject) -> Result<LoadedRules, Strin
     }
     let rules = CodeRules::new(rules).map_err(|e| format!("the code rules: {e:?}"))?;
     Ok(LoadedRules { rules, places })
+}
+
+fn journal(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), String> {
+    let mut event = crate::recover::program_event(project, kind, None);
+    event.data = Some(data);
+    core.record(event)
+        .map(drop)
+        .map_err(|e| format!("the record of {kind}: {e}"))
+}
+
+/// Checks the rules core against its limit and all rules for duplicates, and journals both verdicts (R-085, R-086).
+pub fn check_rules(
+    core: &mut Core,
+    file: &LocalProject,
+    loaded: &LoadedRules,
+    settings: &mut Settings,
+) -> Result<(), String> {
+    let project = file.name.as_str();
+    let own_name = file.code_rules.join(",");
+    let own = OwnRules::new(&own_name, &loaded.rules);
+    let wanted = file
+        .rules_core_limit
+        .filter(|limit| settings.get(LIMIT) != Some(*limit));
+    let rechecked = match wanted {
+        Some(new) => {
+            let since = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| format!("the clock: {e}"))?;
+            let at_ms = u64::try_from(since.as_millis()).map_err(|e| format!("the clock: {e}"))?;
+            let why = "from .kapel/project.toml";
+            change_core_limit(core, settings, project, new, "program", why, at_ms, own)
+        }
+        None => recheck_rules_core(core, project, own, settings),
+    };
+    if let Err(error) = rechecked {
+        eprintln!("kapel: the stored rules core: {error}");
+    }
+    let section = prompt_section(&loaded.rules).unwrap_or_default();
+    let limit = usize::try_from(settings.get(LIMIT).unwrap_or_default()).unwrap_or(usize::MAX);
+    let check = check_core(&[section.as_str()], limit);
+    let data = json!({ "lines": check.lines, "limit": check.limit, "red": check.is_red() });
+    journal(core, project, "rules_core_checked", data)?;
+    let placed = loaded
+        .rules
+        .rules()
+        .iter()
+        .zip(&loaded.places)
+        .map(|(rule, (place, _))| PlacedText {
+            place: place.clone(),
+            id: rule.id.clone(),
+            text: rule.text.clone(),
+        });
+    let findings: Vec<String> = find(&placed.collect::<Vec<_>>())
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    journal(
+        core,
+        project,
+        "rules_one_home_checked",
+        json!({ "red": !findings.is_empty(), "findings": findings }),
+    )
 }
