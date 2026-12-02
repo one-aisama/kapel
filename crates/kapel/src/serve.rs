@@ -2,7 +2,9 @@
 
 use crate::centerdesk::CenterDesk;
 use crate::centerlaunch::CenterParts;
+use crate::devbeat::{Alive, LocalAlive, SshAlive};
 use crate::devcheck::check_local_device;
+use crate::devdesk::DeviceDesk;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
@@ -17,6 +19,7 @@ use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
+use kapel_device::parse_ssh_devices;
 use kapel_journal::Who;
 use kapel_model::Role;
 use kapel_pages::backend::Backend;
@@ -50,22 +53,40 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
+/// Its device desk probes this device, or with `--device` the ssh devices of the local config (R-060, R-063).
 pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -> Result<Driver, String> {
     if let Some(device) = device {
-        return crate::remoteserve::remote_driver(core, project, &device);
+        let name = load_project(&project)?.file.name;
+        let driver = crate::remoteserve::remote_driver(core, project, &device)?;
+        let config = local_config_text(&|name| std::env::var(name).ok())?;
+        let devices = parse_ssh_devices(&config).map_err(named("the ssh devices of the local config"))?;
+        return with_device_desk(core, driver, &name, Box::new(SshAlive { devices }));
     }
     if cfg!(windows) {
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
     let claude = "claude";
-    let version = check_local_device(claude, &load_project(&project)?.file.name)?;
+    let name = load_project(&project)?.file.name;
+    let version = check_local_device(claude, &name)?;
     let options = ServeOptions {
         project,
         config_text: local_config_text(&|name| std::env::var(name).ok())?,
         claude: claude.to_string(),
     };
     let driver = build_with(core, options, Some(version), None)?;
-    Ok(driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home))
+    let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
+    with_device_desk(core, driver, &name, Box::new(LocalAlive))
+}
+
+/// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
+fn with_device_desk(
+    core: &mut Core,
+    driver: Driver,
+    name: &str,
+    alive: Box<dyn Alive + Send>,
+) -> Result<Driver, String> {
+    let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    Ok(driver.with_desk(desk))
 }
 
 /// Builds the driver of the project folder; journals the registration of an unregistered project (R-108),
