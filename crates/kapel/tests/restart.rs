@@ -59,18 +59,11 @@ impl Drop for Dir {
 
 /// Runs git in `repo`, which must succeed; gives what it printed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let identity = [
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@localhost",
-        "-c",
-        "commit.gpgsign=false",
-    ];
+    let identity = "-c user.name=t -c user.email=t@localhost -c commit.gpgsign=false";
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(identity)
+        .args(identity.split(' '))
         .args(args)
         .output()?;
     assert!(output.status.success(), "git {args:?}: {output:?}");
@@ -107,13 +100,9 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     let script = script.replace("REVIEW", &dir.0.join("REVIEW").to_string_lossy());
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-    assert!(
-        Command::new("sh")
-            .args(["-c", write, "sh", &script])
-            .arg(&claude)
-            .status()?
-            .success()
-    );
+    let mut sh = Command::new("sh");
+    sh.args(["-c", write, "sh", &script]).arg(&claude);
+    assert!(sh.status()?.success());
 
     let options = || ServeOptions {
         project: repo.clone(),
@@ -129,14 +118,12 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     let mut core = Core::open(&journal)?;
     let mut driver = build_driver(&mut core, options())?;
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !(seen(&core, kind, role) && dir.0.join(marker).exists()) && Instant::now() < deadline {
+    let reached = |core: &Core| seen(core, kind, role) && dir.0.join(marker).exists();
+    while !reached(&core) && Instant::now() < deadline {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(
-        seen(&core, kind, role) && dir.0.join(marker).exists(),
-        "no {kind} {role} before the restart"
-    );
+    assert!(reached(&core), "no {kind} {role} before the restart");
     // The host kills its sessions when the driver is dropped.
     drop((driver, core));
     if held {
