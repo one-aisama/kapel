@@ -171,6 +171,10 @@ pub fn build_with(
     let rules = loaded.rules;
     let harness = LocalHarness::new(parts, next);
     let remote = remote.map(Arc::new);
+    let env_check = match &remote {
+        Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
+        None => crate::envcheck::driver_check(units.clone(), file.clone())?,
+    };
     let executor = executor(harness, remote.clone(), (name.clone(), plan.clone(), rules));
     let mut feed = LocalFeed::new(FeedParts {
         repo,
@@ -191,13 +195,13 @@ pub fn build_with(
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
-        // The caller ran the device check before it asked for the driver.
-        env_version_checked: true,
+        // The driver's environment check sets it before a unit is given out.
+        env_version_checked: false,
         known_requirements,
     };
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
-    Ok(driver.with_folder(project))
+    Ok(driver.with_env_check(env_check).with_folder(project))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
@@ -283,7 +287,7 @@ what = "w"
     fn a_remote_driver_journals_the_required_systems_as_the_local_one() -> Outcome {
         let (dir, repo) = sample("remote")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let stand = crate::remoteclone::tests::Fixture::new("serve", "exit 0");
+        let stand = crate::remoteclone::tests::Fixture::new("serve", crate::remoteclone::tests::LOCAL_SH);
         let options = ServeOptions {
             project: repo,
             config_text: String::new(),

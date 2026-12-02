@@ -1,10 +1,13 @@
 //! The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061).
 
+use std::sync::Arc;
+
 use kapel_device::sshrun::SshOutput;
 use kapel_env::devicecheck::{DeviceReport, Gate, check_device};
 use kapel_env::package::{Package, Version, plan_install};
 use kapel_project::localproject::LocalProject;
 
+use crate::drive::EnvCheck;
 use crate::envcheck;
 use crate::remoteclone::{RemoteRepo, plain_name};
 
@@ -77,6 +80,20 @@ pub fn check(remote: &RemoteRepo, expected: Version) -> Gate {
         version,
     };
     check_device(expected, &report)
+}
+
+/// [`envcheck::driver_check`] for the package on the device; the event names the device.
+pub(crate) fn driver_check(remote: Arc<RemoteRepo>, project: LocalProject) -> Result<EnvCheck, String> {
+    ensure(&remote, &project)?;
+    let expected = envcheck::package(&project)?.version;
+    Ok(Box::new(move || {
+        let mut event = envcheck::blocked_event(&check(&remote, expected))?;
+        event.device = Some(remote.device.id.as_str().into());
+        if let Err(error) = ensure(&remote, &project) {
+            eprintln!("kapel serve: the environment package is not installed on the device: {error}");
+        }
+        Some(event)
+    }))
 }
 
 #[cfg(test)]
