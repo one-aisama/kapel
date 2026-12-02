@@ -14,6 +14,7 @@ pub mod devload;
 pub mod devloss;
 pub mod devpool;
 pub mod devprobe;
+pub mod devreturn;
 pub mod drive;
 pub mod envcheck;
 pub mod feed;
