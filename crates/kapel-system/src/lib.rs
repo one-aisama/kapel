@@ -16,6 +16,7 @@ pub mod lifehistory;
 pub mod record;
 pub mod replay;
 pub mod replayguard;
+pub mod restore;
 pub mod store;
 pub mod switch;
 pub mod system;

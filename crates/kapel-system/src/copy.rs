@@ -93,6 +93,7 @@ mod tests {
         let revision = Revision {
             system: expected,
             session: "s9".into(),
+            restored: false,
         };
         assert_eq!(entry.history(), [revision]);
         assert_eq!(store.get("web"), source.as_ref());

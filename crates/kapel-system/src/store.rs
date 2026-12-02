@@ -15,6 +15,8 @@ use crate::system::{System, SystemError};
 pub struct Revision {
     pub system: System,
     pub session: String,
+    /// Whether this version was made by returning the one before the broken one (R-096).
+    pub restored: bool,
 }
 
 /// The system a copy was made from, at the version it had then (R-136).
@@ -104,6 +106,7 @@ impl SystemStore {
             system: system.clone(),
             // Only the owner may have no session.
             session: who.session.clone().unwrap_or_default(),
+            restored: false,
         };
         let history = vec![revision];
         let name = system.name.clone();
@@ -200,6 +203,7 @@ pub(crate) mod tests {
         let revision = Revision {
             system: system("web"),
             session: "s7".into(),
+            restored: false,
         };
         assert_eq!(entry.history(), [revision]);
     }
