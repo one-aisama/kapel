@@ -28,6 +28,7 @@ pub mod mergejob;
 pub mod ownerstops;
 pub mod pagesfolders;
 pub mod pageslive;
+pub mod pagessshfolders;
 pub mod projectfiles;
 pub mod queued;
 pub mod recover;

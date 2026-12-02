@@ -2,10 +2,12 @@
 
 use crate::host::Host;
 use crate::pagesfolders;
+use crate::pagessshfolders;
 use crate::projectfiles::load_project;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_device::SshDevice;
 use kapel_link::{Ask, Folders};
 use kapel_pages::live::Live;
 use kapel_plan::PlanFile;
@@ -13,7 +15,7 @@ use kapel_sessions::OwnerReply;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The folder browser serves this device only.
+/// A device that is not an ssh device of the local config has a folder browser only if it is this one.
 fn this_device(device: &str) -> Result<(), Refusal> {
     if device == "local" {
         Ok(())
@@ -28,11 +30,27 @@ pub struct HostLive {
     host: Arc<Host>,
     /// The name and the folder of the served project.
     served: Option<(String, PathBuf)>,
+    /// The ssh devices of the local config.
+    ssh_devices: Vec<SshDevice>,
 }
 
 impl HostLive {
     pub fn new(host: Arc<Host>) -> HostLive {
-        HostLive { host, served: None }
+        HostLive {
+            host,
+            served: None,
+            ssh_devices: Vec::new(),
+        }
+    }
+
+    /// Names the ssh devices of the local config, whose folders are browsed over ssh (R-142).
+    pub fn with_ssh_devices(mut self, devices: Vec<SshDevice>) -> HostLive {
+        self.ssh_devices = devices;
+        self
+    }
+
+    fn ssh_device(&self, id: &str) -> Option<&SshDevice> {
+        self.ssh_devices.iter().find(|device| device.id.as_str() == id)
     }
 
     /// Names the project the core serves and its folder, read anew at each use (R-127).
@@ -58,11 +76,17 @@ impl Live for HostLive {
     }
 
     fn folders(&mut self, device: &str, path: &str) -> Result<Folders, Refusal> {
+        if let Some(far) = self.ssh_device(device) {
+            return pagessshfolders::list(far, path);
+        }
         this_device(device)?;
         pagesfolders::list(path)
     }
 
     fn create_folder(&mut self, device: &str, path: &str) -> Result<(), Refusal> {
+        if let Some(far) = self.ssh_device(device) {
+            return pagessshfolders::create(far, path);
+        }
         this_device(device)?;
         pagesfolders::create(path)
     }

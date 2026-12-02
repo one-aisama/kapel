@@ -8,6 +8,7 @@ use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
 use kapel_core::server::serve_pages;
+use kapel_device::SshDevice;
 use kapel_journal::Event;
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
@@ -125,6 +126,8 @@ pub struct Driver {
     host: Option<Arc<Host>>,
     /// The folder of the project, if given to [`Driver::with_folder`].
     folder: Option<PathBuf>,
+    /// The ssh devices given to [`Driver::with_ssh_devices`].
+    ssh_devices: Vec<SshDevice>,
     /// Set only by [`Driver::with_desk`]; without it no start waits for a device.
     desk: Option<DeviceDesk>,
     /// The last desk error printed, so that it is printed once.
@@ -156,6 +159,7 @@ impl Driver {
             env: None,
             host: None,
             folder: None,
+            ssh_devices: Vec::new(),
             desk: None,
             desk_error: None,
         }
@@ -197,6 +201,17 @@ impl Driver {
     /// The name of the project and the folder given to [`Driver::with_folder`].
     pub fn served(&self) -> Option<(String, PathBuf)> {
         Some((self.project.clone(), self.folder.clone()?))
+    }
+
+    /// Keeps the ssh devices of the local config, for the pages of the served core (R-142).
+    pub fn with_ssh_devices(mut self, devices: Vec<SshDevice>) -> Self {
+        self.ssh_devices = devices;
+        self
+    }
+
+    /// The ssh devices given to [`Driver::with_ssh_devices`].
+    pub fn ssh_devices(&self) -> &[SshDevice] {
+        &self.ssh_devices
     }
 
     /// Switches on the device desk, ticked each turn; while it says that the runs wait, no line starts (R-067).

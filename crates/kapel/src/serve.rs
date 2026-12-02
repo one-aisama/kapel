@@ -49,7 +49,7 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
         return Box::new(Backend::new(NoLive));
     };
-    let live = HostLive::new(host);
+    let live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
         None => Box::new(Backend::new(live)),
@@ -122,6 +122,7 @@ pub fn build_with(
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
+    let ssh_devices = parse_ssh_devices(&config_text).map_err(named("the ssh devices of the local config"))?;
     let name = file.name.clone();
     register_existing(core, &name)?;
     local_device_added(core).map_err(named("the record of the local device"))?;
@@ -201,7 +202,8 @@ pub fn build_with(
     };
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
-    Ok(driver.with_env_check(env_check).with_folder(project))
+    let driver = driver.with_env_check(env_check).with_folder(project);
+    Ok(driver.with_ssh_devices(ssh_devices))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
