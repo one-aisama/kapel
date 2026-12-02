@@ -31,6 +31,16 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("gate_check_timeout_secs", 600),
     // Seconds a run may wait before it is raised in the order (R-066).
     ("run_aging_secs", 600),
+    // Seconds between two sign-of-life probes of a device (placeholder, refinable by metrics).
+    ("device_probe_secs", 30),
+    // Seconds without a sign of life after which a device has vanished (R-063).
+    ("device_silent_secs", 120),
+    // Seconds between two load measurements of a device (placeholder, refinable by metrics).
+    ("device_load_secs", 30),
+    // Free memory in MB below which a measured device takes no new run (R-067).
+    ("device_min_free_memory_mb", 512),
+    // Retries of a line lost with its device before the unit goes to the center (placeholder, refinable by metrics).
+    ("device_loss_retries", 2),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
@@ -302,6 +312,25 @@ mod tests {
         assert_eq!(s.change("rules_core_limit", 150, "center", "shorter", 5), Ok(()));
         let changes: Vec<(u64, u64)> = s.history_of("rules_core_limit").map(|c| (c.was, c.became)).collect();
         assert_eq!(changes, vec![(200, 150)]);
+    }
+
+    #[test]
+    fn device_loop_defaults_and_changes() {
+        let want = [
+            ("device_probe_secs", 30),
+            ("device_silent_secs", 120),
+            ("device_load_secs", 30),
+            ("device_min_free_memory_mb", 512),
+            ("device_loss_retries", 2),
+        ];
+        let mut s = Settings::default();
+        for (name, value) in want {
+            assert_eq!(Settings::default_of(name), Some(value), "{name}");
+            assert_eq!(s.get(name), Some(value), "{name}");
+            assert_eq!(s.change(name, value + 1, "owner", "tune", 1), Ok(()), "{name}");
+            assert_eq!(s.get(name), Some(value + 1), "{name}");
+        }
+        assert_eq!(s.history().len(), want.len());
     }
 
     #[test]
