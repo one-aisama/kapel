@@ -14354,3 +14354,162 @@ files = ["crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/live.rs", "
 size = 90
 check = "cargo test -p kapel-pages"
 what = """R-142, R-120: create.rs: Live gains `fn start_creation_session(&mut self, project:&str, new: &kapel_link::NewProject) -> Result<(), Refusal>` (default Unavailable). `pub fn create(core, live, new: &NewProject) -> Result<Done, Refusal>`: Refused unless name, connection, device, folder, system are not blank, the connection is connected, every extra connection too, and the system exists and is not archived, and the name is not registered. In one core.batch: kapel_project::registry::register_next (ProjectKind::New, the package of the chosen system) and registration_event by the owner, kapel_wire::projectlife::switch_project_system, and an event project_created (project = name, owner) whose data is the whole NewProject. After the batch call live.start_creation_session; its refusal does not undo the project: return Done with the registration seq. card.rs: project_info also lists the folders of the project's project_created event first, without repeats. Test: a created project is on the projects page with its system and folders and Live got the creation session; a blank folder, a disconnected connection and a repeated name are refused and journal nothing. Draft: the dropped unit's code is on branch unit/U-987 (`git show unit/U-987:<path>`); take only this part."""
+
+# Item added by a sub-center for the center: SC-81: devices and runs in the real program: a device pool and a run list in the serve loop
+[[item]]
+id = "P-047"
+title = "The serve loop keeps a device pool and a run list: sign of life, placement, waits, device loss"
+parent = ["R-060", "R-061", "R-062", "R-063", "R-064", "R-065", "R-066", "R-067", "R-068", "R-069", "R-071", "R-072", "R-073", "R-115"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-047: SC-81: devices and runs in the real program: a device pool and a run list in the serve loop
+
+[[unit]]
+id = "U-1237"
+item = "P-047"
+title = "device cards rebuilt from the journal"
+deps = []
+files = ["crates/kapel/src/devcard.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-061, R-073, R-060. DESIGN of the item (all units are new modules of crates/kapel, hooks into shared files come last): the serve loop keeps a DeviceDesk (unit 'desk'): the device pool rebuilt from the journal (kapel_wire::device::rebuild_pool), a run list mirrored from the run events, probes for a sign of life each turn, placement of the next line by fit/place and order, a wait with its reason, the loss of a device. This unit: new module devcard.rs: `pub fn cards_from_events(events: &[kapel_journal::Recorded], project: &str) -> Vec<kapel_device::DeviceCard>`: one card per device that has a `device_added` event, the latest such event wins. Data keys are those written by remoteconnect.rs (os, os_version, memory_mib, cores, cpu_model, programs, env_version, projects, kind `own` or `cloud`; kind `cloud` gives Kind::Cloud, R-073). The local device's event (wire_devices.rs) carries only os: its card gets os_version `local`, memory 1, one core, no programs, env_version `local`, projects = [project], kind Own. An event whose data cannot be read is skipped. Tests: a remote event gives a card with all fields and a cloud kind; the local event gives the local card; a second event of the same device replaces the first; a broken event is skipped."""
+
+[[unit]]
+id = "U-1238"
+item = "P-047"
+title = "the device pool of the loop and its views"
+deps = ["U-1237"]
+files = ["crates/kapel/src/devpool.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-060, R-062, R-067. New module devpool.rs: `pub struct DevicePool { pub pool: kapel_device::Pool }` with `pub fn rebuild(events: &[Recorded], project: &str) -> Self` (cards_from_events, then kapel_wire::device::rebuild_pool), `pub fn confirm_local(core: &mut Core) -> Result<bool, CoreError>`: the local device passed its own check on itself (R-062), so when the journal shows `device_added` of device `local` and no `device_confirmed` after it, record `device_confirmed` (kapel_wire::device::device_event, Role Program as device_event does) and say true; otherwise false and write nothing. `pub fn views(&self, loads: &BTreeMap<String, kapel_device::fit::Load>) -> Vec<kapel_runs::device::DeviceView>`: one view per device that is in the pool (state InPool, `Pool::in_pool_ids`), os mapped from the card os, programs = the card's program names, total memory = memory_mib, free memory = memory_mib minus the load's used_memory_mib (saturating), free cpu percent from the card's cores and the load's busy_cores (100 when no load). Tests: rebuild gives an in-pool local device after confirm_local and none before; confirm_local twice records once; a device with a load shows less free memory; a retired device has no view."""
+
+[[unit]]
+id = "U-1239"
+item = "P-047"
+title = "the run list mirrored from the run events"
+deps = []
+files = ["crates/kapel/src/runmirror.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-065, R-064, R-137. New module runmirror.rs: `pub struct RunMirror { pub list: kapel_runs::list::RunList, seen: u64 }`. `RunMirror::from_events(events, project) -> Self`: replays the run events of the project in journal order (kapel_metrics::kind RUN_QUEUED, RUN_STARTED, RUN_FINISHED; run number in event.run, unit in event.unit, device in event.device) onto a RunList: queued -> enqueue a Run (kind Short, requirements default, enqueued_at = the event time in seconds), started -> `RunList::start(id, device)`, finished -> `finish` with the outcome read from the event data as kapel_wire::runevents writes it; then `kapel_wire::unpinreplay::replay_unpinned(&mut list, events)`. `pub fn follow(&mut self, core: &mut Core, pool: &kapel_device::Pool) -> Result<(), CoreError>`: handles the events after `seen` the same way, but a finished run goes through `kapel_wire::withdrawnruns::finish_listed_run` (it also releases the pins to withdrawn devices); an error of the list for an unknown run is skipped, not fatal. Look at runevents.rs for the exact event data. Tests: a queued+started run is listed as going on its device; a finished run leaves the list; a restart (from_events on the same journal) gives the same list; a run_unpinned event is replayed."""
+
+[[unit]]
+id = "U-1240"
+item = "P-047"
+title = "sign of life of the devices"
+deps = ["U-1238"]
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-062, R-063, R-137. New module devbeat.rs: `pub trait Alive { fn alive(&mut self, device: &str) -> bool }`. `LocalAlive` (true for device `local`, false for others) and `SshAlive { devices: Vec<kapel_device::sshconfig::SshDevice> }` whose alive() runs `kapel_device::sshprobe::probe_over_ssh` (see remoteconnect.rs for the call and its time limit) and is true when it gave a result; the key path, user and address never reach an error or the journal. `pub fn beat(pool: &mut Pool, alive: &mut dyn Alive, now: u64)`: for each id of the pool that is in pool or checking and alive: `kapel_device::vanish::heartbeat`; for each withdrawn (retired) id that is alive: `kapel_device::silent::heartbeat_withdrawn`; a device that is not alive is left alone (the sweep decides). A device whose probe is due only every `interval_secs` (argument) is probed no more often: keep a map of the last probe time inside a small struct `Beater` with `fn tick(&mut self, pool, alive, now, interval_secs)`. Tests with a stand-in Alive: an alive device gets last_seen = now; a silent one keeps its last_seen; a vanished device that answers goes to checking; a retired one that answers is heartbeat via heartbeat_withdrawn; the interval holds."""
+
+[[unit]]
+id = "U-1241"
+item = "P-047"
+title = "a lost device: sweep, return of its runs, unpin"
+deps = ["U-1238", "U-1239", "U-1240"]
+files = ["crates/kapel/src/devloss.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115, R-137. New module devloss.rs: `pub struct Lost { pub devices: Vec<String>, pub returned: Vec<kapel_runs::run::RunId> }` and `pub fn sweep(core: &mut Core, pool: &mut Pool, mirror: &mut RunMirror, now: u64, threshold_secs: u64) -> Result<Lost, CoreError>`. In order: `kapel_wire::run::sweep_and_return` (pool devices silent past the threshold are recorded as `device_vanished`, their going runs return to waiting with no result) and `kapel_wire::withdrawnsweep::sweep_withdrawn_and_return` (withdrawn devices silent with going runs; also after a restart, when the mirror was rebuilt from the journal). Read both functions for their arguments and what they record; do not change them. A unit is never counted as failed by a lost device: assert in a test that no event of kind unit status move is written, only device_vanished and the run events those functions write. Tests (a core on a temp journal, the crate's own temp folder guard): a silent in-pool device with a going run: vanished event, the run is waiting again and avoids that device; the same for a withdrawn device after a mirror rebuilt from the journal; a device that is not silent changes nothing; after the loss the pool shows the device Vanished."""
+
+[[unit]]
+id = "U-1242"
+item = "P-047"
+title = "waiting runs ordered by kind, project share and aging"
+deps = ["U-1239"]
+files = ["crates/kapel/src/runorder.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-066, R-072, R-106. New module runorder.rs: `pub fn rule_from_settings(settings: &kapel_metrics::settings::Settings, projects: &[String]) -> Result<kapel_runs::order::OrderRule, String>`: the weight of a project from the setting `project_weight_<project>` (default 1) and the aging threshold from the setting `run_aging_secs` (default 600); a weight of 0 is refused with the project named. Look at how other settings are read in crates/kapel (wire_settings.rs, settings.get) and that unknown keys are listed by the settings module; add the two keys only where the settings catalogue of the crate that owns it needs them (a minimal edit there if the catalogue refuses unknown keys). `pub fn next_waiting(list: &RunList, now: u64, rule: &OrderRule) -> Vec<RunId>`: `kapel_runs::order::order` over `list.runs()`. The rule is read again at every call, so a changed setting applies to the waiting runs at once without a restart (R-072). Tests: a changed weight changes the order of waiting runs between two calls; a run waiting past the threshold goes first; a zero weight is refused."""
+
+[[unit]]
+id = "U-1243"
+item = "P-047"
+title = "placement of a run on a device that fits"
+deps = ["U-1238", "U-1242"]
+files = ["crates/kapel/src/runplace.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-067, R-068, R-064. New module runplace.rs: `pub enum Decision { Go(String), Wait(kapel_device::waitreason::WaitReason, kapel_runs::run::Requirements) }` and `pub fn decide(run: &Run, views: &[DeviceView], exclude: &[String], min_free_cpu: u8) -> Decision` over `kapel_runs::device::place`: On(i) -> Go(device name), WaitBusy -> Wait(Busy), NoSuitableDevice{need} -> Wait(NoDevice, need); the reason comes from `kapel_device::waitreason::wait_reason` where it can be applied, else map directly (read waitreason.rs: it maps a NoFit; build the NoFit the placement result stands for, or map Busy/NoDevice directly and say so in a comment). `pub fn first_to_start(list: &RunList, views: &[DeviceView], order: &[RunId], min_free_cpu: u8) -> Option<(RunId, Decision)>`: walks the ordered waiting runs with `list.excluded_devices(id)` and returns the first run that can Go, else the first waiting run with its Wait decision, else None. A device that is not admitted to the run's project is not in the views (devpool.views already leaves out what the pool does not hold; add the admission filter by project in this unit through `kapel_device::fit::admits`, so the project of the run is needed: take the cards map as an argument). Tests: a run that needs Windows waits with NoDevice when only Linux exists and goes on a Windows device; a busy device gives Busy; an excluded device is used only when it is the only one; a project not admitted gets no device."""
+
+[[unit]]
+id = "U-1244"
+item = "P-047"
+title = "a wait is journaled with its reason and the center is asked"
+deps = ["U-1243"]
+files = ["crates/kapel/src/runwait.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-068, R-072, R-017. New module runwait.rs: `pub struct Waits { noted: BTreeMap<RunId, WaitReason> }` with `pub fn note(&mut self, core: &mut Core, inbox: &mut Inbox, project: &str, run: RunId, unit: &str, reason: WaitReason, need: Option<&Requirements>) -> Result<(), CoreError>`. A run whose reason is new (not noted, or changed) records one program event `run_waits` (project, unit, run, data {reason: label}) and is noted; the same reason again writes nothing (waits are not repeated each turn). For NoDevice with a need it also raises the question with `kapel_wire::inbox::raise_question` (Question with asker Program role as the types allow, text naming the OS, programs and memory needed, never an address or key) and the item id `device-for-run-<run>`; read kapel-word route.rs for how a program-asked question routes and what Inbox needs (the loop keeps one Inbox: build it with Inbox::default or the constructor the crate has, from the journal's waiting items so a restart does not raise twice: `kapel_wire::inbox::waiting_from_events`). `pub fn cleared(&mut self, run: RunId)` forgets the run when it started. Tests: Busy writes one run_waits event however many times it is noted; NoDevice writes the event and one inbox item whose text names the needed OS; a restart does not raise the item twice; cleared lets a new wait be recorded."""
+
+[[unit]]
+id = "U-1245"
+item = "P-047"
+title = "run requirements read strictly, an unknown one refused"
+deps = ["U-1239"]
+files = ["crates/kapel/src/runneeds.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-069, R-065. New module runneeds.rs: `pub fn needs_of(core: &mut Core, project: &str, run: RunId, unit: &str, text: &str) -> Option<Requirements>`: parses the requirements document the center put on a run (JSON) with `kapel_runs::run::Requirements::from_json`; on an error it records one program event `run_refused` (project, unit, run, data {reason}) naming the unknown field (RequirementError::UnknownField carries it) or the bad value, raises NO inbox item, and gives None so the run is not put in the list. An empty text gives `Requirements::default()` if the type has it, else the empty requirement. Also `pub fn kind_of(name: &str) -> Option<RunKind>` reading the closed list of kinds from JSON the same strict way. Tests: a document with an unknown field is refused, journaled with the field name and gives None; a document with os, programs and memory gives them sorted and deduplicated; the refused run leaves the list unchanged and no inbox item event is written."""
+
+[[unit]]
+id = "U-1246"
+item = "P-047"
+title = "a long suite split into parts"
+deps = ["U-1239"]
+files = ["crates/kapel/src/runparts.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-071, R-065. New module runparts.rs: `pub fn limit_secs(settings: &Settings) -> u64` reads the setting `run_part_secs` (default 120; a zero value is refused as an error string, never replaced). `pub fn parts_of(costs: &[kapel_runs::parts::TestCost], settings: &Settings) -> Result<Vec<kapel_runs::parts::Part>, String>` over `kapel_runs::parts::split`. `pub fn enqueue_parts(list: &mut RunList, first: RunId, base: &Run, parts: &[Part]) -> Vec<RunId>`: one waiting Run per part (kind Long, the base run's project and requirements, ids counted up from `first`), the parts that are going are never touched. Source of the costs: `pub fn costs_from_events(events: &[Recorded], project: &str) -> Vec<TestCost>`: look in kapel-wire and kapel-runs for the gate step events that carry a step name and a duration (the gate journal events of a finished gate) and use the latest duration per step name as est_secs; when the events carry no such duration, return an empty list and say so in a comment. Tests: a suite longer than the limit splits into parts each within the limit; a single oversized test is flagged oversized and not cut; enqueue_parts keeps going runs unchanged; a zero limit is an error."""
+
+[[unit]]
+id = "U-1247"
+item = "P-047"
+title = "a busy limiter is a wait in the list, not no result"
+deps = ["U-1239"]
+files = ["crates/kapel/src/limiterwait.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-072, R-064. New module limiterwait.rs. Today a gate step whose limiter answers busy (kapel-runs local.rs: the busy exit code) gives no result. Read local.rs (how GateRun reports a busy limiter: look for the busy code, `run_gate_report`, and the type of the report). New: `pub struct SlotDesk { waits: kapel_runs::slotwait::SlotWaits, threshold_secs: u64 }` with `pub fn busy(&mut self, run: RunId, now: u64) -> SlotAnswer` = `SlotWaits::request(run, 0, now, threshold, "retry the gate")` (a busy limiter has no free slot: the answer is Waiting and ONE entry per run), `pub fn free(&mut self, run: RunId)` = release, `pub fn due(&mut self, now: u64) -> Vec<DueAction>` = poll. `pub fn is_busy(report: &GateRun) -> bool` true only for a report that says the limiter was busy (find in local.rs how it is told apart; if the report type cannot tell a busy limiter from other no-result, add the smallest field or variant to kapel-runs local.rs and set it where the busy code is read, with a test there). A busy report is therefore a wait: the caller retries the same gate later, journals once `run_waits` with reason `limiter busy` through a program event, and the agent's session makes no extra turn. Tests: a busy report makes one wait entry however often it is asked; after free the entry is gone; past the threshold due gives the action once; a non-busy no-result is not a wait."""
+
+[[unit]]
+id = "U-1248"
+item = "P-047"
+title = "kapel device connect: connect an ssh device and mark it cloud"
+deps = []
+files = ["crates/kapel/src/devicecli.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-073, R-061. New module devicecli.rs, no edit of main.rs in this unit: `pub fn connect_device(core: &mut Core, config_text: &str, device_id: &str, project: &str) -> Result<String, String>` = `crate::remoteconnect::connect` and a one-line answer for the owner: device id, os, memory, whether it is marked own or cloud; never the key path, user or address. `pub fn list_devices(config_text: &str) -> Result<Vec<String>, String>`: the ssh devices of the local config as lines `id kind projects` (kind own|cloud), from `kapel_device::sshconfig::parse_ssh_devices`. A device is marked cloud by `kind = "cloud"` in its `[[ssh_device]]` table (already parsed); this unit adds the test that the journal's `device_added` event carries kind `cloud` for it and that NO function or event of the crate starts a cloud device (R-073: add a test that greps the journal after connecting: only device_added and device_confirmed or device_rejected events are written). Tests use the stand-in ssh of remoteconnect.rs's tests (look at its test module and reuse the helper if it is pub(crate), else the same pattern in this file): a connected cloud device has kind cloud in its event; a project that is not admitted is refused before any ssh; a rejected card is journaled and refused."""
+
+[[unit]]
+id = "U-1249"
+item = "P-047"
+title = "the device desk: pool, run list, beats, placement and waits as one tick"
+deps = ["U-1238", "U-1239", "U-1240", "U-1241", "U-1242", "U-1243", "U-1244"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-060..R-068, R-115. New module devdesk.rs: `pub struct DeviceDesk { pool: DevicePool, mirror: RunMirror, beater: Beater, waits: Waits, inbox: Inbox, alive: Box<dyn Alive + Send>, project: String, ... }` with `pub fn open(core: &mut Core, project: &str, alive: Box<dyn Alive + Send>) -> Result<Self, CoreError>` (confirm_local, DevicePool::rebuild, RunMirror::from_events, Inbox from the journal's waiting items) and `pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError>` where `pub enum Verdict { Free, Waits(WaitReason) }`. One tick, in order: rebuild the pool from the journal (cheap; it also picks up a device connected or withdrawn by the owner meanwhile), `mirror.follow`, `Beater::tick` (interval setting `device_probe_secs`, default 30), `devloss::sweep` (threshold setting `device_silent_secs`, default 120; a zero is an error), then ONE decision for the next line: the waiting runs of the mirror ordered by runorder, `runplace::first_to_start`; Go -> Free (and `waits.cleared`); Wait(reason) -> `waits.note(...)`, Waits(reason); no waiting run at all -> Free (a line start queues its own run, the desk only holds back a start when every device is busy or none fits). Do not start anything itself. Tests with a stand-in Alive and a temp journal: a fresh desk is Free; with the only device busy by load a queued run gives Waits(Busy) once and one run_waits event; a silent device is lost after the threshold and its going run is waiting again; a restart (open again on the same journal) gives the same pool and list."""
+
+[[unit]]
+id = "U-1250"
+item = "P-047"
+title = "the driver asks the desk before it starts a line, the serve loop builds the desk"
+deps = ["U-1249"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-060, R-063, R-067, R-068, R-115 (hook-in, small). drive.rs: Driver gets `desk: Option<DeviceDesk>` and `pub fn with_desk(mut self, desk: DeviceDesk) -> Self`. In `turn`, after the journal gate opens and before the signals are read, `desk.tick(core, &self.settings, now_secs)` (the time of the program: SystemTime); an error is printed once to stderr like the settings error and the turn goes on without holding anything back. When the verdict is `Verdict::Waits(_)` the `Signal::Next` of this turn is skipped (the signals of the feed are still answered), so no line starts on a device that is busy or absent; `self.unchanged` is not set by a skipped Next. serve.rs: `local_driver` and the remote path call `DeviceDesk::open(core, &name, alive)` and `with_desk`: alive = `LocalAlive` for the local driver; for `--device` the `SshAlive` with the ssh devices of the local config. serve.rs also calls `devpool::confirm_local` through the desk open. Test in drive.rs (stand-in Feed/Executor like the existing tests in that file): a desk that says Waits holds back Next; a Free desk starts the line as before."""
+
+[[unit]]
+id = "U-1251"
+item = "P-047"
+title = "end to end: a run waits for a busy device and is placed when it is free; a lost device returns its run"
+deps = ["U-1250"]
+files = ["crates/kapel/tests/device_desk.rs"]
+size = 100
+check = "cargo test -p kapel --test device_desk"
+what = """R-063, R-064, R-067, R-068, R-115. New test file crates/kapel/tests/device_desk.rs built like crates/kapel/tests/local_run.rs (stand-in claude, real serve loop pieces, a temp project folder and journal, removed on drop). Cases: (1) a unit is given out with the only device loaded to the memory limit: the journal gets one `run_waits` event with reason busy and no session starts; after the load is gone the line starts and a `run_started` event follows; (2) a device-lost case with a stand-in Alive that stops answering: after the threshold a `device_vanished` event is journaled, the running run's finish is `no_result` and the unit status is not stuck or failed; (3) a restart on the same journal rebuilds the pool: the vanished device is still vanished. Use the smallest thresholds the settings allow. Never a constant in place of a check: each case asserts on journal events read back, not on the desk's own return values only."""
