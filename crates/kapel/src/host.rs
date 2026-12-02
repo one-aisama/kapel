@@ -5,7 +5,8 @@
 
 pub use crate::sessiontask::{HostEvent, Launching, Seen, Tag};
 
-use crate::sessiontask::{Command, Reply, run};
+use crate::sessiontask::{Asked, Command, Reply, run};
+use kapel_link::Ask;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError, mpsc};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -30,6 +31,7 @@ fn drop_ended(sessions: &mut Sessions) {
 pub struct Host {
     orders: UnboundedSender<Order>,
     events: Mutex<mpsc::Receiver<HostEvent>>,
+    asked: Asked,
 }
 
 impl Host {
@@ -41,13 +43,16 @@ impl Host {
             .map_err(|e| format!("the session host runtime: {e}"))?;
         let (orders, received) = unbounded_channel();
         let (seen, events) = mpsc::channel();
+        let asked = Asked::default();
+        let shared = asked.clone();
         std::thread::Builder::new()
             .name("session-host".into())
-            .spawn(move || runtime.block_on(serve(received, seen)))
+            .spawn(move || runtime.block_on(serve(received, seen, shared)))
             .map_err(|e| format!("the session host thread: {e}"))?;
         Ok(Host {
             orders,
             events: Mutex::new(events),
+            asked,
         })
     }
 
@@ -76,6 +81,14 @@ impl Host {
             .map_err(|_| format!("there is no live session {number}"))?
     }
 
+    /// The questions of the session's oldest open request; empty if that is no question, or if
+    /// the session has no open request or has ended (R-124, R-139).
+    pub fn asks(&self, number: &str) -> Vec<Ask> {
+        // The map stays usable whatever a panicking holder of the lock did.
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.get(number).cloned().unwrap_or_default()
+    }
+
     /// Closes a session; its Closed event follows.
     pub fn close(&self, number: &str) {
         self.order(number, Command::Close);
@@ -96,7 +109,7 @@ impl Host {
 
 /// Runs the orders until the Host is dropped; the runtime then drops every session task,
 /// and a dropped session kills its process.
-async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEvent>) {
+async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEvent>, asked: Asked) {
     let mut sessions = Sessions::new();
     while let Some(order) = orders.recv().await {
         drop_ended(&mut sessions);
@@ -104,7 +117,7 @@ async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEven
             Order::Launch(l, reply) => {
                 let (commands, received) = unbounded_channel();
                 sessions.insert(l.tag.record.number.clone(), commands);
-                tokio::spawn(run(*l, reply, received, seen.clone()));
+                tokio::spawn(run(*l, reply, received, seen.clone(), asked.clone()));
             }
             Order::To(number, command) => {
                 if let Some(session) = sessions.get(&number) {
@@ -202,13 +215,35 @@ mod tests {
         Ok(())
     }
 
+    fn the_question() -> Vec<Ask> {
+        vec![Ask {
+            question: "a?".into(),
+            options: Vec::new(),
+            multi: false,
+        }]
+    }
+
+    #[test]
+    fn only_an_open_question_of_a_live_session_is_asked() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(waiting("Bash")?.asks("7"), []);
+        let host = waiting("AskUserQuestion")?;
+        assert_eq!(host.asks("7"), the_question());
+        assert_eq!(host.asks("8"), []);
+        host.close("7");
+        assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        assert_eq!(host.asks("7"), []);
+        Ok(())
+    }
+
     #[test]
     fn a_refused_reply_leaves_the_question_open_for_a_text() -> Result<(), Box<dyn std::error::Error>> {
         let host = waiting("AskUserQuestion")?;
         let refused = host.answer("7", OwnerReply::Allow);
         assert_eq!(refused, Err("a question needs a text answer".into()));
+        assert_eq!(host.asks("7"), the_question());
         // The first events after the refusal: it showed none and sent nothing.
         host.answer("7", OwnerReply::Text("Blue".into()))?;
+        assert_eq!(host.asks("7"), []);
         let input = json!({"questions": [{"question": "a?"}], "answers": {"a?": "Blue"}});
         assert!(reached(&host, &input)?);
         Ok(())
