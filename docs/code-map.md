@@ -257,7 +257,7 @@
 | `crates/kapel-system/src/store.rs` | The system store: saves several systems by name, with every version and its writing session (R-011, R-012). |
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
 | `crates/kapel-system/src/view.rs` | The parts of a system listed for display, each with a description and a storage location (R-084). |
-| `crates/kapel-tui/src/data/card.rs` | Data and actions of the project card (R-125). |
+| `crates/kapel-tui/src/data/card.rs` | Data and actions of the project card (R-125, R-127). |
 | `crates/kapel-tui/src/data/devices.rs` | Data and actions of the devices (R-125). |
 | `crates/kapel-tui/src/data/harness.rs` | Data and actions of the harness (R-125). |
 | `crates/kapel-tui/src/data/mod.rs` | What the pages read and send, one trait per area (R-125). |
