@@ -1,6 +1,7 @@
 //! The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-063, R-067, R-068, R-072).
 
 use crate::devbeat::{Alive, Beater};
+use crate::devload::{LoadBeat, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::runmirror::RunMirror;
@@ -30,19 +31,20 @@ pub enum Verdict {
 pub struct DeviceDesk {
     pub pool: DevicePool,
     pub mirror: RunMirror,
-    /// The measured load per device; the caller keeps it current.
+    /// The measured load per device; the meter fills it, without one the caller keeps it current.
     pub loads: BTreeMap<String, Load>,
     pub inbox: Inbox,
     beater: Beater,
     waits: Waits,
+    meter: Option<(Box<dyn Meter + Send>, LoadBeat)>,
     alive: Box<dyn Alive + Send>,
     project: String,
+    sessions: Option<String>,
 }
 
 impl DeviceDesk {
-    /// Confirms the local device, then takes the pool, the run list and the open questions from the journal.
+    /// Takes the pool, the run list and the open questions from the journal.
     pub fn open(core: &mut Core, project: &str, alive: Box<dyn Alive + Send>) -> Result<Self, CoreError> {
-        DevicePool::confirm_local(core)?;
         let events = core.events_after(0);
         let mut inbox = Inbox::default();
         for item in waiting_from_events(events).iter().filter(|w| w.project == project) {
@@ -59,23 +61,45 @@ impl DeviceDesk {
             inbox,
             beater: Beater::default(),
             waits: Waits::default(),
+            meter: None,
             alive,
             project: project.to_owned(),
+            sessions: None,
         })
     }
 
-    /// One round: the pool from the journal, the run list, the sign of life, the device loss and the next start.
+    /// R-062: names the device the sessions run on; while it is not in the pool every tick holds the line.
+    pub fn sessions_on(mut self, device: &str) -> Self {
+        self.sessions = Some(device.to_owned());
+        self
+    }
+
+    /// R-067: every tick measures the load of the devices that are due.
+    pub fn with_meter(mut self, meter: Box<dyn Meter + Send>) -> Self {
+        self.meter = Some((meter, LoadBeat::default()));
+        self
+    }
+
+    /// One round: the pool from the journal, the run list, the sign of life, the device loss, the load and the next start.
     pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
-        let silent = settings.get("device_silent_secs").unwrap_or(120);
+        let silent = setting(settings, "device_silent_secs");
         if silent == 0 {
             let fault = "device_silent_secs must not be zero".to_owned();
             return Err(CoreError::JournalFault(fault));
         }
         self.rebuild_pool(core);
         self.mirror.follow(core, &self.pool.pool)?;
-        let probe = settings.get("device_probe_secs").unwrap_or(30);
+        let probe = setting(settings, "device_probe_secs");
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
+        if let Some((meter, beat)) = &mut self.meter {
+            let every = setting(settings, "device_load_secs");
+            beat.tick(&self.pool.pool, meter.as_mut(), &mut self.loads, now, every);
+        }
+        let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
+        if self.sessions.as_ref().is_some_and(absent) {
+            return Ok(Verdict::Waits(WaitReason::NoDevice));
+        }
         self.decide(core, settings, now)
     }
 
@@ -83,7 +107,13 @@ impl DeviceDesk {
     fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
         let projects = std::slice::from_ref(&self.project);
         let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
-        let views = self.pool.views(&self.loads);
+        let floor = setting(settings, "device_min_free_memory_mb");
+        let mut views = self.pool.views(&self.loads);
+        for view in &mut views {
+            if self.loads.contains_key(&view.name) && view.free_memory_mb < floor {
+                view.free_cpu_percent = 0;
+            }
+        }
         let card = |name: &str| self.pool.pool.card(&DeviceId::new(name).ok()?).cloned();
         let cards: BTreeMap<String, DeviceCard> = views
             .iter()
@@ -126,6 +156,12 @@ impl DeviceDesk {
     }
 }
 
+/// The value of a setting; one the settings do not hold has the built-in default.
+fn setting(settings: &Settings, name: &str) -> u64 {
+    let value = settings.get(name).or_else(|| Settings::default_of(name));
+    value.unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +177,15 @@ mod tests {
     impl Alive for Answers {
         fn alive(&mut self, _device: &str) -> bool {
             self.0
+        }
+    }
+
+    /// Gives its loads one per measurement.
+    struct Reports(std::vec::IntoIter<Load>);
+
+    impl Meter for Reports {
+        fn measure(&mut self, _card: &DeviceCard) -> Option<Load> {
+            self.0.next()
         }
     }
 
@@ -181,6 +226,28 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfirmed_session_device_holds_the_line_until_it_is_confirmed() -> R {
+        let mut core = journal("session")?;
+        let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+        let data = json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, data))?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.sessions_on("local");
+        let settings = Settings::default();
+        let before = core.events_after(0).len();
+        let held = desk.tick(&mut core, &settings, 5)?;
+        assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
+        assert_eq!(core.events_after(0).len(), before);
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
+        Ok(())
+    }
+
+    #[test]
     fn a_silent_device_is_lost_and_its_run_waits_again() -> R {
         let mut core = journal("lost")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(false)))?;
@@ -214,6 +281,46 @@ mod tests {
             .map(|e| e.unit.as_deref())
             .collect();
         assert_eq!(waits, [Some("U-2")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_measured_load_holds_a_queued_run_until_the_next_measurement() -> R {
+        let mut core = journal("measured")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let full = Load {
+            used_memory_mib: 8000,
+            busy_cores: 4,
+            sessions: 1,
+        };
+        let meter = Reports(vec![full, Load::default()].into_iter());
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_meter(Box::new(meter));
+        let settings = Settings::default();
+        let first = desk.tick(&mut core, &settings, LATE)?;
+        let early = desk.tick(&mut core, &settings, LATE + 29)?;
+        assert_eq!([first, early], [Verdict::Waits(WaitReason::Busy); 2]);
+        assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
+        let events = core.events_after(0).iter();
+        assert_eq!(events.filter(|r| r.event().kind == "run_waits").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn free_memory_below_the_floor_is_busy() -> R {
+        let mut core = journal("floor")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let used = |used_memory_mib| Load {
+            used_memory_mib,
+            ..Load::default()
+        };
+        let meter = Reports(vec![used(7489), used(7488)].into_iter());
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_meter(Box::new(meter));
+        let settings = Settings::default();
+        let below = desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!(below, Verdict::Waits(WaitReason::Busy));
+        assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
         Ok(())
     }
 

@@ -1,6 +1,146 @@
-//! Stub of the notices page; its content comes in a later unit.
+//! The Notifications window: every item that waits for the owner, answered in place (R-124).
+
+use crate::app::App;
+use crate::data::notices::{Notice, NoticeKind, Target};
+use crate::draw::rows::{Table, c, cols, cs, item, keys, text};
+use crate::draw::view::{View, hints};
+use crate::pages::{Page, PageImpl, Win};
+use crate::text::{fill, t};
+use crate::theme;
 
 /// The page.
 pub struct Notices;
 
-impl crate::pages::PageImpl for Notices {}
+impl PageImpl for Notices {
+    fn crumb(&self, _app: &App, _win: &Win, _top: bool) -> String {
+        t("notices.crumb")
+    }
+
+    fn view(&self, app: &App, _win: &Win) -> View {
+        let table = Table::new(&[24], &[], 14);
+        let names = ["notices.col_source", "notices.col_text", "notices.col_kind"].map(t);
+        let mut rows = vec![cols(&table, &names.each_ref().map(String::as_str))];
+        let list = app.source.notices();
+        if list.is_empty() {
+            rows.push(text(t("notices.empty")));
+        }
+        for notice in list {
+            let kind = t(match notice.kind {
+                NoticeKind::Question => "notices.kind_question",
+                NoticeKind::Release => "notices.kind_release",
+                NoticeKind::Security => "notices.kind_security",
+            });
+            let answers = answers(&notice);
+            let cells = vec![
+                cs(notice.source, theme::text()),
+                cs(notice.text, theme::bright()),
+                c(kind),
+            ];
+            rows.push(item(cells).t(&table));
+            rows.push(keys(&answers));
+        }
+        let pairs = [
+            ("↑↓", &*t("notices.hint_select")),
+            ("1–9", &*t("notices.hint_answer")),
+            ("y", &*t("notices.yes")),
+            ("n", &*t("notices.no")),
+            ("Enter", &*t("notices.hint_go")),
+            ("Esc", &*t("notices.hint_close")),
+        ];
+        View {
+            rows,
+            hints: hints(&pairs),
+            ..View::default()
+        }
+    }
+
+    fn enter(&self, app: &mut App, win: &Win) {
+        let Some(notice) = app.source.notices().into_iter().nth(win.sel) else {
+            return;
+        };
+        match notice.target {
+            Target::Session(id) => app.open_session(&id),
+            Target::Project(name) => app.project_page(&name, 0),
+            Target::System(name) => {
+                app.go(Page::Systems);
+                app.open(Page::System(name));
+            }
+        }
+    }
+
+    /// Answers the selected item in the window: digits for a question, y or n for the others.
+    fn action(&self, app: &mut App, win: &Win, key: char) {
+        let Some(notice) = app.source.notices().into_iter().nth(win.sel) else {
+            return;
+        };
+        let question = notice.kind == NoticeKind::Question;
+        let option = match key {
+            '1'..='9' if question => usize::from(key as u8 - b'1'),
+            'y' | 'n' if !question => usize::from(key == 'n'),
+            'y' | 'n' => return app.say(t("notices.need_digit")),
+            '1'..='9' => return app.say(t("notices.need_yes_no")),
+            _ => return,
+        };
+        let Some((_, word)) = answers(&notice).into_iter().nth(option) else {
+            return app.say(t("notices.no_option"));
+        };
+        let done = match notice.kind {
+            NoticeKind::Question => "notices.done_question",
+            NoticeKind::Release => "notices.done_release",
+            NoticeKind::Security => "notices.done_security",
+        };
+        match app.source.answer_notice(&notice.id, option) {
+            Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", &word)])),
+            Err(_) => app.say(t("notices.refused")),
+        }
+        let left = app.source.notices().len();
+        if let Some(w) = app.win_mut() {
+            w.sel = w.sel.min(left.saturating_sub(1));
+        }
+    }
+}
+
+/// The answer keys of an item with their words, in the order of the options.
+fn answers(notice: &Notice) -> Vec<(String, String)> {
+    if notice.kind == NoticeKind::Question {
+        let numbered = notice.options.iter().enumerate();
+        return numbered.map(|(k, word)| ((k + 1).to_string(), word.clone())).collect();
+    }
+    let pair = |key: &str, word: &str| (key.to_owned(), t(word));
+    vec![pair("y", "notices.yes"), pair("n", "notices.no")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shot::{ctrl, press, render_text, sample_app, typed};
+    use ratatui::crossterm::event::KeyCode;
+
+    #[test]
+    fn three_items_are_answered_in_the_window() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        assert_eq!(app.source.notices().len(), 3);
+        press(&mut app, &[KeyCode::Down]);
+        typed(&mut app, "y");
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Notices));
+        assert_eq!(app.source.notices().len(), 2);
+        press(&mut app, &[KeyCode::Home]);
+        typed(&mut app, "y9");
+        assert_eq!(app.source.notices().len(), 2);
+        typed(&mut app, "1n");
+        assert!(app.source.notices().is_empty());
+        let shown = render_text(&mut app, 160, 48);
+        assert!(shown.contains(&t("notices.empty")));
+        assert!(shown.contains(&format!("{}0", t("shell.notices"))));
+    }
+
+    #[test]
+    fn enter_on_a_release_opens_the_project_card() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        let card = Page::Project("shop-bot".to_owned());
+        assert_eq!(app.win().map(|w| &w.page), Some(&card));
+    }
+}

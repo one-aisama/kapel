@@ -11,8 +11,9 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceId, PoolState};
 use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
-use kapel_model::UnitStatus;
+use kapel_model::{RunOutcome, UnitStatus};
 use kapel_runs::run::RunId;
+use kapel_wire::device::device_event;
 use kapel_wire::runevents::record_run_queued;
 use std::path::PathBuf;
 use std::process::Command;
@@ -81,7 +82,11 @@ fn serve(core: &mut Core, dir: &Dir) -> R<Driver> {
         config_text: "usage_assumed_percent = 10".into(),
         claude: dir.0.join("claude").to_string_lossy().into_owned(),
     };
-    Ok(build_driver(core, options)?)
+    let driver = build_driver(core, options)?;
+    // The build only adds the local device; the desk confirms nothing, so the test stands in for the check.
+    let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+    core.record(device_event("device_confirmed", &id, serde_json::json!({})))?;
+    Ok(driver)
 }
 
 fn of_kind<'a>(core: &'a Core, kind: &str) -> Vec<&'a Event> {
@@ -105,10 +110,10 @@ fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
     // The desk judges only runs that are already in the list.
     record_run_queued(&mut core, "sample", RunId(1), "U-1")?;
     let mut desk = DeviceDesk::open(&mut core, "sample", Box::new(Switch(Arc::new(true.into()))))?;
-    // The whole memory and the only core of the local card.
+    // More than the whole memory and every core of the local card, whatever this machine has.
     let full = Load {
-        used_memory_mib: 1,
-        busy_cores: 1,
+        used_memory_mib: u64::MAX,
+        busy_cores: u32::MAX,
         sessions: 1,
     };
     desk.loads.insert("local".into(), full);
@@ -174,9 +179,15 @@ fn a_lost_device_returns_its_run_and_stays_vanished_after_a_restart() -> R {
     let data = returned[0].data.as_ref().ok_or("no data")?;
     assert_eq!(
         (data["run"].to_string(), data["cause"].as_str()),
-        (run, Some("device_lost"))
+        (run.clone(), Some("device_lost"))
     );
-    assert!(of_kind(&core, "run_finished").is_empty());
+    // The feed settles the lost line in the same turn: its run is closed with no result.
+    let finished = of_kind(&core, "run_finished");
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert_eq!(
+        (finished[0].run.as_ref(), finished[0].outcome),
+        (Some(&run), Some(RunOutcome::NoResult))
+    );
     let state = State::from_events(core.events_after(0));
     assert_eq!(state.status_in("sample", "U-1"), Some(UnitStatus::Running));
 

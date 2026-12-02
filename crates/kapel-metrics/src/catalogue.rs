@@ -158,6 +158,7 @@ mod tests {
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
         assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
         assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
+        assert_eq!(crate::kind::TOKENS_USED, "tokens_used");
         assert_eq!(crate::kind::CODEMAP_BUILT, "codemap_built");
         assert_eq!(crate::kind::MERGE_FINISHED, "merge_finished");
         assert_eq!(crate::kind::RULE_VIOLATED, "rule_violated");

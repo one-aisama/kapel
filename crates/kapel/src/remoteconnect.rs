@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use kapel_core::core::Core;
-use kapel_device::{Kind, card_from_probe, missing_for_sessions, parse_ssh_devices, probe_over_ssh};
+use kapel_device::{card_from_probe, missing_for_sessions, parse_ssh_devices, probe_over_ssh};
 use kapel_wire::device::device_event;
 use serde_json::json;
 
+use crate::devjournal::card_data;
 use crate::remoteclone::RemoteRepo;
 
 /// The longest one probe step may take.
@@ -42,18 +43,7 @@ pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &st
         core.record(event).map_err(|error| error.to_string())?;
         return Err(format!("device {device_id} is rejected: {reason}"));
     }
-    let data = json!({
-        "os": format!("{:?}", card.os).to_lowercase(),
-        "os_version": card.os_version,
-        "memory_mib": card.memory_mib,
-        "cores": card.processor.cores,
-        "cpu_model": card.processor.model,
-        "programs": card.programs,
-        "env_version": card.env_version,
-        "projects": card.projects,
-        "kind": if card.kind == Kind::Cloud { "cloud" } else { "own" },
-    });
-    for (kind, data) in [("device_added", data), ("device_confirmed", json!({}))] {
+    for (kind, data) in [("device_added", card_data(&card)), ("device_confirmed", json!({}))] {
         core.record(device_event(kind, &card.id, data))
             .map_err(|error| error.to_string())?;
     }

@@ -113,12 +113,27 @@ pub fn blocked_event(gate: &Gate) -> Option<Event> {
     })
 }
 
+/// Adds `needs_owner` for an installed package that the drivers cannot repair: broken or newer (R-017).
+pub(crate) fn mark_owner(event: &mut Event, broken: bool, found: Option<Version>, expected: Version) {
+    let why = match found {
+        _ if broken => "broken",
+        Some(found) if found > expected => "newer",
+        _ => return,
+    };
+    if let Some(data) = event.data.as_mut().and_then(|data| data.as_object_mut()) {
+        data.insert("needs_owner".into(), why.into());
+    }
+}
+
 /// The driver's check on this device: installs now, and again after a block so that a later turn passes.
 pub(crate) fn driver_check(units: PathBuf, project: LocalProject) -> Result<EnvCheck, String> {
     ensure(&units, &project)?;
     let expected = package(&project)?.version;
     Ok(Box::new(move || {
-        let event = blocked_event(&check(&units, expected))?;
+        let mut event = blocked_event(&check(&units, expected))?;
+        let found = installed(&units);
+        let broken = found.is_err();
+        mark_owner(&mut event, broken, found.ok().flatten().map(|p| p.version), expected);
         if let Err(error) = ensure(&units, &project) {
             eprintln!("kapel serve: the environment package is not installed: {error}");
         }
@@ -176,6 +191,23 @@ mod tests {
         let data = event.data.unwrap_or_default();
         assert_eq!(data["reason"], "package version");
         assert_eq!(data["expected"], 2);
+    }
+
+    /// The `needs_owner` of the event the driver's check gives once `text` is the installed file.
+    fn needs_owner(name: &str, text: &str) -> serde_json::Value {
+        let units = dir(name);
+        let mut check = driver_check(units.clone(), project(2)).unwrap_or_else(|e| unreachable!("{e}"));
+        std::fs::write(file(&units), text).unwrap_or_else(|e| unreachable!("{e}"));
+        let data = check().and_then(|e| e.data).unwrap_or_else(|| unreachable!());
+        data["needs_owner"].clone()
+    }
+
+    #[test]
+    fn only_a_newer_or_broken_install_needs_the_owner() {
+        let text = |version| serde_json::to_string(&package(&project(version)).ok()).unwrap_or_default();
+        assert_eq!(needs_owner("owner-newer", &text(3)), "newer");
+        assert_eq!(needs_owner("owner-broken", "not json"), "broken");
+        assert_eq!(needs_owner("owner-older", &text(1)), serde_json::Value::Null);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::pages::{Page, Win, implementation};
-use crate::screen::home;
+use crate::screen::{home, slash};
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
@@ -71,8 +71,10 @@ impl App {
                 self.home_sel = item;
                 home::open_item(self, item);
             }
-            // The command list handles its clicks in a later unit.
-            Hit::Slash(_) => {}
+            Hit::Slash(row) => {
+                self.slash_sel = row;
+                slash::run(self);
+            }
         }
     }
 

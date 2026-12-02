@@ -11197,7 +11197,7 @@ what = """src/screen/slash.rs: the command table of the template (group Kapel: /
 id = "U-944"
 item = "P-038"
 title = "TUI footer hints and the keys help window"
-deps = ["U-943"]
+deps = ["U-1354"]
 files = ["crates/kapel-tui/src/screen/help.rs", "crates/kapel-tui/src/screen/footer.rs", "crates/kapel-tui/src/screen/mod.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -11217,7 +11217,7 @@ what = """src/pages/notices.rs and quit.rs (R-124): one window with every notice
 id = "U-946"
 item = "P-038"
 title = "TUI sessions page grouped by project"
-deps = ["U-945"]
+deps = ["U-1362"]
 files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -11227,7 +11227,7 @@ what = """src/pages/sessions.rs (R-126): live sessions grouped by project (centr
 id = "U-947"
 item = "P-038"
 title = "TUI session picker"
-deps = ["U-946"]
+deps = ["U-1379"]
 files = ["crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
 size = 70
 check = "cargo test -p kapel-tui"
@@ -11237,7 +11237,7 @@ what = """src/pages/switch.rs (R-123): sessions grouped by project tree, then sy
 id = "U-948"
 item = "P-038"
 title = "TUI settings window"
-deps = ["U-947"]
+deps = ["U-1381"]
 files = ["crates/kapel-tui/src/pages/settings.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
 size = 70
 check = "cargo test -p kapel-tui"
@@ -11267,7 +11267,7 @@ what = """src/pages/projects.rs (R-120): table project, system, live sessions, m
 id = "U-951"
 item = "P-038"
 title = "TUI project card: six tabs and the state tab"
-deps = ["U-950"]
+deps = ["U-1356"]
 files = ["crates/kapel-tui/src/pages/card.rs", "crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -11277,7 +11277,7 @@ what = """src/pages/card.rs: tabs State, Sessions, Structure, Jobs, Information,
 id = "U-952"
 item = "P-038"
 title = "TUI project card: sessions tab"
-deps = ["U-951"]
+deps = ["U-1376"]
 files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 80
 check = "cargo test -p kapel-tui"
@@ -11287,7 +11287,7 @@ what = """card/sessions.rs (R-126, R-127): live tree of the project with connect
 id = "U-953"
 item = "P-038"
 title = "TUI project card: structure tree with the journal of finished works"
-deps = ["U-952"]
+deps = ["U-1387"]
 files = ["crates/kapel-tui/src/pages/card/structure.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -11447,7 +11447,7 @@ what = """src/pages/folders.rs: shows the folder on the target device, sub-folde
 id = "U-969"
 item = "P-038"
 title = "TUI shot list of every page"
-deps = ["U-949", "U-968"]
+deps = ["U-1385", "U-968"]
 files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/shotlist.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -14988,7 +14988,7 @@ what = """R-120, R-137: the Live hook methods device_cards and machines get the 
 id = "U-1296"
 item = "P-037"
 title = "kapel serve: the metrics page knows the code rules of the served project"
-deps = ["U-1291", "U-1294"]
+deps = ["U-1291", "U-1358"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_metrics.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -15018,7 +15018,7 @@ what = """R-142: the Live hook becomes `start_creation_session(&mut self, core: 
 id = "U-1299"
 item = "P-037"
 title = "kapel feed: a hosted session of no unit journals no unit and ends no line"
-deps = ["U-1297"]
+deps = ["U-1368"]
 files = ["crates/kapel/src/feed.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -15284,7 +15284,7 @@ what = """R-062, R-083, R-008. In crates/kapel/src/devcheck.rs remove the made-u
 id = "U-1324"
 item = "P-047"
 title = "kapel: the device desk confirms nothing by itself and holds the line while the session device is unconfirmed"
-deps = ["U-1323", "U-1319"]
+deps = ["U-1323", "U-1360"]
 files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/devpool.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/device_desk.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -15466,7 +15466,7 @@ what = """R-063, R-064, R-115. New module kapel lostfeed.rs holding the logic, w
 id = "U-1342"
 item = "P-047"
 title = "a remote session cut off from its device is retried, not counted"
-deps = ["U-1341", "U-1339"]
+deps = ["U-1370", "U-1339"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -15506,7 +15506,7 @@ what = """R-060, R-061, R-063. New module kapel fleet.rs. `pub fn fleet(config_t
 id = "U-1346"
 item = "P-047"
 title = "the fleet harness: an executor goes to the picked device"
-deps = ["U-1343", "U-1344", "U-1345"]
+deps = ["U-1373", "U-1344", "U-1345"]
 files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
@@ -15526,7 +15526,7 @@ what = """R-057, R-058, R-005. DECISION: a reviewer always runs on the core (R-0
 id = "U-1348"
 item = "P-047"
 title = "the feed reads a hand-in from the device of its session"
-deps = ["U-1345", "U-1341"]
+deps = ["U-1345", "U-1370"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/remotefeed.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -15536,7 +15536,7 @@ what = """R-005, R-058, R-063. LocalFeed keeps one remote repository (with_remot
 id = "U-1349"
 item = "P-047"
 title = "the device desk offers its devices to the harness and holds a line no device can take"
-deps = ["U-1343", "U-1335"]
+deps = ["U-1373", "U-1335"]
 files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/drive.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -15561,3 +15561,393 @@ files = ["crates/kapel/tests/device_retry.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-063, R-064, R-115. New end-to-end test through build_driver, DeviceDesk and Driver::turn in the style of crates/kapel/tests/device_desk.rs: two ssh devices over a stand-in ssh script (it runs its last argument with sh -c on this machine and exits 255 for a device whose marker file exists), connected with kapel::localdevices::connect_device, with different roots; the stand-in claude reads its input and never answers. A meter of the test answers idle for both ssh devices and full for `local`. device_probe_secs, device_silent_secs and device_load_secs small through the journal's settings; the sign of life is fleet::FleetAlive. Expected: the line starts on one ssh device; its marker is set: device_vanished, run_returned, the run finished with no result, then a new run_started on the OTHER ssh device; the unit is still Running and has no red attempt and no stuck status. Deadline on every wait. Linux only. If the test shows a defect in the wired code, fix it in the smallest way and add that file to the unit. Keep the test compact (about 100 lines): one case."""
+
+# ---------- cut of U-943 by the center: over the size limit (253 lines, limit 150). U-943 dropped; its draft is on unit/U-943.
+
+[[unit]]
+id = "U-1352"
+item = "P-038"
+title = "TUI command list: table, matching and drawing above the input"
+deps = ["U-942"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/slash.rs: the command table of the template (group Kapel: /menu, /project [name], /project <name> structure, /project <name> jobs, /sessions, /processes, /connect, /system, /notifications, /settings, /quit; group of the harness: /compact, /context, /usage, /model) with a harness flag, active, matching, and the list drawn above the input with count and Slash hits; descriptions are locale keys in the shell files. No keys and no run yet. Test: the list is drawn for a typed prefix. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1353"
+item = "P-038"
+title = "TUI command list: keys and running the Kapel commands"
+deps = ["U-1352"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/mouse.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """In src/screen/slash.rs: its keys (up, down, Tab, Enter, Esc) used by src/screen/input.rs, a click on a Slash hit in src/mouse.rs, and run of the Kapel commands: each opens its page; /project <name> [sessions|structure|jobs|info|settings] opens that card tab, without a name the tab of the current session's project or the project list; unknown command says so. Tests: each Kapel command opens its page; /project shop-bot structure opens tab 2; unknown command says so. Harness commands do nothing yet. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1354"
+item = "P-038"
+title = "TUI command list: harness commands go to the session"
+deps = ["U-1353"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """In src/screen/slash.rs: harness commands (with the slash in the name) go to WorkSource::session_command for the current session; a refused command stays in the input line and the refusal is shown as a toast. Test: a refused harness command stays in the input. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
+
+# ---------- cut of U-950 by the center: over the size limit (163 lines, limit 150). U-950 dropped; its draft is on unit/U-950.
+
+[[unit]]
+id = "U-1355"
+item = "P-038"
+title = "TUI project list: table, state, new-project row and Enter"
+deps = ["U-939"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/mod.rs", "locales/tui/projects.ru.toml", "locales/tui/projects.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/projects.rs (R-120): table project, system, live sessions, main branch, state at the right edge; a last row for a new project (resets the draft and opens Page::NewProject); Enter opens the card on its first tab; the page has a crumb (the title text of the template). In src/pages/mod.rs change the every-page test so that it no longer requires an empty crumb. No search and no filter yet. Tests with sample_app: rows, Enter opens the card, the new-project row. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-950 (`git show unit/U-950:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1356"
+item = "P-038"
+title = "TUI project list: search and the active/archived filter"
+deps = ["U-1355"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.ru.toml", "locales/tui/projects.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """In src/pages/projects.rs: search by the typed query, and 'f' cycles the filter all, active, archived, with the filter label in the view. Tests: filter and search. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-950 (`git show unit/U-950:<path>`); take only this part."""
+
+# ---------- cut of U-1294 by the center: over the size limit (182 lines, limit 150). U-1294 dropped; its draft is on unit/U-1294.
+
+[[unit]]
+id = "U-1357"
+item = "P-037"
+title = "kapel serve: the live hook writes what an archive stopped into the feed's stops"
+deps = ["U-1293"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-134: HostLive keeps the default left_queue, and its close_sessions closes the processes without telling the feed, which then treats the end as a lost session. The Driver keeps the OwnerStops of its feed (feed.stops(), set in crates/kapel/src/serve.rs build_with before the feed is boxed; accessor on Driver), serve::pages gives it to HostLive with a builder method, and HostLive then writes close_sessions and left_queue into it (the feed applies them at its next turn); without stops close_sessions stays as today. A unit test that left_queue and close_sessions land in the stops. No end-to-end test here."""
+
+[[unit]]
+id = "U-1358"
+item = "P-037"
+title = "kapel serve: an archive through the socket ends the session without losing it"
+deps = ["U-1357"]
+files = ["crates/kapel/tests/page_archive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-134: end-to-end test in a new file crates/kapel/tests/page_archive.rs: with a hosted stand-in session in the served project, Action::ArchiveProject through the real socket ends the session and the journal gets no session_dropped and no executor_gave_up event for it. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the test file well under 150 lines."""
+
+# ---------- cut of U-1319 by the center: SC-80d: over the size limit (164 added lines, limit 150). U-1319 dropped; its draft is on unit/U-1319.
+
+[[unit]]
+id = "U-1359"
+item = "P-009"
+title = "kapel: a unit withheld for a package only the owner can repair adds an inbox item"
+deps = ["U-1318"]
+files = ["crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083, R-017, R-124. In crates/kapel/src/drive.rs, when the environment gate records a withheld answer whose data has the key needs_owner (values broken, newer), add an inbox item of kind DeviceNeeded for the driver's project unless one with the same id still waits; the id is built from the device, the needs_owner value and the package version; the title uses neutral nouns; a failed journal write prints one stderr line. Add one unit test in the test module of drive.rs (not in the draft; keep it under 45 lines, reuse the existing helpers of the withheld test): a scripted check answering twice with needs_owner newer gives exactly one inbox_item_added; an answer without the key gives none."""
+
+[[unit]]
+id = "U-1360"
+item = "P-009"
+title = "kapel: end to end, a newer or broken environment package is listed in the notifications"
+deps = ["U-1359"]
+files = ["crates/kapel/tests/env_notice.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-083, R-124. New file crates/kapel/tests/env_notice.rs (cfg(target_os = "linux"), sample project and stand-in claude as in tests/env_version.rs): a newer installed package gives, after several driver turns, no started unit and exactly one entry in the page Query::Notifications of kapel_pages::backend::Backend (kapel_pages::live::NoLive) naming the package; a broken installed file gives one such entry too. The older-package case is not repeated here. The file must stay under 100 added lines without comments and blank lines: one table of two cases and one helper; the draft's file is 129 lines, trim it."""
+
+# ---------- cut of U-945 by the center: over the size limit (179 lines, limit 150). U-945 dropped; its draft is on unit/U-945.
+
+[[unit]]
+id = "U-1361"
+item = "P-038"
+title = "TUI notifications window"
+deps = ["U-944"]
+files = ["crates/kapel-tui/src/pages/notices.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/notices.rs: the notifications window of the template with its crumb, rows, answer keys and hints, texts in locales/tui/notices.ru.toml and notices.en.toml. Tests: the two notifications tests of the draft. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-945 (`git show unit/U-945:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1362"
+item = "P-038"
+title = "TUI quit window"
+deps = ["U-1361"]
+files = ["crates/kapel-tui/src/pages/quit.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """src/pages/quit.rs: the quit window of the template, with the quit keys in the notices locale files. Test: the quit window test of the draft. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-945 (`git show unit/U-945:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73B: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-1363"
+item = "P-038"
+title = "TUI every-page test checks the crumbs again"
+deps = ["U-1356", "U-1362"]
+files = ["crates/kapel-tui/src/pages/mod.rs"]
+size = 30
+check = "cargo test -p kapel-tui"
+what = """In src/pages/mod.rs the every-page test only calls crumb() and asserts nothing since pages gained crumbs: with the offline source assert for each Page variant that implementation() gives the page's own behaviour, e.g. that a page with a crumb returns its locale text and a stub page returns an empty one. A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1364"
+item = "P-038"
+title = "TUI command list tests: a click on a row and /project with a tab and no name"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/screen/slash.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """Tests only, in src/screen/slash.rs: a click on a Slash hit of a drawn frame runs that command; '/project structure' typed without a name opens that tab for the current session's project. A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1365"
+item = "P-038"
+title = "TUI job state label test fails on a missing locale key"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/data/processes.rs"]
+size = 15
+check = "cargo test -p kapel-tui"
+what = """In the test of src/data/processes.rs also assert that each JobState label differs from its locale key, since t() returns the key itself when it is missing. A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1366"
+item = "P-038"
+title = "TUI sample owner's word test checks the stored note"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/sample/card.rs"]
+size = 30
+check = "cargo test -p kapel-tui"
+what = """Tests only, in src/sample/card.rs: after set_owner_word the structure of that project shows the new note on that work; cycle_link_effort changes medium to high (read through card_info). A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+# ---------- cut of U-1297 by the center: over the size limit (173 lines, limit 150). U-1297 dropped; its draft is on unit/U-1297.
+
+[[unit]]
+id = "U-1367"
+item = "P-037"
+title = "kapel serve: device cards and machines behind the live hook"
+deps = ["U-1295", "U-1296"]
+files = ["crates/kapel/src/pagesdevices.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-120, R-137: new file crates/kapel/src/pagesdevices.rs (module in lib.rs): cards = crate::devcard::cards_from_events(events, served project); machines = one kapel_link::Machine per device of the journal (state words as kapel_pages::connect::devices gives them), busy = the number of running runs on it in the run list rebuilt from the journal (crate::runmirror::RunMirror::from_events), memory_total_mb from its card except for the local device, whose card holds placeholders; a figure nothing measures stays absent. crates/kapel/src/pageslive.rs overrides machines and device_cards. A short unit test in pagesdevices.rs on a temp journal (an ssh device with memory, the local device without); no socket test here."""
+
+[[unit]]
+id = "U-1368"
+item = "P-037"
+title = "kapel serve: devices on the processes page, withdrawn and reconnected through the socket"
+deps = ["U-1367"]
+files = ["crates/kapel/tests/page_devices.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-120, R-137: end-to-end test in a new file crates/kapel/tests/page_devices.rs through the real socket: the processes page shows a journaled ssh device with its memory and a running run as busy; withdraw and reconnect of that device through the socket succeed. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the file under 150 lines."""
+
+# ---------- cut of U-1341 by the center: over the size limit (153 lines, limit 150). U-1341 dropped; its draft is on unit/U-1341.
+
+[[unit]]
+id = "U-1369"
+item = "P-047"
+title = "the sessions of a lost line are closed and marked finished"
+deps = ["U-1338", "U-1340", "U-1337"]
+files = ["crates/kapel/src/lostfeed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. New public module kapel lostfeed.rs: `pub fn signals(core: &mut Core, project: &str, host: &Host, finished: &mut HashSet<String>) -> Vec<Signal>`: lostline::settle_lost with setting device_loss_retries (kapel_wire::settingslog::settings_from_events, else the default); for each Retry or GiveUp, the host sessions of that unit on that device (kapel_sessions::Registry: project matches, record.device is the device, state not terminal, and a journal event of the session names the unit) are closed with host.close and put into finished; GiveUp also adds Signal::NoHandIn for the unit; a settle error prints one stderr line and gives no signal. Not yet hooked into the feed. One test only (unix): a retried unit has its session closed and marked finished and gives no signal. Draft: the dropped unit's code is on branch unit/U-1341 (`git show unit/U-1341:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1370"
+item = "P-047"
+title = "the feed settles the lost lines before the resume"
+deps = ["U-1369"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs", "crates/kapel/tests/device_desk.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. In LocalFeed::signals of feed.rs call lostfeed::signals before the resume signals and append the resume's to its result, so that a retried unit is given out by resume::Resume::signals in the same or the next turn. Adjust the lost-device test of tests/device_desk.rs: the lost run is now closed with no result and the unit stays Running. Add to lostfeed.rs the test that a unit out of retries (device_loss_retries 0) has its session closed and gives NoHandIn, and show in a test that the resume then signals a Rework for a retried unit even after it had already recovered. Draft: the dropped unit's code is on branch unit/U-1341 (`git show unit/U-1341:<path>`); take only this part."""
+
+# ---------- cut of U-1343 by the center: over the size limit (196 lines, limit 150). U-1343 dropped; its draft is on unit/U-1343.
+
+[[unit]]
+id = "U-1371"
+item = "P-047"
+title = "the offer of the desk and the pick of a device"
+deps = []
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-067, R-115. New public module kapel placer.rs: the desk offers, the harness picks. `pub struct Offer { pub views: Vec<DeviceView>, pub cards: BTreeMap<String, DeviceCard>, pub running: BTreeMap<String, usize>, pub avoid: BTreeMap<String, Vec<String>>, pub min_free_cpu: u8 }` (Default) and `#[derive(Clone, Default)] pub struct Placer` (Arc<Mutex<Offer>> inside; a poisoned lock is taken over) with `publish(offer)` and `pick(&self, project, unit) -> Result<String, String>`: the views whose card admits the project (kapel_device::fit::admits) and fit default requirements (kapel_runs::device::fit == Fits); devices in avoid[unit] are used only when no other fits; among those the fewest running runs, then the name; the picked device's running count goes up by one in the offer, so two picks of one turn spread. No fitting device: an error saying that no device can take the line. Only two tests: fewest runs then name with picks spreading; an avoided device used only when no other fits. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1372"
+item = "P-047"
+title = "the placer says whether a device can take a line"
+deps = ["U-1371"]
+files = ["crates/kapel/src/placer.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-067, R-068. In placer.rs add `pub fn can_take(&self, project: &str) -> bool`: true when some device of the offer would be picked for the project. Tests: only a device that admits the project and has free processor takes a line (pick and can_take, also for another project); a poisoned lock is taken over. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1373"
+item = "P-047"
+title = "the devices a unit should avoid, read from the journal"
+deps = ["U-1372"]
+files = ["crates/kapel/src/placer.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-064, R-115, R-063. In placer.rs add `pub fn avoided(events: &[Recorded], project: &str) -> BTreeMap<String, Vec<String>>`: per unit the devices of the run_returned events of its runs (data.run matched to run_queued of the project), except returns older than a later device_confirmed of that device. One test: returns are avoided per unit, another project's run is not counted, a confirmation lifts the avoidance, a later return restores it. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
+
+# ---------- cut of U-951 by the center: cut before work, likely over the size limit (SC-73c). U-951 dropped; cut before work.
+
+[[unit]]
+id = "U-1374"
+item = "P-038"
+title = "TUI project card: tabs, crumb, hints and archive"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/pages/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/card.rs (R-120): tabs State, Sessions, Structure, Jobs, Information, Settings in this order, crumb without the tab on top, hints per tab, 'a' twice archives the project through ProjectsSource and goes back. Tests: tab names and order, switching all tabs keeps the window rectangle, archive needs two presses. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs project card)."""
+
+[[unit]]
+id = "U-1375"
+item = "P-038"
+title = "TUI project card State tab: sessions and tokens"
+deps = ["U-1374"]
+files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/card/state.rs (R-127): session counts by state (approval accented when above zero), central session and its context, token use by model with bars. Tests: counts and bars from the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs state_rows)."""
+
+[[unit]]
+id = "U-1376"
+item = "P-038"
+title = "TUI project card State tab: project block"
+deps = ["U-1375"]
+files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 65
+check = "cargo test -p kapel-tui"
+what = """In src/pages/card/state.rs (R-127): main branch, works of the structure in progress and waiting, job counts active, queued and failed. Test: the numbers follow the sample structure and jobs. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs state_rows)."""
+
+# ---------- cut of U-946 by the center: cut before work, likely over the size limit (SC-73c). U-946 dropped; cut before work.
+
+[[unit]]
+id = "U-1377"
+item = "P-038"
+title = "TUI sessions page: live sessions grouped by project"
+deps = ["U-1362"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """src/pages/sessions.rs (R-126): live sessions grouped by project (central with project and context, sub-sessions and lines under it as a tree, no role words), then system sessions and outside sessions, columns session, project, context, state; hints. Tests: grouping and order, no finished session among the live rows. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
+
+[[unit]]
+id = "U-1378"
+item = "P-038"
+title = "TUI sessions page: journal, search and Enter"
+deps = ["U-1377"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """In src/pages/sessions.rs: the journal of finished sessions below the live ones, search by name and project with its empty texts, Enter makes the selected session the work area. Tests: finished only in the journal, search filters, Enter opens. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
+
+[[unit]]
+id = "U-1379"
+item = "P-038"
+title = "TUI sessions page: peek and answer"
+deps = ["U-1378"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In src/pages/sessions.rs: Space peeks at the selected session in the panel (name, connection and folder, last answer, question with numbered answer keys or a no-question text), digits answer from the peek through the source, hints change while peeking. Test: a peek answer closes the question. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
+
+# ---------- cut of U-947 by the center: cut before work, likely over the size limit (SC-73c). U-947 dropped; cut before work.
+
+[[unit]]
+id = "U-1380"
+item = "P-038"
+title = "TUI session picker rows"
+deps = ["U-1379"]
+files = ["crates/kapel-tui/src/pages/switch.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """src/pages/switch.rs (R-123): sessions grouped by project tree, then system and outside ones, each with device and folder and state; columns and hints of the template. Test: groups and order. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs picker)."""
+
+[[unit]]
+id = "U-1381"
+item = "P-038"
+title = "TUI session picker: open on the current session and choose"
+deps = ["U-1380"]
+files = ["crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """src/pages/switch.rs and App::open_switch in src/app.rs: the picker opens with the selection on the current session; Enter makes the chosen one the work area. Test: Ctrl+S, two down, Enter: the top line shows the new place. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs picker)."""
+
+# ---------- units added by a sub-center for item P-047: SC-80d: non-blocking review notes of the local device check units
+
+[[unit]]
+id = "U-1382"
+item = "P-047"
+title = "kapel: the local device check applies one time limit to every probe, and its journal test cleans up"
+deps = []
+files = ["crates/kapel/src/devcheck.rs"]
+size = 35
+check = "cargo test -p kapel"
+what = """R-062, R-051. Review notes, crates/kapel/src/devcheck.rs only: (1) check_commands takes a limit for the program probes, but its call of probe_this_device uses PROBE_LIMIT; pass the limit parameter, so one limit bounds every probe of the check (keep the hanging claude test meaningful). (2) the test that records a rejected outcome into a journal leaves its temp folder behind when an assert fails and does not clear a stale folder of the same process id: use a drop guard and remove a stale folder first. Its pool assertion would also hold for a device with no outcome at all: assert as well that the journal holds exactly one device_rejected of local with the expected reason, if the test does not already."""
+
+[[unit]]
+id = "U-1383"
+item = "P-047"
+title = "kapel: one function gives the journal data of a device card"
+deps = []
+files = ["crates/kapel/src/devjournal.rs", "crates/kapel/src/remoteconnect.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-061, R-051. Review notes: the block that turns a DeviceCard into the data of device_added is copied in crates/kapel/src/remoteconnect.rs and crates/kapel/src/devjournal.rs. Keep one pub(crate) function (in devjournal.rs) and use it in both; the written data does not change. In the test of devjournal.rs the temp folder is not removed when an assert fails: use a drop guard."""
+
+# ---------- cut of U-949 by the center: cut before work, likely over the size limit (SC-73c). U-949 dropped; cut before work.
+
+[[unit]]
+id = "U-1384"
+item = "P-038"
+title = "TUI Russian keyboard layout mapping"
+deps = ["U-948"]
+files = ["crates/kapel-tui/src/layout.rs", "crates/kapel-tui/src/lib.rs", "locales/tui/keys.ru.toml", "locales/tui/keys.en.toml", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-128: src/layout.rs maps a character of the Russian layout to the Latin character on the same physical key, with the two rows of characters as strings in locales/tui/keys.ru.toml and keys.en.toml (identical in both; no Cyrillic in code: tests read the strings from the locale). Add the module in src/lib.rs. Tests: letters of both rows map, other characters stay. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/app.rs keys)."""
+
+[[unit]]
+id = "U-1385"
+item = "P-038"
+title = "TUI command keys work in the Russian layout"
+deps = ["U-1384"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/slash.rs", "locales/tui/keys.ru.toml", "locales/tui/keys.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-128: command keys (page actions, Ctrl combinations, command names after '/', y and n, digits stay) go through src/layout.rs in src/keys.rs and src/screen/slash.rs; text entry (input line text, search, forms, edits) keeps the typed characters. Tests on 5 pages: the page's letter keys in the Russian layout give the same result as in the Latin one; typed text is not changed. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/app.rs keys)."""
+
+# ---------- cut of U-952 by the center: cut before work, likely over the size limit (SC-73c). U-952 dropped; cut before work.
+
+[[unit]]
+id = "U-1386"
+item = "P-038"
+title = "TUI project card Sessions tab: live tree"
+deps = ["U-1376"]
+files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """src/pages/card/sessions.rs (R-126, R-127): live tree of the project with connection on the central row, context and state; no role words. Tests: tree shape, no role words. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs sessions_rows and tree)."""
+
+[[unit]]
+id = "U-1387"
+item = "P-038"
+title = "TUI project card Sessions tab: journal and Enter"
+deps = ["U-1386"]
+files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In src/pages/card/sessions.rs: the journal of finished sessions with how they ended; Enter opens the selected session as the work area. Tests: earlier central sessions only in the journal, Enter opens. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs sessions_rows)."""
