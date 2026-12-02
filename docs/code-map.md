@@ -288,6 +288,7 @@
 | `crates/kapel-tui/src/draw/window.rs` | Window rectangle and frame (R-121, R-129). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
+| `crates/kapel-tui/src/sample/cardinfo.rs` | Sample information of the project card: folders, tokens, links and systems. |
 | `crates/kapel-tui/src/sample/devices.rs` | Sample data of the devices. |
 | `crates/kapel-tui/src/sample/harness.rs` | Sample data of the harness. |
 | `crates/kapel-tui/src/sample/mod.rs` | Sample data: stand-in content for every area. |
