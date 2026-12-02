@@ -49,6 +49,7 @@ pub mod runneeds;
 pub mod runorder;
 pub mod runplace;
 pub mod runwait;
+pub mod runparts;
 pub mod serve;
 pub mod sessiontask;
 pub mod stop;
