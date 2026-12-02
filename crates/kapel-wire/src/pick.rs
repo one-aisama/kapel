@@ -2,7 +2,7 @@
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::skeletongate::awaits_skeleton;
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
@@ -19,14 +19,14 @@ fn statuses(core: &Core) -> HashMap<String, UnitStatus> {
 }
 
 /// Puts every plan unit that has no status in the journal into the list, in plan order (R-091).
-pub fn enlist(core: &mut Core, plan: &PlanFile) -> Result<(), MoveRecordError> {
+pub fn enlist(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), MoveRecordError> {
     let known = statuses(core);
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
     };
     for u in plan.units.iter().filter(|u| !known.contains_key(&u.id)) {
-        record_move(core, &u.id, UnitStatus::InList, Role::Program, &proof)?;
+        record_move_in(core, project, &u.id, UnitStatus::InList, Role::Program, &proof)?;
     }
     Ok(())
 }
@@ -61,7 +61,7 @@ pub(crate) fn record_system(core: &mut Core, project: &str, unit: &str) -> Resul
 /// a usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
 /// (R-091, R-039, R-110, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
-    enlist(core, ctx.plan)?;
+    enlist(core, ctx.project, ctx.plan)?;
     let mut picked = Picked {
         unit: None,
         refused: Vec::new(),
@@ -78,6 +78,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
     for id in ready {
         let result = give_out_next(
             core,
+            ctx.project,
             ctx.plan,
             id,
             ctx.inputs,
@@ -139,7 +140,7 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
         let plan = parse_plan(PLAN).unwrap();
         let opened = core.events_after(0).len();
-        enlist(&mut core, &plan).unwrap();
+        enlist(&mut core, "demo", &plan).unwrap();
         let moved: Vec<_> = core.events_after(0)[opened..]
             .iter()
             .map(|r| r.event().unit.as_deref())
@@ -148,7 +149,7 @@ mod tests {
         assert_eq!(statuses(&core)["U-1"], UnitStatus::InList);
         assert_eq!(statuses(&core)["U-2"], UnitStatus::InList);
         let before = core.events_after(0).len();
-        enlist(&mut core, &plan).unwrap();
+        enlist(&mut core, "demo", &plan).unwrap();
         assert_eq!(core.events_after(0).len(), before);
     }
 
@@ -177,6 +178,34 @@ mod tests {
         let second = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         assert_eq!(second.unit, None);
         assert!(second.refused.is_empty());
+    }
+
+    #[test]
+    fn enlist_and_give_out_events_carry_the_given_project() {
+        let dir = TestDir::new("pick", "project").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let plan = parse_plan(PLAN).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
+        let moves: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .filter(|e| e.unit.is_some() && e.kind.starts_with("status"))
+            .collect();
+        assert_eq!(moves.len(), 3);
+        assert!(moves.iter().all(|e| e.project == "demo"));
     }
 
     #[test]

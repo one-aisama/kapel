@@ -2,7 +2,7 @@
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::merge::{record_failure_by, record_merge_by};
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move, record_move_in};
 use kapel_core::core::Core;
 use kapel_journal::State;
 use kapel_merge::queue::{Admitted, Failed};
@@ -47,6 +47,7 @@ pub fn apply_merge_failure(
 #[allow(clippy::too_many_arguments, reason = "the signature is fixed by the unit task")]
 pub fn finish_and_give_out(
     core: &mut Core,
+    project: &str,
     plan: &PlanFile,
     unit_id: &str,
     full_run_green: bool,
@@ -59,7 +60,7 @@ pub fn finish_and_give_out(
         merged: true,
         full_run_green,
     };
-    record_move(core, unit_id, UnitStatus::Done, Role::Program, &proof)?;
+    record_move_in(core, project, unit_id, UnitStatus::Done, Role::Program, &proof)?;
     let statuses: HashMap<String, UnitStatus> = core
         .units()
         .into_iter()
@@ -67,7 +68,7 @@ pub fn finish_and_give_out(
         .collect();
     let mut results = Vec::new();
     for id in ready_units(plan, &statuses) {
-        let result = give_out_next(core, plan, id, inputs, reading, settings, running_subcenters);
+        let result = give_out_next(core, project, plan, id, inputs, reading, settings, running_subcenters);
         results.push((id.to_string(), result));
     }
     Ok(results)
@@ -192,6 +193,7 @@ mod tests {
         let reading = UsageReading { percent };
         let done = finish_and_give_out(
             &mut core,
+            "demo",
             &plan,
             "U-1",
             green,

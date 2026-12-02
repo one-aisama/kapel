@@ -1,6 +1,6 @@
 //! Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016).
 
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use crate::usageguard::{check_usage, give_out};
 use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
@@ -36,8 +36,10 @@ impl From<MoveRecordError> for GiveOutError {
 }
 
 /// Checks usage, then the give-out conditions; on success records the unit as running (R-091, R-039).
+#[allow(clippy::too_many_arguments, reason = "the signature is fixed by the unit task")]
 pub fn give_out_next(
     core: &mut Core,
+    project: &str,
     plan: &PlanFile,
     unit_id: &str,
     inputs: &GiveOutInputs,
@@ -61,7 +63,7 @@ pub fn give_out_next(
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit_id, UnitStatus::Running, Role::Program, &proof)?;
+    record_move_in(core, project, unit_id, UnitStatus::Running, Role::Program, &proof)?;
     Ok(())
 }
 
@@ -90,12 +92,13 @@ mod tests {
             full_run_green: false,
         };
         for id in ["U-0", "U-1"] {
-            record_move(&mut core, id, UnitStatus::InList, Role::Program, &proof).unwrap();
+            record_move_in(&mut core, "demo", id, UnitStatus::InList, Role::Program, &proof).unwrap();
         }
         let plan = parse_plan(&PLAN.replace("DEPS", deps)).unwrap();
         let before = core.events_after(0).len();
         let result = give_out_next(
             &mut core,
+            "demo",
             &plan,
             "U-1",
             &inputs(),
