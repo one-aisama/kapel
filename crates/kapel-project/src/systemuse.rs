@@ -73,9 +73,9 @@ pub fn units_at_work(system: &str, events: &[Recorded]) -> Vec<String> {
         .collect();
     let names: BTreeSet<String> = given
         .into_iter()
-        .filter(|(_, unit)| {
+        .filter(|(project, unit)| {
             state
-                .status(unit)
+                .status_in(project, unit)
                 .is_some_and(|status| !matches!(status, InList | Done | Dropped))
         })
         .filter(|(project, unit)| system_of_unit(project, unit, events).as_deref() == Some(system))
@@ -196,6 +196,40 @@ mod tests {
         assert_eq!(units_at_work("docs", &events), ["p/U-again"]);
         events = append(archive_project("gone", &events, who(Role::Owner)).map_err(|e| format!("{e:?}"))?)?;
         assert_eq!(units_at_work("web", &events), ["p/U-merged", "p/U-queue", "p/U-run"]);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn units_at_work_do_not_mix_projects_sharing_a_unit_id() -> Result<(), Box<dyn std::error::Error>> {
+        let (package, _, store) = two_systems()?;
+        let dir = std::env::temp_dir().join(format!("kapel-project-sharedunit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("journal.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut journal = Journal::open(&path)?;
+        let mut append = |event: Event| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+            journal.append(event)?;
+            Ok(read_all(&path)?.events)
+        };
+        let mut events = Vec::new();
+        for (number, name) in (1..).zip(["a", "b"]) {
+            let reg = register(number, name, ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+            events = append(registration_event(&reg, who(Role::Owner))?)?;
+            let switched = switch_system(name, &events, who(Role::Owner), "web", &store);
+            events = append(switched.map_err(|e| format!("{e:?}"))?)?;
+        }
+        // Project "a" runs U-1; project "b" has U-1 done.
+        for (project, last) in [("a", "running"), ("b", "done")] {
+            let record = given_out_event(project, "U-1", &events).ok_or("no record")?;
+            append(record.clone())?;
+            events = append(Event {
+                kind: STATUS_KIND.into(),
+                data: Some(json!({"status": last})),
+                ..record
+            })?;
+        }
+        assert_eq!(units_at_work("web", &events), ["a/U-1"]);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
