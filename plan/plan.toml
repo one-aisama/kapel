@@ -13902,3 +13902,15 @@ files = ["crates/kapel-wire/src/helpwire.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-089. In helpwire.rs add judge(core, project, check, limit_percent: u32) -> after a mark: builds helpcount::CheckStats from the journal counts, finds the element of that id among the checks of the systems in the journal (systemword::systems_from_journal), evaluates with helpcount::evaluate. SwitchOff: switch the element off with SystemStore::switch_element (Actor::Center), journal its system_changed event the way other system changes are journaled in this crate, and record the check_switched_off record. SecurityProtected: record security_check_needs_fix only. A check already disabled is not switched again. mark_not_helped calls judge with helpcount::DEFAULT_LIMIT_PERCENT. Tests: 11 marks of 100 triggers switch a quality check off with a record and system_checks no longer lists it; 10 of 100 does nothing; a security check stays on and gets the needs-fix record."""
+
+# ---------- units added by a sub-center for item P-043: SC-82: the revert branch must work with older git (Windows)
+
+[[unit]]
+id = "U-1196"
+item = "P-043"
+title = "kapel-wire: the revert branch works with the git versions Kapel meets"
+deps = []
+files = ["crates/kapel-wire/src/rollbackbranch.rs"]
+size = 80
+check = "cargo test -p kapel-wire rollbackbranch"
+what = """R-082, defect of U-1101: git merge-tree with --merge-base is refused by older git (the Windows device) so both tests fail there. Replace it in revert_branch by a form every git of the last years has: make a temporary detached worktree of the main tip in a new folder under the system temp folder (hooks off as in mergerun::prepare_merge), run git merge-recursive <bad_commit> -- HEAD <good_commit> in it (exit status 1 with unmerged files is a conflict; any other failure is a git error), then git write-tree, commit-tree with parent tip as now, update-ref as now, and always remove the worktree (worktree remove --force, then prune). A conflict still creates no branch. Keep all other behaviour, names and tests; the two existing tests must pass on Linux and Windows (the verification on Windows is the center's: wincheck.sh test -p kapel-wire rollbackbranch)."""
