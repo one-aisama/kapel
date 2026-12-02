@@ -16601,3 +16601,15 @@ files = ["crates/kapel/tests/page_create.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-142: end-to-end test in a new file crates/kapel/tests/page_create.rs: Action::CreateProject through the real socket with a stand-in claude program starts it in the chosen folder, the journal holds the session and no creation_session_failed; a chosen folder that does not exist leaves that event with the reason. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the file under 150 lines."""
+
+# ---------- units added by a sub-center for item P-037: SC-74d: review note of U-1442, one package notice per project
+
+[[unit]]
+id = "U-1448"
+item = "P-037"
+title = "The environment package notice is one per project"
+deps = []
+files = ["crates/kapel/src/drive.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-017, R-099 (review note of U-1442): in crates/kapel/src/drive.rs the id of the owner's environment package notice names the device, the fault and the version but not the project, and waiting items and their answers are matched by id alone, so the same fault on one device in a second project of the same journal adds no item for that project. Make the id name the project too, keeping the withdrawal after a passing check limited to the driver's own project and device (a device name that is the start of another device name must still not match). Test: two projects with the same fault on one device each get a waiting item; a passing check of one withdraws only its own."""
