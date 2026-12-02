@@ -71,6 +71,7 @@ mod tests {
     use crate::mergeapply::apply_merge;
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
+    use kapel_journal::State;
     use kapel_merge::queue::{AdmitError, Entry};
     use kapel_model::UnitStatus::{AtGate, InList, InMergeQueue, Merged, Running};
     use kapel_plan::MoveProof;
@@ -149,9 +150,9 @@ mod tests {
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
         let admitted = admit_checked(&mut core, "demo", &mut queue, &check("m0"), true, &tree)
             .map_err(|error| format!("{error:?}"))?;
-        apply_merge(&mut core, "p", &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
-        let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
-        assert_eq!(statuses, vec![Some(Merged)]);
+        apply_merge(&mut core, "demo", &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("demo", "U-1"), Some(Merged));
         assert_eq!(refusals(&core).len(), 1);
         Ok(())
     }
