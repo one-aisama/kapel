@@ -20,6 +20,7 @@ pub mod harness;
 pub mod host;
 pub mod journalgate;
 pub mod localconfig;
+pub mod localdevices;
 mod localos;
 pub mod mergejob;
 pub mod ownerstops;
