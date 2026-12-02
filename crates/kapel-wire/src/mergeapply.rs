@@ -84,7 +84,7 @@ pub fn finish_and_give_out(
 mod tests {
     use super::*;
     use crate::mergetestmap::FreshMapTree;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Running};
     use kapel_merge::mapqueue::admit_fresh_map;
@@ -92,7 +92,7 @@ mod tests {
 
     type R = Result<(), MoveRecordError>;
 
-    fn setup(name: &str, steps: &[UnitStatus]) -> Result<(TestDir, Core, Queue, Check), MoveRecordError> {
+    fn setup(name: &str, project: &str, steps: &[UnitStatus]) -> Result<(TestDir, Core, Queue, Check), MoveRecordError> {
         let dir =
             TestDir::new("mergeapply", name).map_err(|e| kapel_core::core::CoreError::JournalFault(e.to_string()))?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
@@ -100,7 +100,7 @@ mod tests {
         for i in 1..=2 {
             let unit = format!("U-{i}");
             for s in steps {
-                record_move(&mut core, &unit, *s, Role::Program, &PROOF)?;
+                record_move_in(&mut core, project, &unit, *s, Role::Program, &PROOF)?;
             }
             let entry = Entry {
                 unit,
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn admitted_units_show_merged_and_events_keep_merge_order() -> R {
-        let (_dir, mut core, mut q, check) = setup("ok", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("ok", "p", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
         apply_merge(&mut core, "p", &adm, &HashMap::new())?;
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn failure_rolls_back_the_removed_unit_and_records_merge_failed() -> R {
-        let (_dir, mut core, mut q, check) = setup("fail", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("fail", "p", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
         apply_merge(&mut core, "p", &adm, &HashMap::new())?;
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn merge_outcome_events_and_moves_carry_the_given_project() -> R {
-        let (_dir, mut core, mut q, check) = setup("project", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("project", "demo", &[InList, Running, AtGate, InMergeQueue])?;
         let adm = admit_fresh_map(&mut q, &check, true, &FreshMapTree)
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
         let before = core.events_after(0).len();
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn failure_of_a_queued_unit_keeps_it_queued_without_error() -> R {
-        let (_dir, mut core, mut q, check) = setup("queued", &[InList, Running, AtGate, InMergeQueue])?;
+        let (_dir, mut core, mut q, check) = setup("queued", "p", &[InList, Running, AtGate, InMergeQueue])?;
         let f = q
             .fail(&check, "c2")
             .map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
@@ -212,9 +212,9 @@ mod tests {
     );
 
     fn finish(name: &str, green: bool, percent: u32) -> Result<Outcome, MoveRecordError> {
-        let (_dir, mut core, _, _) = setup(name, &[InList])?;
+        let (_dir, mut core, _, _) = setup(name, "demo", &[InList])?;
         for s in [Running, AtGate, InMergeQueue, UnitStatus::Merged] {
-            record_move(&mut core, "U-1", s, Role::Program, &PROOF)?;
+            record_move_in(&mut core, "demo", "U-1", s, Role::Program, &PROOF)?;
         }
         let plan = kapel_plan::parse_plan(PLAN).map_err(|_| kapel_core::core::CoreError::SeqExhausted)?;
         let inputs = GiveOutInputs {
