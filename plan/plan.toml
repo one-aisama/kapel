@@ -11197,7 +11197,7 @@ what = """src/screen/slash.rs: the command table of the template (group Kapel: /
 id = "U-944"
 item = "P-038"
 title = "TUI footer hints and the keys help window"
-deps = ["U-943"]
+deps = ["U-1354"]
 files = ["crates/kapel-tui/src/screen/help.rs", "crates/kapel-tui/src/screen/footer.rs", "crates/kapel-tui/src/screen/mod.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -15561,3 +15561,35 @@ files = ["crates/kapel/tests/device_retry.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-063, R-064, R-115. New end-to-end test through build_driver, DeviceDesk and Driver::turn in the style of crates/kapel/tests/device_desk.rs: two ssh devices over a stand-in ssh script (it runs its last argument with sh -c on this machine and exits 255 for a device whose marker file exists), connected with kapel::localdevices::connect_device, with different roots; the stand-in claude reads its input and never answers. A meter of the test answers idle for both ssh devices and full for `local`. device_probe_secs, device_silent_secs and device_load_secs small through the journal's settings; the sign of life is fleet::FleetAlive. Expected: the line starts on one ssh device; its marker is set: device_vanished, run_returned, the run finished with no result, then a new run_started on the OTHER ssh device; the unit is still Running and has no red attempt and no stuck status. Deadline on every wait. Linux only. If the test shows a defect in the wired code, fix it in the smallest way and add that file to the unit. Keep the test compact (about 100 lines): one case."""
+
+# ---------- cut of U-943 by the center: over the size limit (253 lines, limit 150). U-943 dropped; its draft is on unit/U-943.
+
+[[unit]]
+id = "U-1352"
+item = "P-038"
+title = "TUI command list: table, matching and drawing above the input"
+deps = ["U-942"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/slash.rs: the command table of the template (group Kapel: /menu, /project [name], /project <name> structure, /project <name> jobs, /sessions, /processes, /connect, /system, /notifications, /settings, /quit; group of the harness: /compact, /context, /usage, /model) with a harness flag, active, matching, and the list drawn above the input with count and Slash hits; descriptions are locale keys in the shell files. No keys and no run yet. Test: the list is drawn for a typed prefix. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1353"
+item = "P-038"
+title = "TUI command list: keys and running the Kapel commands"
+deps = ["U-1352"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/mouse.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """In src/screen/slash.rs: its keys (up, down, Tab, Enter, Esc) used by src/screen/input.rs, a click on a Slash hit in src/mouse.rs, and run of the Kapel commands: each opens its page; /project <name> [sessions|structure|jobs|info|settings] opens that card tab, without a name the tab of the current session's project or the project list; unknown command says so. Tests: each Kapel command opens its page; /project shop-bot structure opens tab 2; unknown command says so. Harness commands do nothing yet. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1354"
+item = "P-038"
+title = "TUI command list: harness commands go to the session"
+deps = ["U-1353"]
+files = ["crates/kapel-tui/src/screen/slash.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """In src/screen/slash.rs: harness commands (with the slash in the name) go to WorkSource::session_command for the current session; a refused command stays in the input line and the refusal is shown as a toast. Test: a refused harness command stays in the input. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-943 (`git show unit/U-943:<path>`); take only this part."""
