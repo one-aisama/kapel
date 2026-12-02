@@ -8,6 +8,7 @@ pub mod detach;
 pub mod devbeat;
 pub mod devcard;
 pub mod devcheck;
+pub mod devloss;
 pub mod devpool;
 pub mod drive;
 pub mod envcheck;
