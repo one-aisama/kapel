@@ -27,12 +27,14 @@ pub mod envlife;
 pub mod envsessions;
 pub mod failure;
 pub mod freshtree;
+pub mod fullrun;
 mod gated;
 pub mod gatepath;
 pub mod gateresult;
 pub mod giveout;
 pub mod guardcrash;
 mod handin;
+pub mod helpwire;
 pub mod inbox;
 pub mod keeperwire;
 #[cfg(test)]
@@ -48,6 +50,7 @@ pub mod mergerun;
 #[cfg(test)]
 pub mod mergetestmap;
 pub mod metricsreport;
+pub mod newprojectrecord;
 pub mod pick;
 pub mod plan;
 pub mod planjournal;

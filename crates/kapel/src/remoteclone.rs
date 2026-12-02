@@ -54,13 +54,13 @@ fn failure(args: &[&str], code: i32, stderr: &str) -> String {
 }
 
 /// A project or unit name that is one plain path part and cannot be taken for an option.
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !name.is_empty() && !name.starts_with('-') && name.chars().all(allowed)
 }
 
 /// Runs git on the core in `repo` and gives its stdout.
-fn core_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn core_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut git = Command::new("git");
     git.env("LC_ALL", "C").env("LANG", "C");
     git.arg("-C").arg(repo).args(args);
@@ -107,17 +107,17 @@ pub fn create(remote: &RemoteRepo, repo: &Path, unit: &str, base: &str) -> Resul
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kapel_device::{DeviceId, Kind, SshTarget};
     use std::path::PathBuf;
 
     /// A temp folder with a stand-in ssh.
-    struct Fixture(PathBuf);
+    pub(crate) struct Fixture(pub(crate) PathBuf);
 
     impl Fixture {
         /// `script` is the body of the stand-in ssh.
-        fn new(name: &str, script: &str) -> Self {
+        pub(crate) fn new(name: &str, script: &str) -> Self {
             let folder = std::env::temp_dir().join(format!("kapel-remoteclone-{}-{name}", std::process::id()));
             // A stale folder of a killed run with the same process number.
             drop(std::fs::remove_dir_all(&folder));
@@ -130,7 +130,7 @@ mod tests {
             Self(folder)
         }
 
-        fn remote(&self) -> RemoteRepo {
+        pub(crate) fn remote(&self) -> RemoteRepo {
             let target = SshTarget::new("builder", "host.example", self.0.join("test-key"), None).unwrap();
             let device = SshDevice {
                 id: DeviceId::new("dev-a").unwrap(),
@@ -150,7 +150,7 @@ mod tests {
         }
 
         /// A core repository with one commit of a CRLF file; gives the commit id.
-        fn commit(&self) -> String {
+        pub(crate) fn commit(&self) -> String {
             let repo = self.0.join("repo");
             std::fs::write(repo.join("crlf.txt"), "one\r\ntwo\r\n").unwrap();
             core_git(&repo, &["init", "-q"]).unwrap();
@@ -169,7 +169,7 @@ mod tests {
         }
     }
 
-    const LOCAL_SH: &str = r#"for last; do :; done; exec sh -c "$last""#;
+    pub(crate) const LOCAL_SH: &str = r#"for last; do :; done; exec sh -c "$last""#;
 
     #[test]
     fn the_folder_and_the_judge_are_under_the_device_root() {

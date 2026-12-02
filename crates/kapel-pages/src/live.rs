@@ -21,6 +21,9 @@ pub trait Live: Send {
     fn outside(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
     }
+    fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
 }
 
 /// A core with no live facts.

@@ -11599,7 +11599,7 @@ what = """R-124, R-139: new module crates/kapel-pages/src/answer.rs (kapel-word,
 id = "U-984"
 item = "P-037"
 title = "Owner actions: archive, return and switch the system of a project"
-deps = ["U-983"]
+deps = ["U-1209"]
 files = ["crates/kapel-pages/src/lifecycle.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -12049,7 +12049,7 @@ what = """R-141, R-099. New module centerhandover.rs. `pub const HANDOVER: &str 
 id = "U-1025"
 item = "P-042"
 title = "kapel-wire: the hand-over text of the next central session"
-deps = ["U-1024"]
+deps = ["U-1214"]
 files = ["crates/kapel-wire/src/handovertext.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -13059,7 +13059,7 @@ what = """R-094. In wire_rules.rs: when feed.rs builds the gate steps of a unit,
 id = "U-1118"
 item = "P-044"
 title = "kapel serve: red system checks count as triggers and did-not-help commands are applied"
-deps = ["U-1117", "U-1195"]
+deps = ["U-1117", "U-1211"]
 files = ["crates/kapel/src/wire_help.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/help_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13575,7 +13575,7 @@ what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(c
 id = "U-1165"
 item = "P-040"
 title = "kapel-wire: a refused new-project draft writes nothing"
-deps = ["U-1164"]
+deps = ["U-1207"]
 files = ["crates/kapel-wire/src/newprojectrecord.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
@@ -13990,3 +13990,123 @@ files = ["crates/kapel/src/reviews.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-054. Tests in crates/kapel/src/reviews.rs (or a tests module it already has) on a real journal and a small repository: an accepted answer of the second reviewer records the weakening review and gives Gated; the ordinary reviewer's number cannot answer for the second one; a failed answer never opens the weakened tests step. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-013: SC-80: the stop tests survive a long stall on Windows
+
+[[unit]]
+id = "U-1204"
+item = "P-013"
+title = "kapel: the stop tests' stand-in waits longer than a loaded Windows machine stalls"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 5
+check = "cargo test -p kapel --lib stop"
+what = """R-116. On Windows main was red once in stop::tests::a_close_without_an_answer_fails with the error code 10060 (a timed out read or accept after the stand-in's 5 second PATIENCE). The failure was not reproduced on Windows (the stop tests alone, and the whole kapel library tests twice, pass); a failure needs both sides of the test to time out, so the machine stalled for more than 5 seconds under load. In crates/kapel/src/stop.rs tests raise PATIENCE (the longest the stand-in waits for a connection or for the end of one, and the stop's wait where it must not expire) from 5 seconds to 30 seconds; PATIENCE is only an upper bound, the tests that expect the wait to expire keep SHORT (200 ms), so what the tests check does not change. Check that every assertion that compares an elapsed time to PATIENCE still holds (no_answer_within_the_wait_fails_with_nothing_on_stdout asserts elapsed < PATIENCE, which is still true). No product code changes."""
+
+# ---------- cut of U-1164 by the center: over the size limit (about 180 lines). U-1164 dropped; its draft is on unit/U-1164.
+
+[[unit]]
+id = "U-1205"
+item = "P-040"
+title = "kapel-wire: a new project is registered by the owner only"
+deps = ["U-999", "U-1038", "U-1054"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-142. New module newprojectrecord.rs. `pub enum CreateError` (one variant per step refusal: NotOwner, Registry(..), Connections(..), System(..), Folders(..), Core(CoreError)) with a plain Display and std::error::Error; `pub fn create_project(core: &mut Core, plan: &NewProjectPlan, who: Who, default_package: &Package) -> Result<Registration, CreateError>` for now only: the author must be the owner, then one Core::batch with the registration event (kapel_project::registry::register_next over registry(events) with ProjectKind::New, registration_event). Later parts add the other steps to the same batch. Tests: a non-owner is refused and writes nothing; the owner's registration reads back after reopen. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part. Every .rs file starts with a `//!` purpose line. Tests are tables with small shared helpers; the limit counts tests too."""
+
+[[unit]]
+id = "U-1206"
+item = "P-040"
+title = "kapel-wire: a new project records its connections and folders"
+deps = ["U-1205"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-142. In newprojectrecord.rs add to the same batch of create_project: kapel_project::connections::set_connections with plan.connections and plan.primary, then kapel_project::projectfolders::folders_event (primary device and folder, other devices as others); their refusals map to CreateError. Test: the connections, primary and folders read back after reopen (project_connections, project_folders); a refused step writes nothing. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part. Tests are tables with small shared helpers; the limit counts tests too."""
+
+[[unit]]
+id = "U-1207"
+item = "P-040"
+title = "kapel-wire: a new project records its system"
+deps = ["U-1206"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-142. In newprojectrecord.rs add the system switch to the same batch: kapel_project::projectsystem::switch_system with the store the journal gives (crate::systemword::systems_from_journal, as crate::projectlife does), using default_package; refusal maps to CreateError::System. Test: current_system reads back after reopen; the full success test over registry, project_connections, current_system, project_folders. Shared fixtures of the test (system, package, plan) stay in one small test helper module. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part."""
+
+# ---------- cut of U-983 by the center: over the size limit (188 lines, limit 150). U-983 dropped; its draft is on unit/U-983.
+
+[[unit]]
+id = "U-1208"
+item = "P-037"
+title = "Owner action: answer a session permission notification"
+deps = ["U-1198"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-124, R-139: new module crates/kapel-pages/src/answer.rs (kapel-word, kapel-claude as dependencies if used). live.rs: Live gains `fn answer(&mut self, session: &str, reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal>` (default Unavailable "no live session host"). answer.rs: `pub fn answer(core: &mut Core, live: &mut dyn Live, notification: &str, reply: &kapel_link::Reply, now_ms: u64) -> Result<kapel_link::Done, Refusal>`. Only the "session/<n>" path: the session must be in group NeedsOwner (else Refused); reply Allow, Deny, Text, Answers map to OwnerReply (Yes, No, Choice are Refused); call live.answer first, then kapel_wire::session::record_permission_answered; Done.seq = that event's seq; an "inbox/<id>" notification is Refused for now. Tests use a Core on a temp journal. Test: a session permission reaches a stand-in Live and is journaled; a failing live answer journals nothing."""
+
+[[unit]]
+id = "U-1209"
+item = "P-037"
+title = "Owner action: answer an inbox notification"
+deps = ["U-1208"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-124, R-139: answer.rs: the "inbox/<id>" path: rebuild the kapel_word InboxItem from the item's inbox_item_added data (it must be open per waiting_from_events, else Refused), add it to a fresh Inbox and answer it as the owner through Inbox::answer with a WordRecorder (read kapel-word/src/authority.rs): Yes{text} -> verdict Yes; No{reason} -> verdict No with that reason as text and reason; Text{text} -> no verdict, no choice; Choice{index,text} -> that choice; other replies Refused; any AnswerError is Refused with its Debug text (a plan item change cannot be rebuilt and is Refused with that reason). Record in one core.batch: kapel_wire::word::record_word of the word and kapel_wire::inbox::record_answer. Test: a version release answered Yes gives an owner_word and inbox_item_answered and leaves the list; a second answer is refused."""
+
+# ---------- cut of U-1195 by the center: over the size limit (176 lines, limit 150). U-1195 dropped; its draft is on unit/U-1195.
+
+[[unit]]
+id = "U-1210"
+item = "P-044"
+title = "kapel-wire: a quality check with too many did-not-help marks is switched off with a record"
+deps = ["U-1194"]
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-089. In helpwire.rs add a private stats_of(core, project, check) -> helpcount::CheckStats built from the journal counts, and judge(core, project, check, limit_percent: u32) after a mark: finds the element of that id among the checks of the systems in the journal (systemword::systems_from_journal), evaluates with helpcount::evaluate. SwitchOff: switch the element off with SystemStore::switch_element (Actor::Center), journal its system_changed event the way other system changes are journaled in this crate, and record the check_switched_off record. A check already disabled is not switched again. For SecurityProtected do nothing yet. mark_not_helped calls judge with helpcount::DEFAULT_LIMIT_PERCENT. Tests: 11 marks of 100 triggers switch a quality check off with a record and system_checks no longer lists it; 10 of 100 does nothing. Keep the test setup helper small. Draft: the dropped unit's code is on branch unit/U-1195 (`git show unit/U-1195:crates/kapel-wire/src/helpwire.rs`); take only this part."""
+
+[[unit]]
+id = "U-1211"
+item = "P-044"
+title = "kapel-wire: a security check with too many did-not-help marks stays on and is recorded as needing a fix"
+deps = ["U-1210"]
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-089. In helpwire.rs judge: for the SecurityProtected outcome of helpcount::evaluate record security_check_needs_fix only and do not switch the check off. Test: a security check with 11 marks of 100 triggers stays on and gets the needs-fix record. Draft: the dropped unit's code is on branch unit/U-1195 (`git show unit/U-1195:crates/kapel-wire/src/helpwire.rs`); take only this part."""
+
+# ---------- cut of U-1024 by the center: over the size limit (about 200 lines). U-1024 dropped; its draft is on unit/U-1024.
+
+[[unit]]
+id = "U-1212"
+item = "P-042"
+title = "kapel-wire: the checks before a next central session starts"
+deps = ["U-1154"]
+files = ["crates/kapel-wire/src/centerhandover.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-141. New module centerhandover.rs. `pub const HANDOVER: &str = "center_handover"`; `pub enum HandoverError` { NotACenter (new record is not a central session: role Center and started_by None), NoConnection, UnknownPrevious(String), AnotherOpen(String) (another central session of the project is still open), Core(CoreError) } with a plain Display; a private-to-crate `check_next(events, project, new, previous) -> Result<(), HandoverError>` doing the refusals only. Test: one refusals table with a small SessionRecord builder shared helper. Draft: the dropped unit's code is on branch unit/U-1024 (`git show unit/U-1024:crates/kapel-wire/src/centerhandover.rs`); take only this part. Every .rs file starts with a `//!` purpose line. Tests are tables; the limit counts tests too."""
+
+[[unit]]
+id = "U-1213"
+item = "P-042"
+title = "kapel-wire: the next central session replaces the previous one in one batch"
+deps = ["U-1212"]
+files = ["crates/kapel-wire/src/centerhandover.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-141, R-099. In centerhandover.rs: `pub fn start_next_center(core: &mut Core, project: &str, new: &SessionRecord, previous: Option<&str>) -> Result<(), HandoverError>`: check_next, then one Core::batch: if the previous one is open the session_dropped event with its own who and device (built from kapel_sessions::created_event of its record, as session::record_permission_answered does), data {session, device, connection, reason: "connection limit"}; then session::record_created(new); then, if previous is Some, the HANDOVER event data {from, to, from_connection, to_connection}, author the program. Tests: replace an open previous one; replace an already finished one (no second end event); a refusal writes nothing. Draft: branch unit/U-1024; take only this part."""
+
+[[unit]]
+id = "U-1214"
+item = "P-042"
+title = "kapel-wire: the chain of central sessions of a project"
+deps = ["U-1213"]
+files = ["crates/kapel-wire/src/centerhandover.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-141. In centerhandover.rs: `pub fn center_links(events: &[Recorded], project: &str) -> Vec<(String, String)>` (from, to) in journal order. Tests: links after two hand-overs; the first center with no previous gives no link. Draft: branch unit/U-1024; take only this part."""
