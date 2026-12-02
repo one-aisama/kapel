@@ -14988,7 +14988,7 @@ what = """R-120, R-137: the Live hook methods device_cards and machines get the 
 id = "U-1296"
 item = "P-037"
 title = "kapel serve: the metrics page knows the code rules of the served project"
-deps = ["U-1291", "U-1294"]
+deps = ["U-1291", "U-1358"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_metrics.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -15615,3 +15615,25 @@ files = ["crates/kapel-tui/src/pages/projects.rs", "locales/tui/projects.ru.toml
 size = 60
 check = "cargo test -p kapel-tui"
 what = """In src/pages/projects.rs: search by the typed query, and 'f' cycles the filter all, active, archived, with the filter label in the view. Tests: filter and search. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-950 (`git show unit/U-950:<path>`); take only this part."""
+
+# ---------- cut of U-1294 by the center: over the size limit (182 lines, limit 150). U-1294 dropped; its draft is on unit/U-1294.
+
+[[unit]]
+id = "U-1357"
+item = "P-037"
+title = "kapel serve: the live hook writes what an archive stopped into the feed's stops"
+deps = ["U-1293"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-134: HostLive keeps the default left_queue, and its close_sessions closes the processes without telling the feed, which then treats the end as a lost session. The Driver keeps the OwnerStops of its feed (feed.stops(), set in crates/kapel/src/serve.rs build_with before the feed is boxed; accessor on Driver), serve::pages gives it to HostLive with a builder method, and HostLive then writes close_sessions and left_queue into it (the feed applies them at its next turn); without stops close_sessions stays as today. A unit test that left_queue and close_sessions land in the stops. No end-to-end test here."""
+
+[[unit]]
+id = "U-1358"
+item = "P-037"
+title = "kapel serve: an archive through the socket ends the session without losing it"
+deps = ["U-1357"]
+files = ["crates/kapel/tests/page_archive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-134: end-to-end test in a new file crates/kapel/tests/page_archive.rs: with a hosted stand-in session in the served project, Action::ArchiveProject through the real socket ends the session and the journal gets no session_dropped and no executor_gave_up event for it. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the test file well under 150 lines."""
