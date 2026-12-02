@@ -15073,3 +15073,35 @@ files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/k
 size = 80
 check = "cargo test -p kapel"
 what = """R-009, R-139: HostLive keeps the default outside. Override it with crate::pagesoutside for the served project (another project gives none), using the claude program the Driver already keeps for the creation session. End-to-end test in a new file crates/kapel/tests/page_outside.rs: the project sessions page through the real socket of a served core with a stand-in claude program that answers `agents --json` lists the outside session apart and not the one the journal holds. The socket test builds the served core as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+# ---------- units added by a sub-center for item P-047: SC-81: hook the device commands and the busy limiter wait into the real program
+
+[[unit]]
+id = "U-1305"
+item = "P-047"
+title = "the command: kapel device list and kapel device connect"
+deps = ["U-1248"]
+files = ["crates/kapel/src/main.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-061, R-073 (hook-in). main.rs gets the subcommands `kapel device list` and `kapel device connect <id> --project <folder> [--journal <path>]`, over crates/kapel/src/localdevices.rs (list_devices, connect_device). Follow how `register` is parsed and run: the same journal path rules, the project name read with load_project, the local config text from local_config_text. When a core is serving on the journal, follow what register does about it and do not invent another way. Errors go to stderr with a non-zero exit and never hold a key path, user or address. Add the two commands to the usage text. Tests: parse tests for both commands and for the refused forms (connect without id or without --project, an unknown flag), and one run test of `device list` through the existing main.rs test style."""
+
+[[unit]]
+id = "U-1306"
+item = "P-047"
+title = "a busy limiter at the unit gate is a wait and the gate is retried"
+deps = ["U-1247"]
+files = ["crates/kapel/src/reviews.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-072, R-064 (hook-in). In reviews.rs: when the finished gate thread gives a run with `crate::limiterwait::is_busy`, it is not a gate result: do not set self.gate, do not record crashes or triggers, keep the review pending and start the gate again on a later advance no sooner than 5 seconds after (use the SlotDesk of limiterwait.rs for the one entry per run and its due action; the run number of the unit is `kapel_wire::linestart::open_run`, or the unit's latest run). Journal one program event `run_waits` (data {reason: "limiter busy"}) for the first busy answer of a hand-in, not for the repeats. When a later attempt is not busy, release the entry and go on as today. The wait threshold is the setting `slot_wait_secs` if the settings reach this place, else the SlotDesk default; do not pass a made-up value. No agent session is sent a turn by this wait. Tests in the style of the existing reviews.rs tests (a spawn that first gives a busy report, then a green one): no signal and one run_waits event while busy, the Gated signal after the green run, no second event for a repeated busy answer."""
+
+[[unit]]
+id = "U-1307"
+item = "P-047"
+title = "a busy limiter at the merge gate waits instead of failing the unit"
+deps = ["U-1247"]
+files = ["crates/kapel/src/mergejob.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-072, R-064 (hook-in). In mergejob.rs the merge runs its gate on a thread of its own: when `run_gate_report` gives a report for which `crate::limiterwait::is_busy` is true, the thread (the program, not a session) sleeps and runs the same gate again, with a growing pause from 1 s up to 30 s, until it is not busy; it gives up after 1 hour with the same no-result error as today. A busy answer is never a red and never counts against the unit. Keep the waiting in one small function taking the run closure and a sleep closure, so tests need no real time. Tests: two busy reports then a green one give the green report after two pauses; a non-busy no-result is returned at once; a report busy past the hour is returned as is."""
