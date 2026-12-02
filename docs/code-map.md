@@ -323,7 +323,7 @@
 | `crates/kapel-tui/src/pages/quit.rs` | The quit window: closing the interface takes two presses of Enter (R-124). |
 | `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126). |
 | `crates/kapel-tui/src/pages/settings.rs` | Stub of the settings page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/switch.rs` | Stub of the switch page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/switch.rs` | The session picker: live sessions by project tree, then system and outside ones (R-123). |
 | `crates/kapel-tui/src/pages/system.rs` | Stub of the system page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/system_picker.rs` | Stub of the system_picker page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/systems.rs` | Stub of the systems page; its content comes in a later unit. |
