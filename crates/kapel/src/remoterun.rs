@@ -1,9 +1,11 @@
-//! The sandbox prefix of a remote Linux device, proven by a probe before any step uses it (R-077, R-053).
+//! The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133).
 
 use std::time::Duration;
 
 use kapel_device::sshrun::{self, SshOutput};
-use kapel_device::{linux_script, quote_sh};
+use kapel_device::{Os, linux_script, quote_sh};
+use kapel_gate::steps::{Gate, outcome_of};
+use kapel_model::RunOutcome;
 use kapel_runs::local::Step;
 
 use crate::remoteclone::RemoteRepo;
@@ -59,6 +61,67 @@ pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
     let busy = !limiter.is_empty() && code == remote.device.busy_code;
     // 124 is a timeout, 128+N a signal, 255 a lost connection.
     (!matches!(code, 124 | 129..=192 | 255) && !busy).then_some(code)
+}
+
+/// One prepare of a cargo project in `folder`, outside the sandbox and the limiter (R-077): the
+/// fetch of its dependencies. `false` if it cannot be asked or does not succeed.
+fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
+    let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
+    let script = format!(
+        "cd {} && if test -f Cargo.toml; then L=; test -f Cargo.lock && L=--locked; CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch $L; fi",
+        quote_sh(folder),
+        quote_sh(&cargo)
+    );
+    let limit = Duration::from_secs(600 + SHORT_SECS);
+    let done = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit);
+    done.is_ok_and(|done| done.code == 0)
+}
+
+/// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
+fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
+    let bad = |text: &str| text.contains(['"', '%', '\n']);
+    if step.timeout_secs == 0 || bad(&step.run) || bad(folder) {
+        return None;
+    }
+    let limiter = if step.heavy {
+        remote.device.limiter.as_slice()
+    } else {
+        &[]
+    };
+    let words: String = limiter.iter().map(|word| format!("{word} ")).collect();
+    let command = format!("cd /d \"{folder}\" && {words}cmd /d /s /c \"{}\"", step.run);
+    let code = sshrun::run(
+        &remote.device.target,
+        &command,
+        b"",
+        Duration::from_secs(step.timeout_secs),
+    )
+    .ok()?
+    .code;
+    let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    (!busy).then_some(code)
+}
+
+/// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
+/// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
+/// step without the mark has no result (R-064, R-133).
+pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)]) -> Gate {
+    let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
+    let windows = remote.os == Os::Windows;
+    if !windows && !prepare(remote, folder) {
+        return gate;
+    }
+    for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
+        result.exit = match (windows, marked) {
+            (false, _) => run_step(remote, folder, step),
+            (true, true) => run_windows_step(remote, folder, step),
+            (true, false) => None,
+        };
+        if outcome_of(result.exit) != RunOutcome::Green {
+            break;
+        }
+    }
+    gate
 }
 
 #[cfg(test)]
@@ -224,6 +287,60 @@ mod tests {
         let dir = temp("zero");
         assert_eq!(run_step(&ending(&dir, 0), "/srv/root/proj-a/U-1", &step(true, 0)), None);
         assert!(!dir.join("log").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_windows_step_not_marked_is_no_result_and_nothing_is_sent() {
+        let dir = temp("unmarked");
+        let mut remote = ending(&dir, 0);
+        remote.os = Os::Windows;
+        let gate = remote_gate(
+            &remote,
+            "C:/w/U-1",
+            &[(step(false, 60), false), (step(false, 60), true)],
+        );
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
+        assert!(!dir.join("log").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_marked_windows_step_is_green_or_red_by_its_code() {
+        let dir = temp("marked");
+        let mut remote = ending(&dir, 0);
+        remote.os = Os::Windows;
+        let marked = [(step(false, 60), true)];
+        assert_eq!(remote_gate(&remote, "C:/w/U-1", &marked).outcome(), RunOutcome::Green);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(
+            log.contains("cd /d \"C:/w/U-1\" && cmd /d /s /c \"echo it's\""),
+            "{log}"
+        );
+        let mut red = ending(&dir, 1);
+        red.os = Os::Windows;
+        assert_eq!(remote_gate(&red, "C:/w/U-1", &marked).outcome(), RunOutcome::Red);
+        let quoted = Step {
+            run: "echo \"x\"".into(),
+            ..step(false, 60)
+        };
+        assert_eq!(remote_gate(&remote, "C:/w/U-1", &[(quoted, true)]).steps[0].exit, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_prepare_is_no_result_and_no_step_is_sent() {
+        let dir = temp("prepare");
+        let probe = "case \"$last\" in *fetch*) exit 1;; esac; exit 0";
+        let remote = remote(&dir, "/home/u", probe);
+        let gate = remote_gate(&remote, "/srv/root/proj-a/U-1", &[(step(false, 60), false)]);
+        assert_eq!(gate.outcome(), RunOutcome::NoResult);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(
+            log.contains("cargo fetch") && log.contains("/srv/root/proj-a.cargo"),
+            "{log}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
