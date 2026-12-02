@@ -52,6 +52,17 @@ impl LocalHarness {
         }
     }
 
+    pub(crate) fn parts(&self) -> &HarnessParts {
+        &self.parts
+    }
+
+    /// The unit a session number was asked for; the number is forgotten.
+    pub(crate) fn take_asked(&mut self, number: &str) -> Result<String, String> {
+        self.asked
+            .remove(number)
+            .ok_or_else(|| format!("session {number} was not asked for"))
+    }
+
     /// What the start of a worker on `unit` asks for; remembers which unit the number is for.
     pub(crate) fn worker_request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         // Taken first: whatever this request ends in, the next one does not see it.
@@ -145,7 +156,7 @@ impl Harness for LocalHarness {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kapel_sessions::Effort;
 
@@ -172,7 +183,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
     const REQUIREMENTS: &str = "### R-001 First\n- What: one\n";
 
     /// A temp folder that is removed when dropped, also when an assert fails.
-    struct Dir(PathBuf);
+    pub(crate) struct Dir(pub(crate) PathBuf);
 
     impl Drop for Dir {
         fn drop(&mut self) {
@@ -184,7 +195,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Dir(std::env::temp_dir().join(format!("kapel-harness-{}-{name}", std::process::id())))
     }
 
-    fn harness(dir: &Dir, claude: &str) -> Result<LocalHarness, Box<dyn std::error::Error>> {
+    pub(crate) fn harness(dir: &Dir, claude: &str) -> Result<LocalHarness, Box<dyn std::error::Error>> {
         let parts = HarnessParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
