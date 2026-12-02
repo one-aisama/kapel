@@ -164,6 +164,7 @@ impl LocalFeed {
         let (number, unit) = (&tag.record.number, &tag.unit);
         let mut event = program_event(&self.parts, "session_dropped", unit, json!({"reason": why}));
         (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
+        event.unit = unit_of(unit);
         write(core, event);
         self.abandoned(core, tag, signals);
     }
@@ -172,6 +173,10 @@ impl LocalFeed {
     fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
         let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
+        // A session of no unit ends no line (R-142).
+        if unit.is_empty() {
+            return;
+        }
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
         } else if self.reviews.waits_for_review(unit) {
@@ -253,7 +258,7 @@ impl Feed for LocalFeed {
                 Seen::Line(line) => {
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
-                        event.unit = Some(tag.unit.clone());
+                        event.unit = unit_of(&tag.unit);
                         write(core, event);
                     }
                     if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
@@ -267,6 +272,7 @@ impl Feed for LocalFeed {
                         }
                     } else if let Incoming::Result { is_error, text, .. } = &line
                         && tag.record.role != Role::Center
+                        && !tag.unit.is_empty()
                         && !self.finished.contains(&tag.record.number)
                         && !self.stopped.contains(&tag.record.number)
                     {
@@ -281,7 +287,7 @@ impl Feed for LocalFeed {
                 Seen::Rejected(reason) => {
                     let new = rejected_event(&tag.record, &self.parts.project.name, &reason);
                     let mut event = new.into_event(0);
-                    event.unit = Some(tag.unit.clone());
+                    event.unit = unit_of(&tag.unit);
                     write(core, event);
                     // A stopped executor gives no NoHandIn: its Closed event follows.
                     if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
@@ -293,6 +299,12 @@ impl Feed for LocalFeed {
                         guard_crashed_without_package(core, &self.parts.project.name, "write guard", &why)
                     {
                         eprintln!("kapel: an event is not recorded: {error:?}");
+                    }
+                }
+                // An archive that stopped a session of no unit has recorded its end (R-134).
+                Seen::Closed(why) if tag.unit.is_empty() => {
+                    if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
+                        self.dropped(core, &tag, why, &mut signals);
                     }
                 }
                 Seen::Closed(why) if tag.record.role == Role::Center => {
@@ -394,6 +406,11 @@ pub(crate) fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Val
         cause: None,
         data: Some(data),
     }
+}
+
+/// The unit an event of a session names: none for a session of no unit.
+fn unit_of(unit: &str) -> Option<String> {
+    (!unit.is_empty()).then(|| unit.to_owned())
 }
 
 /// Records an event with the next seq; a failed write is only printed, the fault stays set in the core.
@@ -557,6 +574,71 @@ mod tests {
             Some(&json!("version_mismatch"))
         );
         assert!(events.iter().all(|event| event.kind != "session_dropped"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_of_no_unit_is_journaled_without_a_unit_and_gives_no_signal() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-nounit-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let cases = [
+            (Role::Executor, None, "session_dropped"),
+            (Role::Center, None, "session_dropped"),
+            (Role::Executor, Some("9.9"), "session_start_rejected"),
+            (Role::Center, Some("9.9"), "session_start_rejected"),
+        ];
+        for (index, (role, version, end)) in cases.into_iter().enumerate() {
+            let mut feed = LocalFeed::new(FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            });
+            let mut core = Core::open(&dir.0.join(format!("journal-{index}.jsonl")))?;
+            // The first call recovers a restart: it comes before any session of this run exists.
+            feed.signals(&mut core);
+            let mut launching = crate::sessiontask::tests::launching("sh")?;
+            (launching.tag.unit, launching.tag.record.role) = (String::new(), role);
+            launching.pin = version.map(|version| crate::sessiontask::Pin {
+                version: Some(version.into()),
+                required: Vec::new(),
+            });
+            feed.parts.host.launch(launching)?;
+            let seen = |core: &Core, kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut signals = Vec::new();
+            while !seen(&core, end) && std::time::Instant::now() < deadline {
+                signals.extend(feed.signals(&mut core));
+                if seen(&core, "session_result") && version.is_none() {
+                    feed.parts.host.close("7");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // The Closed event of a rejected session follows its rejection.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            signals.extend(feed.signals(&mut core));
+            assert!(signals.is_empty(), "{signals:?}");
+            assert!(seen(&core, "session_init") && seen(&core, end));
+            assert_eq!(seen(&core, "session_dropped"), version.is_none());
+            assert!(!seen(&core, "executor_nudged"));
+            let mut events = core.events_after(0).iter();
+            assert!(events.all(|recorded| recorded.event().unit.is_none()));
+        }
         Ok(())
     }
 
