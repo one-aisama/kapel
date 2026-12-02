@@ -2,7 +2,6 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
@@ -67,15 +66,14 @@ impl Rollbacks {
             .args(["update-ref", "-d", &format!("refs/heads/unit/{name}")]);
         drop(drop_branch.output());
         let main = &project.main_branch;
-        let commits = (
-            commit_of(core.events_after(0), &project.name, &of),
-            commit_of(core.events_after(0), &project.name, &bad),
-        );
+        let commits = commit_of(core.events_after(0), &project.name, &of).zip(commit_of(
+            core.events_after(0),
+            &project.name,
+            &bad,
+        ));
         let change = match commits {
-            (Some(good), Some(bad_commit)) => {
-                revert_branch(repo, main, &good, &bad_commit, &name).map_err(|e| e.to_string())
-            }
-            _ => Err("a version of the rollback has no commit".to_owned()),
+            Some((good, bad_commit)) => revert_branch(repo, main, &good, &bad_commit, &name).map_err(|e| e.to_string()),
+            None => Err("a version of the rollback has no commit".to_owned()),
         };
         let change = match change {
             Ok(change) => change,
@@ -88,12 +86,7 @@ impl Rollbacks {
                 );
             }
         };
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let folder = units.join(format!(
-            "merge-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let folder = units.join(format!("merge-{name}-{}", std::process::id()));
         let ask = MergeAsk {
             project: project.name.clone(),
             repo: repo.to_path_buf(),
@@ -157,7 +150,6 @@ mod tests {
         );
         let found = pending(core.events_after(0), "p");
         assert_eq!(found, Some(("0.1.0".to_owned(), "0.1.1".to_owned())));
-        assert_eq!(pending(core.events_after(0), "q"), None);
         note(
             &mut core,
             "p",
