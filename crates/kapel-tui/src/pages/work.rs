@@ -1,6 +1,6 @@
-//! The page of one work: its title, state, section path and owner's word; the work is removed or postponed here (R-127).
+//! The page of one work: title, state, section path and owner's word; removal, postponing, the word and remarks (R-127).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
 use crate::data::card::{Section, Work as Item, WorkState};
 use crate::draw::rows::{kv, kv_styled};
 use crate::draw::view::{View, hints};
@@ -60,6 +60,8 @@ impl PageImpl for Work {
             hints: hints(&[
                 ("s", &t("card.hint_remove")),
                 ("d", &t("card.hint_postpone")),
+                ("o", &t("card.hint_word")),
+                ("n", &t("card.hint_remark")),
                 ("Esc", &t("card.hint_back")),
             ]),
             ..View::default()
@@ -71,6 +73,8 @@ impl PageImpl for Work {
             return;
         };
         let state = match key {
+            'o' => return enter_text(app, EditKind::Override, "card.detail_word_entry"),
+            'n' => return enter_text(app, EditKind::Remark, "card.detail_remark_entry"),
             's' => WorkState::Removed,
             'd' => WorkState::Postponed,
             _ => return,
@@ -80,6 +84,39 @@ impl PageImpl for Work {
             Err(_) => app.say(t("card.detail_refused")),
         }
     }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, kind: EditKind, text: &str) {
+        let Page::Work { project, work } = &win.page else {
+            return;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        match kind {
+            EditKind::Override => match app.source.set_owner_word(project, work, text) {
+                Ok(()) => app.say(t("card.detail_word_saved")),
+                Err(_) => app.say(t("card.detail_word_refused")),
+            },
+            EditKind::Remark => match app.source.add_remark(project, work, text) {
+                Ok(()) => {
+                    app.back();
+                    app.say(t("card.detail_remark_added"));
+                }
+                Err(_) => app.say(t("card.detail_remark_refused")),
+            },
+            EditKind::NewFolder => {}
+        }
+    }
+}
+
+/// Starts an empty text entry under the label with this key.
+fn enter_text(app: &mut App, kind: EditKind, label: &str) {
+    app.edit = Some(Edit {
+        kind,
+        label: label.to_owned(),
+        text: String::new(),
+    });
 }
 
 #[cfg(test)]
@@ -131,5 +168,35 @@ mod tests {
             assert_eq!(tree[3], ["Contact channels".to_owned(), t(state)]);
             assert_eq!(tree[0][1], t("card.part_empty"));
         }
+    }
+
+    /// Presses the key of a text entry, types the text and confirms it.
+    fn typed(app: &mut App, key: char, text: &str) {
+        press(app, &[KeyCode::Char(key)]);
+        press(app, &text.chars().map(KeyCode::Char).collect::<Vec<_>>());
+        press(app, &[KeyCode::Enter]);
+    }
+
+    #[test]
+    fn the_owner_word_shows_on_the_page_after_its_entry() {
+        let mut app = opened();
+        typed(&mut app, 'o', "keep");
+        assert_eq!(app.toast, Some(t("card.detail_word_saved")));
+        assert_eq!(shown(&app)[3][1], "keep");
+        typed(&mut app, 'o', "  ");
+        assert_eq!(shown(&app)[3][1], "keep");
+    }
+
+    #[test]
+    fn a_remark_becomes_a_new_work_in_the_same_section_and_goes_back() {
+        let mut app = opened();
+        typed(&mut app, 'n', "Retry delivery");
+        assert_eq!(app.toast, Some(t("card.detail_remark_added")));
+        assert!(matches!(app.win().map(|w| &w.page), Some(Page::Project(_))));
+        let tree = shown(&app);
+        assert_eq!(tree[3], ["Contact channels".to_owned(), t("card.work_active")]);
+        assert_eq!(tree[4], ["Retry delivery".to_owned(), t("card.work_new")]);
+        // The next part follows, so the new work stayed inside the section.
+        assert_eq!(tree[5][0], "Reports");
     }
 }
