@@ -15018,7 +15018,7 @@ what = """R-142: the Live hook becomes `start_creation_session(&mut self, core: 
 id = "U-1299"
 item = "P-037"
 title = "kapel feed: a hosted session of no unit journals no unit and ends no line"
-deps = ["U-1297"]
+deps = ["U-1368"]
 files = ["crates/kapel/src/feed.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -15723,3 +15723,25 @@ files = ["crates/kapel-tui/src/sample/card.rs"]
 size = 30
 check = "cargo test -p kapel-tui"
 what = """Tests only, in src/sample/card.rs: after set_owner_word the structure of that project shows the new note on that work; cycle_link_effort changes medium to high (read through card_info). A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+# ---------- cut of U-1297 by the center: over the size limit (173 lines, limit 150). U-1297 dropped; its draft is on unit/U-1297.
+
+[[unit]]
+id = "U-1367"
+item = "P-037"
+title = "kapel serve: device cards and machines behind the live hook"
+deps = ["U-1295", "U-1296"]
+files = ["crates/kapel/src/pagesdevices.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-120, R-137: new file crates/kapel/src/pagesdevices.rs (module in lib.rs): cards = crate::devcard::cards_from_events(events, served project); machines = one kapel_link::Machine per device of the journal (state words as kapel_pages::connect::devices gives them), busy = the number of running runs on it in the run list rebuilt from the journal (crate::runmirror::RunMirror::from_events), memory_total_mb from its card except for the local device, whose card holds placeholders; a figure nothing measures stays absent. crates/kapel/src/pageslive.rs overrides machines and device_cards. A short unit test in pagesdevices.rs on a temp journal (an ssh device with memory, the local device without); no socket test here."""
+
+[[unit]]
+id = "U-1368"
+item = "P-037"
+title = "kapel serve: devices on the processes page, withdrawn and reconnected through the socket"
+deps = ["U-1367"]
+files = ["crates/kapel/tests/page_devices.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-120, R-137: end-to-end test in a new file crates/kapel/tests/page_devices.rs through the real socket: the processes page shows a journaled ssh device with its memory and a running run as busy; withdraw and reconnect of that device through the socket succeed. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the file under 150 lines."""
