@@ -58,7 +58,7 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
         live = live.with_stops(stops);
     }
     if let Some(parts) = driver.creation() {
-        live = live.with_creation(parts);
+        live = live.with_outside(PathBuf::from(&parts.claude)).with_creation(parts);
     }
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
