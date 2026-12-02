@@ -5,3 +5,8 @@
 pub struct NewProjectDraft {
     pub name: String,
 }
+
+/// The page.
+pub struct Newproject;
+
+impl crate::pages::PageImpl for Newproject {}
