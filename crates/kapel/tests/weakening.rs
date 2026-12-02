@@ -110,17 +110,17 @@ fn run(label: &str, verdict: &str) -> Result<(Events, bool, bool), Box<dyn std::
         claude: claude.to_string_lossy().into_owned(),
     };
     let mut driver = build_driver(&mut core, options)?;
-    let finished = |core: &Core| {
-        let reviewed = core
-            .events_after(0)
-            .iter()
-            .any(|r| r.event().kind == "weakening_review");
+    let done = |core: &Core| {
         let mut units = core.units().into_iter();
-        reviewed && units.any(|unit| unit.id == "U-1" && unit.status == Some(UnitStatus::Done))
-            || reviewed && verdict == "fail"
+        units.any(|unit| unit.id == "U-1" && unit.status == Some(UnitStatus::Done))
+    };
+    let reviewed = |core: &Core| {
+        core.events_after(0)
+            .iter()
+            .any(|r| r.event().kind == "weakening_review")
     };
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !finished(&core) && Instant::now() < deadline {
+    while !(done(&core) || verdict == "fail" && reviewed(&core)) && Instant::now() < deadline {
         drop(driver.turn(&mut core));
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -134,10 +134,7 @@ fn run(label: &str, verdict: &str) -> Result<(Events, bool, bool), Box<dyn std::
         .iter()
         .map(|e| (e.kind.clone(), e.data.clone().unwrap_or_default()))
         .collect();
-    let done = core
-        .units()
-        .iter()
-        .any(|unit| unit.id == "U-1" && unit.status == Some(UnitStatus::Done));
+    let done = done(&core);
     Ok((events, done, git(&repo, &["rev-parse", "main"])? != before))
 }
 
