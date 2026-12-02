@@ -25,6 +25,7 @@ pub mod limiterwait;
 pub mod localconfig;
 pub mod localdevices;
 mod localos;
+pub mod lostline;
 pub mod mergejob;
 pub mod ownerstops;
 pub mod pagesfolders;
