@@ -15284,7 +15284,7 @@ what = """R-062, R-083, R-008. In crates/kapel/src/devcheck.rs remove the made-u
 id = "U-1324"
 item = "P-047"
 title = "kapel: the device desk confirms nothing by itself and holds the line while the session device is unconfirmed"
-deps = ["U-1323", "U-1319"]
+deps = ["U-1323", "U-1360"]
 files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/devpool.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/device_desk.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -15637,3 +15637,25 @@ files = ["crates/kapel/tests/page_archive.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-134: end-to-end test in a new file crates/kapel/tests/page_archive.rs: with a hosted stand-in session in the served project, Action::ArchiveProject through the real socket ends the session and the journal gets no session_dropped and no executor_gave_up event for it. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the test file well under 150 lines."""
+
+# ---------- cut of U-1319 by the center: SC-80d: over the size limit (164 added lines, limit 150). U-1319 dropped; its draft is on unit/U-1319.
+
+[[unit]]
+id = "U-1359"
+item = "P-009"
+title = "kapel: a unit withheld for a package only the owner can repair adds an inbox item"
+deps = ["U-1318"]
+files = ["crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083, R-017, R-124. In crates/kapel/src/drive.rs, when the environment gate records a withheld answer whose data has the key needs_owner (values broken, newer), add an inbox item of kind DeviceNeeded for the driver's project unless one with the same id still waits; the id is built from the device, the needs_owner value and the package version; the title uses neutral nouns; a failed journal write prints one stderr line. Add one unit test in the test module of drive.rs (not in the draft; keep it under 45 lines, reuse the existing helpers of the withheld test): a scripted check answering twice with needs_owner newer gives exactly one inbox_item_added; an answer without the key gives none."""
+
+[[unit]]
+id = "U-1360"
+item = "P-009"
+title = "kapel: end to end, a newer or broken environment package is listed in the notifications"
+deps = ["U-1359"]
+files = ["crates/kapel/tests/env_notice.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-083, R-124. New file crates/kapel/tests/env_notice.rs (cfg(target_os = "linux"), sample project and stand-in claude as in tests/env_version.rs): a newer installed package gives, after several driver turns, no started unit and exactly one entry in the page Query::Notifications of kapel_pages::backend::Backend (kapel_pages::live::NoLive) naming the package; a broken installed file gives one such entry too. The older-package case is not repeated here. The file must stay under 100 added lines without comments and blank lines: one table of two cases and one helper; the draft's file is 129 lines, trim it."""
