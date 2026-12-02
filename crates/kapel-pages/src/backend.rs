@@ -2,7 +2,7 @@
 
 use crate::live::Live;
 use crate::{
-    answer, card, connect, create, deviceactions, jobs, lifecycle, notices, projects, stepword, structure,
+    answer, card, connect, create, deviceactions, jobs, lifecycle, metrics, notices, projects, stepword, structure,
     systemactions, tree, tuisettings,
 };
 use kapel_core::core::Core;
@@ -53,7 +53,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectStructure { project }
             | Query::ProjectJobs { project }
             | Query::ProjectInfo { project }
-            | Query::ProjectSettings { project } => Some(project.as_str()),
+            | Query::ProjectSettings { project }
+            | Query::ProjectMetrics { project } => Some(project.as_str()),
             _ => None,
         };
         if let Some(name) = project
@@ -82,6 +83,10 @@ impl<L: Live> Backend<L> {
                     systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
                     connections: connect::connections(events),
                 })
+            }
+            (Query::ProjectMetrics { .. }, Some(p)) => {
+                let rules = self.live.rules(p);
+                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
             }
             (Query::Sessions, _) => {
                 let all = tree::all_sessions(events, now_ms);
@@ -170,6 +175,9 @@ impl<L: Live> Pages for Backend<L> {
 mod tests {
     use super::*;
     use crate::live::NoLive;
+    use kapel_journal::KAPEL_WIDE;
+    use kapel_link::{MetricFigure, MetricLine};
+    use kapel_metrics::MetricId;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -191,17 +199,47 @@ mod tests {
         Ok(())
     }
 
+    fn register(core: &mut Core) -> R {
+        let package = json!({"version": 1, "elements": [], "docs": []});
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": package});
+        put(core, "project_registered", None, data)
+    }
+
+    #[test]
+    fn the_metrics_of_a_project_come_from_its_own_and_the_kapel_wide_events() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let empty = metrics::lines(&[], "p", 0, &[]);
+        assert_eq!(empty.len(), MetricId::ALL.len());
+        let no_data = |line: &MetricLine| line.entries.iter().all(|e| e.figure == MetricFigure::NoData);
+        assert!(empty.iter().all(no_data), "{empty:?}");
+        register(&mut core)?;
+        for project in ["p", "other", KAPEL_WIDE] {
+            let who = json!({"role": "program"});
+            let event = json!({"seq": 0, "kind": "owner_appeal", "project": project, "who": who});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let query = Query::ProjectMetrics { project: "p".into() };
+        let page = Backend::new(NoLive).page_at(&core, &query, 0);
+        let Ok(Page::ProjectMetrics(lines)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let names: Vec<_> = lines.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, MetricId::ALL.map(MetricId::name));
+        let appeals = lines.iter().find(|l| l.name == MetricId::OwnerAppeals.name());
+        let figures: Option<Vec<_>> = appeals.map(|l| l.entries.iter().map(|e| e.figure.clone()).collect());
+        assert_eq!(figures, Some(vec![MetricFigure::Number { milli: 2000 }]));
+        Ok(())
+    }
+
     #[test]
     fn a_registered_project_is_answered_and_an_unknown_one_refused() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
-        let package = json!({"version": 1, "elements": [], "docs": []});
-        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
-        let data = json!({"card": card, "package": package});
-        let event =
-            json!({"seq": 0, "kind": "project_registered", "project": "p", "who": {"role": "program"}, "data": data});
-        core.record(serde_json::from_value(event)?)?;
+        register(&mut core)?;
         let mut backend = Backend::new(NoLive);
         assert!(matches!(backend.page_at(&core, &Query::Projects, 0), Ok(Page::Projects(rows)) if rows.len() == 1));
         let unknown = Query::ProjectState {

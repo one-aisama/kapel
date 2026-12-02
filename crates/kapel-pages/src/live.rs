@@ -30,6 +30,10 @@ pub trait Live: Send {
     fn outside(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
     }
+    /// The ids of the code rules of the project.
+    fn rules(&mut self, _project: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Stops the processes of the sessions an archive closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}
     /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
