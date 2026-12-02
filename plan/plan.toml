@@ -16523,3 +16523,15 @@ files = ["crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/cod
 size = 95
 check = "cargo test -p kapel-tui"
 what = """src/cli.rs: args(list) -> Run{sample, lang} or Shot{id, width, height} from [--sample] [--lang ru|en] [--shot <id|list> [WxH]]; main(args) -> Result<(), String>: --shot prints the shot of the sample source as text through shot rendering (list prints the ids), without --sample the interface uses the Offline source so no sample data is shown as real; otherwise run of src/run.rs. Tests: argument parsing, bad id is an error. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/main.rs)."""
+
+# ---------- units added by a sub-center for item P-038: SC-73c: the every-page test turns main red whenever a stub page gains its crumb
+
+[[unit]]
+id = "U-1441"
+item = "P-038"
+title = "TUI every-page test lets a page gain its crumb"
+deps = ["U-1363"]
+files = ["crates/kapel-tui/src/pages/mod.rs"]
+size = 25
+check = "cargo test -p kapel-tui"
+what = """R-120. In the test every_page_has_an_implementation of src/pages/mod.rs, merged page units that add a crumb turn the full run red, because every page outside a fixed list must return an empty crumb. Change only that test: Notices, Quit and Projects keep their exact locale text; for every other page, with the offline source, assert that the crumb never shows a raw locale key (t() returns the key itself when it is missing, so the crumb must not contain a dot followed by the word crumb); an empty crumb or a locale text both pass. Check the exact-text pages are also not equal to their key. Tests only; keep the rules for kapel-tui of P-038."""
