@@ -14887,3 +14887,25 @@ files = ["crates/kapel-tui/src/mouse.rs", "crates/kapel-tui/src/lib.rs", "crates
 size = 90
 check = "cargo test -p kapel-tui"
 what = """New src/mouse.rs (module in src/lib.rs) with App::handle_mouse: left click acts on the last hit under the pointer (Close, Tab, Row via the page row_click, Place, Notices, Menu, Prev, Next, Answer; clicks on HomeRow and Slash do nothing yet), wheel moves the selection or scrolls. Test: a click on the notifications counter of a drawn frame opens Notices. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/mod.rs, src/ui/work.rs top_line, src/app.rs mouse). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-938 (`git show unit/U-938:<path>`); take only this part."""
+
+# ---------- cut of U-1251 by the center: SC-81: the end-to-end test file is 171 lines, over the limit of 150. U-1251 dropped; its draft is on unit/U-1251.
+
+[[unit]]
+id = "U-1287"
+item = "P-047"
+title = "end to end: a run waits for a loaded device and starts when it is free"
+deps = ["U-1250"]
+files = ["crates/kapel/tests/device_desk.rs"]
+size = 100
+check = "cargo test -p kapel --test device_desk"
+what = """R-067, R-068. New test file crates/kapel/tests/device_desk.rs: the shared harness (temp project folder removed on drop, stand-in Alive, driver built from the real serve pieces) and ONLY case 1: with the only device loaded to its limit the journal gets one `run_waits` event with reason busy and no session starts; after the load is gone the line starts and a `run_started` event follows. Assert on journal events read back. Draft: the dropped unit's code is on branch unit/U-1251 (`git show unit/U-1251:crates/kapel/tests/device_desk.rs`); take only this part."""
+
+[[unit]]
+id = "U-1288"
+item = "P-047"
+title = "end to end: a lost device returns its run and stays vanished after a restart"
+deps = ["U-1287"]
+files = ["crates/kapel/tests/device_desk.rs"]
+size = 70
+check = "cargo test -p kapel --test device_desk"
+what = """R-063, R-064, R-115. Add to crates/kapel/tests/device_desk.rs the second test: a stand-in Alive that stops answering: after the threshold a `device_vanished` event is journaled, the running run is finished with no result and the unit is not stuck or failed by it; opening again on the same journal still shows the device vanished. Assert on journal events read back. Draft: the dropped unit's code is on branch unit/U-1251 (`git show unit/U-1251:crates/kapel/tests/device_desk.rs`); take only this part."""
