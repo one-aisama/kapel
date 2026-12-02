@@ -11127,7 +11127,7 @@ what = """src/pages/mod.rs: enum Page {Sessions, Switch, Notices, Quit, Projects
 id = "U-937"
 item = "P-038"
 title = "TUI navigation and window keys"
-deps = ["U-936"]
+deps = ["U-1262"]
 files = ["crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -14589,3 +14589,45 @@ files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
 size = 60
 check = "cargo test -p kapel-pages"
 what = """R-136: crates/kapel-link/src/action.rs: Action gains ArchiveSystem{name: String} and CopySystem{source: String, name: String, owner_word: Option<String>}; add them to the round-trip test. backend.rs: act dispatches ArchiveSystem to systemactions::archive and CopySystem to systemactions::copy (owner_word as Option<&str>). Test: the round trip of both actions; an archive through Pages::act reaches the journal. Draft: the dropped unit's code is on branch unit/U-1052 (`git show unit/U-1052:<path>`); take only this part."""
+
+# ---------- cut of U-936 by the center: over the size limit (311 lines, limit 150). U-936 dropped; its draft is on unit/U-936.
+
+[[unit]]
+id = "U-1259"
+item = "P-038"
+title = "TUI app state: App, Edit, PageStates and the page and window types"
+deps = ["U-1234", "U-926"]
+files = ["crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/lib.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/pages/device_new.rs", "crates/kapel-tui/src/pages/folders.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """New src/app.rs (declared in src/lib.rs) and src/pages/mod.rs (types only): enum Page {Sessions, Switch, Notices, Quit, Projects, Project(name), Work{project, work}, SystemPicker(project), NewProject, PickLinks, PickDevices, Folders(FolderTarget), Processes, Connect, Device(name), DeviceNew, Harness(id), HarnessNew, Systems, System(name), Settings}; FolderTarget {Main, Extra(device name)}; struct Win {page, sel, tab, peek, query, searching, filter}. App with the fields the pages need (see the template's App: source: Box<dyn Source>, current session id Option, input, stack of Win, help, home, home_sel, slash_sel, confirm, toast, edit {kind, label key, text}, theme, bg, scroll, quit, hits, marks, and pages: PageStates); Edit and EditKind; PageStates with default structs NewProjectDraft (src/pages/newproject.rs), DeviceForm (src/pages/device_new.rs), the browse state (src/pages/folders.rs), each a small file holding only the struct. App::new(source) only; no navigation yet. Test: App::new gives a stack with the home state and default page states. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs types). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, English generic sample names, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-936 (`git show unit/U-936:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1260"
+item = "P-038"
+title = "TUI PageImpl trait and the page registry"
+deps = ["U-1259"]
+files = ["crates/kapel-tui/src/pages/mod.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In src/pages/mod.rs: trait PageImpl with default methods crumb(app, win, top) -> String, view(app, win) -> View, enter(app, win), action(app, win, char), form_key(app, win, KeyEvent) -> bool, commit_edit(app, win, kind, text), row_click(app, win, row) (default: select and enter); one shared unit struct Stub with an empty impl; fn implementation(page) -> &'static dyn PageImpl returning Stub for every Page variant for now (later units give each page its own module). Test: every Page variant has an implementation. Draft: the dropped unit's code is on branch unit/U-936 (`git show unit/U-936:<path>`); take only this part. Same kapel-tui rules as the earlier units."""
+
+[[unit]]
+id = "U-1261"
+item = "P-038"
+title = "TUI page stubs: one module per simple page"
+deps = ["U-1260"]
+files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/sessions.rs", "crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/pages/quit.rs", "crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/system_picker.rs", "crates/kapel-tui/src/pages/pick.rs", "crates/kapel-tui/src/pages/processes.rs", "crates/kapel-tui/src/pages/device.rs", "crates/kapel-tui/src/pages/harness.rs", "crates/kapel-tui/src/pages/harness_new.rs", "crates/kapel-tui/src/pages/systems.rs", "crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/pages/settings.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """One module with a unit struct and an empty PageImpl impl for each of: sessions, switch, notices, quit, projects, work, system_picker, pick, processes, device, harness, harness_new, systems, system, settings (src/pages/<name>.rs, declared in src/pages/mod.rs); implementation() returns each page's own struct for its Page variants (Project(name) and the card tabs, Connect, NewProject, DeviceNew and Folders stay on Stub until the next part). Draft: the dropped unit's code is on branch unit/U-936 (`git show unit/U-936:<path>`); take only this part. Same kapel-tui rules as the earlier units. Test: the existing every-variant test still passes."""
+
+[[unit]]
+id = "U-1262"
+item = "P-038"
+title = "TUI page stubs: project card, connect window and the three form pages"
+deps = ["U-1261"]
+files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/card.rs", "crates/kapel-tui/src/pages/card/state.rs", "crates/kapel-tui/src/pages/card/sessions.rs", "crates/kapel-tui/src/pages/card/structure.rs", "crates/kapel-tui/src/pages/card/jobs.rs", "crates/kapel-tui/src/pages/card/info.rs", "crates/kapel-tui/src/pages/card/settings.rs", "crates/kapel-tui/src/pages/connect.rs", "crates/kapel-tui/src/pages/connect/devices.rs", "crates/kapel-tui/src/pages/connect/harnesses.rs", "crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/pages/device_new.rs", "crates/kapel-tui/src/pages/folders.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Modules card (dispatching by tab to card/state, card/sessions, card/structure, card/jobs, card/info, card/settings, all stubs), connect (by tab to connect/devices, connect/harnesses, stubs), and impls for the existing newproject, device_new and folders files; implementation() returns them for Project, Connect, NewProject, DeviceNew and Folders (Stub no longer used, remove it if unused). Draft: the dropped unit's code is on branch unit/U-936 (`git show unit/U-936:<path>`); take only this part. Same kapel-tui rules as the earlier units. Test: the every-variant test passes and card and connect give a distinct stub per tab."""
