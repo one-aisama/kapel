@@ -13670,3 +13670,25 @@ files = ["crates/kapel/src/remoteclone.rs"]
 size = 40
 check = "cargo test -p kapel remoteclone"
 what = """R-015, R-077; urgent, fixes two tests that are red in other gates (checked_names_the_git_words_and_the_stderr, the_clone_is_on_the_unit_branch_at_base_with_exact_bytes_config_and_identity). On a machine with a non-English locale git prints its errors in that language, while the product reads them. In crates/kapel/src/remoteclone.rs: RemoteRepo::git always adds the env entries LC_ALL=C and LANG=C (before the caller's env; the command_line builders already quote env for Linux and Windows), and core_git sets LC_ALL=C and LANG=C on its Command. Keep every check of the tests as it is. The test Fixture::new removes its folder first when it exists (a stale one of a killed run with the same process number), so create never meets an existing folder. Prove it: run `LC_ALL=ru_RU.UTF-8 LANG=ru_RU.UTF-8 cargo test -p kapel remoteclone` through the build helper at least 5 times in a row, all green; say the counts in the summary. Add a test that git run through RemoteRepo::git under LC_ALL=ru_RU.UTF-8 in the test process still prints the English words (the not a git command error)."""
+
+# ---------- cut of U-1150 by the center: over the size limit (186 lines, limit 150). U-1150 dropped; its draft is on unit/U-1150.
+
+[[unit]]
+id = "U-1174"
+item = "P-046"
+title = "Metrics report: report_rest for load, shares, freshness, rules and context metrics"
+deps = ["U-1167"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/metricsreport.rs add `fn report_rest(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[String]) -> Vec<MetricRow>` for the remaining R-105 metrics except the cost ones, with existing kapel-metrics functions only: device load (run_spans + device_load), share of projects (finished_runs + project_share), code map freshness (codemap_times + code_map_staleness), did-not-help share of checks (check_counts + did_not_help_share + overall), rule violations (violated_rules + rule_violations), loaded rules (rules_loaded + loaded_rules), size of the agents' permanent context (context_sizes + context_size). Serves R-105. Tests: a journal with known events for these metrics gives the reference values; an empty journal gives NoData rows without a panic."""
+
+[[unit]]
+id = "U-1175"
+item = "P-046"
+title = "Metrics report: cost metrics and the joined report"
+deps = ["U-1174"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/metricsreport.rs add the cost rows (cost of a merged unit in tokens by role and the share of runs without a merge: cost.rs unit_cost and unmerged_run_share; take the token records, the merged set and the sub-center set from the journal events as the cost module documents) and `fn report(events, project, now_ms, short_limit_secs, window, all_rules) -> Vec<MetricRow>` joining report_core, report_rest and the cost rows, one row per MetricId of MetricId::ALL in that order. Serves R-105. Tests: a journal with token events gives the reference cost by role and the unmerged share; `report` has exactly one row per MetricId; an empty journal gives NoData rows without a panic."""
