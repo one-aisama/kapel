@@ -141,5 +141,18 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     let subjects = git(&repo, &["log", "--format=%s", "main"])?;
     assert!(subjects.lines().any(|subject| subject == "Merge U-1"), "{subjects}");
     git(&repo, &["cat-file", "-e", "main:b.txt"])?;
+
+    let head = git(&repo, &["rev-parse", "main"])?;
+    let of_kind = |kind: &str| events.iter().filter(|e| e.kind == kind).collect::<Vec<_>>();
+    let published = of_kind("version_published");
+    assert_eq!(published.len(), 1, "{kinds:#?}");
+    let data = published[0].data.clone().unwrap_or_default();
+    assert_eq!(
+        (data["version"].as_str(), data["commit"].as_str()),
+        (Some("0.1.0"), Some(head.trim()))
+    );
+    let items = of_kind("inbox_item_added");
+    assert_eq!(items.len(), 1, "{kinds:#?}");
+    assert_eq!(items[0].data.clone().unwrap_or_default()["kind"], "version_release");
     Ok(())
 }
