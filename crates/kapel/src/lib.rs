@@ -32,6 +32,7 @@ pub mod lostfeed;
 pub mod lostline;
 pub mod mergejob;
 pub mod ownerstops;
+pub mod pagescreation;
 pub mod pagesdevices;
 pub mod pagesfolders;
 pub mod pageslive;
