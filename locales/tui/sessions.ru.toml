@@ -1,1 +1,12 @@
 # TUI texts of the area `sessions` (Russian).
+crumb = "Сессии"
+head_projects = "Активные по проектам"
+head_systems = "Системы"
+head_outside = "Снаружи Kapel"
+col_session = "сессия"
+col_project = "проект"
+col_context = "контекст"
+col_state = "состояние"
+system_project = "система"
+hint_select = "выбор"
+hint_close = "закрыть"

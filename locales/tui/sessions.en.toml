@@ -1,1 +1,12 @@
 # TUI texts of the area `sessions` (English).
+crumb = "Sessions"
+head_projects = "Active by project"
+head_systems = "Systems"
+head_outside = "Outside Kapel"
+col_session = "session"
+col_project = "project"
+col_context = "context"
+col_state = "state"
+system_project = "system"
+hint_select = "select"
+hint_close = "close"
