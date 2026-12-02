@@ -16547,3 +16547,35 @@ files = ["crates/kapel-wire/src/inbox.rs", "crates/kapel/src/drive.rs", "crates/
 size = 95
 check = "cargo test -p kapel"
 what = """R-017, R-124: crates/kapel/src/drive.rs journals an owner inbox item (ids starting `environment-package-<device>-`) when a unit is withheld because the device's environment package is broken or newer, but nothing closes it without the owner's answer, so it stays after the repair. Decision: the program withdraws its own notice when its cause is gone, journaled as a separate event. In crates/kapel-wire/src/inbox.rs add the event kind `inbox_item_withdrawn` (role program, data item_id and reason) with a record function, and waiting_from_events drops a withdrawn item, so it leaves the notifications page and an answer to it is refused as not waiting (check crates/kapel-pages/src/answer.rs finds only waiting items; if not, say so in the report). When the environment check of the driver passes, the driver withdraws every waiting package item of its own project and its own device only (the driver is told the device name where serve.rs sets the check: local, or the ssh device), also after a restart; an item of another device or another kind stays. Tests: a withheld newer package then a passing check leaves no waiting item and exactly one withdrawal event, further passing turns add none, an item of another device stays; a later new fault is raised again as a waiting item (the same id may be added again after a withdrawal)."""
+
+# ---------- units added by a sub-center for item P-047: SC-81b: ssh devices go through the same confirmation and desk gate as the local device (center's point from SC-80d)
+
+[[unit]]
+id = "U-1443"
+item = "P-047"
+title = "an ssh device is confirmed against the pinned Claude version, like the local one"
+deps = []
+files = ["crates/kapel/src/remoteconnect.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-062, R-008, R-061. remoteconnect.rs connect records device_confirmed after the probe and a missing-programs check only; the local device is judged by devcheck.rs with kapel_device::confirm::confirm against the pinned Claude version. Do the same for an ssh device: add `pub(crate) fn judge(card: &DeviceCard, probed: &Probed, config_text: &str) -> Result<Verdict, String>`: confirm(card, probed, pin) with the pin from the claude_version key of the local config (localconfig::local_pin, otherwise the probed version), plus the missing_for_sessions programs as mismatches (as devcheck.rs does; share its code instead of copying it if that is small, then add that file) and a card with memory 0 rejected. connect always journals device_added with the card data and then device_confirmed, or device_rejected with data reason (the journal_reason of every mismatch, comma separated); a rejected device is an error of connect that names the mismatches. No key, user or address in the journal or errors. Tests over the stand-in ssh: a claude version equal to the configured pin is confirmed; a differing one is refused, the journal holds device_added and device_rejected with claude_version_not_pinned, and the rebuilt pool does not hold the device."""
+
+[[unit]]
+id = "U-1444"
+item = "P-047"
+title = "kapel serve --device: an unconfirmed ssh device gets no unit"
+deps = ["U-1443", "U-1335"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/tests/ssh_confirm.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062. The desk gate (DeviceDesk::sessions_on) covers only the local device. In serve.rs local_driver the --device path gives with_device_desk the session device too, so no line starts while that device is not in the pool. New end-to-end test crates/kapel/tests/ssh_confirm.rs (cfg(target_os = "linux"), in the style of tests/device_confirm.rs, a stand-in ssh script that runs commands on this machine): an ssh device whose check is rejected (journaled through kapel::localdevices::connect_device with a configured claude_version pin that differs): the driver of that device with a desk that has sessions_on of the device starts no unit over several turns and the journal holds device_rejected; after a connect with a matching pin a unit is started. If building the remote driver in a test needs a public entry, add the smallest one in serve.rs. No real agent session, deadline on every wait."""
+
+[[unit]]
+id = "U-1445"
+item = "P-047"
+title = "a returned ssh device is judged against the pin before it is taken back"
+deps = ["U-1444", "U-1334"]
+files = ["crates/kapel/src/recheck.rs", "crates/kapel/src/serve.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-062, R-063, R-008. recheck.rs: the check of a returned ssh device uses remoteconnect::judge (the same judgment as connect, with the pin of the local config), so a device whose claude version no longer matches is not taken back; the reason is the journal_reason of every mismatch. Rechecker gets the text of the local config (or the pin) from serve.rs with_device_desk. Test over a stand-in ssh: a device reporting another claude version than the configured pin is rejected, the matching one passes."""
