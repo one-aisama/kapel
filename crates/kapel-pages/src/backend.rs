@@ -1,10 +1,14 @@
 //! The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127).
 
 use crate::live::Live;
-use crate::{card, connect, create, jobs, notices, projects, structure, tree, tuisettings};
+use crate::{
+    answer, card, connect, create, deviceactions, jobs, lifecycle, notices, projects, structure, tree, tuisettings,
+};
 use kapel_core::core::Core;
-use kapel_core::pages::Refusal;
-use kapel_link::{DeviceRow, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings, Query};
+use kapel_core::pages::{Pages, Refusal};
+use kapel_link::{
+    Action, DeviceRow, Done, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings, Query,
+};
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 
@@ -110,6 +114,34 @@ impl<L: Live> Backend<L> {
             (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
             _ => return Err(Refusal::Unavailable("not served yet".to_string())),
         })
+    }
+}
+
+fn now_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+impl<L: Live> Pages for Backend<L> {
+    fn page(&mut self, core: &mut Core, query: &Query) -> Result<Page, Refusal> {
+        self.page_at(core, query, now_ms())
+    }
+
+    fn act(&mut self, core: &mut Core, action: &Action) -> Result<Done, Refusal> {
+        let live = &mut self.live;
+        match action {
+            Action::Answer { notification, reply } => answer::answer(core, live, notification, reply, now_ms()),
+            Action::ArchiveProject { project } => lifecycle::archive(core, &mut self.list, live, project),
+            Action::ReturnProject { project } => lifecycle::return_back(core, project),
+            Action::SwitchSystem { project, system } => lifecycle::switch(core, project, system),
+            Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
+            Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
+            Action::ConnectEnvironment { name } => deviceactions::connect_env(core, name),
+            Action::DisconnectEnvironment { name } => deviceactions::disconnect_env(core, name),
+            Action::CreateProject { project } => create::create(core, live, project),
+            Action::CreateFolder { device, path } => live.create_folder(device, path).map(|()| Done { seq: None }),
+            Action::SetSetting { key, value } => tuisettings::set(core, key, value),
+        }
     }
 }
 
