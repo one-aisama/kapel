@@ -1,12 +1,15 @@
-//! The logic of the separate review of weakened tests of a commit (R-054), not yet hooked into the reviews.
+//! The separate review of weakened tests between the ordinary verdict and the Gated signal (R-054).
 
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_journal::Recorded;
+use kapel_wire::buildloop::Signal;
 use kapel_wire::codegate::{find_weakenings, record_weakening_review, weakening_reviewed};
 use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::unitdiff::read_unit_change;
 use std::path::Path;
+
+use crate::reviews::ReviewCtx;
 
 /// One text line per weakened test of the unit's change; empty when none or when the diff cannot be read.
 pub fn weakening_lines(repo: &Path, base: &str, commit: &str) -> Vec<String> {
@@ -58,9 +61,47 @@ pub fn record_answer(
     record_weakening_review(core, project, unit, &verdict, &tip).map_err(|error| error.to_string())
 }
 
+/// What a commit accepted by the ordinary review does next.
+pub(crate) enum Next {
+    Gated,
+    Wait,
+    Ask(Box<Signal>),
+}
+
+/// Asks for the second review once when tests are weakened; records its answer when it is there.
+pub(crate) fn next(
+    core: &mut Core,
+    ctx: &ReviewCtx,
+    (unit, commit, base): (&str, &str, &str),
+    asked: bool,
+    answer: Option<&(bool, String)>,
+) -> Result<Next, String> {
+    if already_reviewed(core.events_after(0), ctx.project, unit, commit, ctx.env_version) {
+        return Ok(Next::Gated);
+    }
+    if let Some(session) = second_reviewer(core.events_after(0), ctx.project, unit, commit) {
+        let Some((passed, reasons)) = answer else {
+            return Ok(Next::Wait);
+        };
+        let key = (unit, commit, ctx.env_version);
+        record_answer(core, ctx.project, key, &session, (*passed, reasons))?;
+        return Ok(Next::Gated);
+    }
+    if asked {
+        return Ok(Next::Wait);
+    }
+    let findings = weakening_lines(ctx.repo, base, commit);
+    if findings.is_empty() {
+        return Ok(Next::Gated);
+    }
+    let (unit, commit) = (unit.to_owned(), commit.to_owned());
+    Ok(Next::Ask(Box::new(Signal::WeakeningReview { unit, commit, findings })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reviews::Reviews;
     use serde_json::{Value, json};
     use std::error::Error;
     use std::process::Command;
@@ -93,6 +134,49 @@ mod tests {
     fn write(core: &mut Core, kind: &str, commit: Option<&str>, data: Value) -> R {
         let event = json!({"seq": 0, "kind": kind, "project": "p", "unit": "U-1", "commit": commit, "who": {"role": "reviewer"}, "data": data});
         core.record(serde_json::from_value(event)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn weakened_tests_wait_for_the_second_reviewer_and_ask_once() -> R {
+        let (dir, base, commit) = repo("asks")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"unit": "U-1", "commit": commit, "session": "1"});
+        write(&mut core, "result_handed_in", None, data)?;
+        let created = json!({"number": "2", "role": "reviewer"});
+        write(&mut core, "session_created", None, created)?;
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "p",
+            env_version: "e",
+            system: kapel_device::card::Os::Linux,
+        };
+        let mut reviews = Reviews::default();
+        reviews.handed_in("U-1", &commit, &base);
+        reviews.answer(&mut core, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+        let gate = || kapel_runs::local::GateRun {
+            gate: kapel_gate::steps::Gate { steps: Vec::new() },
+            prepare_output: None,
+            crashed: Vec::new(),
+        };
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| std::thread::spawn(gate);
+        let mut first = Vec::new();
+        while first.is_empty() {
+            first = reviews.advance(&mut core, &ctx, &mut spawn);
+            std::thread::yield_now();
+        }
+        assert!(matches!(first.as_slice(), [Signal::WeakeningReview { findings, .. }] if findings.len() == 1));
+        assert!(reviews.waits_for_review("U-1"));
+        assert_eq!(reviews.advance(&mut core, &ctx, &mut spawn), []);
+        let created = json!({"number": "3", "role": "reviewer"});
+        write(&mut core, "session_created", None, created)?;
+        let started = json!({"session": "3", "commit": commit});
+        write(&mut core, "weakening_review_started", Some(&commit), started)?;
+        assert_eq!(reviews.answer(&mut core, &ctx, "U-1", "2", None), None);
+        reviews.answer(&mut core, &ctx, "U-1", "3", Some("VERDICT: pass\nfine"));
+        let last = reviews.advance(&mut core, &ctx, &mut spawn);
+        assert!(matches!(last.as_slice(), [Signal::Gated { verdict, .. }] if verdict.accepted()));
+        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 

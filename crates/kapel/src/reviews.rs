@@ -16,6 +16,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::reviewfacts::unit_verdict;
 
 use crate::reviewjournal::accepted_hand_in;
+use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
@@ -35,6 +36,9 @@ struct Pending {
     gate: Option<Gate>,
     /// The reviewer's number, whether it passed the commit, and its reasons.
     answer: Option<(String, bool, String)>,
+    /// Whether the second reviewer of weakened tests was asked for, and its verdict and reasons.
+    asked: bool,
+    second: Option<(bool, String)>,
 }
 
 /// The pending review of each unit.
@@ -51,12 +55,15 @@ impl Reviews {
             thread: None,
             gate: None,
             answer: None,
+            asked: false,
+            second: None,
         };
         self.pending.insert(unit.to_owned(), review);
     }
 
     pub fn waits_for_review(&self, unit: &str) -> bool {
-        self.pending.get(unit).is_some_and(|review| review.answer.is_none())
+        let waits = |review: &Pending| review.answer.is_none() || (review.asked && review.second.is_none());
+        self.pending.get(unit).is_some_and(waits)
     }
 
     /// Stores the verdict of the reviewer. No readable answer is never a pass: the unit goes to the center.
@@ -69,11 +76,20 @@ impl Reviews {
         text: Option<&str>,
     ) -> Option<Signal> {
         let review = self.pending.get_mut(unit)?;
+        let second = second_reviewer(core.events_after(0), ctx.project, unit, &review.commit);
+        let is_second = second.as_deref() == Some(reviewer);
+        if review.answer.is_some() && !is_second {
+            return None;
+        }
         let Some((accepted, reasons)) = text.and_then(parse_verdict) else {
             self.pending.remove(unit);
             return Some(failed(core, ctx, unit, "the reviewer gave no readable verdict"));
         };
-        review.answer = Some((reviewer.to_owned(), accepted, reasons));
+        if is_second {
+            review.second = Some((accepted, reasons));
+        } else {
+            review.answer = Some((reviewer.to_owned(), accepted, reasons));
+        }
         None
     }
 
@@ -82,7 +98,12 @@ impl Reviews {
         let mut signals = Vec::new();
         for (unit, mut review) in take(&mut self.pending) {
             match review.step(core, ctx, &unit, spawn) {
-                Ok(Some(signal)) => signals.push(signal),
+                Ok(Some(signal)) => {
+                    if matches!(signal, Signal::WeakeningReview { .. }) {
+                        self.pending.insert(unit, review);
+                    }
+                    signals.push(signal);
+                }
                 Ok(None) => {
                     self.pending.insert(unit, review);
                 }
@@ -136,6 +157,17 @@ impl Pending {
             reasons,
         )
         .map_err(|error| error.to_string())?;
+        if verdict.accepted() {
+            let unit_commit = (unit, self.commit.as_str(), self.base.as_str());
+            match next(core, ctx, unit_commit, self.asked, self.second.as_ref())? {
+                Next::Gated => {}
+                Next::Wait => return Ok(None),
+                Next::Ask(signal) => {
+                    self.asked = true;
+                    return Ok(Some(*signal));
+                }
+            }
+        }
         Ok(Some(Signal::Gated {
             unit: unit.to_owned(),
             repo: ctx.repo.to_path_buf(),
