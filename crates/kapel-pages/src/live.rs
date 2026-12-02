@@ -32,6 +32,8 @@ pub trait Live: Send {
     }
     /// Stops the processes of the sessions an archive closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}
+    /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
+    fn left_queue(&mut self, _units: &[String]) {}
     fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
