@@ -70,7 +70,7 @@ fn merge_in(worktree: &Path, good: &str, bad: &str) -> Result<String, RollbackEr
     let merged = git(worktree, &["merge-recursive", bad, "--", "HEAD", good])?;
     match merged.status.code() {
         Some(0) => git_ok(worktree, &["write-tree"]),
-        Some(1) => Err(RollbackError::Conflict),
+        Some(1) if !git_ok(worktree, &["ls-files", "-u"])?.is_empty() => Err(RollbackError::Conflict),
         _ => Err(RollbackError::Git(
             String::from_utf8_lossy(&merged.stderr).trim().to_string(),
         )),
