@@ -76,7 +76,7 @@ pub fn spawn_merge(ask: MergeAsk, steps: Vec<Step>, limiter: Limiter) -> JoinHan
 }
 
 /// Prepares and checks the merge, and removes the merge folder if this run made it.
-fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
+pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
     let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit);
     let checked = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
