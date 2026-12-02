@@ -1,23 +1,55 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
 use crate::host::Host;
+use crate::projectfiles::load_project;
+use crate::wire_versions::answer_version;
+use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_pages::live::Live;
+use kapel_plan::PlanFile;
 use kapel_sessions::OwnerReply;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The live facts the session host holds; all else keeps the defaults of [`Live`].
 pub struct HostLive {
     host: Arc<Host>,
+    /// The name and the folder of the served project.
+    served: Option<(String, PathBuf)>,
 }
 
 impl HostLive {
     pub fn new(host: Arc<Host>) -> HostLive {
-        HostLive { host }
+        HostLive { host, served: None }
+    }
+
+    /// Names the project the core serves and its folder, read anew at each use (R-127).
+    pub fn with_project(mut self, name: String, folder: PathBuf) -> HostLive {
+        self.served = Some((name, folder));
+        self
+    }
+
+    /// The folder of `project`, if it is the served one.
+    fn folder(&self, project: &str) -> Option<&Path> {
+        let (name, folder) = self.served.as_ref()?;
+        (name == project).then_some(folder.as_path())
     }
 }
 
 impl Live for HostLive {
+    fn plan(&mut self, project: &str) -> Option<PlanFile> {
+        load_project(self.folder(project)?).ok().map(|files| files.plan)
+    }
+
+    fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
+        let Some(folder) = self.folder(project) else {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        };
+        let files = load_project(folder).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, version).map_err(Refusal::Refused)?;
+        Ok(())
+    }
+
     fn answer(&mut self, session: &str, reply: &OwnerReply) -> Result<(), Refusal> {
         self.host.answer(session, reply.clone()).map_err(|why| {
             // The host tells a missing session apart only by this text.
@@ -40,6 +72,7 @@ impl Live for HostLive {
 mod tests {
     use super::*;
     use crate::host::Seen;
+    use crate::serve::tests::sample;
     use crate::sessiontask::tests::launching;
     use kapel_claude::Incoming;
     use std::time::{Duration, Instant};
@@ -82,6 +115,26 @@ mod tests {
         );
         live.close_sessions(&["7".into()]);
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_served_project_has_a_plan_and_takes_a_version_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pageslive")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let host = Arc::new(Host::new()?);
+        assert_eq!(HostLive::new(host.clone()).plan("demo"), None);
+        let mut live = HostLive::new(host).with_project("demo".into(), repo.clone());
+        assert_eq!(live.plan("other"), None);
+        let units = live.plan("demo").map(|plan| plan.units.len());
+        assert_eq!(units, Some(1));
+        let unserved = live.version_answered(&mut core, "other", "1.0.0");
+        let why = "this core does not serve the project";
+        assert_eq!(unserved, Err(Refusal::Unavailable(why.into())));
+        let malformed = live.version_answered(&mut core, "demo", "x");
+        assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
+        std::fs::remove_file(repo.join("plan.toml"))?;
+        assert_eq!(live.plan("demo"), None);
         Ok(())
     }
 }

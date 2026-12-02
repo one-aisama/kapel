@@ -87,6 +87,8 @@ pub struct Driver {
     cleaner: Option<Cleaner>,
     /// The session host the executor and the feed run on, if they run on one.
     host: Option<Arc<Host>>,
+    /// The folder of the project, if given to [`Driver::with_folder`].
+    folder: Option<PathBuf>,
     /// Set only by [`Driver::with_desk`]; without it no start waits for a device.
     desk: Option<DeviceDesk>,
     /// The last desk error printed, so that it is printed once.
@@ -116,6 +118,7 @@ impl Driver {
             unchanged: None,
             cleaner: None,
             host: None,
+            folder: None,
             desk: None,
             desk_error: None,
         }
@@ -136,6 +139,17 @@ impl Driver {
     /// The session host given to [`Driver::with_host`].
     pub fn host(&self) -> Option<Arc<Host>> {
         self.host.clone()
+    }
+
+    /// Keeps the folder of the project, for the pages of the served core (R-127).
+    pub fn with_folder(mut self, folder: PathBuf) -> Self {
+        self.folder = Some(folder);
+        self
+    }
+
+    /// The name of the project and the folder given to [`Driver::with_folder`].
+    pub fn served(&self) -> Option<(String, PathBuf)> {
+        Some((self.project.clone(), self.folder.clone()?))
     }
 
     /// Switches on the device desk, ticked each turn; while it says that the runs wait, no line starts (R-067).
