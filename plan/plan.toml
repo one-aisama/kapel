@@ -15237,3 +15237,65 @@ files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/env_notice.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-083, R-017, R-124. In crates/kapel/src/drive.rs, when the environment gate records a withheld answer whose data has the key needs_owner (values broken, newer), also add an inbox item of kind DeviceNeeded for the driver's project (kapel_wire::inbox::record_item, as runwait.rs does), unless an item with the same id still waits (kapel_wire::inbox::waiting_from_events). The id is built from the device, the needs_owner value and the event's package version, so a restart does not add it twice. The title uses neutral nouns and never addresses the owner, for example 'Environment package on device local: newer than the project (installed 3, expected 2)' or '... : broken'; the subject is the device name. A withheld answer without the key adds no item. A failed journal write prints one stderr line and the unit stays withheld. End to end test in a new file crates/kapel/tests/env_notice.rs (cfg(target_os = "linux"), same sample project and stand-in claude as tests/env_version.rs): a newer installed package gives, after several driver turns, no started unit and exactly one entry in the page Query::Notifications of kapel_pages::backend::Backend (with kapel_pages::live::NoLive) naming the package; a broken installed file gives one entry too; an older one gives none. Add dev-dependencies only if the test needs them."""
+
+# ---------- units added by a sub-center for item P-047: SC-80d: the local device card is confirmed by a real check on the device, and an unconfirmed device gets no unit
+
+[[unit]]
+id = "U-1320"
+item = "P-047"
+title = "kapel-wire: a rejected device leaves the pool when the journal is replayed"
+deps = []
+files = ["crates/kapel-wire/src/device.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-062. In crates/kapel-wire/src/device.rs rebuild_pool ignores the event device_rejected, so a device confirmed earlier stays in the pool after a later failed check. Handle it: the device goes back to checking (Pool::recheck; an error, e.g. an unknown or already checking device, is skipped like the other steps), and a later device_confirmed puts it into the pool again. Test: added, confirmed, rejected: not in the pool; then confirmed: in the pool."""
+
+[[unit]]
+id = "U-1321"
+item = "P-047"
+title = "kapel: this device probes its own system, memory and processor"
+deps = []
+files = ["crates/kapel/src/devprobe.rs", "crates/kapel/src/devcheck.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-061, R-062. New public module crates/kapel/src/devprobe.rs (added to lib.rs, code map rebuilt), not yet hooked in: a public function that runs on this device the steps of kapel_device::probe::probe_plan(local_os(), &[]) except claude_version, each through `sh -c` with a time limit, and gives kapel_device::probe::Probed through parse_probe (programs empty, claude_version None). A step that fails, runs over the limit or prints something unreadable, and a system without a probe plan, is an error that names the step. Reuse the bounded child run of devcheck.rs (make what is needed pub(crate) there instead of copying it). Tests (cfg(target_os = "linux")): the probe of this machine gives memory and cores above zero; a limit of zero is an error."""
+
+[[unit]]
+id = "U-1322"
+item = "P-047"
+title = "kapel: the outcome of the local device check is journaled with the full card"
+deps = ["U-1321"]
+files = ["crates/kapel/src/devjournal.rs", "crates/kapel/src/devcard.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-061, R-099. New public module crates/kapel/src/devjournal.rs (added to lib.rs, code map rebuilt), not yet hooked in: pub fn record_local_check(core, card: &DeviceCard, verdict: &Verdict) -> Result<(), CoreError> for the device local. It records device_added with the full card (the same data keys as remoteconnect.rs writes) when the latest device_added of local carries other data; then for Confirmed it records device_confirmed unless the latest of device_confirmed and device_rejected of local is a confirmation and no new card was just added; for Rejected it records device_rejected with data reason (the journal_reason of every mismatch, comma separated) unless that same rejection is already the latest and the card is unchanged. In crates/kapel/src/devcard.rs a device_added of local that has the full card data (memory_mib) is read like any other device; the old short form with only os keeps its current reading. Tests: confirmed twice records one device_added and one device_confirmed and the rebuilt pool (crate::devpool::DevicePool::rebuild) holds local with the card's real memory; a rejection after that takes local out of the rebuilt pool and its reason is in the journal."""
+
+[[unit]]
+id = "U-1323"
+item = "P-047"
+title = "kapel serve: the local device card is confirmed by a real check instead of a constant"
+deps = ["U-1322", "U-1320"]
+files = ["crates/kapel/src/devcheck.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-083, R-008. In crates/kapel/src/devcheck.rs remove the made-up local card and the constant Verdict::Confirmed. The check probes this device (crate::devprobe for system, memory and processor; the existing program probes for claude, git, bwrap, socat, with claude's version as claude_version), builds the card with kapel_device::card_from_probe (env_version and the project given by the caller, kind own) and judges it with kapel_device::confirm::confirm against the pinned Claude version (the claude_version key of the local config through local_pin, otherwise the probed version) plus kapel_device::missing_for_sessions (a missing program is a ProgramMissing mismatch, a missing claude ClaudeMissing). It returns the probed claude version, the card and the verdict. In serve.rs local_driver: check, build as before, then crate::devjournal::record_local_check; a rejected card is an error of serve that names the mismatches (and the missing programs). Keep serve.rs changes few. Tests in devcheck.rs with stand-in commands: all succeeding gives a confirmed card with real memory and cores; a configured pin that differs from the printed claude version is rejected with ClaudeVersionNotPinned; a failing claude and a missing socat are rejected and named; the hanging claude test stays. Add a test that records a rejected outcome into a journal and shows that local is not in the rebuilt pool."""
+
+[[unit]]
+id = "U-1324"
+item = "P-047"
+title = "kapel: the device desk confirms nothing by itself and holds the line while the session device is unconfirmed"
+deps = ["U-1323", "U-1319"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/devpool.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/device_desk.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062. Today DeviceDesk::open calls DevicePool::confirm_local, which confirms local without any check. Remove that call and DevicePool::confirm_local with its test (only crate::devjournal::record_local_check confirms local now). Add to crates/kapel/src/devdesk.rs a builder `pub fn sessions_on(mut self, device: &str) -> Self`; with it set, tick returns Verdict::Waits(WaitReason::NoDevice) while that device is not in the pool (checked after the pool rebuild and the sign of life, before the run decision; nothing is started and no run event is written for this). Without it the behaviour is unchanged. In serve.rs the local path of local_driver sets sessions_on("local"); the --device path does not. Adjust the tests that relied on the confirmation in open (the desk test in drive.rs, tests/device_desk.rs): they record device_confirmed or call record_local_check themselves. Test in devdesk.rs: local added but not confirmed holds; after a device_confirmed event the next tick is Free."""
+
+[[unit]]
+id = "U-1325"
+item = "P-047"
+title = "kapel: end to end, an unconfirmed device card gets no unit"
+deps = ["U-1324"]
+files = ["crates/kapel/tests/device_confirm.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062. New test file crates/kapel/tests/device_confirm.rs (cfg(target_os = "linux"), the sample project and stand-in claude as in tests/env_version.rs): build the driver with kapel::serve::build_driver, record with kapel::devjournal::record_local_check a rejected local card (memory overstated), give the driver a desk (DeviceDesk::open with LocalAlive, sessions_on("local")): over several turns no unit is Started, the journal holds device_rejected with the reason memory_overstated. Then record the confirmed outcome for a correct card: the unit is Started. The temp folder is removed by a drop guard. No real agent session and no model call."""
