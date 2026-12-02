@@ -367,7 +367,11 @@ mod tests {
         while !live.3.is_finished() && started.elapsed() < WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(live.3.is_finished(), "the stop command did not end the server");
+        let waited = started.elapsed();
+        assert!(
+            live.3.is_finished(),
+            "the stop command did not end the server, waited {waited:?}"
+        );
         let left = channel::is_socket(&live.1).map_err(|e| e.kind());
         assert_eq!(left, Err(io::ErrorKind::NotFound));
         let journal = Core::open_quiet(&live.0.join("j.jsonl"))?;
