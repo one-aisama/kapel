@@ -15885,3 +15885,25 @@ files = ["crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs", 
 size = 60
 check = "cargo test -p kapel-tui"
 what = """src/pages/switch.rs and App::open_switch in src/app.rs: the picker opens with the selection on the current session; Enter makes the chosen one the work area. Test: Ctrl+S, two down, Enter: the top line shows the new place. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs picker)."""
+
+# ---------- units added by a sub-center for item P-047: SC-80d: non-blocking review notes of the local device check units
+
+[[unit]]
+id = "U-1382"
+item = "P-047"
+title = "kapel: the local device check applies one time limit to every probe, and its journal test cleans up"
+deps = []
+files = ["crates/kapel/src/devcheck.rs"]
+size = 35
+check = "cargo test -p kapel"
+what = """R-062, R-051. Review notes, crates/kapel/src/devcheck.rs only: (1) check_commands takes a limit for the program probes, but its call of probe_this_device uses PROBE_LIMIT; pass the limit parameter, so one limit bounds every probe of the check (keep the hanging claude test meaningful). (2) the test that records a rejected outcome into a journal leaves its temp folder behind when an assert fails and does not clear a stale folder of the same process id: use a drop guard and remove a stale folder first. Its pool assertion would also hold for a device with no outcome at all: assert as well that the journal holds exactly one device_rejected of local with the expected reason, if the test does not already."""
+
+[[unit]]
+id = "U-1383"
+item = "P-047"
+title = "kapel: one function gives the journal data of a device card"
+deps = []
+files = ["crates/kapel/src/devjournal.rs", "crates/kapel/src/remoteconnect.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-061, R-051. Review notes: the block that turns a DeviceCard into the data of device_added is copied in crates/kapel/src/remoteconnect.rs and crates/kapel/src/devjournal.rs. Keep one pub(crate) function (in devjournal.rs) and use it in both; the written data does not change. In the test of devjournal.rs the temp folder is not removed when an assert fails: use a drop guard."""
