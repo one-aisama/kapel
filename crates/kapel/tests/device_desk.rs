@@ -1,4 +1,4 @@
-//! End to end through the serve pieces: a run waits for a loaded device and starts when it is free (R-067, R-068).
+//! A run waits for a busy device and starts when it is free; a lost device returns its run (R-063, R-064, R-067, R-115).
 #![cfg(target_os = "linux")]
 
 use kapel::devbeat::Alive;
@@ -8,14 +8,17 @@ use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_device::fit::Load;
 use kapel_device::waitreason::WaitReason;
-use kapel_journal::Event;
+use kapel_device::{DeviceId, PoolState};
+use kapel_journal::{Event, State};
+use kapel_metrics::settings::Settings;
+use kapel_model::UnitStatus;
 use kapel_runs::run::RunId;
 use kapel_wire::runevents::record_run_queued;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -133,5 +136,64 @@ fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
         (Some("U-1"), Some("local"))
     );
     assert_eq!(of_kind(&core, "run_waits").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_lost_device_returns_its_run_and_stays_vanished_after_a_restart() -> R {
+    let dir = project("lost")?;
+    let journal = dir.0.join("journal.jsonl");
+    let mut core = Core::open(&journal)?;
+    let mut driver = serve(&mut core, &dir)?;
+    turn_until_started(&mut core, &mut driver);
+    let run = of_kind(&core, "run_started")
+        .first()
+        .ok_or("no run")?
+        .run
+        .clone()
+        .ok_or("no number")?;
+
+    let answers = Arc::new(AtomicBool::new(true));
+    let mut desk = DeviceDesk::open(&mut core, "sample", Box::new(Switch(answers.clone())))?;
+    // The settings have no name for the device thresholds, so the defaults hold: silent after more than 120 s.
+    let settings = Settings::default();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    desk.tick(&mut core, &settings, now)?;
+    answers.store(false, Ordering::Relaxed);
+    desk.tick(&mut core, &settings, now + 120)?;
+    assert!(of_kind(&core, "device_vanished").is_empty());
+    desk.tick(&mut core, &settings, now + 121)?;
+    driver.turn(&mut core);
+
+    let vanished = of_kind(&core, "device_vanished");
+    assert_eq!(vanished.len(), 1, "{vanished:?}");
+    assert_eq!(vanished[0].device.as_deref(), Some("local"));
+    // The journal's form of a finish with no result for a lost device.
+    let returned = of_kind(&core, "run_returned");
+    assert_eq!(returned.len(), 1, "{returned:?}");
+    let data = returned[0].data.as_ref().ok_or("no data")?;
+    assert_eq!(
+        (data["run"].to_string(), data["cause"].as_str()),
+        (run, Some("device_lost"))
+    );
+    assert!(of_kind(&core, "run_finished").is_empty());
+    let state = State::from_events(core.events_after(0));
+    assert_eq!(state.status_in("sample", "U-1"), Some(UnitStatus::Running));
+
+    drop((driver, desk, core));
+    let mut core = Core::open(&journal)?;
+    let mut desk = DeviceDesk::open(&mut core, "sample", Box::new(Switch(answers)))?;
+    assert_eq!(
+        desk.pool
+            .pool
+            .state(&DeviceId::new("local").map_err(|e| e.to_string())?),
+        Some(PoolState::Vanished)
+    );
+    record_run_queued(&mut core, "sample", RunId(9), "U-1")?;
+    desk.tick(&mut core, &settings, now + 1000)?;
+    assert_eq!(of_kind(&core, "device_vanished").len(), 1);
+    let waits = of_kind(&core, "run_waits");
+    let last = waits.last().and_then(|e| e.data.as_ref()).ok_or("no wait")?;
+    assert_eq!(last["reason"], WaitReason::NoDevice.label());
     Ok(())
 }
