@@ -2,7 +2,7 @@
 
 use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
-use kapel_device::vanish::{Vanished, sweep};
+use kapel_device::vanish::{Vanished, heartbeat, sweep};
 use kapel_device::{DeviceCard, DeviceId, Pool, PoolState, Verdict};
 use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_model::Role;
@@ -96,6 +96,7 @@ pub(crate) fn record_vanished(core: &mut Core, vanished: &[Vanished]) -> Result<
 }
 
 /// R-062, R-063: the pool as the journal left it; unknown ids and steps that fail are skipped.
+/// A vanished device that is added again gives a sign of life and goes to checking.
 pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
     let mut pool = Pool::new();
     for rec in events {
@@ -105,6 +106,7 @@ pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
         };
         let now = rec.at_ms() / 1000;
         let _skipped = match event.kind.as_str() {
+            "device_added" if pool.state(&id) == Some(PoolState::Vanished) => heartbeat(&mut pool, &id, now),
             "device_added" => match cards.iter().find(|c| c.id == id) {
                 Some(card) => pool.add(card.clone(), now),
                 None => continue,
@@ -172,6 +174,34 @@ mod tests {
     }
 
     #[test]
+    fn a_vanished_device_added_again_is_checking() -> R {
+        let steps = [
+            ("device_added", "a"),
+            ("device_confirmed", "a"),
+            ("device_vanished", "a"),
+            ("device_added", "a"),
+            ("device_rejected", "a"),
+        ];
+        let pool = run("added-again", &steps)?;
+        assert_eq!(pool.state(&id("a")?), Some(PoolState::Checking));
+        assert!(pool.in_pool_ids().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_vanished_device_added_and_confirmed_is_in_the_pool() -> R {
+        let steps = [
+            ("device_added", "a"),
+            ("device_confirmed", "a"),
+            ("device_vanished", "a"),
+            ("device_added", "a"),
+            ("device_confirmed", "a"),
+        ];
+        assert_eq!(run("back", &steps)?.in_pool_ids(), vec!["a"]);
+        Ok(())
+    }
+
+    #[test]
     fn a_rejected_device_leaves_the_pool_until_confirmed_again() -> R {
         let mut steps = vec![
             ("device_added", "a"),
@@ -191,6 +221,7 @@ mod tests {
             ("device_confirmed", "a"),
             ("device_retired", "a"),
             ("device_vanished", "a"),
+            ("device_added", "a"),
             ("device_confirmed", "a"),
         ];
         let id = id("a")?;
