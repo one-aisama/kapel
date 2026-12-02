@@ -145,6 +145,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
 mod tests {
     use super::*;
     use crate::source::Offline;
+    use crate::text::t;
 
     #[test]
     fn every_page_has_an_implementation() {
@@ -179,7 +180,21 @@ mod tests {
         let app = App::new(Box::new(Offline));
         for page in pages {
             let win = Win::new(page);
-            implementation(&win.page).crumb(&app, &win, true);
+            let key = match win.page {
+                Page::Notices => Some("notices.crumb"),
+                Page::Quit => Some("notices.quit_exit"),
+                Page::Projects => Some("projects.crumb"),
+                _ => None,
+            };
+            let crumb = implementation(&win.page).crumb(&app, &win, true);
+            match key {
+                Some(key) => {
+                    assert_eq!(crumb, t(key), "{:?}", win.page);
+                    assert_ne!(crumb, key, "no text for {key}");
+                }
+                // A page may gain a crumb: empty or a locale text, never a raw key.
+                None => assert!(!crumb.contains(".crumb"), "{:?}: {crumb}", win.page),
+            }
         }
     }
 }

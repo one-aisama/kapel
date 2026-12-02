@@ -8,10 +8,44 @@ pub mod state;
 pub mod structure;
 
 use crate::app::{App, EditKind};
-use crate::draw::view::View;
-use crate::pages::{PageImpl, Win};
+use crate::draw::view::{View, hints};
+use crate::pages::{Page, PageImpl, Win};
+use crate::text::{fill, t};
 use ratatui::crossterm::event::KeyEvent;
 use std::any::type_name;
+
+/// The names of the tabs, in their order.
+const NAMES: [&str; 6] = [
+    "card.tab_state",
+    "card.tab_sessions",
+    "card.tab_structure",
+    "card.tab_jobs",
+    "card.tab_info",
+    "card.tab_settings",
+];
+
+type Hints = &'static [(&'static str, &'static str)];
+
+/// The keys of every tab before the common ones: a key and the key of its word.
+const OWN_HINTS: [Hints; 6] = [
+    &[("↑↓", "card.hint_scroll")],
+    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_session")],
+    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_work")],
+    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_job")],
+    &[("↑↓", "card.hint_scroll")],
+    &[
+        ("Enter", "card.hint_system"),
+        ("m", "card.hint_model"),
+        ("e", "card.hint_effort"),
+    ],
+];
+
+/// The keys that work on every tab.
+const COMMON_HINTS: Hints = &[
+    ("←→", "card.hint_tabs"),
+    ("a", "card.hint_archive"),
+    ("Esc", "card.hint_back"),
+];
 
 /// The implementation of a tab with its name; the tabs are State, Sessions, Structure, Jobs, Information, Settings.
 fn tab(index: usize) -> (&'static dyn PageImpl, &'static str) {
@@ -25,16 +59,45 @@ fn tab(index: usize) -> (&'static dyn PageImpl, &'static str) {
     }
 }
 
+/// Archives the project on the second press and leaves its card.
+fn archive(app: &mut App, name: &str) {
+    if !app.dangerous("card.confirm_archive") {
+        return;
+    }
+    match app.source.archive_project(name) {
+        Ok(()) => {
+            app.back();
+            app.say(fill("card.archived", &[("name", name)]));
+        }
+        Err(_) => app.say(t("card.archive_refused")),
+    }
+}
+
 /// The page.
 pub struct Card;
 
 impl PageImpl for Card {
-    fn crumb(&self, app: &App, win: &Win, top: bool) -> String {
-        tab(win.tab).0.crumb(app, win, top)
+    fn crumb(&self, _app: &App, win: &Win, top: bool) -> String {
+        let Page::Project(name) = &win.page else {
+            return String::new();
+        };
+        // The top window shows its tab in the tab row.
+        if top {
+            return name.clone();
+        }
+        format!("{name} › {}", t(NAMES[win.tab % NAMES.len()]))
     }
 
     fn view(&self, app: &App, win: &Win) -> View {
-        tab(win.tab).0.view(app, win)
+        let own = OWN_HINTS[win.tab % OWN_HINTS.len()].iter();
+        let words: Vec<_> = own.chain(COMMON_HINTS).map(|&(key, word)| (key, t(word))).collect();
+        let pairs: Vec<_> = words.iter().map(|(key, word)| (*key, word.as_str())).collect();
+        View {
+            tabs: NAMES.map(t).to_vec(),
+            tab: win.tab,
+            hints: hints(&pairs),
+            ..tab(win.tab).0.view(app, win)
+        }
     }
 
     fn enter(&self, app: &mut App, win: &Win) {
@@ -42,7 +105,10 @@ impl PageImpl for Card {
     }
 
     fn action(&self, app: &mut App, win: &Win, key: char) {
-        tab(win.tab).0.action(app, win, key);
+        match &win.page {
+            Page::Project(name) if key == 'a' => archive(app, name),
+            _ => tab(win.tab).0.action(app, win, key),
+        }
     }
 
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
@@ -57,6 +123,68 @@ impl PageImpl for Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::projects::ProjectState;
+    use crate::shot::{press, render_grid, sample_app};
+    use crate::text::{Lang, set_lang};
+    use ratatui::crossterm::event::KeyCode;
+
+    fn card() -> App {
+        let mut app = sample_app();
+        app.project_page("crm-sync", 0);
+        app
+    }
+
+    fn view_of(app: &App) -> View {
+        app.win().map(|w| Card.view(app, w)).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_tabs_have_their_names_in_order() {
+        set_lang(Lang::En);
+        let names = ["State", "Sessions", "Structure", "Jobs", "Information", "Settings"];
+        assert_eq!(view_of(&card()).tabs, names);
+    }
+
+    #[test]
+    fn the_crumb_names_the_tab_only_below_the_top() {
+        let mut app = card();
+        press(&mut app, &[KeyCode::Right]);
+        let projects = t("projects.crumb");
+        assert_eq!(app.title(), format!("{projects} › crm-sync"));
+        app.open(Page::Settings);
+        let below = format!("{projects} › crm-sync › {}", t(NAMES[1]));
+        assert!(app.title().starts_with(&below), "{}", app.title());
+    }
+
+    #[test]
+    fn switching_all_tabs_keeps_the_window_and_changes_the_hints() {
+        let mut app = card();
+        render_grid(&mut app, 160, 48);
+        let first = app.marks.win;
+        assert!(first.is_some());
+        for index in 1..=NAMES.len() {
+            press(&mut app, &[KeyCode::Right]);
+            render_grid(&mut app, 160, 48);
+            assert_eq!(app.marks.win, first);
+            let view = view_of(&app);
+            assert_eq!(view.tab, index % NAMES.len());
+            let own = OWN_HINTS[view.tab].len();
+            assert_eq!(view.hints.len(), own + COMMON_HINTS.len());
+            assert_eq!(view.hints[own - 1].1, t(OWN_HINTS[view.tab][own - 1].1));
+        }
+    }
+
+    #[test]
+    fn archive_needs_two_presses_and_goes_back() {
+        let mut app = card();
+        let state = |app: &App| app.source.projects()[1].state;
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(app.confirm, Some(t("card.confirm_archive")));
+        assert_eq!(state(&app), ProjectState::Active);
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(state(&app), ProjectState::Archived);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Projects));
+    }
 
     #[test]
     fn every_tab_has_its_own_stub() {

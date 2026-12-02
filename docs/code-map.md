@@ -302,9 +302,9 @@
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | Stub of the info tab of the card page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/card/jobs.rs` | Stub of the jobs tab of the card page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/card/sessions.rs` | Stub of the sessions tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/sessions.rs` | The Sessions tab of the project card: the live tree of the project's sessions (R-126, R-127). |
 | `crates/kapel-tui/src/pages/card/settings.rs` | Stub of the settings tab of the card page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/card/state.rs` | Stub of the state tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/state.rs` | The State tab of the project card: sessions by state, token use by model and the project block (R-127). |
 | `crates/kapel-tui/src/pages/card/structure.rs` | Stub of the structure tab of the card page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/connect.rs` | Connect page: the page dispatches by tab to devices and harnesses (R-120). |
 | `crates/kapel-tui/src/pages/connect/devices.rs` | Stub of the devices tab of the connect page; its content comes in a later unit. |
@@ -316,14 +316,14 @@
 | `crates/kapel-tui/src/pages/harness_new.rs` | Stub of the harness_new page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
 | `crates/kapel-tui/src/pages/newproject.rs` | The state of the new project draft. |
-| `crates/kapel-tui/src/pages/notices.rs` | Stub of the notices page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/notices.rs` | The Notifications window: every item that waits for the owner, answered in place (R-124). |
 | `crates/kapel-tui/src/pages/pick.rs` | Stub of the link and device pick pages; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/processes.rs` | Stub of the processes page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/projects.rs` | The projects page: the list of projects and the row of a new one (R-120, R-122). |
-| `crates/kapel-tui/src/pages/quit.rs` | Stub of the quit page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/sessions.rs` | Stub of the sessions page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/projects.rs` | The projects page: the list of projects with search and filter (R-120, R-122). |
+| `crates/kapel-tui/src/pages/quit.rs` | The quit window: closing the interface takes two presses of Enter (R-124). |
+| `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126). |
 | `crates/kapel-tui/src/pages/settings.rs` | Stub of the settings page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/switch.rs` | Stub of the switch page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/switch.rs` | The session picker: live sessions by project tree, then system and outside ones (R-123). |
 | `crates/kapel-tui/src/pages/system.rs` | Stub of the system page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/system_picker.rs` | Stub of the system_picker page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/systems.rs` | Stub of the systems page; its content comes in a later unit. |
@@ -463,12 +463,13 @@
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |
 | `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-008, R-062, R-083). |
-| `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-063, R-067, R-068, R-072). |
+| `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-062, R-063, R-067, R-068, R-072). |
 | `crates/kapel/src/devjournal.rs` | The outcome of the local device check in the journal, with the full card (R-061, R-062, R-099). |
 | `crates/kapel/src/devload.rs` | Load of the devices: measured by the serve program itself on the cadence of the settings (R-067, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
 | `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, shown as views (R-060, R-062, R-067). |
 | `crates/kapel/src/devprobe.rs` | The probe of this device itself: its system, memory and processor (R-061, R-062). |
+| `crates/kapel/src/devreturn.rs` | A vanished device that answers again: checked on itself and journaled back into the pool (R-062, R-063). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
@@ -489,12 +490,15 @@
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |
 | `crates/kapel/src/mergejob.rs` | The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077). |
 | `crates/kapel/src/ownerstops.rs` | What an owner action stopped and the run must stop too: sessions and queued units (R-134). |
+| `crates/kapel/src/pagescreation.rs` | The creation session of a new project: its start, what is refused, and its launch (R-142). |
 | `crates/kapel/src/pagesdevices.rs` | The device cards and machines of the served core, rebuilt from the journal (R-120, R-137). |
 | `crates/kapel/src/pagesfolders.rs` | The folder browser of this device as the pages ask for it: list and create folders (R-142). |
 | `crates/kapel/src/pageslive.rs` | The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139). |
 | `crates/kapel/src/pagessshfolders.rs` | The folder browser of an ssh device as the pages ask for it: list and create folders over ssh (R-142). |
+| `crates/kapel/src/placer.rs` | The pick of the device of a new line: the desk offers, the harness picks (R-063, R-067, R-115). |
 | `crates/kapel/src/projectfiles.rs` | The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133). |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
+| `crates/kapel/src/recheck.rs` | The check a returned device has to pass on itself before it is back in the pool (R-062, R-063). |
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/redbisect.rs` | Finds the guilty merge of a red snapshot by bisection over full runs (R-079). |
 | `crates/kapel/src/remoteclone.rs` | A git handle on a remote device: the unit folder and the bare repository outside the agent's reach (R-005, R-015). |

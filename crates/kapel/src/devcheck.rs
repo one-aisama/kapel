@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 /// The keys of the local card's `programs`, in the order the probed commands are given.
 const PROGRAMS: [&str; 4] = ["claude", "git", "bwrap", "socat"];
 
-/// How long one probed program may run.
+/// How long one probe of the check may run: a step of the device probe or a program.
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
 
 /// What the check of the local device found.
@@ -113,7 +113,7 @@ fn check_commands(
     config: &str,
     limit: Duration,
 ) -> Result<LocalCheck, String> {
-    let mut probed = probe_this_device(PROBE_LIMIT)?;
+    let mut probed = probe_this_device(limit)?;
     // socat does not know `--version`.
     let flags = ["--version", "--version", "--version", "-V"];
     probed.programs = PROGRAMS
@@ -157,7 +157,19 @@ mod tests {
     use crate::devjournal::record_local_check;
     use crate::devpool::DevicePool;
     use kapel_core::core::Core;
+    use serde_json::json;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    /// A temp folder that is removed when the test ends, also by a failed assert.
+    struct TempFolder(PathBuf);
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            // A folder that cannot be removed is cleared by the next run with this process id.
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
 
     fn check(commands: [&str; 4], config: &str) -> Result<LocalCheck, String> {
         check_commands(commands, "proj-a", "3", config, PROBE_LIMIT)
@@ -196,16 +208,30 @@ mod tests {
     #[test]
     fn a_rejected_outcome_in_the_journal_keeps_local_out_of_the_pool() -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-devcheck-journal-{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
         std::fs::create_dir_all(&dir)?;
-        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let folder = TempFolder(dir);
+        let mut core = Core::open(&folder.0.join("journal.jsonl"))?;
         let found = check(["false", "true", "true", "true"], "")?;
         record_local_check(&mut core, &found.card, &found.verdict)?;
         let views = DevicePool::rebuild(core.events_after(0), "proj-a").views(&BTreeMap::new());
-        let events = core.events_after(0).iter();
-        let rejected = events.filter(|r| r.event().kind == "device_rejected");
-        assert_eq!((views.len(), rejected.count()), (0, 1));
-        std::fs::remove_dir_all(&dir)?;
+        assert!(views.is_empty());
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let rejected: Vec<_> = events
+            .filter(|e| e.kind == "device_rejected")
+            .map(|e| (e.device.as_deref(), e.data.clone()))
+            .collect();
+        assert_eq!(rejected, [(Some("local"), Some(json!({"reason": "claude_missing"})))]);
         Ok(())
+    }
+
+    #[test]
+    fn the_limit_of_the_check_bounds_the_device_probe() {
+        let refusal = check_commands(["true"; 4], "proj-a", "3", "", Duration::ZERO).err();
+        let expected = "device probe, step os: ran over the time limit";
+        assert_eq!(refusal.as_deref(), Some(expected));
     }
 
     #[test]
@@ -218,12 +244,12 @@ mod tests {
         assert!(written.success());
         let stand_in = path.to_string_lossy();
         let started = Instant::now();
-        let limit = Duration::from_millis(800);
+        let limit = Duration::from_secs(3);
         let found = check_commands([&stand_in, "true", "true", "true"], "proj-a", "3", "", limit);
         let elapsed = started.elapsed();
         std::fs::remove_file(&path)?;
         assert_eq!(found?.verdict, Verdict::Rejected(vec![Mismatch::ClaudeMissing]));
-        assert!(elapsed >= limit && elapsed < Duration::from_secs(5), "{elapsed:?}");
+        assert!(elapsed >= limit && elapsed < Duration::from_secs(20), "{elapsed:?}");
         Ok(())
     }
 }

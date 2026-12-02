@@ -6,14 +6,17 @@ use crate::devbeat::{Alive, LocalAlive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
 use crate::devjournal::record_local_check;
+use crate::devload::Meters;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
+use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::executor;
 use crate::wire_devices::local_device_added;
@@ -54,6 +57,9 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     if let Some(stops) = driver.stops() {
         live = live.with_stops(stops);
     }
+    if let Some(parts) = driver.creation() {
+        live = live.with_creation(parts);
+    }
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
         None => Box::new(Backend::new(live)),
@@ -91,6 +97,8 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
+/// The desk measures the load of this device and of the ssh devices of the local config (R-067),
+/// and checks a vanished one of them again before it takes it back (R-062, R-063).
 fn with_device_desk(
     core: &mut Core,
     driver: Driver,
@@ -98,7 +106,16 @@ fn with_device_desk(
     alive: Box<dyn Alive + Send>,
     sessions: Option<&str>,
 ) -> Result<Driver, String> {
-    let mut desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    let devices = driver.ssh_devices().to_vec();
+    let check = Rechecker {
+        devices: devices.clone(),
+        claude: "claude".to_string(),
+        project: name.to_owned(),
+    };
+    let mut desk = desk
+        .with_meter(Box::new(Meters { devices }))
+        .with_recheck(Box::new(check));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
     }
@@ -167,6 +184,15 @@ pub fn build_with(
         };
         CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
     });
+    // The creation session of a new project is a center; without that role it takes the executor's setting.
+    let setting = file.roles.center.as_ref().unwrap_or(&file.roles.executor);
+    let creation = CreationParts {
+        host: host.clone(),
+        claude: claude.clone(),
+        model: setting.model.clone(),
+        effort: setting.effort,
+        pin: pin.clone(),
+    };
     let parts = HarnessParts {
         repo: repo.clone(),
         units: units.clone(),
@@ -215,7 +241,7 @@ pub fn build_with(
     let stops = feed.stops();
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
-    let driver = driver.with_stops(stops);
+    let driver = driver.with_stops(stops).with_creation(creation);
     let driver = driver.with_env_check(env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }
