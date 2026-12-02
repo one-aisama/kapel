@@ -130,6 +130,10 @@ fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Option<Sandbox>
 /// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
 /// branch, a conflict or a red gate fails the unit (R-041, R-049, R-076, R-077).
 pub fn settle(core: &mut Core, ran: Ran) -> Settled {
+    // A faulted journal cannot record the end of the merge: it runs again after recovery, and is never held.
+    if let Some(fault) = core.journal_fault() {
+        return Settled::Retry(fault.to_owned());
+    }
     settled(core, ran).unwrap_or_else(Settled::Held)
 }
 
@@ -195,6 +199,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
             Ok(Settled::Signals(vec![merged, full]))
         }
         Err(error @ MergeRunError::MainMoved) => Ok(Settled::Retry(error.to_string())),
+        Err(MergeRunError::JournalFault(why)) => Ok(Settled::Retry(why)),
         Err(MergeRunError::Admit(MergeAdmitError::LeftQueue(_))) => Ok(Settled::Left),
         Err(error) => Err(error.to_string()),
     }
@@ -379,6 +384,18 @@ pub(crate) mod tests {
         temp.commit("later")?;
         let main = temp.git(&["rev-parse", "main"])?;
         assert!(matches!(temp.settle(ran)?, Settled::Retry(_)));
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn a_faulted_journal_is_a_retry_and_main_stays() -> Outcome {
+        let temp = Temp::forked("settle-fault", "unit.rs")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let ran = temp.merge(30)?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        core.fail_journal_for_tests("disk full");
+        assert!(matches!(settle(&mut core, ran), Settled::Retry(why) if why == "disk full"));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         Ok(())
     }

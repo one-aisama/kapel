@@ -1,6 +1,7 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
 use crate::cleaning::Cleaner;
+use crate::journalgate::JournalGate;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::server::serve_ticking;
@@ -69,6 +70,7 @@ pub struct Driver {
     running_subcenters: Vec<String>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
+    journal: JournalGate,
     /// Last journal seq, reading and base tip after a `Next` that started nothing; while all hold, `Next` is skipped.
     unchanged: Option<(u64, UsageReading, Option<String>)>,
     /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
@@ -93,6 +95,7 @@ impl Driver {
             running_subcenters,
             executor,
             feed,
+            journal: JournalGate::default(),
             unchanged: None,
             cleaner: None,
         }
@@ -109,6 +112,9 @@ impl Driver {
     /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
     /// so that a usage stop is recorded once (R-039).
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
+        if !self.journal.open(core, &self.project) {
+            return Vec::new();
+        }
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
