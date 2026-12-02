@@ -93,7 +93,7 @@ fn send(app: &mut App) {
 }
 
 /// Shows why the source did not do the action.
-fn refused(app: &mut App, refusal: Refusal) {
+pub(super) fn refused(app: &mut App, refusal: Refusal) {
     app.say(match refusal {
         Refusal::NotFound => t("work.refused_not_found"),
         Refusal::Already => t("work.refused_already"),
