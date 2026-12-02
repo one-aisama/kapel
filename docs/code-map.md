@@ -465,6 +465,7 @@
 | `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-063, R-067, R-068, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
 | `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, confirmed for the local device, shown as views (R-060, R-062, R-067). |
+| `crates/kapel/src/devprobe.rs` | The probe of this device itself: its system, memory and processor (R-061, R-062). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
