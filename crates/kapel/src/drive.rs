@@ -118,6 +118,11 @@ impl EnvGate {
     }
 }
 
+/// The start of a package item's id; the length of the project name shows where it ends and the device starts.
+fn item_head(project: &str, device: &str) -> String {
+    format!("environment-package-{}-{project}-{device}", project.len())
+}
+
 /// The inbox item for a withheld answer that has `needs_owner`; its id stays the same across restarts.
 fn owner_item(project: &str, event: &Event) -> Option<InboxItem> {
     let data = event.data.as_ref()?;
@@ -128,7 +133,7 @@ fn owner_item(project: &str, event: &Event) -> Option<InboxItem> {
         ("newer", Some(expected)) => format!("newer than the project (installed {version}, expected {expected})"),
         _ => why.to_string(),
     };
-    let id = format!("environment-package-{device}-{why}-{version}");
+    let id = format!("{}-{why}-{version}", item_head(project, device));
     let title = format!("Environment package on device {device}: {state}");
     InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, device).ok()
 }
@@ -148,9 +153,9 @@ fn ask_owner(core: &mut Core, item: &InboxItem) {
 
 /// Withdraws the waiting package items of `project` and `device`, whose ids [`owner_item`] made.
 fn withdraw_items(core: &mut Core, project: &str, device: &str) {
-    let head = format!("environment-package-{device}");
+    let head = item_head(project, device);
     let mut items = waiting_from_events(core.events_after(0));
-    // The id ends with the reason and the version; all before them must be this device, not a longer name.
+    // The id ends with the reason and the version; all before them must name this device, not a longer name.
     items.retain(|w| w.project == project && w.id.rsplitn(3, '-').nth(2) == Some(head.as_str()));
     for item in items {
         if let Err(error) = record_withdrawal(core, project, &item.id, "the environment check passes") {
@@ -545,7 +550,7 @@ mod tests {
         let mut newer = plain.clone();
         newer.data = Some(serde_json::json!({"expected": 2, "needs_owner": "newer"}));
         // An item of a device whose name only starts like the checked one.
-        let id = "environment-package-dev-a-b-newer-3";
+        let id = "environment-package-4-demo-dev-a-b-newer-3";
         let other = InboxItem::new(id, "demo", InboxKind::DeviceNeeded, "t", "dev-a-b").unwrap();
         record_item(&mut core, &other).unwrap();
         let first = vec![Some(plain), Some(newer.clone())];
@@ -579,6 +584,38 @@ mod tests {
         assert_eq!(events().filter(|k| *k == "inbox_item_added").count(), 3);
         assert_eq!(events().filter(|k| *k == "inbox_item_withdrawn").count(), 1);
         assert_eq!(waiting_from_events(core.events_after(0))[0].id, id);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_project_gets_its_own_package_item_and_withdraws_only_that() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let newer = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
+            "who": {"role": "program"}, "device": "dev-a", "package_version": "3",
+            "data": {"expected": 2, "needs_owner": "newer"}});
+        let newer: Event = serde_json::from_value(newer).unwrap();
+        let gate = |answers: Vec<Option<Event>>| {
+            let mut answers = VecDeque::from(answers);
+            EnvGate {
+                check: Box::new(move || answers.pop_front().flatten()),
+                device: "dev-a".into(),
+                withheld: false,
+                recorded: None,
+            }
+        };
+        let mut first = gate(vec![Some(newer.clone()), None]);
+        let mut second = gate(vec![Some(newer)]);
+        let waiting = |core: &Core| {
+            let items = waiting_from_events(core.events_after(0));
+            items.into_iter().map(|w| w.project).collect::<Vec<_>>()
+        };
+        assert!(!first.pass(&mut core, "demo"));
+        assert!(!second.pass(&mut core, "other"));
+        assert_eq!(waiting(&core), ["demo", "other"]);
+        assert!(first.pass(&mut core, "demo"));
+        assert_eq!(waiting(&core), ["other"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
