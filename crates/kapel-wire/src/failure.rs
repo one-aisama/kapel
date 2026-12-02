@@ -58,7 +58,11 @@ mod tests {
             base: "m0".into(),
             stack: vec!["c1".into()],
         };
-        record_failure(&mut core, &q.fail(&check, "c1").map_err(|_| CoreError::SeqExhausted)?)?;
+        record_failure(
+            &mut core,
+            "p",
+            &q.fail(&check, "c1").map_err(|_| CoreError::SeqExhausted)?,
+        )?;
         Ok((dir, core))
     }
 

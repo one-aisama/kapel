@@ -146,7 +146,7 @@ mod tests {
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
         let admitted =
             admit_checked(&mut core, &mut queue, &check("m0"), true, &tree).map_err(|error| format!("{error:?}"))?;
-        apply_merge(&mut core, &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
+        apply_merge(&mut core, "p", &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
         let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
         assert_eq!(statuses, vec![Some(Merged)]);
         assert_eq!(refusals(&core).len(), 1);
