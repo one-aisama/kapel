@@ -81,6 +81,12 @@ pub enum Action {
         key: String,
         value: String,
     },
+    AnswerStep {
+        project: String,
+        step: String,
+        target: String,
+        reply: Reply,
+    },
 }
 
 #[cfg(test)]
@@ -138,6 +144,12 @@ mod tests {
             Action::CreateProject { project },
             Action::CreateFolder { device: s(), path: s() },
             Action::SetSetting { key: s(), value: s() },
+            Action::AnswerStep {
+                project: s(),
+                step: s(),
+                target: s(),
+                reply: Reply::Yes { text: s() },
+            },
         ];
         actions.extend(replies.map(|reply| Action::Answer {
             notification: s(),
