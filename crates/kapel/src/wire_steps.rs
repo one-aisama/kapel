@@ -7,11 +7,15 @@ use crate::projectfiles::load_project;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
+use kapel_project::retelling::Retelling;
+use kapel_project::stack::StackRecord;
 use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog;
+use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::word::words_from_events;
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
 fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::de::Error>) -> Result<T, String> {
@@ -56,6 +60,34 @@ pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step
             record(Evidence::Requirements { form_check })
                 .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
         }
+        // The owner's words come from the journal only: the agent writes the project folder.
+        Step::ViewConfirmation => {
+            let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>)?;
+            let words = words_from_events(events);
+            record(Evidence::ViewConfirmation {
+                project,
+                retelling: &retelling,
+                words: &words,
+            })
+        }
+        Step::Stack => {
+            let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
+            let words = words_from_events(events);
+            record(Evidence::Stack {
+                project,
+                record: &stack,
+                words: &words,
+            })
+        }
+        Step::Structure => {
+            let structure = evidence_file(&files.repo, "structure.toml", toml::from_str::<Structure>)?;
+            let baseline = steplog::baseline(project, events);
+            let baseline = baseline.ok_or("step Structure refused: the journal has no baseline of the requirements")?;
+            record(Evidence::Structure {
+                structure: &structure,
+                baseline,
+            })
+        }
         Step::Plan => record(Evidence::Plan {
             items: files.plan.items.len(),
         }),
@@ -70,11 +102,13 @@ mod tests {
     use kapel_journal::{Journal, read_all};
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::{progress, step_event};
+    use kapel_wire::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::path::PathBuf;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    const FILES: [(&str, &str); 5] = [
+    const FILES: [(&str, &str); 8] = [
         (
             ".kapel/project.toml",
             r#"name = "demo"
@@ -106,6 +140,19 @@ constraints = ["offline"]
 unclear = []"#,
         ),
         (".kapel/template/principles.toml", r#"principles = ["tests first"]"#),
+        (".kapel/template/retelling.toml", "number = 1\ntext = \"a list\""),
+        (
+            ".kapel/template/stack.toml",
+            r#"context = "a tool"
+options = [{ name = "Rust", comparison = "fast" }, { name = "Go", comparison = "simple" }]
+recommended = 0
+consequences = "longer builds"
+decision = { owner = { option = 0 } }"#,
+        ),
+        (
+            ".kapel/template/structure.toml",
+            "[system_in_environment]\ntext = \"user\"\nbaseline = 1\n[major_parts]\ntext = \"core\"\nbaseline = 1",
+        ),
     ];
 
     fn who() -> Who {
@@ -144,13 +191,18 @@ unclear = []"#,
         }
     }
 
-    /// Journals the steps before `upto`: the supported ones from their files, the others by `step_event`.
+    /// Journals the steps before `upto`: the first three from their files, the others by `step_event`;
+    /// the base version keeps the baseline 1.
     fn walk(dir: &mut Dir, upto: Step) -> Outcome {
         for step in Step::all().into_iter().take_while(|step| *step != upto) {
             let event = match step {
                 Step::Description | Step::Principles | Step::Requirements => {
                     record_step(&dir.0, &dir.events()?, who(), step)?
                 }
+                Step::BaseVersion => Event {
+                    data: Some(serde_json::json!({ "step": step, "baseline": 1 })),
+                    ..step_event("demo", step, who())
+                },
                 _ => step_event("demo", step, who()),
             };
             dir.1.append(event)?;
@@ -175,7 +227,7 @@ unclear = []"#,
         let incomplete = "task='t'\ngoal=''\nin_scope=[]\nout_of_scope=[]\nscenarios=[]\nconstraints=[]\nunclear=[]";
         let cases = [
             (FILES[4].0, Some(FILES[4].1), Step::Principles, "Skipped"),
-            (FILES[4].0, Some(FILES[4].1), Step::Stack, "not supported yet"),
+            (FILES[4].0, Some(FILES[4].1), Step::Skeleton, "not supported yet"),
             (FILES[3].0, None, Step::Description, "description.toml: "),
             (
                 FILES[3].0,
@@ -225,6 +277,62 @@ unclear = []"#,
             std::fs::write(dir.0.join(file), text)?;
             let error = record_step(&dir.0, &dir.events()?, who(), step).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
+        }
+        Ok(())
+    }
+
+    /// Journals the owner's word of the kind on the target of project "demo".
+    fn say(dir: &mut Dir, kind: WordKind, target: String, verdict: Verdict) -> Outcome {
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let word = OwnerWord::new(kind, "so be it".into(), subject, 1, Some(verdict), None, None);
+        dir.1.append(word_event(&word.map_err(|error| format!("{error:?}"))?))?;
+        Ok(())
+    }
+
+    #[test]
+    fn view_and_stack_need_the_owner_word_from_the_journal() -> Outcome {
+        let retelling = toml::from_str::<Retelling>(FILES[5].1)?;
+        let cases = [
+            (Step::ViewConfirmation, WordKind::View, retelling.target()),
+            (Step::Stack, WordKind::Stack, StackRecord::target().to_string()),
+        ];
+        for (index, (step, kind, target)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("word-{index}"))?;
+            walk(&mut dir, step)?;
+            // No word, then a no, are refused; the latest yes passes.
+            for verdict in [None, Some(Verdict::No), Some(Verdict::Yes)] {
+                if let Some(verdict) = verdict {
+                    say(&mut dir, kind, target.clone(), verdict)?;
+                }
+                let error = record_step(&dir.0, &dir.events()?, who(), step).err();
+                assert_eq!(error.is_none(), verdict == Some(Verdict::Yes), "{verdict:?}: {error:?}");
+                assert!(error.is_none_or(|error| error.contains("CheckFailed")));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn structure_needs_the_journal_baseline_in_both_diagrams() -> Outcome {
+        // The new baseline line of structure.toml, whether the journal has a baseline, and what the error holds.
+        let cases = [
+            ("baseline = 1", true, ""),
+            ("baseline = 2", true, "CheckFailed(Structure)"),
+            ("", true, "CheckFailed(Structure)"),
+            ("baseline = 1", false, "no baseline"),
+        ];
+        for (index, (line, based, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("structure-{index}"))?;
+            if based {
+                walk(&mut dir, Step::Structure)?;
+            }
+            std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure).err();
+            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
+            assert!(error.is_none_or(|error| error.contains(expected)));
         }
         Ok(())
     }
