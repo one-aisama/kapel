@@ -35,7 +35,7 @@ use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
 use crate::wire_rollback::Rollbacks;
-use crate::wire_rules::{report_violations, rules_steps};
+use crate::wire_rules::{keeper_steps, report_violations, rules_steps};
 use kapel_gate::reviewtask::parse_verdict;
 use kapel_metrics::settings::Settings;
 
@@ -336,6 +336,7 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
         .or_else(|| Settings::default_of(name))
         .unwrap_or_default();
     let mut all = rules_steps(&parts.project.name, events);
+    all.extend(keeper_steps(&parts.project.name, events, limit));
     all.extend(with_system_checks(
         gate_steps(&parts.project, check, limit),
         check,
