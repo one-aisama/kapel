@@ -103,8 +103,7 @@ fn refused(app: &mut App, refusal: Refusal) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::notices::NoticeSource;
-    use crate::data::work::{Message, WorkSource};
+    use crate::data::work::Message;
     use crate::sample::Sample;
 
     fn sample_app() -> App {
