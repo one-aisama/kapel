@@ -145,6 +145,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
 mod tests {
     use super::*;
     use crate::source::Offline;
+    use crate::text::t;
 
     #[test]
     fn every_page_has_an_implementation() {
@@ -179,7 +180,16 @@ mod tests {
         let app = App::new(Box::new(Offline));
         for page in pages {
             let win = Win::new(page);
-            implementation(&win.page).crumb(&app, &win, true);
+            let key = match win.page {
+                Page::Notices => "notices.crumb",
+                Page::Quit => "notices.quit_exit",
+                Page::Projects => "projects.crumb",
+                // The card and Connect show the crumb of a tab; their first tabs have none.
+                _ => "",
+            };
+            let crumb = implementation(&win.page).crumb(&app, &win, true);
+            assert_eq!(crumb, t(key), "{:?}", win.page);
+            assert!(key.is_empty() || crumb != key, "no text for {key}");
         }
     }
 }
