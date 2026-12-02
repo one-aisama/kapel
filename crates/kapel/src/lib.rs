@@ -30,6 +30,7 @@ pub mod recover;
 pub mod redbisect;
 pub mod remoteclone;
 pub mod remoteconnect;
+pub mod remoteenv;
 pub mod remotefeed;
 pub mod remotehandin;
 pub mod remoteharness;
