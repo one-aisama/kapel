@@ -425,3 +425,4 @@
 | `crates/kapel/src/wire_secrets.rs` | Finds the secret values of the environment that the journal must never hold (R-102). |
 | `crates/kapel/src/wire_skeleton.rs` | The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110). |
 | `crates/kapel/src/wire_steps.rs` | Template step evidence read from the project folder and checked for the journal (R-109, R-023). |
+| `crates/kapel/src/wire_versions.rs` | A merged green commit gets its version number in the journal (R-080). |
