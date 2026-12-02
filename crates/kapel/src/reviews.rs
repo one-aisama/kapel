@@ -13,7 +13,9 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_runs::local::GateRun;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::reviewfacts::unit_verdict;
+use kapel_wire::systemchecks::system_checks;
 
 use crate::reviewjournal::accepted_hand_in;
 use crate::wire_weakening::{Next, next, second_reviewer};
@@ -145,13 +147,19 @@ impl Pending {
         let (Some(gate), Some((reviewer, passed, reasons))) = (&self.gate, &self.answer) else {
             return Ok(None);
         };
-        let (project, env_version) = (ctx.project, ctx.env_version);
+        let checks = system_checks(ctx.project, unit, core.events_after(0)).map_err(|error| error.to_string())?;
+        let env_version = gate_env_key(ctx.env_version, &checks);
+        let ctx = &ReviewCtx {
+            env_version: &env_version,
+            ..*ctx
+        };
+        let project = ctx.project;
         let verdict = unit_verdict(
             core.events_after(0),
             project,
             unit,
             &self.commit,
-            env_version,
+            &env_version,
             reviewer,
             *passed,
             reasons,
@@ -173,7 +181,7 @@ impl Pending {
             repo: ctx.repo.to_path_buf(),
             base: self.base.clone(),
             commit: self.commit.clone(),
-            env_version: env_version.to_owned(),
+            env_version: env_version.clone(),
             system: ctx.system,
             gate: gate.clone(),
             verdict,
@@ -497,6 +505,97 @@ mod tests {
         let events = temp.1.events_after(0);
         let reviewed = crate::wire_weakening::already_reviewed(events, "p", "U-1", &commit, "env-1");
         assert_eq!((weakening_reviews(&temp), reviewed), (vec![Some(false)], false));
+        Ok(())
+    }
+
+    /// Reviews unit U-1 once more under the journal as it is, and gives the Gated signal's env_version.
+    fn gated_env(temp: &mut Temp) -> Result<String, Box<dyn Error>> {
+        let mut reviews = handed_in();
+        assert_eq!(
+            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine")),
+            None
+        );
+        match advance(temp, &mut reviews, true).as_slice() {
+            [Signal::Gated { env_version, .. }] => Ok(env_version.clone()),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn a_changed_check_text_gives_another_gate_fingerprint() -> R {
+        use kapel_env::change::{Actor, Change};
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_gate::mark::{Fingerprint, GateMark};
+        use kapel_gate::results::RunDecision;
+        use kapel_gate::systemstore::OsResultStore;
+        use kapel_system::{record::Author, system::System};
+        use kapel_wire::systemword::{Asked, change_system_guard, create_system};
+
+        let mut temp = Temp::new("checks")?;
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let element = Element {
+            id: "tests".into(),
+            kind: ElementKind::Check,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "run tests".into(),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![element],
+            docs: vec![],
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package,
+        };
+        create_system(&mut temp.1, asked, web).map_err(|e| format!("{e:?}"))?;
+        let given = json!({"seq": 0, "kind": "unit_given_out", "project": "p", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        temp.1.record(serde_json::from_value(given)?)?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let first = gated_env(&mut temp)?;
+        let edit = Change::Edit {
+            new_text: "run more tests".into(),
+        };
+        change_system_guard(&mut temp.1, asked, "web", "tests", edit, "stricter").map_err(|e| format!("{e:?}"))?;
+        let second = gated_env(&mut temp)?;
+        assert_ne!(first, second);
+        assert!(first.starts_with("env-1+checks:") && second.starts_with("env-1+checks:"));
+        let mut store = OsResultStore::default();
+        let old = Fingerprint::of("c1", &first);
+        store.record(Os::Linux, GateMark::from_gate(&green(), old.clone()));
+        assert_ne!(store.decide(Os::Linux, &old), RunDecision::Start);
+        assert_eq!(
+            store.decide(Os::Linux, &Fingerprint::of("c1", &second)),
+            RunDecision::Start
+        );
         Ok(())
     }
 }

@@ -560,8 +560,10 @@ dependencies = [
  "kapel-reqs",
  "kapel-runs",
  "kapel-sessions",
+ "kapel-system",
  "kapel-wire",
  "kapel-word",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",
@@ -682,6 +684,7 @@ name = "kapel-pages"
 version = "0.1.0"
 dependencies = [
  "kapel-core",
+ "kapel-env",
  "kapel-journal",
  "kapel-link",
  "kapel-metrics",
@@ -692,6 +695,7 @@ dependencies = [
  "kapel-sessions",
  "kapel-system",
  "kapel-wire",
+ "kapel-word",
  "serde_json",
 ]
 

@@ -38,4 +38,5 @@ tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
 toml = "0.8"
 
 [dev-dependencies]
+kapel-system = { path = "../kapel-system" }
 kapel-word = { path = "../kapel-word" }
