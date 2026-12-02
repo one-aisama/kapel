@@ -13039,7 +13039,7 @@ what = """R-085, R-086. In wire_rules.rs: check_rules(core, project, loaded, set
 id = "U-1116"
 item = "P-044"
 title = "kapel serve: a reviewer reports violated rules and they are journaled and planned"
-deps = ["U-1115", "U-1107", "U-1108"]
+deps = ["U-1227", "U-1107", "U-1108"]
 files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/serve.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/tests/rules_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -14230,3 +14230,25 @@ files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/mergejob.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-078, R-055. In crates/kapel/src/fullrunjob.rs add spawn_full_run(repo, folder, head, steps, limiter, project) -> JoinHandle<GateRun>: a fresh clone of exactly head (kapel_wire::unitclone::create_unit_folder with a name its check_names accepts), run with run_gate_report in the same sandbox as the merge gate (make mergejob::merge_sandbox pub(crate); no sandbox means Gate::planned, never green), clone removed afterwards. Tests: a thread run on a small repository is green, red, and no result for an unknown head. Draft: the dropped unit's code is on branch unit/U-1136 (`git show unit/U-1136:<path>`); take only this part."""
+
+# ---------- cut of U-1115 by the center: over the size limit (210 lines, limit 150). U-1115 dropped; its draft is on unit/U-1115.
+
+[[unit]]
+id = "U-1226"
+item = "P-044"
+title = "kapel serve: the rules core limit and the one-home check are run and journaled at start"
+deps = ["U-1114", "U-1105"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/rules_run.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-085, R-086. In wire_rules.rs: check_rules(core, file: &LocalProject, loaded, settings) called at build_driver in serve.rs: (1) when file.rules_core_limit is set and differs from the journal's setting, change it with kapel_wire::rulescheck::change_core_limit (who program, why from .kapel/project.toml; a Recheck error is printed, the red record stays); also call recheck_rules_core when the limit did not change. (2) run kapel_env::rulescore::check_core on the executor's code rules section (kapel_env::codeprompt::prompt_section) against the limit and journal rules_core_checked {lines, limit, red}; (3) run kapel_env::onehome::find over all loaded rules with their places and journal rules_one_home_checked {red, findings: [text naming both places]}. No gate step yet. Tests in tests/rules_run.rs: a rule duplicated in two files leaves a red one-home record naming both files; a limit of 1 records a red core check. Draft: the dropped unit's code is on branch unit/U-1115 (`git show unit/U-1115:<path>`); take only this part (no rules_steps, no feed.rs)."""
+
+[[unit]]
+id = "U-1227"
+item = "P-044"
+title = "kapel serve: a red rules verdict puts a failing first step into every gate"
+deps = ["U-1226"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/rules_run.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-085, R-086. In wire_rules.rs add rules_steps(core, project) reading the latest rules_core_checked and rules_one_home_checked records of the project from the journal: for each red verdict a step placed first, named `rules core` or `rules one home`, whose run is `false`; green adds none. Use it where feed.rs builds the gate steps (small edit of feed.rs). Test in tests/rules_run.rs: a rule duplicated in two files and the unit does not reach Done. Draft: the dropped unit's code is on branch unit/U-1115 (`git show unit/U-1115:<path>`); take only this part."""
