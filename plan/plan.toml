@@ -13059,7 +13059,7 @@ what = """R-094. In wire_rules.rs: when feed.rs builds the gate steps of a unit,
 id = "U-1118"
 item = "P-044"
 title = "kapel serve: red system checks count as triggers and did-not-help commands are applied"
-deps = ["U-1117", "U-1111"]
+deps = ["U-1117", "U-1195"]
 files = ["crates/kapel/src/wire_help.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/help_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13880,3 +13880,25 @@ files = ["crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/base.rs", "cr
 size = 100
 check = "cargo test -p kapel-wire && cargo test -p kapel-journal"
 what = """R-100. Last stage of the keying. status::record_move_in and status_event callers read the current status with State::status_in(project, unit); delete status::record_move, status::status_event and base::draft (everything uses the _in forms); in kapel-journal State delete the project-blind unit, status and last_move_ms and the map behind them (the project-keyed ones stay; rename nothing). Fix every remaining caller the compiler names (grep the whole workspace: crates/kapel, kapel-project, kapel-sessions too, and code other sub-centers added meanwhile), using the project the code already has. Tests that wrote with the old functions use the _in forms with their project. Keep the unit small: if it does not fit, commit what you have and propose the cut. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id; no compatibility with old journals. Existing checks must not be weakened."""
+
+# ---------- cut of U-1111 by the center: over the size limit (199 lines). U-1111 dropped; its draft is on unit/U-1111.
+
+[[unit]]
+id = "U-1194"
+item = "P-044"
+title = "kapel-wire: check triggers and did-not-help marks are journaled"
+deps = ["U-1109"]
+files = ["crates/kapel-wire/src/helpwire.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-089, R-097. New module helpwire.rs. record_trigger(core, project, check) records check_triggered {check}. mark_not_helped(core, project, check, reason, role, cause: Option<u64>) refuses a blank reason and more marks than recorded triggers of the check in that project (nothing recorded; counts from kapel_metrics::check_counts over the project's events) and records check_marked {check, reason}; no owner inbox record is ever written. Tests on a real journal: a mark after a trigger is recorded and counted by check_counts; a blank reason and a mark without a trigger record nothing; no inbox event appears."""
+
+[[unit]]
+id = "U-1195"
+item = "P-044"
+title = "kapel-wire: a check with too many did-not-help marks is switched off with a record"
+deps = ["U-1194"]
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-089. In helpwire.rs add judge(core, project, check, limit_percent: u32) -> after a mark: builds helpcount::CheckStats from the journal counts, finds the element of that id among the checks of the systems in the journal (systemword::systems_from_journal), evaluates with helpcount::evaluate. SwitchOff: switch the element off with SystemStore::switch_element (Actor::Center), journal its system_changed event the way other system changes are journaled in this crate, and record the check_switched_off record. SecurityProtected: record security_check_needs_fix only. A check already disabled is not switched again. mark_not_helped calls judge with helpcount::DEFAULT_LIMIT_PERCENT. Tests: 11 marks of 100 triggers switch a quality check off with a record and system_checks no longer lists it; 10 of 100 does nothing; a security check stays on and gets the needs-fix record."""
