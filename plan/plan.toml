@@ -11589,7 +11589,7 @@ what = """R-120, R-125, R-127: new modules crates/kapel-pages/src/live.rs and ba
 id = "U-983"
 item = "P-037"
 title = "Owner action: answer a notification"
-deps = ["U-982"]
+deps = ["U-1198"]
 files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -13914,3 +13914,25 @@ files = ["crates/kapel-wire/src/rollbackbranch.rs"]
 size = 80
 check = "cargo test -p kapel-wire rollbackbranch"
 what = """R-082, defect of U-1101: git merge-tree with --merge-base is refused by older git (the Windows device) so both tests fail there. Replace it in revert_branch by a form every git of the last years has: make a temporary detached worktree of the main tip in a new folder under the system temp folder (hooks off as in mergerun::prepare_merge), run git merge-recursive <bad_commit> -- HEAD <good_commit> in it (exit status 1 with unmerged files is a conflict; any other failure is a git error), then git write-tree, commit-tree with parent tip as now, update-ref as now, and always remove the worktree (worktree remove --force, then prune). A conflict still creates no branch. Keep all other behaviour, names and tests; the two existing tests must pass on Linux and Windows (the verification on Windows is the center's: wincheck.sh test -p kapel-wire rollbackbranch)."""
+
+# ---------- cut of U-982 by the center: over the size limit (about 170 lines, limit 150). U-982 dropped; its draft is on unit/U-982.
+
+[[unit]]
+id = "U-1197"
+item = "P-037"
+title = "Pages backend: the Live hook and the page queries read from the journal"
+deps = ["U-1163", "U-978", "U-1145", "U-980", "U-981"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-120, R-125, R-127: new modules crates/kapel-pages/src/live.rs and backend.rs (kapel-runs as dependency if used). live.rs: `pub trait Live: Send` with default methods: plan(&mut self, project:&str) -> Option<kapel_plan::PlanFile> (None); asks(&mut self, session:&str) -> Vec<kapel_link::Ask> (empty); machines(&mut self) -> Vec<kapel_link::Machine> (empty); folders(&mut self, device:&str, path:&str) -> Result<kapel_link::Folders, Refusal> (Unavailable with a short reason); outside(&mut self, project:&str) -> Vec<String> (empty). `pub struct NoLive;` implements it. Refusal is kapel_core::pages::Refusal. backend.rs: `pub struct Backend<L: Live> { pub live: L, pub list: kapel_runs::list::RunList }` with new(live), and `pub fn page_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Result<Page, Refusal>` dispatching only these queries in this part: Projects (projects::project_rows), ProjectSessions and Sessions (tree; outside filled from live per project), ProjectState and ProjectInfo (card), ProjectStructure (structure with live.plan; none: Unavailable "no plan for this project"), ProjectJobs (jobs::jobs). Every other query answers Unavailable "not served yet". A query for an unregistered project is Refused. Tests use a Core on a temp journal. Test: with a registered project, Projects answers; an unknown project is refused; ProjectStructure without a plan is unavailable. Draft: the dropped unit's code is on branch unit/U-982 (`git show unit/U-982:crates/kapel-pages/src/backend.rs`); take only this part."""
+
+[[unit]]
+id = "U-1198"
+item = "P-037"
+title = "Pages backend: processes, project settings, connect, systems, notifications and folders"
+deps = ["U-1197"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-120, R-125, R-124, R-137, R-138: crates/kapel-pages/src/backend.rs: page_at answers the rest of the queries except Settings and NewProjectChoices (later units, they stay Unavailable): Processes = live.machines() plus jobs::jobs(events, None); an empty machine list is filled from connect::devices (name, state, other fields None); ProjectSettings = archive::archived, current_system, the names of systems that are not archived (connect::systems), connect::connections; Devices, Connections, Systems (a systems error is Refused with its text); Notifications = notices::notifications, with the questions of a session item filled from live.asks when its kind is Question; Folders = live.folders. Tests use a Core on a temp journal. Test: Processes, ProjectSettings and Notifications answer on a journal with a registered project, a withdrawn device and one open inbox item. Draft: the dropped unit's code is on branch unit/U-982; take only this part."""
