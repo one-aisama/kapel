@@ -137,7 +137,7 @@
 | `crates/kapel-pages/src/backend.rs` | The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127). |
 | `crates/kapel-pages/src/card.rs` | The State and Information tabs of a project card, folded from the journal (R-127). |
 | `crates/kapel-pages/src/connect.rs` | The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138). |
-| `crates/kapel-pages/src/create.rs` | What a new project can be created with: connections, devices and systems to choose from (R-142). |
+| `crates/kapel-pages/src/create.rs` | The owner's creation of a project step by step, and what it can be created with (R-142). |
 | `crates/kapel-pages/src/deviceactions.rs` | The owner's withdraw and reconnect of a device, connect and disconnect of an environment (R-137, R-138). |
 | `crates/kapel-pages/src/jobs.rs` | Jobs of the Jobs tab and the Processes page: the active runs (R-120, R-127). |
 | `crates/kapel-pages/src/lib.rs` | Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125). |
@@ -413,6 +413,7 @@
 | `crates/kapel/src/claudeargs.rs` | The command line of a Claude Code session: its flags and the local launch (R-005, R-013, R-057). |
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
+| `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-057, R-061, R-083). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
@@ -446,6 +447,7 @@
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/rollbackjob.rs` | The revert of a guilty merge, made and checked in a fresh clone (R-079, R-041). |
+| `crates/kapel/src/runmirror.rs` | The run list mirrored from the run events of the journal (R-065, R-064, R-137). |
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
@@ -454,6 +456,7 @@
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: a rejected rate limit, else the percent assumed by the local config (R-039). |
 | `crates/kapel/src/wire_basereview.rs` | The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057). |
 | `crates/kapel/src/wire_devices.rs` | The local device joins the event journal as a device_added event (R-098). |
+| `crates/kapel/src/wire_guard.rs` | A crashed gate step is recorded; a crashed system check also returns its system's package (R-096, R-117). |
 | `crates/kapel/src/wire_health.rs` | The top line of `kapel status` that shows a journal write failure, and the serving loop's retry of it (R-103). |
 | `crates/kapel/src/wire_help.rs` | Red system checks count as triggers; "did not help" commands of the owner become marks (R-089, R-097). |
 | `crates/kapel/src/wire_projectcli.rs` | Program commands that register a project and record its template steps on the journal of a stopped core (R-108, R-109, R-110). |
