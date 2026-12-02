@@ -7,6 +7,7 @@ use crate::{
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{Pages, Refusal};
+use kapel_journal::Recorded;
 use kapel_link::{
     Action, DeviceRow, Done, Health, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings,
     Query,
@@ -40,8 +41,8 @@ impl<L: Live> Backend<L> {
         }
     }
 
-    fn with_outside(&mut self, mut sessions: ProjectSessions) -> ProjectSessions {
-        sessions.outside = self.live.outside(&sessions.project);
+    fn with_outside(&mut self, events: &[Recorded], mut sessions: ProjectSessions) -> ProjectSessions {
+        sessions.outside = self.live.outside(events, &sessions.project);
         sessions
     }
 
@@ -66,7 +67,7 @@ impl<L: Live> Backend<L> {
             (Query::Projects, _) => Page::Projects(projects::project_rows(events, now_ms)),
             (Query::ProjectState { .. }, Some(p)) => Page::ProjectState(card::project_state(events, p, now_ms)),
             (Query::ProjectSessions { .. }, Some(p)) => {
-                Page::ProjectSessions(self.with_outside(tree::project_sessions(events, p, now_ms)))
+                Page::ProjectSessions(self.with_outside(events, tree::project_sessions(events, p, now_ms)))
             }
             (Query::ProjectStructure { .. }, Some(p)) => {
                 let plan = self.live.plan(p);
@@ -90,7 +91,7 @@ impl<L: Live> Backend<L> {
             }
             (Query::Sessions, _) => {
                 let all = tree::all_sessions(events, now_ms);
-                Page::Sessions(all.into_iter().map(|s| self.with_outside(s)).collect())
+                Page::Sessions(all.into_iter().map(|s| self.with_outside(events, s)).collect())
             }
             (Query::Processes, _) => {
                 let mut machines = self.live.machines(events);
@@ -175,7 +176,7 @@ impl<L: Live> Pages for Backend<L> {
 mod tests {
     use super::*;
     use crate::live::NoLive;
-    use kapel_journal::{KAPEL_WIDE, Recorded};
+    use kapel_journal::KAPEL_WIDE;
     use kapel_link::{MetricFigure, MetricLine};
     use kapel_metrics::MetricId;
     use serde_json::json;
@@ -308,6 +309,42 @@ mod tests {
             assert!(matches!(refused, Err(Refusal::Unavailable(_))), "{refused:?}");
         }
         assert_eq!(backend.live.0, [all.clone(), all.clone(), all]);
+        Ok(())
+    }
+
+    /// Names each outside session after the project and the number of events it was handed.
+    struct Outsiders;
+
+    impl Live for Outsiders {
+        fn outside(&mut self, events: &[Recorded], project: &str) -> Vec<String> {
+            vec![format!("{project}:{}", events.len())]
+        }
+    }
+
+    #[test]
+    fn the_outside_sessions_of_the_hook_appear_on_the_sessions_pages() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outside-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let data = json!({
+            "number": "1", "device": "d", "folder": "f", "role": "center", "model": "m",
+            "effort": "low", "permissions": "default", "variant": "executor",
+            "system": {"name": "web", "package_version": "1"},
+        });
+        put(&mut core, "session_created", None, data)?;
+        let expected = [format!("p:{}", core.events_after(0).len())];
+        let mut backend = Backend::new(Outsiders);
+        let one = backend.page_at(&core, &Query::ProjectSessions { project: "p".into() }, 0);
+        assert!(
+            matches!(&one, Ok(Page::ProjectSessions(s)) if s.outside == expected),
+            "{one:?}"
+        );
+        let all = backend.page_at(&core, &Query::Sessions, 0);
+        assert!(
+            matches!(&all, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside == expected),
+            "{all:?}"
+        );
         Ok(())
     }
 

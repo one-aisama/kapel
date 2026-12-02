@@ -30,7 +30,8 @@ pub trait Live: Send {
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
-    fn outside(&mut self, _project: &str) -> Vec<String> {
+    /// The sessions of the project started outside Kapel; the events tell which are Kapel's own (R-009, R-139).
+    fn outside(&mut self, _events: &[Recorded], _project: &str) -> Vec<String> {
         Vec::new()
     }
     /// The ids of the code rules of the project.
