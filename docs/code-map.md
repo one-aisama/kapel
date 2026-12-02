@@ -147,6 +147,7 @@
 | `crates/kapel-pages/src/stepword.rs` | The owner's answer to a template step that waits for the word, recorded as an owner word (R-108, R-110, R-124). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
+| `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
 | `crates/kapel-plan/src/cutcheck.rs` | Cut check: refuses a cut when a part is estimated above the cut target. |
 | `crates/kapel-plan/src/giveout.rs` | Give-out check: the conditions a unit must meet before it is given out (R-037). |
 | `crates/kapel-plan/src/lib.rs` | Kapel plan as a file: types for items and units, and parsing from TOML text. |
@@ -318,6 +319,7 @@
 | `crates/kapel-wire/src/centerhandover.rs` | The checks before a next central session of a project starts (R-141). |
 | `crates/kapel-wire/src/centerplan.rs` | The plan with the center's cuts applied: a view of the plan from the journal (R-031). |
 | `crates/kapel-wire/src/centerreply.rs` | What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091). |
+| `crates/kapel-wire/src/centerrotation_tests.rs` | Test of the central session hand-over when a connection reaches its limit (R-141). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
 | `crates/kapel-wire/src/codegate.rs` | The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054). |
@@ -413,6 +415,7 @@
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/fullrunjob.rs` | The steps of a full run after a merge, and the reuse of an input that ran green (R-078, R-055). |
+| `crates/kapel/src/fullrunner.rs` | The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
@@ -428,12 +431,13 @@
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/remoteclone.rs` | A git handle on a remote device: the unit folder and the bare repository outside the agent's reach (R-005, R-015). |
 | `crates/kapel/src/remoteconnect.rs` | Connects an ssh device: probe, admission of the project and the card in the journal (R-061, R-062, R-073). |
+| `crates/kapel/src/remotefeed.rs` | Reads the hand-in of an executor, from the local unit folder or from a remote one (R-058, R-005). |
 | `crates/kapel/src/remotehandin.rs` | Reads the tip of a remote unit folder in the judge repository (R-058, R-077, R-015). |
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
 | `crates/kapel/src/remoterun.rs` | The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133). |
 | `crates/kapel/src/remotesandbox.rs` | The sandbox command in front of a step on a remote Linux device (R-077, R-053). |
-| `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again, merged units get their full run (R-010, R-015, R-099). |
+| `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |

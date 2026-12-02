@@ -197,7 +197,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::start_line;
     use crate::pick::LoopContext;
-    use crate::status::record_move_in;
+    use crate::status::{record_move_in, status_event_in};
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
@@ -432,9 +432,10 @@ mod tests {
             full_run_green: false,
         };
         // U-1 hands its result in; U-2 is working; U-3 waits for an answer.
+        let project = "demo";
         for unit in ["U-1", "U-2", "U-3"] {
             for to in [UnitStatus::InList, UnitStatus::Running] {
-                record_move_in(&mut core, "demo", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, project, unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             start_line(&mut core, "demo", &mut StandIn(None), unit).map_err(|e| format!("{e:?}"))?;
             if unit == "U-1" {
@@ -531,6 +532,56 @@ mod tests {
         let state = State::from_events(events);
         assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Running));
         assert_eq!(state.status_in("q", "U-2"), Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
+    fn an_archive_does_not_mix_projects_that_share_a_unit_id() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("projectlife", "sharedid")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        start_line(&mut core, "p", &mut StandIn(None), "U-1").map_err(|e| format!("{e:?}"))?;
+        end_run(&mut core, "p", "U-1", RunOutcome::Green, UnitStatus::AtGate).map_err(|e| format!("{e:?}"))?;
+        // The same id in q, written last and in the queue while p's unit is at the gate.
+        let mut current = None;
+        for to in [
+            UnitStatus::InList,
+            UnitStatus::Running,
+            UnitStatus::AtGate,
+            UnitStatus::InMergeQueue,
+        ] {
+            core.record(
+                status_event_in("q", "U-1", current, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?,
+            )?;
+            current = Some(to);
+        }
+
+        let done = archive_project(&mut core, &mut RunList::default(), "p", who(Role::Owner))?;
+
+        assert!(done.left_queue.is_empty());
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::AtGate));
+        assert_eq!(state.status_in("q", "U-1"), Some(UnitStatus::InMergeQueue));
         Ok(())
     }
 }

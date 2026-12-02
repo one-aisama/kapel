@@ -133,7 +133,6 @@ pub fn spawn_full_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_model::RunOutcome;
     use kapel_plan::parse_plan;
     use kapel_project::localproject::parse_project;
 
@@ -207,6 +206,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_thread_run_is_green_red_or_no_result() -> Outcome {
+        use kapel_model::RunOutcome;
         let temp = std::env::temp_dir().join(format!("kapel-fullrun-thread-{}", std::process::id()));
         let repo = temp.join("repo");
         std::fs::create_dir_all(&repo)?;

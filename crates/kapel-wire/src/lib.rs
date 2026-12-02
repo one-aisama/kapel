@@ -14,6 +14,8 @@ pub mod centerfacts;
 pub mod centerhandover;
 pub mod centerplan;
 pub mod centerreply;
+#[cfg(test)]
+mod centerrotation_tests;
 pub mod centerturn;
 pub mod centerwithdraw;
 pub mod codegate;

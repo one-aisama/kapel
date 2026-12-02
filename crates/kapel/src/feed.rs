@@ -18,17 +18,19 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
-use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
+use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
+use crate::remoteclone::RemoteRepo;
+use crate::remotefeed::read_unit;
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
@@ -64,11 +66,13 @@ pub struct LocalFeed {
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
     resume: Resume,
+    full: FullRunner,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     reading: Option<UsageReading>,
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
+    remote: Option<Arc<RemoteRepo>>,
 }
 
 impl LocalFeed {
@@ -83,11 +87,19 @@ impl LocalFeed {
             merge: None,
             held: HashSet::new(),
             resume: Resume::default(),
+            full: FullRunner::default(),
             rollbacks: Rollbacks::default(),
             center: None,
             reading: None,
             rules: Vec::new(),
+            remote: None,
         }
+    }
+
+    /// Reads the hand-in of an executor from the remote unit folder.
+    pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
+        self.remote = Some(remote);
+        self
     }
 
     /// Tells the feed the code rules a reviewer may report as violated.
@@ -120,10 +132,7 @@ impl LocalFeed {
             let parts = &self.parts;
             let base = base_of(&parts.units, unit);
             let read = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
-            let read = read.and_then(|base| {
-                let folder = parts.units.join(unit);
-                read_hand_in(&parts.repo, &folder, unit, base).map_err(|error| error.to_string())
-            });
+            let read = read.and_then(|base| read_unit(self.remote.as_ref(), &parts.repo, &parts.units, unit, base));
             match executor_turn(read, self.nudged.contains(number)) {
                 TurnEnd::HandIn(commit) => {
                     self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
@@ -200,6 +209,7 @@ impl LocalFeed {
                 .units
                 .join(format!("merge-{unit}-{}-{number}", std::process::id())),
             main_branch: parts.project.main_branch.clone(),
+            env_version: parts.project.env_version.clone(),
             unit: unit.clone(),
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
@@ -295,6 +305,7 @@ impl Feed for LocalFeed {
         }));
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
+        signals.extend(self.full.advance(core, &self.parts));
         let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
         self.rollbacks
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
