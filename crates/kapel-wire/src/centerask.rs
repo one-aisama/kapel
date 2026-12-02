@@ -43,7 +43,7 @@ pub fn apply_ask(
         InboxItem::question(&id, project, question, unit, options, recommended, waits).map_err(refused)?
     };
     core.batch(|core| {
-        let status = State::from_events(core.events_after(0)).status(unit);
+        let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "ask", "question": question, "options": options,
             "recommended": recommended, "withdraw_item": withdraw_item, "item_id": id});
         record_decision(core, project, session, case, data)?;
@@ -112,7 +112,11 @@ mod tests {
             let (_dir, mut core, plan, case) = with_case(&row.to_string(), path)?;
             ask(&mut core, &plan, &case, 2, withdraw).map_err(|e| format!("{e:?}"))?;
             let events = core.events_after(0);
-            assert_eq!(State::from_events(events).status("U-1"), Some(status), "row {row}");
+            assert_eq!(
+                State::from_events(events).status_in("web", "U-1"),
+                Some(status),
+                "row {row}"
+            );
             let waiting = waiting_from_events(events);
             let id = format!("center-{}", case.seq);
             let got = waiting
