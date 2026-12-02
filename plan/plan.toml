@@ -14811,3 +14811,25 @@ files = ["crates/kapel/tests/env_version.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-083, R-037. New test file crates/kapel/tests/env_version.rs (cfg(target_os = "linux"), the sample project and stand-in claude as in tests/settings_live.rs, with env_version "2"). Build the driver with kapel::serve::build_driver, then replace the installed package in the units folder by an older one (remove .environment.json and call kapel::envcheck::ensure with the same project at env_version "1"). First turn: no unit is Started, the journal holds a unit_withheld event with reason 'package version', expected 2, found '1', device local. A following turn, after the program installed the package again: the unit is Started. Second case: a newer installed version (3) stays withheld over several turns with exactly one unit_withheld event. The temp folder is removed by a drop guard. No real agent session and no model call."""
+
+# ---------- units added by a sub-center for item P-037: the live hook still answers nothing for the served plan, a version answer and the questions of a hosted session
+
+[[unit]]
+id = "U-1280"
+item = "P-037"
+title = "kapel serve: the live hook gives the served plan and applies a version answer"
+deps = []
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125, R-127, R-080, R-082: crates/kapel/src/pageslive.rs: HostLive can carry the served project (its folder; set by crates/kapel/src/serve.rs when the pages are built for a driver; keep HostLive::new for a host without one, extend the driver as needed to hand out the folder). plan(project): the PlanFile of the served project, read from the folder at each call (crate::serve or kapel_project::localproject load_project), None for another name or a read error. version_answered(core, project, version): for the served project call crate::wire_versions::answer_version with the loaded LocalProject, its Err is Refused with the text; another project is Unavailable "this core does not serve the project". Tests in pageslive.rs on a temp project folder (reuse the existing test helpers of the crate): plan answers the served name only; a version answer for an unserved project is Unavailable and a malformed version of the served one is Refused."""
+
+[[unit]]
+id = "U-1281"
+item = "P-037"
+title = "kapel serve: the open questions of a hosted session reach the notifications"
+deps = ["U-1280"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-124, R-139: the session host keeps, per live session, the questions of its oldest open request when it is a question (AskUserQuestion), and drops them when the request is answered or the session ends; Host gains `pub fn asks(&self, number: &str) -> Vec<kapel_link::Ask>` (read crates/kapel/src/host.rs, sessiontask.rs, how kapel_sessions holds an open request, and the Ask type of kapel-link); crates/kapel/src/pageslive.rs: HostLive::asks returns them. Test with the stand-in session of the host tests: after the stand-in asks, asks gives the question; after an answer it is empty. Add kapel-link as a normal dependency of crates/kapel if it is only a dev dependency, with Cargo.lock."""
