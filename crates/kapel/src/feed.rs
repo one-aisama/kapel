@@ -15,6 +15,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
+use kapel_wire::fullrun::fold;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
@@ -197,6 +198,9 @@ impl LocalFeed {
             return Vec::new();
         }
         let parts = &self.parts;
+        if fold(core, &parts.project.name).open_red.is_some() {
+            return Vec::new();
+        }
         let queued = next_queued(&parts.plan, core.events_after(0), &parts.project.name, &self.held);
         let Some((unit, change)) = queued else {
             return Vec::new();
@@ -367,7 +371,7 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
     all
 }
 
-fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
+pub(crate) fn program_event(parts: &FeedParts, kind: &str, unit: &str, data: Value) -> Event {
     Event {
         seq: 0,
         kind: kind.to_owned(),
@@ -411,6 +415,44 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
+    }
+
+    #[test]
+    fn merges_starts_nothing_while_a_red_is_open() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-red-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, "status", "U-1", entered));
+        let handed = json!({"commit": "abc"});
+        write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
+        let red = json!({"number": 1, "units": ["U-1"]});
+        write(&mut core, program_event(&feed.parts, "snapshot_red", "U-1", red));
+        assert!(feed.merges(&mut core).is_empty());
+        assert!(feed.merge.is_none());
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]

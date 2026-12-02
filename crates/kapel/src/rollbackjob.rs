@@ -11,6 +11,7 @@ use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_runs::local::{Limiter, Step};
+use kapel_wire::fullrun::fold;
 use kapel_wire::mergerun::{MergeRunError, admit_and_move};
 use kapel_wire::status::record_move_in;
 use serde_json::{Value, json};
@@ -127,7 +128,16 @@ pub fn settle_rollback(core: &mut Core, ran: Ran, unit: &str) -> Settled {
             };
             match record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, &proof) {
                 Ok(_) => {
-                    note(core, project, unit, "unit_rolled_back", json!({"revert": ask.change}));
+                    let red = fold(core, project)
+                        .open_red
+                        .and_then(|red| red.data?.get("number").cloned());
+                    note(
+                        core,
+                        project,
+                        unit,
+                        "unit_rolled_back",
+                        json!({"revert": ask.change, "snapshot": red}),
+                    );
                     let needed = json!({"fix": format!("{unit}-fix"), "was_done": was_done});
                     note(core, project, unit, "fix_unit_needed", needed);
                     return Settled::Signals(Vec::new());
@@ -238,6 +248,35 @@ mod tests {
             assert_eq!(state.status_in("demo", "U-1"), Some(UnitStatus::RolledBack));
             assert!(kinds(&core).ends_with(&["unit_rolled_back".to_owned(), "fix_unit_needed".to_owned()]));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn unit_rolled_back_holds_the_snapshot_number_of_an_open_red() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("rb-snapshot", "unit.rs")?;
+        temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        note(
+            &mut core,
+            "demo",
+            "U-1",
+            STATUS_KIND,
+            json!({"status": UnitStatus::Merged}),
+        );
+        note(
+            &mut core,
+            "demo",
+            "U-1",
+            "snapshot_red",
+            json!({"number": 7, "units": ["U-1"]}),
+        );
+        let ran = rollback_of(&temp, &main, "test ! -f unit.rs")?;
+        assert!(matches!(settle_rollback(&mut core, ran, "U-1"), Settled::Signals(_)));
+        let events = core.events_after(0);
+        let rolled = events.iter().find(|r| r.event().kind == "unit_rolled_back");
+        let data = rolled.and_then(|r| r.event().data.clone());
+        assert_eq!(data.map(|d| d["snapshot"].clone()), Some(json!(7)));
         Ok(())
     }
 

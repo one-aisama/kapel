@@ -5,8 +5,8 @@ use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
-use kapel_journal::{Event, Recorded, Who};
-use kapel_model::Role;
+use kapel_journal::{Event, Recorded, State, Who};
+use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
@@ -18,7 +18,7 @@ use crate::gatejob::{gate_steps, with_system_checks};
 use crate::mergejob::merge_sandbox;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
-/// every merged unit (once per distinct command): a later merge may break an earlier unit's check.
+/// every merged and every done unit (once per distinct command): a later merge may break an earlier unit's check.
 /// System checks that cannot be told stay the never-run step, so the run is not green.
 pub fn full_steps(project: &LocalProject, plan: &PlanFile, merged: &[String], events: &[Recorded]) -> Vec<Step> {
     let mut checks: Result<Vec<SystemCheck>, _> = Ok(Vec::new());
@@ -37,7 +37,10 @@ pub fn full_steps(project: &LocalProject, plan: &PlanFile, merged: &[String], ev
     }
     let mut steps = with_system_checks(gate_steps(project, "", 600), "", checks, 600);
     let longest = steps.iter().map(|step| step.timeout_secs).max().unwrap_or(600);
-    for unit in plan.units.iter().filter(|unit| merged.contains(&unit.id)) {
+    let state = State::from_events(events);
+    let kept =
+        |id: &str| merged.iter().any(|m| m == id) || state.status_in(&project.name, id) == Some(UnitStatus::Done);
+    for unit in plan.units.iter().filter(|unit| kept(&unit.id)) {
         let run = unit.check.trim();
         if !run.is_empty() && !steps.iter().any(|step| step.run == run) {
             steps.push(Step {
@@ -177,6 +180,26 @@ mod tests {
             .map(|s| (s.name.as_str(), s.run.as_str(), s.heavy, s.timeout_secs))
             .collect();
         assert_eq!(got, [("fmt", "fmt it", false, 60), ("unit check U-1", "a", true, 60)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_steps_hold_the_check_of_a_done_unit() -> Outcome {
+        let project = parse_project(PROJECT)?;
+        let plan =
+            parse_plan(&format!("wave = 1\n{}{}", unit("U-1", "a"), unit("U-2", "c"))).map_err(|e| format!("{e:?}"))?;
+        let temp = std::env::temp_dir().join(format!("kapel-fullrun-done-{}", std::process::id()));
+        std::fs::create_dir_all(&temp)?;
+        let mut core = Core::open(&temp.join("journal.jsonl"))?;
+        let who = serde_json::json!({"role": "program"});
+        let data = serde_json::json!({"status": UnitStatus::Done});
+        let event =
+            serde_json::json!({"seq": 0, "kind": "status", "project": "demo", "who": who, "unit": "U-1", "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        let steps = full_steps(&project, &plan, &[], core.events_after(0));
+        let runs: Vec<_> = steps.iter().map(|s| s.run.as_str()).collect();
+        assert_eq!(runs, ["fmt it", "a"]);
+        drop(std::fs::remove_dir_all(&temp));
         Ok(())
     }
 
