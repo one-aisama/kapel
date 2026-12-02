@@ -108,6 +108,56 @@ pub fn fetch_remote_tip(
     Ok(HandInRead::Commit(tip))
 }
 
+/// Reads what `unit` hands in (R-058, R-077): the tip into `repo`, and for a commit the clean check
+/// of unitclone's `is_clean` on the device, with the judge repository and never the folder's config.
+pub fn read_remote_hand_in(
+    remote: &RemoteRepo,
+    repo: &Path,
+    scratch: &Path,
+    unit: &str,
+    base: &str,
+) -> Result<HandInRead, String> {
+    let tip = match fetch_remote_tip(remote, repo, scratch, unit, base)? {
+        HandInRead::Commit(tip) => tip,
+        other => return Ok(other),
+    };
+    let (judge, folder) = (remote.judge(unit), remote.folder(unit));
+    let index = format!("{judge}/kapel-index");
+    let env = [("GIT_INDEX_FILE", index.as_str()), ("GIT_NO_LAZY_FETCH", "1")];
+    let on_folder = |args: &[&str]| {
+        let head = ["-C", &folder, "-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+        let tree = ["--git-dir", &judge, "--work-tree", &folder];
+        remote.git(&[&head[..], &tree[..], args].concat(), &env, b"")
+    };
+    let failed = |words: &str, output: &SshOutput| {
+        format!("git {words} failed with exit code {}: {}", output.code, output.stderr)
+    };
+    let output = on_folder(&["read-tree", &tip])?;
+    if output.code != 0 {
+        return Err(failed("read-tree", &output));
+    }
+    // A fresh index has no file times: the refresh compares the contents.
+    let output = on_folder(&["update-index", "-q", "--refresh"])?;
+    if output.code != 0 {
+        return Err(failed("update-index", &output));
+    }
+    let output = on_folder(&["diff-files", "--quiet", "--ignore-submodules=all"])?;
+    match output.code {
+        0 => {}
+        1 => return Ok(HandInRead::Dirty),
+        _ => return Err(failed("diff-files", &output)),
+    }
+    let output = on_folder(&["ls-files", "--others", "--exclude-standard"])?;
+    if output.code != 0 {
+        return Err(failed("ls-files", &output));
+    }
+    if output.stdout.is_empty() {
+        Ok(HandInRead::Commit(tip))
+    } else {
+        Ok(HandInRead::Dirty)
+    }
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -187,5 +237,54 @@ mod tests {
         assert_eq!(read, Ok(HandInRead::Commit(tip.clone())));
         assert_eq!(git(&repo, &["rev-parse", "refs/heads/unit/U-1"]), tip);
         assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    }
+
+    /// Commits `.gitignore` in the folder, then reads the hand-in with the folder `edit`ed.
+    fn read_after(name: &str, edit: impl FnOnce(&Path)) -> Result<HandInRead, String> {
+        let (fixture, remote, folder, base) = made(name);
+        std::fs::write(folder.join(".gitignore"), "ignored.txt\n").unwrap();
+        git(&folder, &["add", ".gitignore"]);
+        git(&folder, &["commit", "-q", "-m", "work"]);
+        edit(&folder);
+        let (repo, scratch) = (fixture.0.join("repo"), fixture.0.join("scratch"));
+        std::fs::create_dir(&scratch).unwrap();
+        read_remote_hand_in(&remote, &repo, &scratch, "U-1", &base)
+    }
+
+    #[test]
+    fn a_clean_hand_in_is_a_commit_and_an_ignored_file_stays_clean() {
+        assert!(matches!(read_after("clean-a", |_| {}), Ok(HandInRead::Commit(_))));
+        let ignored = read_after("clean-b", |dir| std::fs::write(dir.join("ignored.txt"), "x").unwrap());
+        assert!(matches!(ignored, Ok(HandInRead::Commit(_))));
+    }
+
+    #[test]
+    fn a_changed_or_an_untracked_file_is_dirty() {
+        let changed = read_after("dirty-a", |dir| {
+            std::fs::write(dir.join("crlf.txt"), "three\n").unwrap()
+        });
+        assert_eq!(changed, Ok(HandInRead::Dirty));
+        let untracked = read_after("dirty-b", |dir| std::fs::write(dir.join("new.txt"), "x").unwrap());
+        assert_eq!(untracked, Ok(HandInRead::Dirty));
+    }
+
+    #[test]
+    fn the_folder_exclude_file_cannot_hide_an_untracked_file() {
+        let hide = read_after("config-a", |dir| {
+            let hidden = dir.parent().unwrap().join("hide.txt");
+            std::fs::write(&hidden, "new.txt\n").unwrap();
+            git(dir, &["config", "core.excludesFile", &hidden.display().to_string()]);
+            std::fs::write(dir.join("new.txt"), "x").unwrap();
+        });
+        assert_eq!(hide, Ok(HandInRead::Dirty));
+    }
+
+    #[test]
+    fn the_folder_autocrlf_cannot_hide_a_change() {
+        let hide = read_after("config-b", |dir| {
+            git(dir, &["config", "core.autocrlf", "true"]);
+            std::fs::write(dir.join(".gitignore"), "ignored.txt\r\n").unwrap();
+        });
+        assert_eq!(hide, Ok(HandInRead::Dirty));
     }
 }
