@@ -13234,7 +13234,7 @@ what = """R-054. Wire the separate review into the local run. In the pending rev
 id = "U-1134"
 item = "P-018"
 title = "kapel: end-to-end test of the weakening review"
-deps = ["U-1133"]
+deps = ["U-1203"]
 files = ["crates/kapel/tests/weakening.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -13465,7 +13465,7 @@ what = """R-141. In centerturn.rs, for the cases that are not NoConnection or Ke
 id = "U-1155"
 item = "P-005"
 title = "a changed check of the unit's system changes the gate fingerprint"
-deps = ["U-1133"]
+deps = ["U-1203"]
 files = ["crates/kapel-wire/src/gatefp.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/reviews.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire -p kapel"
@@ -13958,3 +13958,35 @@ files = ["crates/kapel-wire/src/fullrun.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-078, R-049. In kapel-wire/src/fullrun.rs add take_snapshot(core or fold, ...) using kapel_merge::snapshot::Tracker (its pub fields) for the one-run-at-a-time rule: from the fold it takes ONE snapshot holding all awaiting units with head = the newest awaiting merge, or nothing when there is none, a run is going, or a red is open; its number continues from the journal and the Tracker is kept in step with it. Test: three merges make one snapshot with all three; nothing while a red is open. Draft: the dropped unit's code is on branch unit/U-1135 (`git show unit/U-1135:<path>`); take only this part."""
+
+# ---------- cut of U-1133 by the center: SC-80: over the size limit (250 lines). U-1133 dropped; its draft is on unit/U-1133.
+
+[[unit]]
+id = "U-1201"
+item = "P-018"
+title = "kapel: the logic of the separate weakening review of a commit"
+deps = ["U-1161"]
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-054. New module crates/kapel/src/wire_weakening.rs, logic only, not hooked into reviews.rs yet: from the unit's change (kapel_wire::unitdiff::read_unit_change(repo, base, commit)) and codegate::find_weakenings it says whether the tests are weakened, gives one text line per weakening, finds whether the journal already has a weakening_review for this unit and tip (Fingerprint::of(commit, env_version)), reads the session number of the second reviewer from the weakening_review_started event, and turns its answer into a gate Verdict with kapel_wire::reviewfacts::unit_verdict and records it with kapel_wire::codegate::record_weakening_review. A diff that cannot be read means 'no second review' (today's behavior). Unit tests on a real journal and a small repository for each function. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1202"
+item = "P-018"
+title = "kapel: a commit that weakens tests waits for its separate review"
+deps = ["U-1201"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-054. Hook wire_weakening into crates/kapel/src/reviews.rs (small edit): when gate result and the ordinary verdict are both there and it accepted, and the tests are weakened with no weakening review for the tip, do not give Gated yet: give Signal::WeakeningReview once (pending fields asked and second); the answer of the second reviewer is routed by its session number in answer() (the ordinary reviewer's number cannot answer for it), recorded, and then Gated is given with the ordinary verdict. An unreadable answer, a dropped second reviewer or a rejected start ends the review like the ordinary ones do (never a pass); waits_for_review covers the second reviewer. Test: waits and asks once. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1203"
+item = "P-018"
+title = "kapel: tests of the second reviewer's answer"
+deps = ["U-1202"]
+files = ["crates/kapel/src/reviews.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-054. Tests in crates/kapel/src/reviews.rs (or a tests module it already has) on a real journal and a small repository: an accepted answer of the second reviewer records the weakening review and gives Gated; the ordinary reviewer's number cannot answer for the second one; a failed answer never opens the weakened tests step. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
