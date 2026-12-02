@@ -15105,3 +15105,25 @@ files = ["crates/kapel/src/mergejob.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-072, R-064 (hook-in). In mergejob.rs the merge runs its gate on a thread of its own: when `run_gate_report` gives a report for which `crate::limiterwait::is_busy` is true, the thread (the program, not a session) sleeps and runs the same gate again, with a growing pause from 1 s up to 30 s, until it is not busy; it gives up after 1 hour with the same no-result error as today. A busy answer is never a red and never counts against the unit. Keep the waiting in one small function taking the run closure and a sleep closure, so tests need no real time. Tests: two busy reports then a green one give the green report after two pauses; a non-busy no-result is returned at once; a report busy past the hour is returned as is."""
+
+# ---------- units added by a sub-center for item P-009: SC-80c: non-blocking review notes of the environment and server test units
+
+[[unit]]
+id = "U-1308"
+item = "P-009"
+title = "kapel: reading the environment package on a device creates nothing, and the remote driver check is tested"
+deps = []
+files = ["crates/kapel/src/remoteenv.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-083, R-051. Review notes on crates/kapel/src/remoteenv.rs: (1) installed(), and so check(), runs git init on every call, so a read creates the repository on the device; run init only in the install path, and let a missing repository read as nothing installed (None) while an unreachable device or any other git failure stays an error. (2) driver_check has no test: add one with the stand-in ssh of remoteclone's tests (LOCAL_SH): after setup it returns None; with an older installed version it returns the unit_withheld event once with the remote device id, and the next call returns None. Extend the existing test of nothing installed to assert that a read leaves no repository behind."""
+
+[[unit]]
+id = "U-1309"
+item = "P-009"
+title = "kapel-core: the stop command test says how long it waited"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 5
+check = "cargo test -p kapel-core"
+what = """R-055, R-051. Review note: in crates/kapel-core/src/server.rs the test stop_command_is_acked_and_stops_the_server_cleanly has its own wait loop on WAIT whose failure message does not give the elapsed time. Make the message give it, as finish() does. Change only that test."""
