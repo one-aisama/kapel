@@ -147,8 +147,6 @@ mod tests {
     #[test]
     fn kind_names_are_the_contract_with_producers() {
         assert_eq!(crate::kind::STATUS, "status");
-        assert_eq!(crate::kind::RUN_QUEUED, "run_queued");
-        assert_eq!(crate::kind::RUN_STARTED, "run_started");
         assert_eq!(crate::kind::RUN_FINISHED, "run_finished");
         assert_eq!(crate::kind::RUN_QUEUED, "run_queued");
         assert_eq!(crate::kind::RUN_STARTED, "run_started");
