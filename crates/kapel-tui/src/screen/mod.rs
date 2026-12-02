@@ -5,6 +5,7 @@ pub mod footer;
 pub mod help;
 pub mod home;
 pub mod input;
+pub mod inputbox;
 pub mod slash;
 pub mod top;
 
@@ -69,7 +70,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     } else if app.win().is_none() {
         home::draw(buf, &l, app);
     }
-    input::draw_box(buf, &l, app);
+    inputbox::draw(buf, &l, app);
     slash::draw(buf, &l, app);
     let hints = hint_spans(&footer::hints(app), true, "  │  ");
     put_spans(buf, l.x0, l.foot, &hints, l.input.width);

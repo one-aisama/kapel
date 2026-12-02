@@ -1,8 +1,7 @@
 //! Keys of the screen when no window is open (R-121).
 
-use super::{Lay, home};
+use super::home;
 use crate::app::App;
-use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 /// A key with no window open; so far only the home menu takes keys.
@@ -19,6 +18,3 @@ pub fn key(app: &mut App, key: KeyEvent) {
         _ => {}
     }
 }
-
-/// Draws the input box; its content comes in a later unit.
-pub fn draw_box(_buf: &mut Buffer, _l: &Lay, _app: &App) {}
