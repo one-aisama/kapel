@@ -283,7 +283,7 @@ mod tests {
     fn the_folder_autocrlf_cannot_hide_a_change() {
         let hide = read_after("config-b", |dir| {
             git(dir, &["config", "core.autocrlf", "true"]);
-            std::fs::write(dir.join("crlf.txt"), "one\ntwo\n").unwrap();
+            std::fs::write(dir.join(".gitignore"), "ignored.txt\r\n").unwrap();
         });
         assert_eq!(hide, Ok(HandInRead::Dirty));
     }
