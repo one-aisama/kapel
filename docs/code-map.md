@@ -338,7 +338,7 @@
 | `crates/kapel-tui/src/sample/sessions.rs` | Sample data of the Sessions page. |
 | `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
-| `crates/kapel-tui/src/screen/conversation.rs` | Stub of the conversation of the work area; its content comes in a later unit. |
+| `crates/kapel-tui/src/screen/conversation.rs` | The work area: the session line and the line of background work (R-125, R-129). |
 | `crates/kapel-tui/src/screen/footer.rs` | Stub of the footer hints; their content comes in a later unit. |
 | `crates/kapel-tui/src/screen/help.rs` | Stub of the help window; its content comes in a later unit. |
 | `crates/kapel-tui/src/screen/home.rs` | The home screen: a centred box with the menu, and a tip line (R-120). |
