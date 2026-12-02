@@ -31,6 +31,7 @@ kapel-reqs = { path = "../kapel-reqs" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-wire = { path = "../kapel-wire" }
+kapel-word = { path = "../kapel-word" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -39,4 +40,3 @@ toml = "0.8"
 
 [dev-dependencies]
 kapel-system = { path = "../kapel-system" }
-kapel-word = { path = "../kapel-word" }

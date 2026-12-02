@@ -42,6 +42,7 @@ pub mod rollbackjob;
 pub mod runmirror;
 pub mod runorder;
 pub mod runplace;
+pub mod runwait;
 pub mod serve;
 pub mod sessiontask;
 pub mod stop;
