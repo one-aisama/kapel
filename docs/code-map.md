@@ -328,6 +328,7 @@
 | `crates/kapel-wire/src/gatepath.rs` | The gate path of a unit: it settles on the systems mark and the code checks of its real diff (R-050, R-052, R-054, R-133). |
 | `crates/kapel-wire/src/gateresult.rs` | Gate result and review verdict are recorded in the journal (R-050, R-055, R-057, R-099). |
 | `crates/kapel-wire/src/giveout.rs` | Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016). |
+| `crates/kapel-wire/src/guardcrash.rs` | A crashed check is recorded and its system package returns to the previous version (R-096, R-117). |
 | `crates/kapel-wire/src/handin.rs` | An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015). |
 | `crates/kapel-wire/src/inbox.rs` | Inbox items and their answers recorded in the journal. |
 | `crates/kapel-wire/src/keeperwire.rs` | A rule violated twice reaches its counter and is offered to the rules keeper (R-090, R-094). |

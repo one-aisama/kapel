@@ -31,8 +31,15 @@ pub fn record_counter_action(
 }
 
 /// Records that a guard process crashed, with its exit code when it had one (R-117).
-pub fn record_guard_crash(core: &mut Core, guard: &str, exit: Option<i32>) -> Result<Recorded, CoreError> {
-    core.record(guard_crashed(guard, exit)).cloned()
+pub fn record_guard_crash(
+    core: &mut Core,
+    project: &str,
+    guard: &str,
+    exit: Option<i32>,
+) -> Result<Recorded, CoreError> {
+    let mut event = guard_crashed(guard, exit);
+    event.project = project.to_string();
+    core.record(event).cloned()
 }
 
 #[cfg(test)]
@@ -118,9 +125,10 @@ mod tests {
     #[test]
     fn a_guard_crash_is_recorded_with_the_exit_code() -> Result<(), CoreError> {
         let (_dir, mut core) = core_with_failure("crash")?;
-        let rec = record_guard_crash(&mut core, "g1", Some(3))?;
+        let rec = record_guard_crash(&mut core, "web", "g1", Some(3))?;
         assert_eq!(rec.event().kind, "guard_crashed");
         assert_eq!(rec.event().data, Some(json!({"guard": "g1", "exit": 3})));
+        assert_eq!(rec.event().project, "web");
         Ok(())
     }
 }
