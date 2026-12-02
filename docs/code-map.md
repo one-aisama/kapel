@@ -147,6 +147,7 @@
 | `crates/kapel-pages/src/stepword.rs` | The owner's answer to a template step that waits for the word, recorded as an owner word (R-108, R-110, R-124). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
+| `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
 | `crates/kapel-plan/src/cutcheck.rs` | Cut check: refuses a cut when a part is estimated above the cut target. |
 | `crates/kapel-plan/src/giveout.rs` | Give-out check: the conditions a unit must meet before it is given out (R-037). |
 | `crates/kapel-plan/src/lib.rs` | Kapel plan as a file: types for items and units, and parsing from TOML text. |

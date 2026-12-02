@@ -13,3 +13,4 @@ pub mod projects;
 pub mod stepword;
 pub mod structure;
 pub mod tree;
+pub mod tuisettings;
