@@ -7,6 +7,7 @@ pub mod cleaning;
 pub mod detach;
 pub mod devcard;
 pub mod devcheck;
+pub mod devpool;
 pub mod drive;
 pub mod envcheck;
 pub mod feed;
