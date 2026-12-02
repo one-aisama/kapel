@@ -35,28 +35,6 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 
 const REQS: &str = "### R-001 One\n- What: a thing\n- Check: test: it\n- Source: notes\n- Origin: derived\n";
 
-/// The files of .kapel/template/ that the steps up to the skeleton read.
-const TEMPLATE: [(&str, &str); 6] = [
-    (
-        "description.toml",
-        "task = \"t\"\ngoal = \"g\"\nin_scope = [\"a\"]\nout_of_scope = [\"b\"]\nconstraints = [\"c\"]\nunclear = []\nscenarios = [{ text = \"s\", check = \"c\" }]",
-    ),
-    ("principles.toml", "principles = [\"tests first\"]"),
-    ("retelling.toml", "number = 1\ntext = \"a thing\""),
-    (
-        "stack.toml",
-        "context = \"c\"\noptions = [{ name = \"Rust\", comparison = \"fast\" }, { name = \"Go\", comparison = \"simple\" }]\nrecommended = 0\nconsequences = \"x\"\ndecision = { owner = { option = 0 } }",
-    ),
-    (
-        "structure.toml",
-        "[system_in_environment]\ntext = \"user\"\nbaseline = 1\n[major_parts]\ntext = \"core\"\nbaseline = 1",
-    ),
-    (
-        "skeleton.toml",
-        "build = \"true\"\nlinter = \"true\"\ntests = \"true\"\ntimeout = 60",
-    ),
-];
-
 /// The reviewer is the session whose prompt names the verdict; any other prompt gets the work done.
 const CLAUDE: &str = r#"#!/bin/sh
 while read -r line; do
@@ -134,9 +112,6 @@ fn a_new_project_waits_for_the_skeleton_and_refuses_skipped_steps() -> R {
     ];
     for (file, text) in files {
         std::fs::write(repo.join(file), text)?;
-    }
-    for (file, text) in TEMPLATE {
-        std::fs::write(repo.join(".kapel/template").join(file), text)?;
     }
     run(&repo, "git", &["init", "-q", "-b", "main"])?;
     run(&repo, "git", &["add", "-A"])?;
