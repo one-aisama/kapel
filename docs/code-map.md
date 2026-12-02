@@ -328,7 +328,7 @@
 | `crates/kapel-tui/src/pages/system.rs` | Stub of the system page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/system_picker.rs` | Stub of the system_picker page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/systems.rs` | Stub of the systems page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/work.rs` | The page of one work: its title, state, section path and owner's word; the work is removed or postponed here (R-127). |
+| `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path and owner's word; removal, postponing, the word and remarks (R-127). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
 | `crates/kapel-tui/src/sample/cardinfo.rs` | Sample information of the project card: folders, tokens, links and systems. |
 | `crates/kapel-tui/src/sample/devices.rs` | Sample data of the devices. |
