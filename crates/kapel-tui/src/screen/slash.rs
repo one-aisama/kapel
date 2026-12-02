@@ -4,6 +4,7 @@ use super::{Lay, home, input};
 use crate::app::App;
 use crate::draw::hit::Hit;
 use crate::draw::widgets::{fill, put, rule, width};
+use crate::layout::latin;
 use crate::pages::Page;
 use crate::text::t;
 use crate::theme;
@@ -40,12 +41,17 @@ pub fn active(app: &App) -> bool {
     app.stack.is_empty() && app.input.starts_with('/')
 }
 
+/// The word of a command as the Latin keys type it (R-128).
+fn command_word(word: &str) -> String {
+    word.chars().map(latin).collect()
+}
+
 /// Places in the table of the commands that match the typed text.
 fn matches(input: &str) -> Vec<usize> {
     let typed = input.trim_start_matches('/').to_lowercase();
-    let first = typed.split_whitespace().next().unwrap_or_default();
+    let first = command_word(typed.split_whitespace().next().unwrap_or_default());
     let more = typed.contains(' ');
-    let fits = |&i: &usize| CMDS[i].0[1..].starts_with(first) && (!more || !CMDS[i].1.is_empty());
+    let fits = |&i: &usize| CMDS[i].0[1..].starts_with(&first) && (!more || !CMDS[i].1.is_empty());
     (0..CMDS.len()).filter(fits).collect()
 }
 
@@ -77,14 +83,19 @@ fn tab_of(word: &str) -> Option<usize> {
 pub fn run(app: &mut App) {
     let typed = app.input.trim_start_matches('/').to_lowercase();
     let mut words = typed.split_whitespace();
-    if let (Some("project"), Some(word)) = (words.next(), words.next()) {
+    let command = words.next().map(command_word);
+    if let (Some("project"), Some(word)) = (command.as_deref(), words.next()) {
+        // A name is matched as typed too: it is text, unlike the command and the tab.
+        let keys = command_word(word);
         let mut projects = app.source.projects().into_iter();
-        if let Some(project) = projects.find(|p| p.name.to_lowercase() == word) {
+        let named = |name: String| name == word || name == keys;
+        if let Some(project) = projects.find(|p| named(p.name.to_lowercase())) {
             close(app);
-            app.project_page(&project.name, words.next().and_then(tab_of).unwrap_or(0));
+            let tab = words.next().map(command_word);
+            app.project_page(&project.name, tab.as_deref().and_then(tab_of).unwrap_or(0));
             return;
         }
-        if let Some(tab) = tab_of(word) {
+        if let Some(tab) = tab_of(&keys) {
             close(app);
             current_card(app, tab);
             return;
@@ -203,6 +214,7 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::tests::russian;
     use crate::sample::Sample;
     use crate::source::Offline;
     use ratatui::Terminal;
@@ -263,6 +275,19 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Enter));
         assert!(app.input.is_empty());
         assert_eq!(top(&app), Some((Page::Project("crm-sync".to_owned()), 2)));
+    }
+
+    #[test]
+    fn command_names_work_in_the_russian_layout() {
+        let card = |name: &str| Some((Page::Project(name.to_owned()), 2));
+        let named = entered(&russian("/project shop-bot structure"), 0);
+        assert_eq!(top(&named), card("shop-bot"));
+        let current = entered(&russian("/project structure"), 0);
+        assert_eq!(top(&current), card("shop-bot"));
+        assert_eq!(top(&entered(&russian("/sessions"), 0)), Some((Page::Sessions, 0)));
+        // A refused command stays in the input line as typed.
+        let refused = russian("/compact now");
+        assert_eq!(entered(&refused, 0).input, refused);
     }
 
     #[test]
