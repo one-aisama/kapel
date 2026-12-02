@@ -11457,7 +11457,7 @@ what = """Extend src/shot.rs (or new src/shotlist.rs): IDS and WINDOW_IDS with a
 id = "U-970"
 item = "P-038"
 title = "TUI layout discipline tests over all shots"
-deps = ["U-969"]
+deps = ["U-1434"]
 files = ["crates/kapel-tui/tests/layout.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16435,3 +16435,25 @@ files = ["crates/kapel-tui/src/pages/folders.rs", "locales/tui/newproject.ru.tom
 size = 90
 check = "cargo test -p kapel-tui"
 what = """In src/pages/folders.rs: a new folder row (text entry, created and entered; names with a slash refused) and a choose row that returns to the form with the folder (for an extra device it adds the device with it and returns past the picker). Tests as in the template. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs folders_enter and commit_folder)."""
+
+# ---------- cut of U-969 by the center: cut before work, likely over the size limit (SC-73c). U-969 dropped; cut before work.
+
+[[unit]]
+id = "U-1433"
+item = "P-038"
+title = "TUI shot list of the template"
+deps = ["U-1385", "U-1432"]
+files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/shotlist.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Extend src/shot.rs (or new src/shotlist.rs): IDS and WINDOW_IDS with app_for(id) building each shot of the template from the sample source by keys or navigation (home, work, slash list, help, every window and card tab, forms, folder browser, quit). Test: every id builds. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/shots.rs)."""
+
+[[unit]]
+id = "U-1434"
+item = "P-038"
+title = "TUI every shot renders at all sizes"
+deps = ["U-1433"]
+files = ["crates/kapel-tui/src/shotlist.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """Test over the shot list of src/shotlist.rs: every shot renders the top line; no shot panics at 80x24, 60x20, 40x10, 100x30, 200x60. Fix a defect found only if it is a few lines in the file that causes it; otherwise report it. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/tests.rs)."""
