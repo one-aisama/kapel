@@ -5,6 +5,7 @@ pub mod backend;
 pub mod card;
 pub mod connect;
 pub mod jobs;
+pub mod lifecycle;
 pub mod live;
 pub mod notices;
 pub mod projects;
