@@ -12049,7 +12049,7 @@ what = """R-141, R-099. New module centerhandover.rs. `pub const HANDOVER: &str 
 id = "U-1025"
 item = "P-042"
 title = "kapel-wire: the hand-over text of the next central session"
-deps = ["U-1024"]
+deps = ["U-1214"]
 files = ["crates/kapel-wire/src/handovertext.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -14078,3 +14078,35 @@ files = ["crates/kapel-wire/src/helpwire.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
 what = """R-089. In helpwire.rs judge: for the SecurityProtected outcome of helpcount::evaluate record security_check_needs_fix only and do not switch the check off. Test: a security check with 11 marks of 100 triggers stays on and gets the needs-fix record. Draft: the dropped unit's code is on branch unit/U-1195 (`git show unit/U-1195:crates/kapel-wire/src/helpwire.rs`); take only this part."""
+
+# ---------- cut of U-1024 by the center: over the size limit (about 200 lines). U-1024 dropped; its draft is on unit/U-1024.
+
+[[unit]]
+id = "U-1212"
+item = "P-042"
+title = "kapel-wire: the checks before a next central session starts"
+deps = ["U-1154"]
+files = ["crates/kapel-wire/src/centerhandover.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-141. New module centerhandover.rs. `pub const HANDOVER: &str = "center_handover"`; `pub enum HandoverError` { NotACenter (new record is not a central session: role Center and started_by None), NoConnection, UnknownPrevious(String), AnotherOpen(String) (another central session of the project is still open), Core(CoreError) } with a plain Display; a private-to-crate `check_next(events, project, new, previous) -> Result<(), HandoverError>` doing the refusals only. Test: one refusals table with a small SessionRecord builder shared helper. Draft: the dropped unit's code is on branch unit/U-1024 (`git show unit/U-1024:crates/kapel-wire/src/centerhandover.rs`); take only this part. Every .rs file starts with a `//!` purpose line. Tests are tables; the limit counts tests too."""
+
+[[unit]]
+id = "U-1213"
+item = "P-042"
+title = "kapel-wire: the next central session replaces the previous one in one batch"
+deps = ["U-1212"]
+files = ["crates/kapel-wire/src/centerhandover.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-141, R-099. In centerhandover.rs: `pub fn start_next_center(core: &mut Core, project: &str, new: &SessionRecord, previous: Option<&str>) -> Result<(), HandoverError>`: check_next, then one Core::batch: if the previous one is open the session_dropped event with its own who and device (built from kapel_sessions::created_event of its record, as session::record_permission_answered does), data {session, device, connection, reason: "connection limit"}; then session::record_created(new); then, if previous is Some, the HANDOVER event data {from, to, from_connection, to_connection}, author the program. Tests: replace an open previous one; replace an already finished one (no second end event); a refusal writes nothing. Draft: branch unit/U-1024; take only this part."""
+
+[[unit]]
+id = "U-1214"
+item = "P-042"
+title = "kapel-wire: the chain of central sessions of a project"
+deps = ["U-1213"]
+files = ["crates/kapel-wire/src/centerhandover.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-141. In centerhandover.rs: `pub fn center_links(events: &[Recorded], project: &str) -> Vec<(String, String)>` (from, to) in journal order. Tests: links after two hand-overs; the first center with no previous gives no link. Draft: branch unit/U-1024; take only this part."""
