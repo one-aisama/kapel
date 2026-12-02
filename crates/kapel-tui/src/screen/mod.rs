@@ -1,3 +1,93 @@
 //! The screen under the windows: the home screen and the work area (R-120, R-129).
 
+pub mod conversation;
+pub mod footer;
+pub mod help;
+pub mod home;
 pub mod input;
+pub mod slash;
+
+use crate::app::App;
+use crate::draw::modal::Marks;
+use crate::draw::widgets::{fill, hint_spans, put, put_spans};
+use crate::text::t;
+use crate::theme;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+
+/// Rows and columns of the screen. The top line, input box and footer span the same columns.
+pub struct Lay {
+    /// First and last column of the top line, input box and footer.
+    pub x0: u16,
+    pub x1: u16,
+    pub top: u16,
+    pub sess: u16,
+    pub conv: Rect,
+    pub tip: u16,
+    pub input: Rect,
+    pub foot: u16,
+}
+
+/// The layout of a terminal of this size.
+pub fn layout(area: Rect) -> Lay {
+    let (w, h) = (area.width, area.height);
+    let (x0, x1, conv_y) = (2, w.saturating_sub(3), 5);
+    let conv_w = x1.saturating_sub(x0 + 3);
+    let conv_h = h.saturating_sub(9 + conv_y);
+    Lay {
+        x0,
+        x1,
+        top: 1,
+        sess: 3,
+        conv: Rect::new(x0 + 2, conv_y, conv_w, conv_h),
+        tip: h.saturating_sub(8),
+        input: Rect::new(x0, h.saturating_sub(6), (x1 + 1).saturating_sub(x0), 3),
+        foot: h.saturating_sub(2),
+    }
+}
+
+/// Draws one frame and records what a click on it means.
+pub fn draw(f: &mut Frame, app: &mut App) {
+    let area = f.area();
+    theme::set(app.theme, app.bg);
+    app.hits.clear();
+    app.marks = Marks::default();
+    let buf = f.buffer_mut();
+    fill(buf, area, theme::base());
+    if area.height < 20 || area.width < 60 {
+        put(buf, 0, 0, &t("common.too_small"), theme::bright(), area.width);
+        return;
+    }
+    let l = layout(area);
+    if !app.home {
+        conversation::draw(buf, &l, app);
+    } else if app.win().is_none() {
+        home::draw(buf, &l, app);
+    }
+    input::draw_box(buf, &l, app);
+    slash::draw(buf, &l, app);
+    let hints = hint_spans(&footer::hints(app), true, "  │  ");
+    put_spans(buf, l.x0, l.foot, &hints, l.input.width);
+    help::draw(buf, area, app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::hit::Hit;
+    use crate::source::Offline;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn a_small_terminal_shows_only_the_message() {
+        let mut app = App::new(Box::new(Offline));
+        app.hits.push((Rect::new(0, 0, 1, 1), Hit::Menu));
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).expect("terminal");
+        terminal.draw(|f| draw(f, &mut app)).expect("frame");
+        let cells = terminal.backend().buffer().content();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        assert_eq!(text.trim_end(), t("common.too_small"));
+        assert!(app.hits.is_empty());
+    }
+}
