@@ -1,11 +1,13 @@
 //! Jobs of the Jobs tab and the Processes page: the active runs (R-120, R-127).
 
 use kapel_journal::{Event, KAPEL_WIDE, Recorded};
-use kapel_link::{Job, JobKind, JobState, Jobs};
+use kapel_link::{FinishedJob, Job, JobKind, JobOutcome, JobState, Jobs};
+use kapel_model::RunOutcome;
 
-/// The active jobs in start order; `None` takes all projects. The journal stays empty here.
+/// The active jobs in start order and the finished runs newest first; `None` takes all projects.
 pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
     let mut active: Vec<Job> = Vec::new();
+    let mut journal: Vec<FinishedJob> = Vec::new();
     for rec in events {
         let event = rec.event();
         match event.kind.as_str() {
@@ -21,6 +23,23 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                         since_ms: rec.at_ms(),
                     });
                 }
+            }
+            "run_finished" => {
+                let Some(at) = run_job(&active, event) else { continue };
+                let job = active.remove(at);
+                let outcome = match event.outcome {
+                    Some(RunOutcome::Green) => JobOutcome::Done,
+                    Some(RunOutcome::Red) => JobOutcome::Failed,
+                    Some(RunOutcome::NoResult) | None => JobOutcome::NoResult,
+                };
+                journal.push(FinishedJob {
+                    project: job.project,
+                    id: job.id,
+                    unit: job.unit,
+                    kind: JobKind::Run,
+                    outcome,
+                    at_ms: rec.at_ms(),
+                });
             }
             "run_started" | "run_returned" | "run_cancelled" => {
                 let Some(at) = run_job(&active, event) else { continue };
@@ -40,10 +59,9 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
         }
     }
     active.retain(|job| project.is_none_or(|name| name == job.project));
-    Jobs {
-        active,
-        journal: Vec::new(),
-    }
+    journal.retain(|job| project.is_none_or(|name| name == job.project));
+    journal.reverse();
+    Jobs { active, journal }
 }
 
 /// The run named by the envelope, else by `data.run`. A Kapel-wide event is matched by the number alone.
@@ -115,6 +133,42 @@ mod tests {
         let returned = jobs(core.events_after(0), Some("q"));
         assert_eq!(returned.active[0].state, JobState::Waiting);
         assert_eq!(returned.active[0].device, None);
+        Ok(())
+    }
+
+    #[test]
+    fn finished_runs_enter_the_journal_newest_first_by_outcome_and_project() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-done-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let runs = [("p", "1", "green"), ("q", "2", "red"), ("p", "3", "no_result")];
+        for (project, run, _) in runs {
+            put(&mut core, project, "run_queued", Some("U-1"), json!({"run": run}))?;
+        }
+        put(&mut core, "p", "run_queued", Some("U-9"), json!({"run": "4"}))?;
+        for (project, run, outcome) in runs {
+            put(
+                &mut core,
+                project,
+                "run_finished",
+                Some("U-1"),
+                json!({"run": run, "outcome": outcome}),
+            )?;
+        }
+        let all = jobs(core.events_after(0), None);
+        let order: Vec<_> = all.journal.iter().map(|j| (j.id.as_str(), &j.outcome)).collect();
+        assert_eq!(
+            order,
+            [
+                ("3", &JobOutcome::NoResult),
+                ("2", &JobOutcome::Failed),
+                ("1", &JobOutcome::Done)
+            ]
+        );
+        assert!(all.journal.iter().all(|j| j.kind == JobKind::Run && j.at_ms > 0));
+        assert_eq!(all.active.len(), 1);
+        let own = jobs(core.events_after(0), Some("p"));
+        assert_eq!(own.journal, [all.journal[0].clone(), all.journal[2].clone()]);
         Ok(())
     }
 }
