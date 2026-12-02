@@ -96,6 +96,68 @@ mod tests {
         rows.iter().find(|r| r.id == id)?.values.get(key).copied()
     }
 
+    fn status(s: &str) -> Value {
+        ev("status", json!({"unit": "U-1", "data": {"status": s}}))
+    }
+
+    fn finished(outcome: &str) -> Value {
+        ev("run_finished", json!({"unit": "U-1", "run": "r1", "outcome": outcome}))
+    }
+
+    fn plan(change: &str, parent: &str) -> Value {
+        ev("plan_change", json!({"data": {"change": change, "parent": parent}}))
+    }
+
+    #[test]
+    fn reference_values_of_the_twelve_metrics() -> Result<(), Box<dyn Error>> {
+        let main = |s: &str| ev("main_state", json!({"data": {"state": s}}));
+        let release = |r: &str| ev("release", json!({"data": {"result": r}}));
+        let recs = written(
+            "reference",
+            vec![
+                status("waits_slot"),
+                status("running"),
+                ev("run_queued", json!({"run": "r1"})),
+                ev("run_started", json!({"run": "r1"})),
+                finished("red"),
+                status("at_gate"),
+                status("running"),
+                finished("green"),
+                main("green"),
+                main("red"),
+                main("green"),
+                release("ok"),
+                release("failed"),
+                plan("added", ""),
+                plan("added", "R-1"),
+                plan("removed", ""),
+                plan("changed", ""),
+                ev("owner_appeal", json!({})),
+                ev("guard_trigger", json!({})),
+            ],
+        )?;
+        let at = |i: usize| recs.get(i).map_or(0, Recorded::at_ms);
+        let now = at(recs.len() - 1) + 1000;
+        let rows = report_core(&recs, now, 3600, ALL);
+        let get = |id| value(&rows, id, "");
+        let num = |n: u64| Some(MetricValue::Number(n as f64));
+        let share = |part, whole| Some(MetricValue::Share { part, whole });
+        assert_eq!(value(&rows, MetricId::UnitWaiting, "U-1"), num(at(1) - at(0)));
+        assert_eq!(get(MetricId::ShortRunWaiting), num(at(3) - at(2)));
+        assert_eq!(value(&rows, MetricId::Repeats, "U-1"), num(2));
+        assert_eq!(get(MetricId::ReworkShare), share(1, 1));
+        let green = (at(9) - at(8)) + (now - at(10));
+        assert_eq!(get(MetricId::MainGreenShare), share(green, green + at(10) - at(9)));
+        assert_eq!(get(MetricId::FailedReleaseShare), share(1, 2));
+        assert_eq!(get(MetricId::RecoveryTime), num(at(10) - at(9)));
+        assert_eq!(get(MetricId::PlanVolatility), share(2, 4));
+        assert_eq!(get(MetricId::PlanGrowth), num(1));
+        assert_eq!(get(MetricId::ItemsWithoutParent), num(1));
+        assert_eq!(get(MetricId::OwnerAppeals), num(1));
+        assert_eq!(get(MetricId::GuardTriggers), num(1));
+        Ok(())
+    }
+
     #[test]
     fn unknown_main_state_is_not_checked() -> Result<(), Box<dyn Error>> {
         let main = |s: &str| ev("main_state", json!({"data": {"state": s}}));
