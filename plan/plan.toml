@@ -14276,3 +14276,15 @@ files = ["crates/kapel/src/wire_rollback.rs"]
 size = 15
 check = "cargo test -p kapel wire_rollback"
 what = """The gate step runner of the runs crate starts every step as the timeout tool plus bash, which exist as such only on Linux (its own tests are cfg target_os linux for this reason). The test a_no_with_rollback_takes_the_change_back_through_the_queue in wire_rollback.rs waits 60 s on Windows and fails. Mark that test, and the imports, the PROJECT constant and the git helper only it uses, with cfg(target_os = "linux") so the Windows build has no unused items. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-008: SC-80B: main is red on Windows (unused import in the tests of fullrunjob)
+
+[[unit]]
+id = "U-1230"
+item = "P-008"
+title = "kapel: the tests of fullrunjob build without warnings on Windows"
+deps = []
+files = ["crates/kapel/src/fullrunjob.rs"]
+size = 5
+check = "cargo test -p kapel fullrunjob"
+what = """On Windows clippy with warnings denied fails: unused import kapel_model::RunOutcome in the tests module of crates/kapel/src/fullrunjob.rs (the import is used only by tests that are compiled on Linux only). Put the import under the same cfg as the tests that use it (or move it into them) so that no configuration has an unused import. No behavior change. Check: cargo test -p kapel fullrunjob and clippy with warnings denied."""
