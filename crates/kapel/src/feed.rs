@@ -336,13 +336,14 @@ fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
         .or_else(|| Settings::default_of(name))
         .unwrap_or_default();
     let mut all = rules_steps(&parts.project.name, events);
-    all.extend(keeper_steps(&parts.project.name, events, limit));
-    all.extend(with_system_checks(
-        gate_steps(&parts.project, check, limit),
-        check,
-        system,
-        limit,
-    ));
+    let project_steps = gate_steps(&parts.project, check, limit);
+    let longest = project_steps
+        .iter()
+        .map(|step| step.timeout_secs)
+        .max()
+        .unwrap_or(limit);
+    all.extend(keeper_steps(&parts.project.name, events, longest));
+    all.extend(with_system_checks(project_steps, check, system, limit));
     all
 }
 
