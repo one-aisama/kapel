@@ -11287,7 +11287,7 @@ what = """card/sessions.rs (R-126, R-127): live tree of the project with connect
 id = "U-953"
 item = "P-038"
 title = "TUI project card: structure tree with the journal of finished works"
-deps = ["U-952"]
+deps = ["U-1387"]
 files = ["crates/kapel-tui/src/pages/card/structure.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -15929,3 +15929,25 @@ files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/slash.rs",
 size = 95
 check = "cargo test -p kapel-tui"
 what = """R-128: command keys (page actions, Ctrl combinations, command names after '/', y and n, digits stay) go through src/layout.rs in src/keys.rs and src/screen/slash.rs; text entry (input line text, search, forms, edits) keeps the typed characters. Tests on 5 pages: the page's letter keys in the Russian layout give the same result as in the Latin one; typed text is not changed. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/app.rs keys)."""
+
+# ---------- cut of U-952 by the center: cut before work, likely over the size limit (SC-73c). U-952 dropped; cut before work.
+
+[[unit]]
+id = "U-1386"
+item = "P-038"
+title = "TUI project card Sessions tab: live tree"
+deps = ["U-1376"]
+files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """src/pages/card/sessions.rs (R-126, R-127): live tree of the project with connection on the central row, context and state; no role words. Tests: tree shape, no role words. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs sessions_rows and tree)."""
+
+[[unit]]
+id = "U-1387"
+item = "P-038"
+title = "TUI project card Sessions tab: journal and Enter"
+deps = ["U-1386"]
+files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In src/pages/card/sessions.rs: the journal of finished sessions with how they ended; Enter opens the selected session as the work area. Tests: earlier central sessions only in the journal, Enter opens. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs sessions_rows)."""
