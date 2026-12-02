@@ -44,6 +44,7 @@ pub mod mergeapply;
 pub mod mergerun;
 #[cfg(test)]
 pub mod mergetestmap;
+pub mod metricsreport;
 pub mod pick;
 pub mod plan;
 pub mod planjournal;
