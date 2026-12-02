@@ -2,7 +2,8 @@
 
 use crate::live::Live;
 use crate::{
-    answer, card, connect, create, deviceactions, jobs, lifecycle, notices, projects, structure, tree, tuisettings,
+    answer, card, connect, create, deviceactions, jobs, lifecycle, notices, projects, structure, systemactions, tree,
+    tuisettings,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{Pages, Refusal};
@@ -138,6 +139,12 @@ impl<L: Live> Pages for Backend<L> {
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::ConnectEnvironment { name } => deviceactions::connect_env(core, name),
             Action::DisconnectEnvironment { name } => deviceactions::disconnect_env(core, name),
+            Action::ArchiveSystem { name } => systemactions::archive(core, name),
+            Action::CopySystem {
+                source,
+                name,
+                owner_word,
+            } => systemactions::copy(core, source, name, owner_word.as_deref()),
             Action::CreateProject { project } => create::create(core, live, project),
             Action::CreateFolder { device, path } => live.create_folder(device, path).map(|()| Done { seq: None }),
             Action::SetSetting { key, value } => tuisettings::set(core, key, value),
@@ -210,6 +217,53 @@ mod tests {
         assert!(matches!(settings, Ok(Page::ProjectSettings(s)) if !s.archived));
         let notes = backend.page_at(&core, &Query::Notifications, 0);
         assert!(matches!(notes, Ok(Page::Notifications(n)) if n.len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn an_archive_of_a_system_through_act_reaches_the_journal() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-sys-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let package = kapel_env::package::Package {
+            version: kapel_env::package::Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let system = kapel_system::system::System {
+            name: "web".into(),
+            logic: "l".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "t".into(),
+            package,
+        };
+        let who = kapel_journal::Who {
+            role: kapel_model::Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = kapel_system::record::Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let actor = kapel_env::change::Actor::Center;
+        let asked = kapel_wire::systemword::Asked {
+            project: "kapel",
+            actor: &actor,
+            author: &author,
+        };
+        kapel_wire::systemword::create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let before = core.events_after(0).len();
+        let mut backend = Backend::new(NoLive);
+        let action = Action::ArchiveSystem {
+            name: "web".to_string(),
+        };
+        let done = backend.act(&mut core, &action);
+        assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        assert_eq!(core.events_after(0).len(), before + 1);
         Ok(())
     }
 }
