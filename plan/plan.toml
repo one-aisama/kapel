@@ -11337,7 +11337,7 @@ what = """src/pages/processes.rs (R-120): machines (busy places, memory, process
 id = "U-958"
 item = "P-038"
 title = "TUI device data: details, withdraw, check and connect"
-deps = ["U-957"]
+deps = ["U-1400"]
 files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/sample/processes.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16071,3 +16071,25 @@ files = ["crates/kapel-tui/src/pages/system_picker.rs", "locales/tui/card.ru.tom
 size = 65
 check = "cargo test -p kapel-tui"
 what = """src/pages/system_picker.rs: systems with description, the chosen one marked, Enter sets it through CardSource and goes back. Test: picking a system shows it. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs SystemPicker)."""
+
+# ---------- cut of U-957 by the center: cut before work, likely over the size limit (SC-73c). U-957 dropped; cut before work.
+
+[[unit]]
+id = "U-1399"
+item = "P-038"
+title = "TUI processes page: machines and jobs"
+deps = ["U-1398"]
+files = ["crates/kapel-tui/src/pages/processes.rs", "locales/tui/processes.ru.toml", "locales/tui/processes.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """src/pages/processes.rs (R-120): machines (busy places, memory, processor, state busy, free or withdrawn), running and waiting jobs and merges of all projects, journal of finished and failed ones. Test with sample_app: rows and the journal split. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/processes.rs)."""
+
+[[unit]]
+id = "U-1400"
+item = "P-038"
+title = "TUI processes page: open a machine or a job"
+deps = ["U-1399"]
+files = ["crates/kapel-tui/src/pages/processes.rs", "locales/tui/processes.ru.toml", "locales/tui/processes.en.toml"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """In src/pages/processes.rs: Enter on a machine opens Page::Device, on a job its live session; hints. Tests with sample_app as in the template. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/processes.rs)."""
