@@ -11217,7 +11217,7 @@ what = """src/pages/notices.rs and quit.rs (R-124): one window with every notice
 id = "U-946"
 item = "P-038"
 title = "TUI sessions page grouped by project"
-deps = ["U-945"]
+deps = ["U-1362"]
 files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -15659,3 +15659,25 @@ files = ["crates/kapel/tests/env_notice.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-083, R-124. New file crates/kapel/tests/env_notice.rs (cfg(target_os = "linux"), sample project and stand-in claude as in tests/env_version.rs): a newer installed package gives, after several driver turns, no started unit and exactly one entry in the page Query::Notifications of kapel_pages::backend::Backend (kapel_pages::live::NoLive) naming the package; a broken installed file gives one such entry too. The older-package case is not repeated here. The file must stay under 100 added lines without comments and blank lines: one table of two cases and one helper; the draft's file is 129 lines, trim it."""
+
+# ---------- cut of U-945 by the center: over the size limit (179 lines, limit 150). U-945 dropped; its draft is on unit/U-945.
+
+[[unit]]
+id = "U-1361"
+item = "P-038"
+title = "TUI notifications window"
+deps = ["U-944"]
+files = ["crates/kapel-tui/src/pages/notices.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/notices.rs: the notifications window of the template with its crumb, rows, answer keys and hints, texts in locales/tui/notices.ru.toml and notices.en.toml. Tests: the two notifications tests of the draft. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-945 (`git show unit/U-945:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1362"
+item = "P-038"
+title = "TUI quit window"
+deps = ["U-1361"]
+files = ["crates/kapel-tui/src/pages/quit.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """src/pages/quit.rs: the quit window of the template, with the quit keys in the notices locale files. Test: the quit window test of the draft. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-945 (`git show unit/U-945:<path>`); take only this part."""
