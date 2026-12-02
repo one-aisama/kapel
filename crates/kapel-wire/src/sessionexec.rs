@@ -186,7 +186,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         self.harness.unit_system(system_of_unit(&self.project, unit, events));
         let request = self.requested(Role::Executor, unit)?;
         self.under_unit_system(&request, unit, events)?;
-        let status = State::from_events(events).status(unit);
+        let status = State::from_events(events).status_in(&self.project, unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
         let mut started = start_executor(
             request,
@@ -265,7 +265,7 @@ pub(crate) mod tests {
     use crate::handin::accept_hand_in;
     use crate::linestart::{LineStart, start_line};
     use crate::pick::LoopContext;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -357,7 +357,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -401,7 +401,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
@@ -430,7 +430,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let before = core.events_after(0).len();
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -448,7 +448,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let recorded = core.events_after(0).iter().skip(before);
         let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
         assert_eq!(kinds, ["session_start_rejected", kapel_journal::state::STATUS_KIND]);
-        let status = State::from_events(core.events_after(0)).status("U-001");
+        let status = State::from_events(core.events_after(0)).status_in("p", "U-001");
         assert_eq!(status, Some(UnitStatus::Stuck));
         assert!(executor.start("U-001").is_err());
         assert!(executor.harness.launched.is_empty());
@@ -500,7 +500,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
@@ -683,7 +683,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut append = |kind: &str, role, data| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
             let mut event = crate::base::draft(kind, role, Some("U-001"), data);
@@ -806,7 +806,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut data = crate::base::draft(
             "result_handed_in",
@@ -854,7 +854,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
         assert!(executor.admit("U-002", core.events_after(0)).is_err());
@@ -899,6 +899,30 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let kind = refused.event.map(|event| event.kind);
         assert_eq!(kind.as_deref(), Some("session_start_rejected"));
         assert_eq!(executor.harness.launched.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_running_in_another_project_is_not_admitted() -> R {
+        let dir = TestDir::new("sessionexec", "shared-id")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "other", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        assert!(executor.admit("U-001", core.events_after(0)).is_err());
         Ok(())
     }
 }

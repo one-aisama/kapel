@@ -26,7 +26,7 @@ mod tests {
     use crate::linestart::{Executor, start_line};
     use crate::sessionexec::SessionExecutor;
     use crate::sessionexec::tests::{PLAN, StandIn};
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::coderules::CodeRules;
@@ -107,7 +107,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running] {
-            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let harness = StandIn {
             folder: dir.to_string_lossy().into_owned(),
