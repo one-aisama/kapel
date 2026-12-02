@@ -110,10 +110,10 @@ fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
     // The desk judges only runs that are already in the list.
     record_run_queued(&mut core, "sample", RunId(1), "U-1")?;
     let mut desk = DeviceDesk::open(&mut core, "sample", Box::new(Switch(Arc::new(true.into()))))?;
-    // The whole memory and the only core of the local card.
+    // More than the whole memory and every core of the local card, whatever this machine has.
     let full = Load {
-        used_memory_mib: 1,
-        busy_cores: 1,
+        used_memory_mib: u64::MAX,
+        busy_cores: u32::MAX,
         sessions: 1,
     };
     desk.loads.insert("local".into(), full);

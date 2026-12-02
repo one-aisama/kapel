@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 
 /// The card one `device_added` event describes; `None` when its data cannot be read.
 fn card_of(device: &str, data: &Value, project: &str) -> Option<DeviceCard> {
-    // The short form of the local event holds only the system.
-    let card = if device == "local" && data.get("memory_mib").is_none() {
+    // The short form of the local event has no `os_version`; memory and cores may be absent from it.
+    let card = if device == "local" && data.get("os_version").is_none() {
+        let or_one = |key: &str| data.get(key).cloned().unwrap_or_else(|| json!(1));
         json!({
-            "id": device, "os": data.get("os")?, "os_version": "local", "memory_mib": 1,
-            "processor": {"cores": 1, "model": "local"}, "programs": {},
+            "id": device, "os": data.get("os")?, "os_version": "local", "memory_mib": or_one("memory_mib"),
+            "processor": {"cores": or_one("cores"), "model": "local"}, "programs": {},
             "env_version": "local", "projects": [project], "kind": "own",
         })
     } else {
@@ -96,6 +97,25 @@ mod tests {
         assert_eq!(
             (card.processor.cores, card.programs.len(), card.projects.clone()),
             (1, 0, vec!["proj".to_string()])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_local_card_shows_the_recorded_memory_and_cores() -> Result<(), Box<dyn std::error::Error>> {
+        let found = cards(&[("local", json!({"os": "linux", "memory_mib": 4096, "cores": 8}))])?;
+        let card = found.first().ok_or("no card")?;
+        assert_eq!((card.memory_mib, card.processor.cores), (4096, 8));
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_local_event_is_read_like_any_other() -> Result<(), Box<dyn std::error::Error>> {
+        let found = cards(&[("local", remote(4096, "own"))])?;
+        let card = found.first().ok_or("no card")?;
+        assert_eq!(
+            (card.os_version.as_str(), card.processor.model.as_str()),
+            ("11", "cpu-x")
         );
         Ok(())
     }
