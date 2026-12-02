@@ -44,6 +44,22 @@ impl RunMirror {
     fn apply(&mut self, rec: &Recorded, release: Option<(&mut Core, &kapel_device::Pool)>) -> Result<(), CoreError> {
         let e = rec.event();
         self.seen = e.seq;
+        let device = e.device.as_deref().unwrap_or_default();
+        match e.kind.as_str() {
+            // The event is Kapel-wide and its device is the lost one; the live sweep may have moved the run already.
+            kind::RUN_RETURNED => {
+                let run = e.data.as_ref().and_then(|data| data.get("run")?.as_u64());
+                if run.is_some_and(|run| self.list.running_on(device).contains(&RunId(run))) {
+                    self.list.device_lost(device);
+                }
+                return Ok(());
+            }
+            "device_confirmed" => {
+                self.list.device_back(device);
+                return Ok(());
+            }
+            _ => {}
+        }
         let Some(id) = e.run.as_deref().and_then(|run| run.parse().ok()).map(RunId) else {
             return Ok(());
         };
@@ -59,15 +75,21 @@ impl RunMirror {
                 enqueued_at: rec.at_ms() / 1000,
             }),
             (kind::RUN_STARTED, ..) => {
-                let _unknown_or_started = self.list.start(id, e.device.as_deref().unwrap_or_default());
+                let _unknown_or_started = self.list.start(id, device);
             }
             (kind::RUN_FINISHED, Some(outcome), None) => {
-                let _unknown = self.list.finish(id, outcome);
+                // A run that is not going is closed while it waits; an unknown one changes nothing.
+                if self.list.finish(id, outcome).is_err() {
+                    self.list.cancel(id);
+                }
             }
             (kind::RUN_FINISHED, Some(outcome), Some((core, pool))) => {
                 match finish_listed_run(core, pool, &mut self.list, id, outcome) {
                     Err(FinishRunError::Core(error)) => return Err(error),
-                    Ok(_) | Err(FinishRunError::List(_)) => {}
+                    Err(FinishRunError::List(_)) => {
+                        self.list.cancel(id);
+                    }
+                    Ok(_) => {}
                 }
             }
             _ => {}
@@ -79,7 +101,9 @@ impl RunMirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_device::DeviceId;
     use kapel_model::RunOutcome;
+    use kapel_wire::device::device_event;
     use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_started};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -128,6 +152,30 @@ mod tests {
             again.list.runs(),
             RunMirror::from_events(core.events_after(0), "p").list.runs()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_returned_run_waits_after_a_restart_until_it_is_finished_or_the_device_is_confirmed() -> R {
+        let mut core = journal("returned")?;
+        let pool = kapel_device::Pool::new();
+        let a = DeviceId::new("a").map_err(|e| e.to_string())?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
+        core.record(device_event(kind::RUN_RETURNED, &a, serde_json::json!({"run": 1})))?;
+        let mut live = RunMirror::from_events(core.events_after(0), "p");
+        assert_eq!((live.list.runs().len(), live.list.running_on("a")), (1, vec![]));
+        assert_eq!(live.list.excluded_devices(RunId(1)), ["a".to_owned()]);
+        core.record(device_event("device_confirmed", &a, serde_json::json!({})))?;
+        live.follow(&mut core, &pool)?;
+        assert!(live.list.excluded_devices(RunId(1)).is_empty());
+        let again = RunMirror::from_events(core.events_after(0), "p");
+        assert!(again.list.excluded_devices(RunId(1)).is_empty());
+        record_run_finished(&mut core, "p", RunId(1), "U-1", None, RunOutcome::NoResult)?;
+        live.follow(&mut core, &pool)?;
+        assert!(live.list.runs().is_empty());
+        let again = RunMirror::from_events(core.events_after(0), "p");
+        assert!(again.list.runs().is_empty());
         Ok(())
     }
 }

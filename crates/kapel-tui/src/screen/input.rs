@@ -1,20 +1,147 @@
-//! Keys of the screen when no window is open (R-121).
+//! Keys of the screen when no window is open: the home menu and the input line (R-121, R-125).
 
-use super::home;
+use super::{home, slash};
 use crate::app::App;
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use crate::data::Refusal;
+use crate::text::{fill, t};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// A key with no window open; so far only the home menu takes keys.
+/// The lines one PageUp or PageDown moves the conversation.
+const PAGE: usize = 8;
+
+/// A key with no window open; on the home screen with empty input the menu takes its keys first.
 pub fn key(app: &mut App, key: KeyEvent) {
-    if !app.home || !app.input.is_empty() {
+    if app.home && app.input.is_empty() && menu_key(app, key.code) {
         return;
     }
-    let items = home::MENU.len();
+    if slash::active(app) && slash::key(app, key.code) {
+        return;
+    }
     match key.code {
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => char_key(app, c),
+        KeyCode::Backspace => {
+            app.input.pop();
+            app.slash_sel = 0;
+        }
+        KeyCode::Enter => send(app),
+        KeyCode::Esc => app.input.clear(),
+        KeyCode::PageUp => app.scroll = app.scroll.saturating_add(PAGE),
+        KeyCode::PageDown => app.scroll = app.scroll.saturating_sub(PAGE),
+        _ => {}
+    }
+}
+
+/// A key of the home menu; false when the menu has no use for it.
+fn menu_key(app: &mut App, code: KeyCode) -> bool {
+    let items = home::MENU.len();
+    match code {
         KeyCode::Up => app.home_sel = (app.home_sel + items - 1) % items,
         KeyCode::Down => app.home_sel = (app.home_sel + 1) % items,
         KeyCode::Enter => home::open_item(app, app.home_sel),
         KeyCode::Esc => app.home = false,
-        _ => {}
+        _ => return false,
+    }
+    true
+}
+
+/// A character: help, the answer to an open question, or text; a leading '/' starts the command list.
+fn char_key(app: &mut App, c: char) {
+    match (c, asking_session(app)) {
+        ('?', _) if app.input.is_empty() => app.help = true,
+        ('1'..='9', Some(id)) => {
+            // The digits count the options from 1, the source from 0.
+            let option = c.to_digit(10).map_or(0, |digit| digit as usize - 1);
+            if let Err(refusal) = app.source.answer(&id, option) {
+                refused(app, refusal);
+            }
+        }
+        _ => {
+            app.input.push(c);
+            app.slash_sel = 0;
+        }
+    }
+}
+
+/// The current session, if a digit answers it now: empty input, its work area, an open question.
+fn asking_session(app: &App) -> Option<String> {
+    if app.home || !app.input.is_empty() {
+        return None;
+    }
+    let id = app.session.clone()?;
+    app.source.peek(&id).question.map(|_| id)
+}
+
+/// Sends the typed text to the current session; a refused text stays in the input line.
+fn send(app: &mut App) {
+    let text = app.input.trim().to_owned();
+    if text.is_empty() {
+        app.input.clear();
+        return;
+    }
+    let Some(id) = app.session.clone() else {
+        app.say(t("shell.no_session"));
+        return;
+    };
+    match app.source.send(&id, &text) {
+        Ok(()) => {
+            app.input.clear();
+            app.scroll = 0;
+            app.home = false;
+        }
+        Err(refusal) => refused(app, refusal),
+    }
+}
+
+/// Shows why the source did not do the action.
+pub(super) fn refused(app: &mut App, refusal: Refusal) {
+    app.say(match refusal {
+        Refusal::NotFound => t("work.refused_not_found"),
+        Refusal::Already => t("work.refused_already"),
+        Refusal::UsedBy(names) => fill("work.refused_used_by", &[("names", &names.join(", "))]),
+        Refusal::Invalid => t("work.refused_invalid"),
+        Refusal::Unavailable => t("work.refused_unavailable"),
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::work::Message;
+    use crate::sample::Sample;
+
+    fn sample_app() -> App {
+        let mut app = App::new(Box::new(Sample::default()));
+        app.open_session("shop-bot");
+        app
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(KeyEvent::from(code));
+    }
+
+    #[test]
+    fn a_message_appears_with_its_reply() {
+        let mut app = sample_app();
+        let before = app.source.conversation("shop-bot").len();
+        "go on".chars().for_each(|c| press(&mut app, KeyCode::Char(c)));
+        press(&mut app, KeyCode::Enter);
+        let after = app.source.conversation("shop-bot");
+        assert!(app.input.is_empty() && after.len() == before + 2);
+        assert_eq!(after[before], Message::User("go on".to_owned()));
+        assert!(matches!(after[before + 1], Message::Agent(_)));
+    }
+
+    #[test]
+    fn a_digit_answers_the_question() {
+        let mut app = sample_app();
+        assert_eq!(app.source.notices().len(), 3);
+        press(&mut app, KeyCode::Char('9'));
+        assert_eq!(app.toast, Some(t("work.refused_invalid")));
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.source.notices().len(), 2);
+        assert!(app.input.is_empty() && app.toast.is_none());
+        // With no open question left a digit is text.
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.input, "1");
     }
 }

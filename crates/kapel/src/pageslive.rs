@@ -1,11 +1,15 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
 use crate::host::Host;
+use crate::ownerstops::OwnerStops;
 use crate::pagesfolders;
+use crate::pagessshfolders;
 use crate::projectfiles::load_project;
+use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_device::SshDevice;
 use kapel_link::{Ask, Folders};
 use kapel_pages::live::Live;
 use kapel_plan::PlanFile;
@@ -13,7 +17,7 @@ use kapel_sessions::OwnerReply;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The folder browser serves this device only.
+/// A device that is not an ssh device of the local config has a folder browser only if it is this one.
 fn this_device(device: &str) -> Result<(), Refusal> {
     if device == "local" {
         Ok(())
@@ -28,11 +32,36 @@ pub struct HostLive {
     host: Arc<Host>,
     /// The name and the folder of the served project.
     served: Option<(String, PathBuf)>,
+    /// The ssh devices of the local config.
+    ssh_devices: Vec<SshDevice>,
+    /// Where the feed of the run reads what to stop; without it the processes are closed at once.
+    stops: Option<OwnerStops>,
 }
 
 impl HostLive {
     pub fn new(host: Arc<Host>) -> HostLive {
-        HostLive { host, served: None }
+        HostLive {
+            host,
+            served: None,
+            ssh_devices: Vec::new(),
+            stops: None,
+        }
+    }
+
+    /// Names the ssh devices of the local config, whose folders are browsed over ssh (R-142).
+    pub fn with_ssh_devices(mut self, devices: Vec<SshDevice>) -> HostLive {
+        self.ssh_devices = devices;
+        self
+    }
+
+    /// Hands the sessions and units an archive stops to the feed of the run (R-134).
+    pub fn with_stops(mut self, stops: OwnerStops) -> HostLive {
+        self.stops = Some(stops);
+        self
+    }
+
+    fn ssh_device(&self, id: &str) -> Option<&SshDevice> {
+        self.ssh_devices.iter().find(|device| device.id.as_str() == id)
     }
 
     /// Names the project the core serves and its folder, read anew at each use (R-127).
@@ -53,16 +82,31 @@ impl Live for HostLive {
         load_project(self.folder(project)?).ok().map(|files| files.plan)
     }
 
+    fn rules(&mut self, project: &str) -> Vec<String> {
+        let ids = || {
+            let files = load_project(self.folder(project)?).ok()?;
+            let loaded = load_rules(&files.repo, &files.file).ok()?;
+            Some(loaded.rules.rules().iter().map(|rule| rule.id.clone()).collect())
+        };
+        ids().unwrap_or_default()
+    }
+
     fn asks(&mut self, session: &str) -> Vec<Ask> {
         self.host.asks(session)
     }
 
     fn folders(&mut self, device: &str, path: &str) -> Result<Folders, Refusal> {
+        if let Some(far) = self.ssh_device(device) {
+            return pagessshfolders::list(far, path);
+        }
         this_device(device)?;
         pagesfolders::list(path)
     }
 
     fn create_folder(&mut self, device: &str, path: &str) -> Result<(), Refusal> {
+        if let Some(far) = self.ssh_device(device) {
+            return pagessshfolders::create(far, path);
+        }
         this_device(device)?;
         pagesfolders::create(path)
     }
@@ -88,8 +132,19 @@ impl Live for HostLive {
     }
 
     fn close_sessions(&mut self, numbers: &[String]) {
+        if let Some(stops) = &self.stops {
+            // The feed closes them, so that it does not take their end for a lost session.
+            stops.close_sessions(numbers);
+            return;
+        }
         for number in numbers {
             self.host.close(number);
+        }
+    }
+
+    fn left_queue(&mut self, units: &[String]) {
+        if let Some(stops) = &self.stops {
+            stops.left_queue(units);
         }
     }
 }
@@ -148,6 +203,16 @@ mod tests {
         );
         live.close_sessions(&["7".into()]);
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn with_stops_an_archive_lands_in_the_stops() -> Result<(), Box<dyn std::error::Error>> {
+        let stops = OwnerStops::default();
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_stops(stops.clone());
+        live.close_sessions(&["7".into()]);
+        live.left_queue(&["U-001".into()]);
+        assert_eq!(stops.take(), (vec!["7".to_string()], vec!["U-001".to_string()]));
         Ok(())
     }
 

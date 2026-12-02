@@ -5,6 +5,7 @@ use crate::centerlaunch::CenterParts;
 use crate::devbeat::{Alive, LocalAlive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
+use crate::devjournal::record_local_check;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
@@ -49,7 +50,10 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
         return Box::new(Backend::new(NoLive));
     };
-    let live = HostLive::new(host);
+    let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    if let Some(stops) = driver.stops() {
+        live = live.with_stops(stops);
+    }
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
         None => Box::new(Backend::new(live)),
@@ -70,14 +74,18 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
     let claude = "claude";
-    let name = load_project(&project)?.file.name;
-    let version = check_local_device(claude, &name)?;
+    let file = load_project(&project)?.file;
+    let name = file.name;
+    let config_text = local_config_text(&|name| std::env::var(name).ok())?;
+    let check = check_local_device(claude, &name, &file.env_version, &config_text)?;
     let options = ServeOptions {
         project,
-        config_text: local_config_text(&|name| std::env::var(name).ok())?,
+        config_text,
         claude: claude.to_string(),
     };
-    let driver = build_with(core, options, Some(version), None)?;
+    let driver = build_with(core, options, check.claude_version.clone(), None)?;
+    record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))?;
+    check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
     with_device_desk(core, driver, &name, Box::new(LocalAlive))
 }
@@ -122,6 +130,7 @@ pub fn build_with(
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
+    let ssh_devices = parse_ssh_devices(&config_text).map_err(named("the ssh devices of the local config"))?;
     let name = file.name.clone();
     register_existing(core, &name)?;
     local_device_added(core).map_err(named("the record of the local device"))?;
@@ -199,9 +208,12 @@ pub fn build_with(
         env_version_checked: false,
         known_requirements,
     };
+    let stops = feed.stops();
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
-    Ok(driver.with_env_check(env_check).with_folder(project))
+    let driver = driver.with_stops(stops);
+    let driver = driver.with_env_check(env_check).with_folder(project);
+    Ok(driver.with_ssh_devices(ssh_devices))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.

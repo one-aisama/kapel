@@ -16,7 +16,8 @@ fn memory_mib() -> Option<u64> {
 }
 
 /// Records `device_added` for the local device unless it is already added and not retired since;
-/// an added event without the memory that can be read now is recorded anew. Tells whether it recorded. A confirmation is the owner's word (R-062) and is not recorded here.
+/// an added event without the memory that can be read now is recorded anew. Tells whether it
+/// recorded. A confirmation is the owner's word (R-062) and is not recorded here.
 pub fn local_device_added(core: &mut Core) -> Result<bool, CoreError> {
     let id = DeviceId::new("local").map_err(|e| CoreError::JournalFault(e.to_string()))?;
     let events = core.events_after(0).iter().map(|r| r.event());
@@ -76,6 +77,19 @@ mod tests {
         let memory = data.and_then(|d| d["memory_mib"].as_u64());
         assert_eq!(memory.is_some_and(|m| m > 1), readable);
         assert_eq!(data.is_some_and(|d| d["cores"].as_u64() >= Some(1)), readable);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_card_is_not_followed_by_another_event() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-wire-devices-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let id = DeviceId::new("local").map_err(|e| format!("{e:?}"))?;
+        let full = json!({"os": "linux", "os_version": "6.1", "memory_mib": 8000, "cores": 4});
+        core.record(device_event("device_added", &id, full))?;
+        assert!(!local_device_added(&mut core)?);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

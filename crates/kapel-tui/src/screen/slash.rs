@@ -1,8 +1,299 @@
-//! Stub of the command list; its content comes in a later unit.
+//! The command list above the input: the commands, their matching, keys, run and drawing (R-120, R-121).
 
-use super::Lay;
+use super::{Lay, home, input};
 use crate::app::App;
+use crate::draw::hit::Hit;
+use crate::draw::widgets::{fill, put, rule, width};
+use crate::pages::Page;
+use crate::text::t;
+use crate::theme;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
 
-/// Draws nothing yet.
-pub fn draw(_buf: &mut Buffer, _l: &Lay, _app: &mut App) {}
+/// The commands: the name, the key of the arguments, the key of the description and whether
+/// the harness runs it.
+const CMDS: [(&str, &str, &str, bool); 15] = [
+    ("/menu", "", "shell.cmd_menu", false),
+    ("/project", "shell.arg_name", "shell.cmd_project", false),
+    ("/project", "shell.arg_structure", "shell.cmd_structure", false),
+    ("/project", "shell.arg_jobs", "shell.cmd_jobs", false),
+    ("/sessions", "", "shell.cmd_sessions", false),
+    ("/processes", "", "shell.cmd_processes", false),
+    ("/connect", "", "shell.cmd_connect", false),
+    ("/system", "", "shell.cmd_system", false),
+    ("/notifications", "", "shell.cmd_notifications", false),
+    ("/settings", "", "shell.cmd_settings", false),
+    ("/quit", "", "shell.cmd_quit", false),
+    ("/compact", "", "shell.cmd_compact", true),
+    ("/context", "", "shell.cmd_context", true),
+    ("/usage", "", "shell.cmd_usage", true),
+    ("/model", "shell.arg_model", "shell.cmd_model", true),
+];
+
+/// The words that name the card tabs after the first one, in their order.
+const TABS: [&str; 5] = ["sessions", "structure", "jobs", "info", "settings"];
+
+/// The list is open: no window, and the input starts with a slash.
+pub fn active(app: &App) -> bool {
+    app.stack.is_empty() && app.input.starts_with('/')
+}
+
+/// Places in the table of the commands that match the typed text.
+fn matches(input: &str) -> Vec<usize> {
+    let typed = input.trim_start_matches('/').to_lowercase();
+    let first = typed.split_whitespace().next().unwrap_or_default();
+    let more = typed.contains(' ');
+    let fits = |&i: &usize| CMDS[i].0[1..].starts_with(first) && (!more || !CMDS[i].1.is_empty());
+    (0..CMDS.len()).filter(fits).collect()
+}
+
+/// A key of the open list; false when the list has no use for it.
+pub fn key(app: &mut App, code: KeyCode) -> bool {
+    let count = matches(&app.input).len().max(1);
+    match code {
+        KeyCode::Up => app.slash_sel = (app.slash_sel + count - 1) % count,
+        KeyCode::Down | KeyCode::Tab => app.slash_sel = (app.slash_sel + 1) % count,
+        KeyCode::Enter => run(app),
+        KeyCode::Esc => close(app),
+        _ => return false,
+    }
+    true
+}
+
+/// Empties the input line, which closes the list.
+fn close(app: &mut App) {
+    app.input.clear();
+    app.slash_sel = 0;
+}
+
+/// The place of the card tab with this name.
+fn tab_of(word: &str) -> Option<usize> {
+    TABS.iter().position(|tab| *tab == word).map(|i| i + 1)
+}
+
+/// Runs the typed project command, else the selected one.
+pub fn run(app: &mut App) {
+    let typed = app.input.trim_start_matches('/').to_lowercase();
+    let mut words = typed.split_whitespace();
+    if let (Some("project"), Some(word)) = (words.next(), words.next()) {
+        let mut projects = app.source.projects().into_iter();
+        if let Some(project) = projects.find(|p| p.name.to_lowercase() == word) {
+            close(app);
+            app.project_page(&project.name, words.next().and_then(tab_of).unwrap_or(0));
+            return;
+        }
+        if let Some(tab) = tab_of(word) {
+            close(app);
+            current_card(app, tab);
+            return;
+        }
+    }
+    let found = matches(&app.input);
+    let Some(&at) = found.get(app.slash_sel.min(found.len().saturating_sub(1))) else {
+        app.say(t("shell.no_command"));
+        return;
+    };
+    let (name, args, _, harness) = CMDS[at];
+    if harness {
+        session_command(app, name);
+        return;
+    }
+    close(app);
+    match (name, args) {
+        ("/menu", _) => app.go_home(),
+        ("/project", "shell.arg_structure") => current_card(app, 2),
+        ("/project", "shell.arg_jobs") => current_card(app, 3),
+        ("/notifications", _) => app.go(Page::Notices),
+        _ => {
+            if let Some(item) = home::MENU.iter().position(|(_, command, _)| *command == name) {
+                home::open_item(app, item);
+            }
+        }
+    }
+}
+
+/// Hands the command and the typed arguments to the current session; a refused one stays in
+/// the input line.
+fn session_command(app: &mut App, name: &str) {
+    let Some(id) = app.session.clone() else {
+        app.say(t("shell.no_session"));
+        return;
+    };
+    let typed = app.input.split_once(char::is_whitespace);
+    let args = typed.map_or("", |(_, rest)| rest.trim()).to_owned();
+    match app.source.session_command(&id, name, &args) {
+        Ok(()) => {
+            close(app);
+            app.scroll = 0;
+            app.home = false;
+        }
+        Err(refusal) => input::refused(app, refusal),
+    }
+}
+
+/// This tab of the card of the current session's project; without one, the list of projects.
+fn current_card(app: &mut App, tab: usize) {
+    app.go(Page::Projects);
+    if let Some(project) = app.cur_session().and_then(|s| s.project) {
+        app.project_page(&project, tab);
+    }
+}
+
+/// Draws the list above the input: a rule with the count, the rows and a rule.
+pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
+    if !active(app) {
+        return;
+    }
+    let found = matches(&app.input);
+    let rows = found.len().clamp(1, 10) as u16;
+    let bottom = l.input.y.saturating_sub(1);
+    let top = bottom.saturating_sub(rows + 1);
+    let (x, w) = (l.input.x, l.input.width);
+    // The list covers what is under it, clicks included.
+    let area = Rect::new(x, top, w, rows + 2);
+    app.hits.retain(|(r, _)| !r.intersects(area));
+    for y in top..=bottom {
+        put(buf, x, y, &" ".repeat(usize::from(w)), theme::base(), w);
+    }
+    let pop = Style::new().bg(theme::pop_color());
+    fill(buf, Rect::new(x, top + 1, w, rows), pop);
+    rule(buf, x, top, w);
+    rule(buf, x, bottom, w);
+    let count = format!(" {} ", found.len());
+    let count_x = l.input.right().saturating_sub(width(&count) + 1);
+    put(buf, count_x, top, &count, theme::dim(), width(&count));
+    if found.is_empty() {
+        let none = t("shell.no_command");
+        put(buf, x + 4, top + 1, &none, theme::dim().patch(pop), w.saturating_sub(4));
+        return;
+    }
+    let sel = app.slash_sel.min(found.len() - 1);
+    let skip = (sel + 1).saturating_sub(usize::from(rows));
+    let shown = found.iter().enumerate().skip(skip).take(usize::from(rows));
+    for (y, (i, &at)) in (top + 1..).zip(shown) {
+        let (name, args, desc, harness) = CMDS[at];
+        let selected = i == sel;
+        let bg = if selected {
+            theme::bar_color()
+        } else {
+            theme::pop_color()
+        };
+        let row = Rect::new(x, y, w, 1);
+        fill(buf, row, Style::new().bg(bg));
+        if selected {
+            put(buf, x + 2, y, "❯", theme::bright().bg(bg), 1);
+        }
+        let style = if selected { theme::bold() } else { theme::bright() };
+        let end = put(buf, x + 4, y, name, style.bg(bg), 20);
+        let dim = theme::dim().bg(bg);
+        if !args.is_empty() {
+            put(buf, end + 1, y, &t(args), dim, 18);
+        }
+        if harness {
+            let tag = format!("[{}]", t("shell.group_harness"));
+            put(buf, (x + 40).saturating_sub(width(&tag)), y, &tag, dim, width(&tag));
+        }
+        put(buf, x + 42, y, &t(desc), dim, w.saturating_sub(44));
+        app.hits.push((row, Hit::Slash(i)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample::Sample;
+    use crate::source::Offline;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyEvent;
+
+    /// Types the text in the work area of a sample session, moves down and presses Enter.
+    fn entered(text: &str, down: usize) -> App {
+        let mut app = App::new(Box::new(Sample::default()));
+        app.open_session("shop-bot");
+        let typed = text.chars().map(KeyCode::Char);
+        let moves = std::iter::repeat_n(KeyCode::Down, down);
+        for code in typed.chain(moves).chain([KeyCode::Enter]) {
+            app.handle_key(KeyEvent::from(code));
+        }
+        app
+    }
+
+    fn top(app: &App) -> Option<(Page, usize)> {
+        app.win().map(|w| (w.page.clone(), w.tab))
+    }
+
+    #[test]
+    fn each_kapel_command_opens_its_page() {
+        let card = |tab| (Page::Project("shop-bot".to_owned()), tab);
+        let pages = [
+            (Page::Projects, 0),
+            card(2),
+            card(3),
+            (Page::Sessions, 0),
+            (Page::Processes, 0),
+            (Page::Connect, 0),
+            (Page::Systems, 0),
+            (Page::Notices, 0),
+            (Page::Settings, 0),
+            (Page::Quit, 0),
+        ];
+        let menu = entered("/", 0);
+        assert!(menu.home && menu.stack.is_empty() && menu.input.is_empty());
+        for (down, page) in (1..).zip(pages) {
+            let app = entered("/", down);
+            assert!(app.input.is_empty());
+            assert_eq!(top(&app), Some(page));
+        }
+    }
+
+    #[test]
+    fn a_project_command_with_a_name_opens_the_tab() {
+        let app = entered("/project shop-bot structure", 0);
+        assert_eq!(top(&app), Some((Page::Project("shop-bot".to_owned()), 2)));
+    }
+
+    #[test]
+    fn a_refused_harness_command_stays_in_the_input() {
+        let app = entered("/compact", 0);
+        assert_eq!(app.input, "/compact");
+        assert_eq!(app.toast, Some(t("work.refused_unavailable")));
+    }
+
+    #[test]
+    fn an_unknown_command_says_so() {
+        let app = entered("/nothing", 0);
+        assert_eq!(app.toast, Some(t("shell.no_command")));
+        assert!(app.stack.is_empty());
+    }
+
+    #[test]
+    fn the_list_is_drawn_for_a_typed_prefix() {
+        let mut app = App::new(Box::new(Offline));
+        app.input = "/co".to_owned();
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).expect("terminal");
+        terminal.draw(|f| crate::screen::draw(f, &mut app)).expect("frame");
+        let buf = terminal.backend().buffer();
+        let row = |y| -> String { (0..160).map(|x| buf[(x, y)].symbol()).collect() };
+        let slash = |(r, hit): &(Rect, Hit)| match hit {
+            Hit::Slash(i) => Some((*i, r.y)),
+            _ => None,
+        };
+        let (places, ys): (Vec<usize>, Vec<u16>) = app.hits.iter().filter_map(slash).unzip();
+        assert_eq!(places, [0, 1, 2]);
+        assert!(row(ys[0] - 1).contains(" 3 "));
+        let tag = format!("[{}]", t("shell.group_harness"));
+        let wanted = [
+            ("❯ /connect", "shell.cmd_connect", false),
+            ("/compact", "shell.cmd_compact", true),
+            ("/context", "shell.cmd_context", true),
+        ];
+        for (y, (name, desc, harness)) in ys.into_iter().zip(wanted) {
+            let line = row(y);
+            assert!(line.contains(name) && line.contains(&t(desc)), "{line}");
+            assert_eq!(line.contains(&tag), harness, "{line}");
+        }
+    }
+}

@@ -1,11 +1,10 @@
-//! The local device check before the build loop starts (R-057, R-061, R-083).
+//! The local device check before the build loop starts (R-008, R-062, R-083).
 
-use crate::localos::local_os;
-use kapel_device::card::{DeviceCard, DeviceId, Kind, Processor, session_programs};
-use kapel_device::confirm::Verdict;
-use kapel_device::fit::{Need, fit_session};
-use kapel_device::pool::Pool;
-use std::collections::BTreeMap;
+use crate::devprobe::probe_this_device;
+use crate::localconfig::local_pin;
+use kapel_device::card::{DeviceCard, DeviceId, Kind};
+use kapel_device::confirm::{ClaudePin, Mismatch, Verdict, confirm};
+use kapel_device::probecard::{card_from_probe, missing_for_sessions};
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -18,17 +17,48 @@ const PROGRAMS: [&str; 4] = ["claude", "git", "bwrap", "socat"];
 /// How long one probed program may run.
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
 
-/// Checks that this device can run sessions of the project; `claude` is the command that runs it.
-/// Returns the version that command showed.
-pub fn check_local_device(claude: &str, project: &str) -> Result<String, String> {
-    check_commands([claude, "git", "bwrap", "socat"], project, PROBE_LIMIT)
+/// What the check of the local device found.
+pub struct LocalCheck {
+    /// The version the claude command showed; None when it is not present.
+    pub claude_version: Option<String>,
+    pub card: DeviceCard,
+    pub verdict: Verdict,
+}
+
+impl LocalCheck {
+    /// A rejected card is an error that names the mismatches and the missing programs.
+    pub fn accepted(&self) -> Result<(), String> {
+        let Verdict::Rejected(found) = &self.verdict else {
+            return Ok(());
+        };
+        let found: Vec<String> = found.iter().map(Mismatch::message).collect();
+        Err(format!(
+            "the local device cannot run sessions: {}; missing programs: {}",
+            found.join(", "),
+            missing_for_sessions(&self.card).join(", ")
+        ))
+    }
+}
+
+/// Checks on this device itself that it can run sessions of the project; `claude` is the command that runs it.
+pub fn check_local_device(claude: &str, project: &str, env_version: &str, config: &str) -> Result<LocalCheck, String> {
+    let commands = [claude, "git", "bwrap", "socat"];
+    check_commands(commands, project, env_version, config, PROBE_LIMIT)
 }
 
 /// The version of a program that exits with success within the limit; `None` when it is not present.
 fn probe(command: &str, flag: &str, limit: Duration) -> Option<String> {
+    let output = run_within(Command::new(command).arg(flag), limit)?;
+    let text = output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let mut words = text.iter().flat_map(|t| t.split_whitespace());
+    let version = words.find(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    Some(version.unwrap_or("0").to_string())
+}
+
+/// The standard output and error of a command that exits with success within the limit.
+pub(crate) fn run_within(command: &mut Command, limit: Duration) -> Option<[Vec<u8>; 2]> {
     let started = Instant::now();
-    let mut child = Command::new(command)
-        .arg(flag)
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -40,14 +70,10 @@ fn probe(command: &str, flag: &str, limit: Duration) -> Option<String> {
         return None;
     }
     // A process left behind may hold a pipe open: the wait for the output is bounded too.
-    let output = output.map(|o| {
+    Some(output.map(|o| {
         o.recv_timeout(limit.saturating_sub(started.elapsed()))
             .unwrap_or_default()
-    });
-    let text = output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let mut words = text.iter().flat_map(|t| t.split_whitespace());
-    let version = words.find(|w| w.starts_with(|c: char| c.is_ascii_digit()));
-    Some(version.unwrap_or("0").to_string())
+    }))
 }
 
 /// Reads a pipe to its end on a thread of its own and sends the bytes.
@@ -79,87 +105,111 @@ fn wait_within(child: &mut Child, started: Instant, limit: Duration) -> Option<E
     }
 }
 
-/// Probes the commands, given in the order of `PROGRAMS`, and fits a session to the local card.
-fn check_commands(commands: [&str; 4], project: &str, limit: Duration) -> Result<String, String> {
+/// Probes this device and the commands, given in the order of `PROGRAMS`, and confirms the card they give.
+fn check_commands(
+    commands: [&str; 4],
+    project: &str,
+    env_version: &str,
+    config: &str,
+    limit: Duration,
+) -> Result<LocalCheck, String> {
+    let mut probed = probe_this_device(PROBE_LIMIT)?;
     // socat does not know `--version`.
     let flags = ["--version", "--version", "--version", "-V"];
-    let programs: BTreeMap<String, String> = PROGRAMS
+    probed.programs = PROGRAMS
         .iter()
         .zip(commands.iter().zip(flags))
         .filter_map(|(name, (command, flag))| Some((name.to_string(), probe(command, flag, limit)?)))
         .collect();
-    let os = local_os();
-    let required = ["claude", "git"];
-    let missing: Vec<&str> = required
-        .iter()
-        .chain(session_programs(os))
-        .copied()
-        .filter(|name| !programs.contains_key(*name))
-        .collect();
+    probed.claude_version = probed.programs.remove("claude");
     let id = DeviceId::new("local").map_err(|e| e.to_string())?;
-    // A missing claude does not fit the card below.
-    let claude = programs.get("claude").cloned().unwrap_or_default();
-    let card = DeviceCard {
-        id: id.clone(),
-        os,
-        os_version: "local".to_string(),
-        memory_mib: 1,
-        processor: Processor {
-            cores: 1,
-            model: "local".to_string(),
-        },
-        programs,
-        env_version: "local".to_string(),
-        projects: vec![project.to_string()],
-        kind: Kind::Own,
+    let card = card_from_probe(id, &probed, env_version, &[project.to_string()], Kind::Own);
+    let pin = local_pin(config, probed.claude_version.clone())?.and_then(|pin| pin.version);
+    // With no version to pin there is no claude either, which is a mismatch of its own.
+    let mut found = match confirm(&card, &probed, &ClaudePin(pin.unwrap_or_default())) {
+        Verdict::Confirmed => Vec::new(),
+        Verdict::Rejected(found) => found,
     };
-    let mut pool = Pool::new();
-    pool.add(card, 0).map_err(|e| format!("the local device: {e:?}"))?;
-    pool.apply_check(&id, Verdict::Confirmed)
-        .map_err(|e| format!("the local device: {e:?}"))?;
-    let need = Need {
-        project: project.to_string(),
-        os: None,
-        programs: required.map(String::from).to_vec(),
-        memory_mib: 0,
-        cores: 0,
-    };
-    match fit_session(&pool, &BTreeMap::new(), &need) {
-        Ok(_) => Ok(claude),
-        Err(reason) => Err(format!(
-            "the local device cannot run sessions: {}; missing programs: {}",
-            reason.label(),
-            missing.join(", ")
-        )),
+    for name in missing_for_sessions(&card) {
+        let mismatch = match name {
+            "claude" => Mismatch::ClaudeMissing,
+            _ => Mismatch::ProgramMissing(name.to_string()),
+        };
+        if !found.contains(&mismatch) {
+            found.push(mismatch);
+        }
     }
+    let verdict = if found.is_empty() {
+        Verdict::Confirmed
+    } else {
+        Verdict::Rejected(found)
+    };
+    Ok(LocalCheck {
+        claude_version: probed.claude_version,
+        card,
+        verdict,
+    })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::devjournal::record_local_check;
+    use crate::devpool::DevicePool;
+    use kapel_core::core::Core;
+    use std::collections::BTreeMap;
 
-    #[test]
-    fn all_stand_ins_succeeding_pass() {
-        assert!(check_commands(["true"; 4], "proj-a", PROBE_LIMIT).is_ok());
+    fn check(commands: [&str; 4], config: &str) -> Result<LocalCheck, String> {
+        check_commands(commands, "proj-a", "3", config, PROBE_LIMIT)
     }
 
     #[test]
-    fn a_failing_claude_is_refused_and_named() {
-        let refusal = check_commands(["false", "true", "true", "true"], "proj-a", PROBE_LIMIT);
-        let expected = "the local device cannot run sessions: no_device_with_program; missing programs: claude";
-        assert_eq!(refusal, Err(expected.to_string()));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_missing_socat_is_refused_and_named() {
-        let refusal = check_commands(["true", "true", "true", "/missing/socat"], "proj-a", PROBE_LIMIT);
-        let expected = "the local device cannot run sessions: no_device_with_program; missing programs: socat";
-        assert_eq!(refusal, Err(expected.to_string()));
+    fn all_stand_ins_succeeding_give_a_confirmed_card_of_this_device() -> Result<(), String> {
+        let found = check(["true"; 4], "")?;
+        assert_eq!((&found.verdict, found.accepted()), (&Verdict::Confirmed, Ok(())));
+        let card = found.card;
+        assert!(card.memory_mib > 1 && card.processor.cores > 0, "{card:?}");
+        assert_eq!((card.env_version.as_str(), card.kind), ("3", Kind::Own));
+        assert_eq!(card.projects, ["proj-a"]);
+        assert!(found.claude_version.is_some());
+        Ok(())
     }
 
     #[test]
-    fn a_hanging_claude_is_refused_and_named() -> std::io::Result<()> {
+    fn a_claude_other_than_the_configured_pin_is_rejected() -> Result<(), String> {
+        let found = check(["true"; 4], "claude_version = \"0.0.0-other\"")?;
+        assert_eq!(found.verdict, Verdict::Rejected(vec![Mismatch::ClaudeVersionNotPinned]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failing_claude_and_a_missing_socat_are_rejected_and_named() -> Result<(), String> {
+        let found = check(["false", "true", "true", "/missing/socat"], "")?;
+        let socat = Mismatch::ProgramMissing("socat".to_string());
+        assert_eq!(found.verdict, Verdict::Rejected(vec![Mismatch::ClaudeMissing, socat]));
+        let expected = "the local device cannot run sessions: Claude Code is not on the device, \
+            program socat is not on the device; missing programs: claude, socat";
+        assert_eq!(found.accepted(), Err(expected.to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_outcome_in_the_journal_keeps_local_out_of_the_pool() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-devcheck-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let found = check(["false", "true", "true", "true"], "")?;
+        record_local_check(&mut core, &found.card, &found.verdict)?;
+        let views = DevicePool::rebuild(core.events_after(0), "proj-a").views(&BTreeMap::new());
+        let events = core.events_after(0).iter();
+        let rejected = events.filter(|r| r.event().kind == "device_rejected");
+        assert_eq!((views.len(), rejected.count()), (0, 1));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_hanging_claude_is_refused_and_named() -> Result<(), Box<dyn std::error::Error>> {
         let path = std::env::temp_dir().join(format!("kapel-devcheck-hang-{}", std::process::id()));
         // A child writes the script: a writer open here could be inherited by a parallel spawn
         // and make the script busy.
@@ -169,11 +219,10 @@ mod tests {
         let stand_in = path.to_string_lossy();
         let started = Instant::now();
         let limit = Duration::from_millis(800);
-        let refusal = check_commands([&stand_in, "true", "true", "true"], "proj-a", limit);
+        let found = check_commands([&stand_in, "true", "true", "true"], "proj-a", "3", "", limit);
         let elapsed = started.elapsed();
         std::fs::remove_file(&path)?;
-        let expected = "the local device cannot run sessions: no_device_with_program; missing programs: claude";
-        assert_eq!(refusal, Err(expected.to_string()));
+        assert_eq!(found?.verdict, Verdict::Rejected(vec![Mismatch::ClaudeMissing]));
         assert!(elapsed >= limit && elapsed < Duration::from_secs(5), "{elapsed:?}");
         Ok(())
     }

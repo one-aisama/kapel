@@ -44,55 +44,65 @@ impl Harness for RemoteHarness {
         self.local.base(unit)
     }
 
-    /// An executor's folder is made on the device, or reused for a rework; the reviewer launch is not built yet.
     fn launch(&mut self, started: &Started) -> Result<(), String> {
-        let (remote, record) = (&self.remote, &started.record);
-        let unit = self.local.take_asked(&record.number)?;
-        let parts = self.local.parts();
-        let based = unitdirs::base_of(&parts.units, &unit);
-        let rules = match (record.role, based) {
-            (Role::Executor, None) => {
-                let tip =
-                    unitdirs::main_tip(&parts.repo, &parts.project.main_branch).ok_or("no tip of the main branch")?;
-                create(remote, &parts.repo, &unit, &tip)?;
-                let file = parts.units.join(format!("{unit}.base"));
-                std::fs::create_dir_all(&parts.units).map_err(|e| e.to_string())?;
-                std::fs::write(&file, tip).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
-                executor_rules()
-            }
-            (Role::Executor, Some(_)) => executor_rules(),
-            (Role::Reviewer, Some(_)) => return Err("the launch of a remote reviewer is not built yet".into()),
-            (Role::Reviewer, None) => return Err(format!("there is no base of unit {unit}")),
-            _ => return Err("a remote run starts executors and reviewers only".into()),
-        };
-        let launch = started.launch(remote.os, rules).map_err(|e| e.to_string())?;
-        let (flags, folder, target) = (
-            claude_flags(record, launch.args),
-            remote.folder(&unit),
-            &remote.device.target,
-        );
-        let (program, args) = if remote.os == Os::Windows {
-            let text = launcher_text(&folder, "claude", &flags)?;
-            let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
-            windows_launch(target, &path, &text)?
-        } else {
-            linux_launch(target, &folder, &parts.claude, &flags)
-        };
-        let tag = Tag {
-            record: record.clone(),
-            unit,
-        };
-        let (hooks, rule, prompt, pin) = (launch.hooks, launch.rule, started.prompt.clone(), parts.pin.clone());
-        parts.host.launch(Launching {
-            tag,
-            program,
-            args,
-            hooks,
-            rule,
-            prompt,
-            pin,
-        })
+        launch_remote(&mut self.local, &self.remote, started)
     }
+}
+
+/// An executor's folder is made on the device, or reused for a rework; the reviewer launch is not built yet.
+pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, started: &Started) -> Result<(), String> {
+    let record = &started.record;
+    let unit = local.take_asked(&record.number)?;
+    let parts = local.parts();
+    let based = unitdirs::base_of(&parts.units, &unit);
+    let rules = match (record.role, based) {
+        (Role::Executor, None) => {
+            let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch).ok_or("no tip of the main branch")?;
+            create(remote, &parts.repo, &unit, &tip)?;
+            let file = parts.units.join(format!("{unit}.base"));
+            std::fs::create_dir_all(&parts.units).map_err(|e| e.to_string())?;
+            std::fs::write(&file, tip).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+            executor_rules()
+        }
+        (Role::Executor, Some(base)) => {
+            // A line retried on another device has the base but no folder there.
+            let probe = ["-C", &remote.folder(&unit), "rev-parse", "--git-dir"];
+            if remote.git(&probe, &[], b"")?.code != 0 {
+                create(remote, &parts.repo, &unit, &base)?;
+            }
+            executor_rules()
+        }
+        (Role::Reviewer, Some(_)) => return Err("the launch of a remote reviewer is not built yet".into()),
+        (Role::Reviewer, None) => return Err(format!("there is no base of unit {unit}")),
+        _ => return Err("a remote run starts executors and reviewers only".into()),
+    };
+    let launch = started.launch(remote.os, rules).map_err(|e| e.to_string())?;
+    let (flags, folder, target) = (
+        claude_flags(record, launch.args),
+        remote.folder(&unit),
+        &remote.device.target,
+    );
+    let (program, args) = if remote.os == Os::Windows {
+        let text = launcher_text(&folder, "claude", &flags)?;
+        let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
+        windows_launch(target, &path, &text)?
+    } else {
+        linux_launch(target, &folder, &parts.claude, &flags)
+    };
+    let tag = Tag {
+        record: record.clone(),
+        unit,
+    };
+    let (hooks, rule, prompt, pin) = (launch.hooks, launch.rule, started.prompt.clone(), parts.pin.clone());
+    parts.host.launch(Launching {
+        tag,
+        program,
+        args,
+        hooks,
+        rule,
+        prompt,
+        pin,
+    })
 }
 
 #[cfg(test)]
@@ -141,15 +151,21 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn an_executor_launch_makes_the_folder_writes_the_base_and_starts_claude_in_it() -> Outcome {
-        let (fixture, mut harness) = setup("launch")?;
+    /// The next executor session of U-1, as the sessions layer starts it.
+    fn executor(harness: &mut RemoteHarness) -> Result<Started, Box<dyn std::error::Error>> {
         let request = harness.request(Role::Executor, "U-1")?;
         let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
         let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = &harness.local.parts().plan;
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
+        Ok(started)
+    }
+
+    #[test]
+    fn an_executor_launch_makes_the_folder_writes_the_base_and_starts_claude_in_it() -> Outcome {
+        let (fixture, mut harness) = setup("launch")?;
+        let started = executor(&mut harness)?;
         harness.launch(&started)?;
         let seen_file = fixture.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -164,6 +180,44 @@ mod tests {
             assert!(seen.lines().any(|line| line == flag), "{flag}: {seen}");
         }
         assert_eq!(harness.base("U-1").map(|base| base.len()), Some(40));
+        Ok(())
+    }
+
+    #[test]
+    fn a_based_unit_gets_a_missing_folder_at_its_base_and_an_existing_one_is_reused_untouched() -> Outcome {
+        let (fixture, mut harness) = setup("based")?;
+        let repo = fixture.0.join("repo");
+        let tip = || core_git(&repo, &["rev-parse", "HEAD"]);
+        let base = String::from_utf8(tip()?)?.trim().to_string();
+        let units = harness.local.parts().units.clone();
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), &base)?;
+        // The main branch moves on, so the recorded base is not its tip.
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        let commit = [
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "two",
+        ];
+        core_git(&repo, &[&identity[..], &commit[..]].concat())?;
+        let folder = std::path::PathBuf::from(harness.remote.folder("U-1"));
+        assert!(!folder.exists());
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let head = core_git(&folder, &["rev-parse", "HEAD"])?;
+        assert_eq!(String::from_utf8(head)?.trim(), base);
+        core_git(&folder, &[&identity[..], &commit[..]].concat())?;
+        std::fs::write(folder.join("work.txt"), "unfinished")?;
+        let worked = core_git(&folder, &["rev-parse", "HEAD"])?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        assert_eq!(core_git(&folder, &["rev-parse", "HEAD"])?, worked);
+        assert_eq!(std::fs::read_to_string(folder.join("work.txt"))?, "unfinished");
+        assert_eq!(harness.base("U-1"), Some(base));
         Ok(())
     }
 
