@@ -99,6 +99,7 @@ fn served(tag: &str) -> R<(Dir, Core, Driver)> {
         devices,
         claude: "claude".into(),
         project: "sample".into(),
+        config,
     };
     let desk = DeviceDesk::open(&mut core, "sample", Box::new(alive))?.with_recheck(Box::new(check));
     Ok((dir, core, driver.with_desk(desk)))

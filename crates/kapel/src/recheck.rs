@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
-use kapel_device::{DeviceCard, Mismatch, SshDevice, card_from_probe, missing_for_sessions, probe_over_ssh};
+use kapel_device::{DeviceCard, Mismatch, Probed, SshDevice, Verdict, card_from_probe, probe_over_ssh};
 use serde_json::Value;
 
 use crate::devcheck::check_local_device;
 use crate::devjournal::card_data;
 use crate::devreturn::Recheck;
 use crate::localconfig::{local_config_text, local_pin};
+use crate::remoteconnect::judge;
 use crate::wire_devices::local_device_data;
 
 /// The longest one probe step may take.
@@ -19,6 +20,8 @@ pub struct Rechecker {
     pub devices: Vec<SshDevice>,
     pub claude: String,
     pub project: String,
+    /// The text of the local config: its pin judges a returned ssh device.
+    pub config: String,
 }
 
 impl Recheck for Rechecker {
@@ -35,7 +38,7 @@ impl Recheck for Rechecker {
             &device.projects,
             device.kind,
         );
-        Some(against(card, &now))
+        Some(against(card, &probed, &now, &self.config))
     }
 }
 
@@ -51,27 +54,17 @@ impl Rechecker {
     }
 }
 
-/// The data of the card probed `now`, unless it falls short of the `recorded` one.
-fn against(recorded: &DeviceCard, now: &DeviceCard) -> Result<Value, String> {
-    let mut found = Vec::new();
-    if now.os != recorded.os {
-        found.push(Mismatch::OsDiffers);
+/// The data of the card probed `now`, unless the device no longer confirms the `recorded` one under the pin of
+/// `config`: the judgment of connect (R-062, R-008).
+fn against(recorded: &DeviceCard, probed: &Probed, now: &DeviceCard, config: &str) -> Result<Value, String> {
+    // The error of the config quotes its lines, so it is not passed on.
+    match judge(recorded, probed, config).map_err(|_| "the local config cannot be read".to_string())? {
+        Verdict::Confirmed => Ok(card_data(now)),
+        Verdict::Rejected(found) => {
+            let reasons: Vec<String> = found.iter().map(Mismatch::journal_reason).collect();
+            Err(reasons.join(","))
+        }
     }
-    if now.memory_mib < recorded.memory_mib {
-        found.push(Mismatch::MemoryOverstated);
-    }
-    if now.processor.cores < recorded.processor.cores {
-        found.push(Mismatch::CoresOverstated);
-    }
-    found.extend(missing_for_sessions(now).into_iter().map(|name| match name {
-        "claude" => Mismatch::ClaudeMissing,
-        _ => Mismatch::ProgramMissing(name.to_string()),
-    }));
-    if found.is_empty() {
-        return Ok(card_data(now));
-    }
-    let reasons: Vec<String> = found.iter().map(Mismatch::journal_reason).collect();
-    Err(reasons.join(","))
 }
 
 #[cfg(test)]
@@ -92,8 +85,9 @@ case "$last" in
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac"#;
 
-    /// What the check of device `a` says over the stand-in ssh when its card records `memory` MiB.
-    fn recheck_with(name: &str, memory: u64) -> Option<Result<Value, String>> {
+    /// What the check of device `a` says over the stand-in ssh when its card records `memory` MiB and the local
+    /// config starts with the lines `pin`.
+    fn recheck_with(name: &str, memory: u64, pin: &str) -> Option<Result<Value, String>> {
         let folder = std::env::temp_dir().join(format!("kapel-recheck-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let ssh = folder.join("ssh");
@@ -103,7 +97,7 @@ esac"#;
         let status = sh.args(["-c", write, "sh"]).arg(&ssh).arg(CANNED).status().unwrap();
         assert!(status.success());
         let config = format!(
-            "[[ssh_device]]\nid = 'a'\nuser = 'builder'\naddress = 'host.example'\nkey = '{}'\nssh = '{}'\n\
+            "{pin}\n[[ssh_device]]\nid = 'a'\nuser = 'builder'\naddress = 'host.example'\nkey = '{}'\nssh = '{}'\n\
              root = '/work'\nprojects = ['p']\nenv_version = '0.1'\n",
             folder.join("test-key").display(),
             ssh.display()
@@ -111,12 +105,14 @@ esac"#;
         let card = format!(
             "[[device]]\nid = 'a'\nos = 'linux'\nos_version = '6.1'\nmemory_mib = {memory}\n\
              env_version = '0.1'\nprojects = ['p']\nkind = 'own'\n\
-             [device.processor]\ncores = 4\nmodel = 'cpu-x'\n[device.programs]\n"
+             [device.processor]\ncores = 4\nmodel = 'cpu-x'\n[device.programs]\n\
+             claude = '2.1.0'\ngit = '1.0'\nbwrap = '1.0'\nsocat = '1.0'\n"
         );
         let mut check = Rechecker {
             devices: parse_ssh_devices(&config).unwrap(),
             claude: "claude".to_string(),
             project: "p".to_string(),
+            config,
         };
         let said = check.recheck(&parse_devices(&card).unwrap()[0]);
         std::fs::remove_dir_all(&folder).unwrap();
@@ -125,7 +121,7 @@ esac"#;
 
     #[test]
     fn a_device_that_reports_as_recorded_passes() {
-        let data = recheck_with("same", 8192).unwrap().unwrap();
+        let data = recheck_with("same", 8192, "").unwrap().unwrap();
         assert_eq!((&data["memory_mib"], &data["cores"]), (&8192.into(), &4.into()));
         assert_eq!(
             (&data["os"], &data["programs"]["claude"]),
@@ -135,7 +131,21 @@ esac"#;
 
     #[test]
     fn a_device_that_reports_less_memory_than_its_card_is_refused() {
-        let said = recheck_with("less", 16384);
+        let said = recheck_with("less", 16384, "");
         assert_eq!(said, Some(Err("memory_overstated".to_string())));
+    }
+
+    #[test]
+    fn a_claude_equal_to_the_configured_pin_passes() {
+        let data = recheck_with("pinned", 8192, "claude_version = '2.1.0'")
+            .unwrap()
+            .unwrap();
+        assert_eq!(data["programs"]["claude"], "2.1.0");
+    }
+
+    #[test]
+    fn a_claude_other_than_the_configured_pin_is_refused() {
+        let said = recheck_with("unpinned", 8192, "claude_version = '2.0.0'");
+        assert_eq!(said, Some(Err("claude_version_not_pinned".to_string())));
     }
 }
