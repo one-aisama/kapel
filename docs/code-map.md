@@ -445,6 +445,7 @@
 | `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
+| `crates/kapel/src/rollbackjob.rs` | The revert of a guilty merge, made and checked in a fresh clone (R-079, R-041). |
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
