@@ -14631,3 +14631,35 @@ files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/card.r
 size = 100
 check = "cargo test -p kapel-tui"
 what = """Modules card (dispatching by tab to card/state, card/sessions, card/structure, card/jobs, card/info, card/settings, all stubs), connect (by tab to connect/devices, connect/harnesses, stubs), and impls for the existing newproject, device_new and folders files; implementation() returns them for Project, Connect, NewProject, DeviceNew and Folders (Stub no longer used, remove it if unused). Draft: the dropped unit's code is on branch unit/U-936 (`git show unit/U-936:<path>`); take only this part. Same kapel-tui rules as the earlier units. Test: the every-variant test passes and card and connect give a distinct stub per tab."""
+
+# ---------- cut of U-1140 by the center: SC-80B: over the size limit (245 counted lines). U-1140 dropped; its draft is on unit/U-1140.
+
+[[unit]]
+id = "U-1263"
+item = "P-008"
+title = "kapel: full run steps keep done units and a rollback names its red snapshot"
+deps = ["U-1255"]
+files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/rollbackjob.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-078, R-079. Small supporting edits. (1) crates/kapel/src/fullrunjob.rs: full_steps takes the plan checks of every merged unit and of every unit whose status is Done (a unit already Done is still in the tree). (2) crates/kapel/src/rollbackjob.rs: the unit_rolled_back event carries the number of the open red snapshot of the fold (data.snapshot, null when none). (3) crates/kapel/src/feed.rs: no new merge starts while the fold has an open red (merges returns nothing), and program_event becomes pub(crate). Tests: full_steps includes the check of a Done unit; unit_rolled_back holds the snapshot number of an open red; merges starts nothing while a red is open. Draft: the dropped unit's code is on branch unit/U-1140 (`git show unit/U-1140:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1264"
+item = "P-008"
+title = "kapel: an open red snapshot is bisected and the guilty unit is rolled back"
+deps = ["U-1263"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079, R-041. In crates/kapel/src/fullrunner.rs handle an open red: a restart finds it in the journal and tries it once; it runs spawn_bisect and records snapshot_bisected {snapshot, unit, commit, probes}, then runs spawn_rollback and settle_rollback. A failed bisection records snapshot_bisect_failed; a failed rollback records rollback_failed; both print one stderr line and leave the merge queue stopped. A red run itself (snapshot_red) leads to this path in the next turn. Tests on a journal with a red snapshot: the bisection event is written with the guilty unit; a failed bisection leaves the queue stopped. Draft: the dropped unit's code is on branch unit/U-1140 (`git show unit/U-1140:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1265"
+item = "P-008"
+title = "kapel: end-to-end test of a red full run that rolls the guilty unit back"
+deps = ["U-1264"]
+files = ["crates/kapel/tests/red_full_run.rs"]
+size = 100
+check = "cargo test -p kapel --test red_full_run"
+what = """R-079, R-041, R-078. New test crates/kapel/tests/red_full_run.rs (Linux, same shape and stand-in claude as tests/local_run.rs; ONE test with short helpers, every wait has a deadline): two units merge, the second breaks the check of the first; the full run is red, the journal has snapshot_red, snapshot_bisected naming the second unit, unit_rolled_back with the snapshot number, main moved by the revert, and the second unit is RolledBack. If the product cannot pass the test, fix the wiring in the smallest way and say what was broken. Draft: the dropped unit's code is on branch unit/U-1140 (`git show unit/U-1140:crates/kapel/tests/red_full_run.rs`); keep it as short as possible."""
