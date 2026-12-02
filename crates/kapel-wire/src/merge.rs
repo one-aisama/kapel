@@ -1,6 +1,6 @@
 //! Merge outcomes recorded in the journal.
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Event;
 use kapel_merge::queue::{Admitted, Entry, Failed};
@@ -8,21 +8,25 @@ use kapel_model::Role;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-fn entry_event(kind: &str, entry: &Entry, data: Value) -> Event {
-    let mut event = draft(kind, Role::Program, Some(&entry.unit), data);
+fn entry_event(project: &str, kind: &str, entry: &Entry, data: Value) -> Event {
+    let mut event = draft_in(project, kind, Role::Program, Some(&entry.unit), data);
     event.commit = Some(entry.change.clone());
     event
 }
 
 /// One `merged` event per admitted entry, in merge order (R-075).
-pub fn merged_events(adm: &Admitted) -> Vec<Event> {
-    adm.merged.iter().map(|e| entry_event("merged", e, json!({}))).collect()
+pub fn merged_events(project: &str, adm: &Admitted) -> Vec<Event> {
+    adm.merged
+        .iter()
+        .map(|e| entry_event(project, "merged", e, json!({})))
+        .collect()
 }
 
 /// The `merge_failed` event of a red check: the counter step and the units to re-check (R-075).
-pub fn failed_event(f: &Failed) -> Event {
+pub fn failed_event(project: &str, f: &Failed) -> Event {
     let recheck: Vec<&str> = f.recheck.iter().map(|e| e.unit.as_str()).collect();
     entry_event(
+        project,
         "merge_failed",
         &f.removed,
         json!({"counter_delta": f.counter_delta, "recheck": recheck}),
@@ -30,7 +34,7 @@ pub fn failed_event(f: &Failed) -> Event {
 }
 
 /// Like `merged_events`, plus `started_by` for units whose starting session is known (R-016).
-pub fn merged_events_by(adm: &Admitted, starters: &HashMap<String, String>) -> Vec<Event> {
+pub fn merged_events_by(project: &str, adm: &Admitted, starters: &HashMap<String, String>) -> Vec<Event> {
     adm.merged
         .iter()
         .map(|e| {
@@ -38,14 +42,14 @@ pub fn merged_events_by(adm: &Admitted, starters: &HashMap<String, String>) -> V
                 Some(s) => json!({"started_by": s}),
                 None => json!({}),
             };
-            entry_event("merged", e, data)
+            entry_event(project, "merged", e, data)
         })
         .collect()
 }
 
 /// Like `failed_event`, plus `started_by` of the removed unit when known (R-016).
-pub fn failed_event_by(f: &Failed, starters: &HashMap<String, String>) -> Event {
-    let mut event = failed_event(f);
+pub fn failed_event_by(project: &str, f: &Failed, starters: &HashMap<String, String>) -> Event {
+    let mut event = failed_event(project, f);
     if let (Some(s), Some(Value::Object(data))) = (starters.get(&f.removed.unit), event.data.as_mut()) {
         data.insert("started_by".into(), json!(s));
     }
@@ -53,27 +57,37 @@ pub fn failed_event_by(f: &Failed, starters: &HashMap<String, String>) -> Event 
 }
 
 /// Appends the merged events; an empty admission records nothing.
-pub fn record_merge(core: &mut Core, adm: &Admitted) -> Result<(), CoreError> {
-    merged_events(adm)
+pub fn record_merge(core: &mut Core, project: &str, adm: &Admitted) -> Result<(), CoreError> {
+    merged_events(project, adm)
         .into_iter()
         .try_for_each(|e| core.record(e).map(drop))
 }
 
 /// Appends the merge_failed event.
-pub fn record_failure(core: &mut Core, f: &Failed) -> Result<(), CoreError> {
-    core.record(failed_event(f)).map(drop)
+pub fn record_failure(core: &mut Core, project: &str, f: &Failed) -> Result<(), CoreError> {
+    core.record(failed_event(project, f)).map(drop)
 }
 
 /// Appends the merged events with `started_by` where known.
-pub fn record_merge_by(core: &mut Core, adm: &Admitted, starters: &HashMap<String, String>) -> Result<(), CoreError> {
-    merged_events_by(adm, starters)
+pub fn record_merge_by(
+    core: &mut Core,
+    project: &str,
+    adm: &Admitted,
+    starters: &HashMap<String, String>,
+) -> Result<(), CoreError> {
+    merged_events_by(project, adm, starters)
         .into_iter()
         .try_for_each(|e| core.record(e).map(drop))
 }
 
 /// Appends the merge_failed event with `started_by` where known.
-pub fn record_failure_by(core: &mut Core, f: &Failed, starters: &HashMap<String, String>) -> Result<(), CoreError> {
-    core.record(failed_event_by(f, starters)).map(drop)
+pub fn record_failure_by(
+    core: &mut Core,
+    project: &str,
+    f: &Failed,
+    starters: &HashMap<String, String>,
+) -> Result<(), CoreError> {
+    core.record(failed_event_by(project, f, starters)).map(drop)
 }
 
 #[cfg(test)]
@@ -113,7 +127,7 @@ mod tests {
     fn green_stack_records_one_merged_event_per_unit_in_order() -> Result<(), CoreError> {
         let (_dir, mut core) = core("green")?;
         let adm = admit_fresh_map(&mut queue(), &check(), true, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
-        record_merge(&mut core, &adm)?;
+        record_merge(&mut core, "p", &adm)?;
         let got: Vec<_> = core
             .events_after(1)
             .iter()
@@ -130,7 +144,7 @@ mod tests {
     fn red_check_with_culprit_records_counter_and_recheck() -> Result<(), CoreError> {
         let (_dir, mut core) = core("red")?;
         let f = queue().fail(&check(), "c2").map_err(|_| CoreError::SeqExhausted)?;
-        record_failure(&mut core, &f)?;
+        record_failure(&mut core, "p", &f)?;
         let last = core.events_after(1).last().map(|r| r.event().clone());
         let event = last.ok_or(CoreError::SeqExhausted)?;
         assert_eq!(
@@ -145,7 +159,7 @@ mod tests {
     fn empty_admission_records_nothing() -> Result<(), CoreError> {
         let (_dir, mut core) = core("empty")?;
         let adm = admit_fresh_map(&mut queue(), &check(), false, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
-        record_merge(&mut core, &adm)?;
+        record_merge(&mut core, "p", &adm)?;
         let n = core.events_after(1).len();
         assert_eq!(n, 0);
         Ok(())
@@ -158,7 +172,7 @@ mod tests {
     #[test]
     fn merged_event_carries_started_by_only_for_known_starter() -> Result<(), CoreError> {
         let adm = admit_fresh_map(&mut queue(), &check(), true, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
-        let got: Vec<_> = merged_events_by(&adm, &starters())
+        let got: Vec<_> = merged_events_by("p", &adm, &starters())
             .into_iter()
             .map(|e| e.data)
             .collect();
@@ -170,7 +184,7 @@ mod tests {
     #[test]
     fn failure_event_keeps_counter_and_recheck_and_adds_started_by() -> Result<(), CoreError> {
         let f = queue().fail(&check(), "c1").map_err(|_| CoreError::SeqExhausted)?;
-        let event = failed_event_by(&f, &starters());
+        let event = failed_event_by("p", &f, &starters());
         assert_eq!(
             event.data,
             Some(json!({"counter_delta": 1, "recheck": ["U-2", "U-3"], "started_by": "s-a"}))
@@ -182,9 +196,9 @@ mod tests {
     fn record_by_appends_events_with_started_by() -> Result<(), CoreError> {
         let (_dir, mut core) = core("by")?;
         let adm = admit_fresh_map(&mut queue(), &check(), true, &FreshMapTree).map_err(|_| CoreError::SeqExhausted)?;
-        record_merge_by(&mut core, &adm, &starters())?;
+        record_merge_by(&mut core, "p", &adm, &starters())?;
         let f = queue().fail(&check(), "c1").map_err(|_| CoreError::SeqExhausted)?;
-        record_failure_by(&mut core, &f, &starters())?;
+        record_failure_by(&mut core, "p", &f, &starters())?;
         let n = core.events_after(1).len();
         assert_eq!(n, 4);
         Ok(())

@@ -1,7 +1,7 @@
 //! Wiring of the usage counter to the journal.
 
 use crate::merge::record_failure;
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::counter::{CounterAction, CounterSettings, UnitCounter};
 use kapel_journal::Recorded;
@@ -37,19 +37,21 @@ pub enum MergeFailError {
 /// Records the failure, moves the culprit to rolled back and returns the counter action (R-041, R-075, R-099).
 pub fn on_merge_failed(
     core: &mut Core,
+    project: &str,
     f: &Failed,
     settings: &CounterSettings,
     proof: &MoveProof,
 ) -> Result<CounterAction, MergeFailError> {
-    record_failure(core, f).map_err(MergeFailError::Core)?;
+    record_failure(core, project, f).map_err(MergeFailError::Core)?;
     let unit = &f.removed.unit;
-    record_move(core, unit, UnitStatus::RolledBack, Role::Program, proof).map_err(MergeFailError::Move)?;
+    record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, proof).map_err(MergeFailError::Move)?;
     Ok(counter_from_events(core.events_after(0), unit, settings).1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_core::core::{Core, CoreError};
     use kapel_merge::queue::{Check, Entry, Queue};
@@ -72,7 +74,7 @@ mod tests {
                 stack: vec!["c1".into(), "c2".into()],
             };
             let failed = q.fail(&check, culprit).map_err(|_| CoreError::SeqExhausted)?;
-            record_failure(&mut core, &failed)?;
+            record_failure(&mut core, "p", &failed)?;
         }
         Ok(core.events_after(0).to_vec())
     }
@@ -148,7 +150,7 @@ mod tests {
     #[test]
     fn a_failure_after_merge_rolls_the_unit_back_and_continues() -> Result<(), CoreError> {
         let (_dir, mut core) = merged_core("first", "U-1")?;
-        let action = on_merge_failed(&mut core, &failed("c1")?, &CounterSettings::default(), &NONE);
+        let action = on_merge_failed(&mut core, "p", &failed("c1")?, &CounterSettings::default(), &NONE);
         assert!(matches!(action, Ok(CounterAction::Continue)));
         assert!(core.events_after(0).iter().any(|r| r.event().kind == "merge_failed"));
         assert_eq!(core.units()[0].status, Some(UnitStatus::RolledBack));
@@ -159,9 +161,9 @@ mod tests {
     fn a_failure_past_the_threshold_cuts_finer() -> Result<(), CoreError> {
         let (_dir, mut core) = merged_core("cut", "U-2")?;
         for _ in 0..2 {
-            record_failure(&mut core, &failed("c2")?)?;
+            record_failure(&mut core, "p", &failed("c2")?)?;
         }
-        let action = on_merge_failed(&mut core, &failed("c2")?, &CounterSettings::default(), &NONE);
+        let action = on_merge_failed(&mut core, "p", &failed("c2")?, &CounterSettings::default(), &NONE);
         assert!(matches!(action, Ok(CounterAction::CutFiner)));
         Ok(())
     }
