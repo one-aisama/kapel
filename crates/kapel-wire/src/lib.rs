@@ -31,6 +31,7 @@ pub mod gateresult;
 pub mod giveout;
 mod handin;
 pub mod inbox;
+pub mod keeperwire;
 #[cfg(test)]
 mod lifecycle_system_tests;
 #[cfg(test)]
