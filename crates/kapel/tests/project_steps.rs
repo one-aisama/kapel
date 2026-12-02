@@ -132,21 +132,8 @@ fn a_new_project_waits_for_the_skeleton_and_refuses_skipped_steps() -> R {
     for (file, text) in TEMPLATE {
         std::fs::write(repo.join(".kapel/template").join(file), text)?;
     }
-    run(&repo, "git", &["init", "-q", "-b", "main"])?;
-    run(&repo, "git", &["add", "-A"])?;
-    let identity = [
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@localhost",
-        "-c",
-        "commit.gpgsign=false",
-    ];
-    run(
-        &repo,
-        "git",
-        &[&identity[..], &["commit", "-q", "-m", "start"]].concat(),
-    )?;
+    let start = "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start";
+    run(&repo, "sh", &["-c", start])?;
     let claude = dir.0.join("claude");
     // A child writes the script: no handle of this process can keep it busy when it is run.
     let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
