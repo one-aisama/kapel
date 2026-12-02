@@ -269,13 +269,20 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_config_cannot_hide_a_change() {
-        let hide = read_after("config", |dir| {
-            std::fs::write(dir.join("hide.txt"), "new.txt\n").unwrap();
-            let hidden = dir.join("hide.txt").display().to_string();
-            git(dir, &["config", "core.excludesFile", &hidden]);
-            git(dir, &["config", "core.autocrlf", "true"]);
+    fn the_folder_exclude_file_cannot_hide_an_untracked_file() {
+        let hide = read_after("config-a", |dir| {
+            let hidden = dir.parent().unwrap().join("hide.txt");
+            std::fs::write(&hidden, "new.txt\n").unwrap();
+            git(dir, &["config", "core.excludesFile", &hidden.display().to_string()]);
             std::fs::write(dir.join("new.txt"), "x").unwrap();
+        });
+        assert_eq!(hide, Ok(HandInRead::Dirty));
+    }
+
+    #[test]
+    fn the_folder_autocrlf_cannot_hide_a_change() {
+        let hide = read_after("config-b", |dir| {
+            git(dir, &["config", "core.autocrlf", "true"]);
             std::fs::write(dir.join("crlf.txt"), "one\ntwo\n").unwrap();
         });
         assert_eq!(hide, Ok(HandInRead::Dirty));
