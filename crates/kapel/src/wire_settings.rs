@@ -27,6 +27,7 @@ pub fn refresh(core: &Core, project: &str, settings: &mut Settings, shown: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_wire::settingslog::change_setting;
     use serde_json::{from_value, json};
 
@@ -34,8 +35,7 @@ mod tests {
 
     #[test]
     fn a_change_is_seen_and_a_replay_error_keeps_the_old_settings() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-settings-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("kapel-wire-settings", "change")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut current = Settings::default();
         change_setting(&mut core, &mut current, "p", "merge_window", 9, "center", "room", 1)?;

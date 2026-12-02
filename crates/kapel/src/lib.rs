@@ -68,6 +68,8 @@ pub mod runwait;
 pub mod serve;
 pub mod sessiontask;
 pub mod stop;
+#[cfg(test)]
+mod testdir;
 pub mod turns;
 pub mod unitdirs;
 pub mod usage;
