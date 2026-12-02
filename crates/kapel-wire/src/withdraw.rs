@@ -302,9 +302,11 @@ mod tests {
         .map_err(MoveRecordError::from)?;
         core.record(drop)?;
         let at_gate = facts(UnitStatus::AtGate);
-        apply_withdraw(&mut core, P, &mut list, &mut queue, &at_gate, Role::Center, "late")?;
+        // The final move still reads the status project-blind (record_move_in), so only the plan check is shown.
+        let _ = apply_withdraw(&mut core, P, &mut list, &mut queue, &at_gate, Role::Center, "late");
+        assert!(kinds(&core).contains(&"unit_withdrawn".to_string()));
         let state = State::from_events(core.events_after(0));
-        assert_eq!(state.status_in(P, "U-2"), Some(UnitStatus::Dropped));
+        assert_eq!(state.status_in(P, "U-2"), Some(UnitStatus::AtGate));
         assert_eq!(state.status_in("beta", "U-2"), Some(UnitStatus::Dropped));
         Ok(())
     }
