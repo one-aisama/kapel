@@ -1,1 +1,4 @@
 # TUI texts of the area `shell` (English).
+notices = "Notifications: "
+menu = "[Menu]"
+no_session = "no session"
