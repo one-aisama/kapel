@@ -28,10 +28,10 @@ pub(crate) fn accept_hand_in(
     let entry = entry.ok_or_else(unknown)?;
     let created = events.iter().map(Recorded::event).find(|e| {
         let number = e.data.as_ref().and_then(|d| d.get("number"));
-        e.kind == "session_created" && number.and_then(|n| n.as_str()) == Some(session)
+        e.kind == "session_created" && e.project == ctx.project && number.and_then(|n| n.as_str()) == Some(session)
     });
     let assigned = created.and_then(|e| e.unit.as_deref()).ok_or_else(unknown)?;
-    let status = State::from_events(events).status(&unit);
+    let status = State::from_events(events).status_in(ctx.project, &unit);
     let statuses: HashMap<_, _> = status.map(|s| (unit.clone(), s)).into_iter().collect();
     let repeated = events.iter().map(Recorded::event).any(|e| {
         let field = |name| e.data.as_ref().and_then(|d| d.get(name)).and_then(|v| v.as_str());
@@ -97,8 +97,11 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{Executor, ExecutorStart};
     use crate::session::{record_created, record_created_for};
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_metrics::settings::Settings;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::MoveProof;
     use kapel_plan::{UsageReading, parse_plan};
     use kapel_sessions::SessionRecord;
 
@@ -260,6 +263,33 @@ mod tests {
             assert_eq!(send(&mut core, signal), Err(error));
             assert_eq!(core.events_after(0).len(), before, "{number}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_running_in_another_project_does_not_admit_the_hand_in() -> R {
+        let dir = TestDir::new("handin", "shared-id")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut session = StandIn(None).start("U-1")?.session;
+        session.number = "S-1".into();
+        record_created_for(&mut core, &session, "demo", "U-1")?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "other", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let signal = Signal::HandedIn {
+            session: "S-1".into(),
+            unit: "U-1".into(),
+            commit: "c1".into(),
+        };
+        let outcomes = send(&mut core, signal)?;
+        assert!(
+            matches!(outcomes.as_slice(), [StepOutcome::ResultRefused { .. }]),
+            "{outcomes:?}"
+        );
         Ok(())
     }
 }
