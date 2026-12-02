@@ -87,7 +87,7 @@ pub(crate) fn save(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::content::{ActionKind, Hook, Moment, Part};
     use crate::edit::Section;
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(store.entries, before);
     }
 
-    fn hook(class: Class) -> Hook {
+    pub(crate) fn hook(class: Class) -> Hook {
         Hook {
             part: Part {
                 id: "scan".into(),
