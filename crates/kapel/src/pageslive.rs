@@ -2,6 +2,7 @@
 
 use crate::host::Host;
 use crate::ownerstops::OwnerStops;
+use crate::pagescreation::{CreationParts, launch_creation};
 use crate::pagesdevices;
 use crate::pagesfolders;
 use crate::pagessshfolders;
@@ -12,7 +13,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine};
+use kapel_link::{Ask, Folders, Machine, NewProject};
 use kapel_pages::live::Live;
 use kapel_plan::PlanFile;
 use kapel_sessions::OwnerReply;
@@ -38,6 +39,8 @@ pub struct HostLive {
     ssh_devices: Vec<SshDevice>,
     /// Where the feed of the run reads what to stop; without it the processes are closed at once.
     stops: Option<OwnerStops>,
+    /// What a creation session starts with; without it a new project gets none.
+    creation: Option<Arc<CreationParts>>,
 }
 
 impl HostLive {
@@ -47,6 +50,7 @@ impl HostLive {
             served: None,
             ssh_devices: Vec::new(),
             stops: None,
+            creation: None,
         }
     }
 
@@ -59,6 +63,12 @@ impl HostLive {
     /// Hands the sessions and units an archive stops to the feed of the run (R-134).
     pub fn with_stops(mut self, stops: OwnerStops) -> HostLive {
         self.stops = Some(stops);
+        self
+    }
+
+    /// Has a new project get its creation session (R-142).
+    pub fn with_creation(mut self, parts: Arc<CreationParts>) -> HostLive {
+        self.creation = Some(parts);
         self
     }
 
@@ -123,6 +133,14 @@ impl Live for HostLive {
         }
         this_device(device)?;
         pagesfolders::create(path)
+    }
+
+    fn start_creation_session(&mut self, core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
+        let Some(parts) = &self.creation else {
+            return Err(Refusal::Unavailable("no live session host".to_string()));
+        };
+        launch_creation(parts, core, new).map_err(Refusal::Refused)?;
+        Ok(())
     }
 
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
@@ -247,6 +265,24 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn without_the_parts_a_creation_start_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, _repo) = sample("pagesnocreation")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: dir.0.display().to_string(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let started = HostLive::new(Arc::new(Host::new()?)).start_creation_session(&mut core, &new);
+        assert_eq!(started, Err(Refusal::Unavailable("no live session host".into())));
         Ok(())
     }
 
