@@ -11237,7 +11237,7 @@ what = """src/pages/switch.rs (R-123): sessions grouped by project tree, then sy
 id = "U-948"
 item = "P-038"
 title = "TUI settings window"
-deps = ["U-947"]
+deps = ["U-1381"]
 files = ["crates/kapel-tui/src/pages/settings.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
 size = 70
 check = "cargo test -p kapel-tui"
@@ -15863,3 +15863,25 @@ files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml
 size = 90
 check = "cargo test -p kapel-tui"
 what = """In src/pages/sessions.rs: Space peeks at the selected session in the panel (name, connection and folder, last answer, question with numbered answer keys or a no-question text), digits answer from the peek through the source, hints change while peeking. Test: a peek answer closes the question. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
+
+# ---------- cut of U-947 by the center: cut before work, likely over the size limit (SC-73c). U-947 dropped; cut before work.
+
+[[unit]]
+id = "U-1380"
+item = "P-038"
+title = "TUI session picker rows"
+deps = ["U-1379"]
+files = ["crates/kapel-tui/src/pages/switch.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """src/pages/switch.rs (R-123): sessions grouped by project tree, then system and outside ones, each with device and folder and state; columns and hints of the template. Test: groups and order. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs picker)."""
+
+[[unit]]
+id = "U-1381"
+item = "P-038"
+title = "TUI session picker: open on the current session and choose"
+deps = ["U-1380"]
+files = ["crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """src/pages/switch.rs and App::open_switch in src/app.rs: the picker opens with the selection on the current session; Enter makes the chosen one the work area. Test: Ctrl+S, two down, Enter: the top line shows the new place. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs picker)."""
