@@ -14759,3 +14759,55 @@ files = ["crates/kapel-tui/src/keys.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
 what = """In src/keys.rs: modal_key used by handle_key when a window is open: text entry, form_key of the page, search typing, Esc order query, peek, back; arrows, Home, End, PageUp, PageDown; left, right, Tab, BackTab switch tabs and reset the selection; Enter, '/', '?', other characters go to the page action. Tests with the offline source: open and Esc one level up; tabs wrap round. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-937 (`git show unit/U-937:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-009: SC-80c: environment package version really checked before give-out; flaky core server tests
+
+[[unit]]
+id = "U-1275"
+item = "P-009"
+title = "kapel-core: server tests wait longer for a loaded machine"
+deps = []
+files = ["crates/kapel-core/src/server.rs"]
+size = 15
+check = "cargo test -p kapel-core"
+what = """R-055. In the tests of crates/kapel-core/src/server.rs the constant WAIT (3 seconds) is only a guard against a hang, but a full run on a loaded machine went over it: tick_records_repeatedly_with_no_client and a_returning_client_sees_events_recorded_while_away failed in finish() with 'stop did not end the server' (every tick appends to the journal and syncs the file, so the stop can take seconds on a busy disk). Raise WAIT to 60 seconds and write in its comment that it is a hang guard, not a speed limit. Check every use of WAIT: no test may rely on it expiring; short negative waits (the 100 ms one) stay as they are. If finish() fails, the message should say how long was waited. Change only the test module."""
+
+[[unit]]
+id = "U-1276"
+item = "P-009"
+title = "kapel: the driver checks the environment package version before it gives out a unit"
+deps = []
+files = ["crates/kapel/src/drive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-083, R-037. Today the Driver of crates/kapel/src/drive.rs only repeats the env_version_checked value it was built with. Add `pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>` (None: the version on the device is the expected one; Some: the program event unit_withheld that says why not) and a builder `Driver::with_env_check(check)`. With a check set, Driver::turn calls it after the base tip is taken and before any step whenever a unit could be given out in this turn (there are signals, or the Next would be asked, or the last check withheld): inputs.env_version_checked is set to whether it returned None. A withheld result is recorded in the journal once while its package_version and data stay the same (not on every turn); when the check passes again after a withheld one, the `unchanged` memory is cleared so that the Next is asked again although the journal, reading and tip are the same. A failed journal write prints one stderr line and the unit stays withheld. Without a check the behaviour is unchanged. Tests with a scripted check: a withheld check gives no Started outcome over two turns and journals exactly one unit_withheld; when the check then passes, the unit starts in that turn."""
+
+[[unit]]
+id = "U-1277"
+item = "P-009"
+title = "kapel: the environment package on an ssh device"
+deps = []
+files = ["crates/kapel/src/remoteenv.rs", "crates/kapel/src/envcheck.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-083, R-037, R-061. New module crates/kapel/src/remoteenv.rs (added to lib.rs, code map rebuilt), not yet hooked in. The installed package of a project on an ssh device is the git blob at refs/kapel/environment in the bare repository <device root>/<project>/.environment.git, reached only through crate::remoteclone::RemoteRepo::git (init -q --bare, hash-object -w --stdin with the package JSON as input, update-ref, cat-file blob); the project name must pass remoteclone::plain_name. In envcheck.rs make the function `package(project)` pub(crate). Functions: installed(remote) -> Result<Option<Package>, String> (a missing ref is None; an unreachable device, another git failure, unreadable or invalid JSON is an error); ensure(remote, project) -> Result<(), String> installs envcheck::package(project) with kapel_env::package::plan_install when nothing is installed or the installed one is older, never downgrades and never installs a change that needs the owner's word; check(remote, expected: Version) -> kapel_env::devicecheck::Gate from check_device with the installed version (any error: version unknown, so blocked) and the device id of the remote as the label. Tests (cfg(unix), with the stand-in ssh of remoteclone's tests, LOCAL_SH): nothing installed blocks, ensure installs and check passes; an older installed version blocks until ensure; a newer one stays blocked after ensure; an unreachable stand-in ssh blocks."""
+
+[[unit]]
+id = "U-1278"
+item = "P-009"
+title = "kapel serve: the real environment version check replaces the constant"
+deps = ["U-1276", "U-1277"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/envcheck.rs", "crates/kapel/src/remoteenv.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083, R-037. In crates/kapel/src/serve.rs build_with sets GiveOutInputs.env_version_checked to false (never a constant true) and gives the driver an environment check with Driver::with_env_check. Local run: in envcheck.rs add a function that first calls ensure(units, project) once (a project env_version that is not a whole number is an error of serve that names the key) and returns the drive::EnvCheck: it calls check(units, expected); when blocked it returns blocked_event(gate) and calls ensure so that a later turn finds the package installed. With --device (a RemoteRepo): the same with remoteenv::ensure and remoteenv::check, and the event's device is the remote device id; the local copy is not used. A failed first install on the remote device is an error of serve. Keep the lines in serve.rs few. Fix a test or fixture that breaks because its env_version is not a whole number. Test in envcheck.rs: the local check passes after setup; with an older installed version it returns the unit_withheld event once and passes on the next call."""
+
+[[unit]]
+id = "U-1279"
+item = "P-009"
+title = "kapel: end to end, a device with a wrong environment package version gets no unit"
+deps = ["U-1278"]
+files = ["crates/kapel/tests/env_version.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-083, R-037. New test file crates/kapel/tests/env_version.rs (cfg(target_os = "linux"), the sample project and stand-in claude as in tests/settings_live.rs, with env_version "2"). Build the driver with kapel::serve::build_driver, then replace the installed package in the units folder by an older one (remove .environment.json and call kapel::envcheck::ensure with the same project at env_version "1"). First turn: no unit is Started, the journal holds a unit_withheld event with reason 'package version', expected 2, found '1', device local. A following turn, after the program installed the package again: the unit is Started. Second case: a newer installed version (3) stays withheld over several turns with exactly one unit_withheld event. The temp folder is removed by a drop guard. No real agent session and no model call."""
