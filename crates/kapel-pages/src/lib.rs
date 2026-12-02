@@ -9,6 +9,7 @@ pub mod deviceactions;
 pub mod jobs;
 pub mod lifecycle;
 pub mod live;
+pub mod metrics;
 pub mod notices;
 pub mod projects;
 pub mod stepword;
