@@ -1,1 +1,4 @@
 # TUI texts of the area `keys` (English).
+# The same physical keys, position by position: without Shift, then with it; the same in both languages.
+ru_row = "йцукенгшщзхъфывапролджэячсмитьбюёЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ"
+latin_row = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>~"
