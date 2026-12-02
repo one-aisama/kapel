@@ -149,12 +149,9 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     let sessions = (core.events_after(0).iter().map(|r| r.event()))
         .filter(|e| e.kind == "session_created" && e.data.as_ref().is_some_and(|d| d["role"] == "executor"));
     assert_eq!(sessions.count(), executors, "{kinds:#?}");
-    let killed = executors > 1;
-    assert_eq!(
-        (count("session_dropped") > 0, count("unit_orphaned") > 0),
-        (killed, killed),
-        "{kinds:#?}"
-    );
+    for kind in ["session_dropped", "unit_orphaned"] {
+        assert_eq!(count(kind) > 0, executors > 1, "{kind}: {kinds:#?}");
+    }
     assert_eq!(count("merged"), 1, "{kinds:#?}");
     let subjects = git(&repo, &["log", "--format=%s", "main"])?;
     assert_eq!(subjects.lines().filter(|s| *s == "Merge U-1").count(), 1, "{subjects}");
