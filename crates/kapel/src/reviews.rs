@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::mem::take;
 use std::path::Path;
 use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
 use kapel_device::card::Os;
@@ -12,13 +13,19 @@ use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_runs::local::GateRun;
+use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::gatefp::gate_env_key;
+use kapel_wire::linestart::open_run;
 use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::systemchecks::system_checks;
 
+use crate::limiterwait::{SlotDesk, is_busy};
 use crate::reviewjournal::accepted_hand_in;
 use crate::wire_weakening::{Next, next, second_reviewer};
+
+/// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
+const RETRY_SECS: u64 = 5;
 
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
@@ -35,6 +42,8 @@ struct Pending {
     commit: String,
     base: String,
     thread: Option<JoinHandle<GateRun>>,
+    /// The wait for the limiter, kept from the first busy answer until an attempt that is not busy.
+    wait: Option<SlotDesk>,
     gate: Option<Gate>,
     /// The package version of the unit's system when the gate started.
     version: Option<u32>,
@@ -57,6 +66,7 @@ impl Reviews {
             commit: commit.to_owned(),
             base: base.to_owned(),
             thread: None,
+            wait: None,
             gate: None,
             version: None,
             answer: None,
@@ -133,12 +143,18 @@ impl Pending {
         }
         if self.gate.is_none() {
             match self.thread.take() {
+                None if self.wait.as_mut().is_some_and(|desk| desk.due(now_secs()).is_empty()) => {}
                 None => {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     self.thread = Some(spawn(core.events_after(0), unit, &self.commit));
                 }
                 Some(thread) if thread.is_finished() => {
                     let run = thread.join().map_err(|_| "the gate thread panicked")?;
+                    if is_busy(&run) {
+                        self.slot_busy(core, ctx, unit);
+                        return Ok(None);
+                    }
+                    self.wait = None;
                     if let Some(output) = run.prepare_output {
                         let data = serde_json::json!({"output": output, "gate": "unit"});
                         let mut event = program_event(ctx, "prepare_failed", unit, data);
@@ -195,6 +211,33 @@ impl Pending {
             verdict,
         }))
     }
+
+    /// A busy limiter is no gate result: the wait starts anew and is journaled once per hand-in.
+    fn slot_busy(&mut self, core: &mut Core, ctx: &ReviewCtx, unit: &str) {
+        let events = core.events_after(0);
+        let latest = || {
+            let own = events.iter().rev().map(Recorded::event);
+            let mut own = own.filter(|e| e.project == ctx.project && e.unit.as_deref() == Some(unit));
+            own.find_map(|e| e.run.as_deref()?.parse().ok()).map(RunId)
+        };
+        let run = open_run(events, ctx.project, unit).map(|(run, _)| run).or_else(latest);
+        if self.wait.is_none() {
+            let mut event = program_event(ctx, "run_waits", unit, serde_json::json!({"reason": "limiter busy"}));
+            event.run = run.map(|run| run.0.to_string());
+            record(core, event);
+        }
+        // Run numbers start at 1; 0 stands for a unit without a journaled run.
+        let run = run.unwrap_or(RunId(0));
+        let desk = self.wait.get_or_insert_with(|| SlotDesk::new(RETRY_SECS));
+        desk.free(run);
+        desk.busy(run, now_secs());
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// Records why the review of a unit ended without a gate result, and sends the unit to the center.
@@ -480,6 +523,54 @@ mod tests {
         assert!(kinds.contains(&"guard_crashed".to_owned()));
         assert!(kinds.contains(&"package_restored".to_owned()));
         assert_ne!(reviews.pending["U-1"].gate, Some(green()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_limiter_is_a_wait_and_the_gate_is_retried() -> R {
+        let (mut temp, mut reviews) = (Temp::new("busy")?, handed_in());
+        temp.hand_in()?;
+        let started = json!({"seq": 0, "kind": "run_started", "project": "p", "unit": "U-1", "run": "7",
+            "device": "d", "who": {"role": "program"}});
+        temp.1.record(serde_json::from_value(started)?)?;
+        let reviewer = json!({"number": "2", "role": "reviewer"});
+        temp.write("session_created", "reviewer", reviewer)?;
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| {
+            spawned += 1;
+            let limiter_busy = spawned < 3;
+            std::thread::spawn(move || GateRun {
+                limiter_busy,
+                ..green_run()
+            })
+        };
+        for _ in 0..2 {
+            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            while reviews.pending["U-1"].thread.is_some() {
+                assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+                std::thread::yield_now();
+            }
+            // Before the wait is due nothing starts.
+            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            assert!(reviews.pending["U-1"].thread.is_none() && reviews.pending["U-1"].gate.is_none());
+            // Move the start of the wait into the past.
+            let review = reviews.pending.get_mut("U-1").ok_or("no review")?;
+            let desk = review.wait.as_mut().ok_or("no wait")?;
+            desk.free(RunId(7));
+            desk.busy(RunId(7), 0);
+        }
+        let mut signals = Vec::new();
+        while signals.is_empty() {
+            signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
+        assert_eq!(spawned, 3);
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let waits: Vec<_> = events.filter(|e| e.kind == "run_waits").collect();
+        let waits: Vec<_> = waits.iter().map(|e| (e.run.as_deref(), &e.data)).collect();
+        assert_eq!(waits, [(Some("7"), &Some(json!({"reason": "limiter busy"})))]);
         Ok(())
     }
 
