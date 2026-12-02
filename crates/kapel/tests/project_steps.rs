@@ -1,4 +1,4 @@
-//! A new project is registered, passes the template steps in order and then gets its first unit (R-108, R-109, R-110).
+//! A new project is registered, refuses skipped steps, passes the template steps in order and then gets its first unit (R-108, R-109, R-110).
 #![cfg(target_os = "linux")]
 
 use kapel::serve::{ServeOptions, build_driver};
@@ -126,7 +126,7 @@ fn turns(
 }
 
 #[test]
-fn a_new_project_passes_the_template_steps_and_gets_its_first_unit() -> R {
+fn a_new_project_refuses_skipped_steps_passes_the_template_steps_and_gets_its_first_unit() -> R {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-project-steps-{}", std::process::id())));
     let repo = dir.0.join("repo");
     std::fs::create_dir_all(repo.join(".kapel/template"))?;
@@ -164,6 +164,13 @@ fn a_new_project_passes_the_template_steps_and_gets_its_first_unit() -> R {
             project: "sample".into()
         }]
     );
+
+    // A later step is refused at the start.
+    for early in ["stack", "structure", "skeleton"] {
+        let refused = step(&journal, &socket, &repo, early, &env).err();
+        assert!(refused.is_some_and(|e| e.contains("refused")), "{early}");
+    }
+    assert!(data_of(&Core::open(&journal)?, "project_step_done").is_empty());
 
     // The program has no command that records the owner's word: the test writes it to the journal.
     let retelling = toml::from_str::<Retelling>(TEMPLATE[2].1)?;
