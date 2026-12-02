@@ -33,6 +33,12 @@ pub fn answered_event(a: &Answer) -> Event {
     draft_in(KAPEL_WIDE, "inbox_item_answered", Role::Owner, None, data)
 }
 
+/// The event for an item the program takes back because its cause is gone; it carries no word of the owner.
+pub fn withdrawn_event(project: &str, item_id: &str, reason: &str) -> Event {
+    let data = json!({"item_id": item_id, "reason": reason});
+    draft_in(project, "inbox_item_withdrawn", Role::Program, None, data)
+}
+
 /// Appends the new item to the journal.
 pub fn record_item(core: &mut Core, item: &InboxItem) -> Result<(), CoreError> {
     core.record(item_added_event(item)).map(drop)
@@ -41,6 +47,11 @@ pub fn record_item(core: &mut Core, item: &InboxItem) -> Result<(), CoreError> {
 /// Appends the answer to the journal.
 pub fn record_answer(core: &mut Core, a: &Answer) -> Result<(), CoreError> {
     core.record(answered_event(a)).map(drop)
+}
+
+/// Appends the withdrawal of a waiting item to the journal.
+pub fn record_withdrawal(core: &mut Core, project: &str, item_id: &str, reason: &str) -> Result<(), CoreError> {
+    core.record(withdrawn_event(project, item_id, reason)).map(drop)
 }
 
 /// Why a question could not be raised.
@@ -61,7 +72,7 @@ pub fn raise_question(core: &mut Core, inbox: &mut Inbox, q: &Question, id: &str
     Ok(route)
 }
 
-/// An item that was added to the journal and is not answered yet.
+/// An item that was added to the journal and is neither answered nor withdrawn yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingItem {
     pub id: String,
@@ -71,7 +82,7 @@ pub struct WaitingItem {
     pub waits_unit: Option<String>,
 }
 
-/// Items added and not yet answered, in journal order.
+/// Items added and not yet answered or withdrawn, in journal order.
 pub fn waiting_from_events(events: &[Recorded]) -> Vec<WaitingItem> {
     let text = |e: &Event, key: &str| {
         let value = e.data.as_ref().and_then(|d| d.get(key));
@@ -87,7 +98,7 @@ pub fn waiting_from_events(events: &[Recorded]) -> Vec<WaitingItem> {
                 title: text(e, "title"),
                 waits_unit: e.unit.clone(),
             }),
-            "inbox_item_answered" => {
+            "inbox_item_answered" | "inbox_item_withdrawn" => {
                 let id = text(e, "item_id");
                 items.retain(|i| i.id != id);
             }

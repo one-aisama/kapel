@@ -16,7 +16,7 @@ use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
-use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
 use kapel_word::{InboxItem, InboxKind};
@@ -83,6 +83,8 @@ pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>;
 /// The environment check and what it answered last.
 struct EnvGate {
     check: EnvCheck,
+    /// The device the check looks at, as its events name it.
+    device: String,
     withheld: bool,
     /// Package version and data of the withheld answer that is already in the journal.
     recorded: Option<(Option<String>, Option<Value>)>,
@@ -90,12 +92,13 @@ struct EnvGate {
 
 impl EnvGate {
     /// Asks the check and records a new withheld answer, with an inbox item of `project` when only the owner can
-    /// repair the package (R-017); true when the version is the expected one.
+    /// repair the package (R-017); true when the version is the expected one, and then such items are withdrawn.
     fn pass(&mut self, core: &mut Core, project: &str) -> bool {
         let answer = (self.check)();
         self.withheld = answer.is_some();
         let Some(event) = answer else {
             self.recorded = None;
+            withdraw_items(core, project, &self.device);
             return true;
         };
         let key = (event.package_version.clone(), event.data.clone());
@@ -140,6 +143,19 @@ fn ask_owner(core: &mut Core, item: &InboxItem) {
     }
     if let Err(error) = record_item(core, item) {
         eprintln!("kapel serve: a withheld unit is not listed in the notifications: {error}");
+    }
+}
+
+/// Withdraws the waiting package items of `project` and `device`, whose ids [`owner_item`] made.
+fn withdraw_items(core: &mut Core, project: &str, device: &str) {
+    let head = format!("environment-package-{device}");
+    let mut items = waiting_from_events(core.events_after(0));
+    // The id ends with the reason and the version; all before them must be this device, not a longer name.
+    items.retain(|w| w.project == project && w.id.rsplitn(3, '-').nth(2) == Some(head.as_str()));
+    for item in items {
+        if let Err(error) = record_withdrawal(core, project, &item.id, "the environment check passes") {
+            eprintln!("kapel serve: a notification of a repaired package is not withdrawn: {error}");
+        }
     }
 }
 
@@ -210,10 +226,11 @@ impl Driver {
         }
     }
 
-    /// Has the environment package version checked before a unit can be given out (R-083, R-037).
-    pub fn with_env_check(mut self, check: EnvCheck) -> Self {
+    /// Has the environment package version on `device` checked before a unit can be given out (R-083, R-037).
+    pub fn with_env_check(mut self, device: &str, check: EnvCheck) -> Self {
         self.env = Some(EnvGate {
             check,
+            device: device.to_string(),
             withheld: false,
             recorded: None,
         });
@@ -507,7 +524,7 @@ mod tests {
             Box::new(StandIn),
             Box::new(Tips([Some("abc"); 3].into())),
         );
-        let mut driver = driver.with_env_check(Box::new(move || answers.pop_front().flatten()));
+        let mut driver = driver.with_env_check("local", Box::new(move || answers.pop_front().flatten()));
         let held = format!("{:?}{:?}", driver.turn(&mut core), driver.turn(&mut core));
         assert!(!held.contains("Started"), "{held}");
         let events = core.events_after(0).iter();
@@ -518,39 +535,50 @@ mod tests {
     }
 
     #[test]
-    fn a_package_only_the_owner_can_repair_waits_once_in_the_inbox() {
+    fn a_package_only_the_owner_can_repair_waits_in_the_inbox_until_the_check_passes() {
         let dir = std::env::temp_dir().join(format!("kapel-drive-owner-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
-        let inputs = GiveOutInputs {
-            base_tip: None,
-            env_version_checked: true,
-            known_requirements: vec!["R-1".into()],
-        };
         let plain = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
             "who": {"role": "program"}, "device": "dev-a", "package_version": "3", "data": {"expected": 2}});
         let plain: Event = serde_json::from_value(plain).unwrap();
         let mut newer = plain.clone();
         newer.data = Some(serde_json::json!({"expected": 2, "needs_owner": "newer"}));
-        // The pass between the two forgets the recorded answer, so only the waiting item stops a second one.
-        let mut answers = VecDeque::from([Some(plain), Some(newer.clone()), None, Some(newer)]);
-        let driver = Driver::new(
-            kapel_plan::parse_plan(PLAN).unwrap(),
-            "demo".into(),
-            inputs,
-            Settings::default(),
-            Vec::new(),
-            Box::new(StandIn),
-            Box::new(Tips([Some("abc"); 4].into())),
-        );
-        let mut driver = driver.with_env_check(Box::new(move || answers.pop_front().flatten()));
-        for items in [0, 1, 1, 1] {
-            driver.turn(&mut core);
-            assert_eq!(waiting_from_events(core.events_after(0)).len(), items);
+        // An item of a device whose name only starts like the checked one.
+        let id = "environment-package-dev-a-b-newer-3";
+        let other = InboxItem::new(id, "demo", InboxKind::DeviceNeeded, "t", "dev-a-b").unwrap();
+        record_item(&mut core, &other).unwrap();
+        let first = vec![Some(plain), Some(newer.clone())];
+        // The second driver is the one after a restart.
+        let second = vec![Some(newer.clone()), None, None, Some(newer)];
+        for (answers, waiting) in [(first, vec![1, 2]), (second, vec![2, 1, 1, 2])] {
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            // A new tip each turn, so that every turn asks the check.
+            let driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                "demo".into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Tips([Some("a"), Some("b"), Some("c"), Some("d")].into())),
+            );
+            let mut answers = VecDeque::from(answers);
+            let mut driver = driver.with_env_check("dev-a", Box::new(move || answers.pop_front().flatten()));
+            for items in waiting {
+                driver.turn(&mut core);
+                assert_eq!(waiting_from_events(core.events_after(0)).len(), items);
+            }
         }
         let events = || core.events_after(0).iter().map(|r| r.event().kind.as_str());
-        assert_eq!(events().filter(|k| *k == "unit_withheld").count(), 3);
-        assert_eq!(events().filter(|k| *k == "inbox_item_added").count(), 1);
+        assert_eq!(events().filter(|k| *k == "unit_withheld").count(), 4);
+        assert_eq!(events().filter(|k| *k == "inbox_item_added").count(), 3);
+        assert_eq!(events().filter(|k| *k == "inbox_item_withdrawn").count(), 1);
+        assert_eq!(waiting_from_events(core.events_after(0))[0].id, id);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

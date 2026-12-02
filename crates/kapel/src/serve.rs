@@ -210,6 +210,7 @@ pub fn build_with(
     let rules = loaded.rules;
     let harness = LocalHarness::new(parts, next);
     let remote = remote.map(Arc::new);
+    let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
     let env_check = match &remote {
         Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
         None => crate::envcheck::driver_check(units.clone(), file.clone())?,
@@ -242,7 +243,7 @@ pub fn build_with(
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
     let driver = driver.with_stops(stops).with_creation(creation);
-    let driver = driver.with_env_check(env_check).with_folder(project);
+    let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }
 
