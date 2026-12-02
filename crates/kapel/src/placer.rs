@@ -1,9 +1,12 @@
-//! The pick of the device of a new line: the desk offers, the harness picks (R-063, R-067, R-115).
+//! The pick of the device of a new line: the desk offers, the harness picks (R-063, R-064, R-067, R-115).
 
 use kapel_device::DeviceCard;
 use kapel_device::fit::admits;
+use kapel_journal::Recorded;
+use kapel_metrics::kind;
 use kapel_runs::device::{DeviceView, Fit, fit};
 use kapel_runs::run::Requirements;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -63,11 +66,50 @@ impl Placer {
     }
 }
 
+/// R-064, R-115: per unit of the project the devices that returned its runs and were not confirmed since.
+pub fn avoided(events: &[Recorded], project: &str) -> BTreeMap<String, Vec<String>> {
+    let mut units: BTreeMap<u64, &str> = BTreeMap::new();
+    let mut avoid: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for event in events.iter().map(Recorded::event) {
+        match event.kind.as_str() {
+            kind::RUN_QUEUED if event.project == project => {
+                let run = event.run.as_deref().and_then(|r| r.parse().ok());
+                if let (Some(run), Some(unit)) = (run, event.unit.as_deref()) {
+                    units.insert(run, unit);
+                }
+            }
+            kind::RUN_RETURNED => {
+                let run = event.data.as_ref().and_then(|d| d.get("run")).and_then(Value::as_u64);
+                let unit = run.and_then(|r| units.get(&r));
+                let (Some(unit), Some(device)) = (unit, event.device.as_ref()) else {
+                    continue;
+                };
+                let devices = avoid.entry((*unit).to_owned()).or_default();
+                if !devices.contains(device) {
+                    devices.push(device.clone());
+                }
+            }
+            "device_confirmed" => {
+                for devices in avoid.values_mut() {
+                    devices.retain(|d| Some(d) != event.device.as_ref());
+                }
+                avoid.retain(|_, devices| !devices.is_empty());
+            }
+            _ => {}
+        }
+    }
+    avoid
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_device::parse_devices;
-    use kapel_runs::run::Os;
+    use kapel_core::core::Core;
+    use kapel_device::{DeviceId, parse_devices};
+    use kapel_runs::run::{Os, RunId};
+    use kapel_wire::device::device_event;
+    use kapel_wire::runevents::record_run_queued;
+    use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -153,6 +195,31 @@ mod tests {
             placer.publish(next);
             assert_eq!(placer.pick("p", "U-1")?, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn returns_are_avoided_per_unit_until_the_device_is_confirmed_again() -> R {
+        let path = std::env::temp_dir().join(format!("kapel-placer-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_queued(&mut core, "other", RunId(2), "U-2")?;
+        let a = DeviceId::new("a").map_err(|e| e.to_string())?;
+        let b = DeviceId::new("b").map_err(|e| e.to_string())?;
+        for (device, run) in [(&a, 1), (&b, 1), (&a, 2)] {
+            core.record(device_event(kind::RUN_RETURNED, device, json!({"run": run})))?;
+        }
+        let unit = |devices: &[&str]| {
+            let devices = devices.iter().map(|d| (*d).to_owned()).collect();
+            BTreeMap::from([("U-1".to_owned(), devices)])
+        };
+        assert_eq!(avoided(core.events_after(0), "p"), unit(&["a", "b"]));
+        core.record(device_event("device_confirmed", &a, json!({})))?;
+        assert_eq!(avoided(core.events_after(0), "p"), unit(&["b"]));
+        core.record(device_event(kind::RUN_RETURNED, &a, json!({"run": 1})))?;
+        assert_eq!(avoided(core.events_after(0), "p"), unit(&["b", "a"]));
+        std::fs::remove_file(&path)?;
         Ok(())
     }
 }
