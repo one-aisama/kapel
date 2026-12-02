@@ -21,8 +21,8 @@ pub fn weakening_lines(repo: &Path, base: &str, commit: &str) -> Vec<String> {
 }
 
 /// True when the journal holds an accepted weakening review of this unit and tip.
-pub fn already_reviewed(events: &[Recorded], unit: &str, commit: &str, env_version: &str) -> bool {
-    weakening_reviewed(events, unit, &Fingerprint::of(commit, env_version))
+pub fn already_reviewed(events: &[Recorded], project: &str, unit: &str, commit: &str, env_version: &str) -> bool {
+    weakening_reviewed(events, project, unit, &Fingerprint::of(commit, env_version))
 }
 
 /// The session number of the second reviewer of this unit and commit, from its start event.
@@ -138,10 +138,10 @@ mod tests {
             None,
             json!({"number": "3", "role": "reviewer"}),
         )?;
-        assert!(!already_reviewed(core.events_after(0), "U-1", &commit, "e"));
+        assert!(!already_reviewed(core.events_after(0), "p", "U-1", &commit, "e"));
         let key = ("U-1", commit.as_str(), "e");
         assert!(record_answer(&mut core, "p", key, "3", (true, "fine"))?);
-        assert!(already_reviewed(core.events_after(0), "U-1", &commit, "e"));
+        assert!(already_reviewed(core.events_after(0), "p", "U-1", &commit, "e"));
         assert!(record_answer(&mut core, "p", key, "9", (true, "fine")).is_err());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
