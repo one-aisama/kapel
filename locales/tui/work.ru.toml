@@ -3,3 +3,4 @@ background = "Процессы: задания {jobs} · в очереди {queu
 above = "↑ строк выше: {count}"
 question = "Согласование"
 answer = "ответ: {number} {option}"
+input_hint = "Текст сообщения; / открывает список команд"
