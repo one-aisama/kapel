@@ -1,6 +1,7 @@
 //! The loop's executor that starts sessions through the checks of `start_executor` (R-005, R-015, R-095).
 
 use crate::buildloop::SubcenterAsk;
+use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::sessionconn::on_connection;
 use kapel_env::coderules::CodeRules;
@@ -199,6 +200,9 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             reason: refused.error.to_string(),
             event: refused.event,
         })?;
+        if let Some(note) = rework_note(events, &self.project, unit) {
+            started.prompt = format!("{}\n\n## From the center\n{note}", started.prompt);
+        }
         on_connection(&mut started.record, &self.project, events);
         let record = &started.record;
         let starter = record.started_by.clone().unwrap_or_else(|| record.number.clone());
@@ -360,6 +364,44 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let prompts = &executor.harness.launched;
         assert_eq!(prompts.len(), 1);
         assert!(prompts.iter().all(|p| p.starts_with("Unit U-001: One\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn the_executor_prompt_ends_with_the_rework_note_of_the_center() -> R {
+        let dir = TestDir::new("sessionexec", "rework-note")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move(&mut core, "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let admitted = executor.admit("U-001", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        executor.start("U-001")?;
+        let data = json!({"outcome": "rework", "note": "check the empty case"});
+        let decision = crate::base::draft_in("p", "center_decision", Role::Center, Some("U-001"), data);
+        core.record(decision)?;
+        let admitted = executor.admit("U-001", core.events_after(0));
+        admitted.map_err(|refused| refused.reason)?;
+        executor.start("U-001")?;
+        let [plain, reworked] = executor.harness.launched.as_slice() else {
+            return Err("not two launches".into());
+        };
+        assert!(!plain.contains("## From the center"));
+        let want = format!("{plain}\n\n## From the center\ncheck the empty case");
+        assert_eq!(reworked, &want);
         Ok(())
     }
 

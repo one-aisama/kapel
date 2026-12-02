@@ -302,6 +302,7 @@
 | `crates/kapel-wire/src/centerapply.rs` | The center's decision on a case, or its give-up, written to the journal (R-119, R-091, R-099). |
 | `crates/kapel-wire/src/centerask.rs` | The center asks the owner about a unit: the decision, the inbox item and the wait (R-018, R-019, R-017). |
 | `crates/kapel-wire/src/centercase.rs` | The units that wait for the center, read from the journal (R-014, R-091, R-119). |
+| `crates/kapel-wire/src/centercutapply.rs` | The center's cut of a unit into finer ones, carried out in the journal (R-035, R-043, R-048, R-031). |
 | `crates/kapel-wire/src/centerfacts.rs` | The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091). |
 | `crates/kapel-wire/src/centerplan.rs` | The plan with the center's cuts applied: a view of the plan from the journal (R-031). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
@@ -335,6 +336,7 @@
 | `crates/kapel-wire/src/mergeapply.rs` | A merge outcome moves the merged units to Merged and the failed one to RolledBack (R-041, R-075, R-099). |
 | `crates/kapel-wire/src/mergerun.rs` | Merge run: the merge of the unit branch in a merge folder at main's tip (R-041, R-076, R-077). |
 | `crates/kapel-wire/src/mergetestmap.rs` | Test fake of a checked tree whose code map is fresh, shared by the merge tests (R-076). |
+| `crates/kapel-wire/src/metricsreport.rs` | Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/planjournal.rs` | Changes of the plan file recorded in the journal as program events (R-098). |
@@ -364,7 +366,7 @@
 | `crates/kapel-wire/src/unitdiff.rs` | The real diff of a unit, read from git (R-052, R-054). |
 | `crates/kapel-wire/src/unpinreplay.rs` | Journaled unpins are replayed onto a run list the caller built (R-137, R-099). |
 | `crates/kapel-wire/src/usageguard.rs` | Wiring of the usage threshold decision to give-out and the journal (R-039). |
-| `crates/kapel-wire/src/versions.rs` | A green snapshot gets a version number, recorded in the journal (R-080). |
+| `crates/kapel-wire/src/versions.rs` | A green snapshot gets a version number, and a restored one returns to stable (R-080, R-082). |
 | `crates/kapel-wire/src/violation.rs` | Violations of text rules recorded in the journal (R-087). |
 | `crates/kapel-wire/src/waker.rs` | Wiring of the wake decision for a waiting session to the journal (R-091). |
 | `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
@@ -385,6 +387,7 @@
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-057, R-061, R-083). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
+| `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |

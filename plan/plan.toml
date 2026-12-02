@@ -10729,7 +10729,7 @@ what = """R-058, R-077, R-015. New module kapel remotehandin.rs: fetch_remote_ti
 id = "U-899"
 item = "P-036"
 title = "the clean check of a remote unit folder"
-deps = ["U-898"]
+deps = ["U-1170"]
 files = ["crates/kapel/src/remotehandin.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel"
@@ -10819,7 +10819,7 @@ what = """R-064, R-067, R-077. New module kapel remoterun.rs: run_step(remote: &
 id = "U-908"
 item = "P-036"
 title = "the gate of a remote device: prepare, steps and Windows"
-deps = ["U-907", "U-896"]
+deps = ["U-1172", "U-896"]
 files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13614,3 +13614,59 @@ files = ["crates/kapel-metrics/src/waiting.rs", "crates/kapel-metrics/src/plan.r
 size = 90
 check = "cargo test -p kapel-metrics"
 what = """R-100, R-105. In kapel-metrics waiting.rs, EventView gains `pub project: String` (From<&Recorded> fills it from the event project). waiting_per_unit and attempts_per_unit return BTreeMap<(String, String), _> keyed by (project, unit id), and rework_share counts rework per (project, unit id), so two projects that both have a U-1 never mix. Update the EventView literals in the tests of kapel-metrics (and any other crate that builds one; grep EventView { first). Test: two projects with the same unit id and different status or run events give separate waiting times, attempts and rework counts. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. Existing checks must not be weakened."""
+
+# ---------- cut of U-898 by the center: over size: 213 lines. U-898 dropped; its draft is on unit/U-898.
+
+[[unit]]
+id = "U-1169"
+item = "P-036"
+title = "the tip of a remote unit folder is read in the judge repository"
+deps = ["U-1142"]
+files = ["crates/kapel/src/remotehandin.rs", "crates/kapel/src/remoteclone.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-058, R-077, R-015. New module kapel remotehandin.rs, from the draft: fetch_judge_tip(remote, unit, base) -> Result<HandInRead, String> as the first half of the draft's fetch_remote_tip: name and base checks (use remoteclone plain_name; make it pub(crate) if needed), every device git with the judge as repository and GIT_NO_LAZY_FETCH=1, ls-remote --symref of the folder HEAD (WrongBranch unless it shows the unit branch), tip equal to base is NoCommit, fetch into the judge, rev-parse equal to the listed tip, merge-base --is-ancestor (1 is WrongBranch, else error), the tip must be a hex commit id before it is used; returns Commit(tip). It does not touch the core. Tests (unix) with the stand-in ssh fixture of remoteclone tests (make the fixture shareable with pub(crate) in a cfg(test) module if needed): no commit; a commit is Commit(tip); another branch is WrongBranch; a history not on base is WrongBranch."""
+
+[[unit]]
+id = "U-1170"
+item = "P-036"
+title = "the hand-in commit of a remote folder reaches the core repository"
+deps = ["U-1169"]
+files = ["crates/kapel/src/remotehandin.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-058, R-077. In remotehandin.rs add, from the draft: fetch_remote_tip(remote, repo, scratch, unit, base): fetch_judge_tip, then for Commit(tip): on the device `git -C <judge> bundle create -q - <base>..refs/heads/unit/<unit>`; write the bytes to a new file in scratch (removed afterwards, also on error); on the core `git -C repo fetch -q --no-tags <file> +refs/heads/unit/<unit>:refs/heads/unit/<unit>`; the core branch must then be exactly the tip, else error. Other answers pass through. Test: a commit made in the remote folder arrives in the core repository at the tip, the scratch file is gone."""
+
+# ---------- cut of U-907 by the center: over size: 162 lines. U-907 dropped; its draft is on unit/U-907.
+
+[[unit]]
+id = "U-1171"
+item = "P-036"
+title = "the sandbox prefix of a remote Linux device"
+deps = ["U-906", "U-1142"]
+files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-077, R-053. New module kapel remoterun.rs, from the draft: sandbox_prefix(remote, folder) -> Option<String>: ask the device its home (printf %s of HOME), make cargo home <root>/<project>.cargo and build <root>/<project>.build with mkdir -p, build sandbox_words, and run `timeout -k 5 30 <wrap> true` through linux_script; unless it exits 0 the answer is None (never unsandboxed); otherwise the quoted wrap words ready to precede a command. Any ssh error is None. Tests (unix) with a stand-in ssh that answers by the content of the command: a good sandbox gives the prefix; a failing probe gives None; a lost connection gives None; the probe is sent before anything else runs."""
+
+[[unit]]
+id = "U-1172"
+item = "P-036"
+title = "a run step on a remote Linux device under its limiter"
+deps = ["U-1171"]
+files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-064, R-067. In remoterun.rs add, from the draft, run_step(remote, folder, step) -> Option<i32> with the outcome rules of kapel-runs local.rs exit_of: timeout_secs 0 is None; sandbox_prefix else None; a heavy step gets the device's limiter prefix first: `<limiter...> timeout -k 5 <secs> <wrap> bash -c <run>`, quoted through linux_script, run from the folder; ssh limit is the timeout plus 120 s; None for an ssh error, 124, 129..=192 and the busy code when the limiter was used. Tests with the same kind of stand-in: green and red; 124 and a signal code; busy code; the limiter words come first only for a heavy step; zero timeout sends nothing."""
+
+# ---------- units added by a sub-center for item P-036: SC-72: urgent, git reads must not depend on the language of the machine (asked by the center)
+
+[[unit]]
+id = "U-1173"
+item = "P-036"
+title = "remote clone: every git the product runs speaks English"
+deps = []
+files = ["crates/kapel/src/remoteclone.rs"]
+size = 40
+check = "cargo test -p kapel remoteclone"
+what = """R-015, R-077; urgent, fixes two tests that are red in other gates (checked_names_the_git_words_and_the_stderr, the_clone_is_on_the_unit_branch_at_base_with_exact_bytes_config_and_identity). On a machine with a non-English locale git prints its errors in that language, while the product reads them. In crates/kapel/src/remoteclone.rs: RemoteRepo::git always adds the env entries LC_ALL=C and LANG=C (before the caller's env; the command_line builders already quote env for Linux and Windows), and core_git sets LC_ALL=C and LANG=C on its Command. Keep every check of the tests as it is. The test Fixture::new removes its folder first when it exists (a stale one of a killed run with the same process number), so create never meets an existing folder. Prove it: run `LC_ALL=ru_RU.UTF-8 LANG=ru_RU.UTF-8 cargo test -p kapel remoteclone` through the build helper at least 5 times in a row, all green; say the counts in the summary. Add a test that git run through RemoteRepo::git under LC_ALL=ru_RU.UTF-8 in the test process still prints the English words (the not a git command error)."""

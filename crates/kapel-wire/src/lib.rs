@@ -9,6 +9,7 @@ pub mod centeranswer;
 pub mod centerapply;
 pub mod centerask;
 pub mod centercase;
+pub mod centercutapply;
 pub mod centerfacts;
 pub mod centerplan;
 pub mod centerturn;
@@ -44,6 +45,7 @@ pub mod mergeapply;
 pub mod mergerun;
 #[cfg(test)]
 pub mod mergetestmap;
+pub mod metricsreport;
 pub mod pick;
 pub mod plan;
 pub mod planjournal;

@@ -1,0 +1,118 @@
+//! Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105).
+
+use kapel_journal::Recorded;
+use kapel_metrics::{
+    EventView, MetricId, MetricValue, Window, attempts_per_unit, failed_release_share, green_share, guard_triggers,
+    items_without_parent, mean_recovery, owner_appeals, plan_growth, plan_volatility, rework_share, run_times,
+    short_run_waiting, waiting_per_unit,
+};
+use std::collections::BTreeMap;
+
+/// One metric with its values: the key is empty for a single value, else the unit, device, project, check or role.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetricRow {
+    pub id: MetricId,
+    pub values: BTreeMap<String, MetricValue>,
+}
+
+fn row(id: MetricId, values: impl IntoIterator<Item = (String, MetricValue)>) -> MetricRow {
+    MetricRow {
+        id,
+        values: values.into_iter().collect(),
+    }
+}
+
+fn single(id: MetricId, value: MetricValue) -> MetricRow {
+    row(id, [(String::new(), value)])
+}
+
+/// The twelve metrics of the unit, from the journal events only; an empty journal gives `NoData` rows.
+pub fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, window: Window) -> Vec<MetricRow> {
+    let views: Vec<EventView> = events.iter().map(EventView::from).collect();
+    let count = |n: u64| MetricValue::Number(n as f64);
+    let per_unit = |id, map: BTreeMap<String, f64>| row(id, map.into_iter().map(|(k, v)| (k, MetricValue::Number(v))));
+    let waits = waiting_per_unit(&views, now_ms).into_iter().map(|(k, v)| (k, v as f64));
+    let repeats = attempts_per_unit(&views).into_iter().map(|(k, v)| (k, f64::from(v)));
+    let short = short_run_waiting(&run_times(events), short_limit_secs.saturating_mul(1000));
+    let rows = vec![
+        per_unit(MetricId::UnitWaiting, waits.collect()),
+        single(MetricId::ShortRunWaiting, short),
+        per_unit(MetricId::Repeats, repeats.collect()),
+        single(MetricId::ReworkShare, rework_share(&views)),
+        single(MetricId::MainGreenShare, green_share(&views, now_ms)),
+        single(MetricId::FailedReleaseShare, failed_release_share(&views)),
+        single(MetricId::RecoveryTime, mean_recovery(&views)),
+        single(MetricId::PlanVolatility, plan_volatility(&views, window)),
+        single(MetricId::ItemsWithoutParent, count(items_without_parent(&views))),
+        single(
+            MetricId::PlanGrowth,
+            MetricValue::Number(plan_growth(&views, window) as f64),
+        ),
+        single(MetricId::OwnerAppeals, count(owner_appeals(&views, window))),
+        single(MetricId::GuardTriggers, count(guard_triggers(&views, window))),
+    ];
+    rows.into_iter()
+        .map(|r| match (events.is_empty(), r.values.is_empty()) {
+            (false, false) => r,
+            _ => single(r.id, MetricValue::NoData),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_journal::{Event, Journal, read_all};
+    use serde_json::{Value, json};
+    use std::error::Error;
+
+    const ALL: Window = Window {
+        from_ms: 0,
+        to_ms: u64::MAX,
+    };
+
+    fn ev(kind: &str, extra: Value) -> Value {
+        let mut e = json!({"kind": kind, "project": "p", "who": {"role": "program"}});
+        if let (Some(o), Some(x)) = (e.as_object_mut(), extra.as_object()) {
+            o.extend(x.clone());
+        }
+        e
+    }
+
+    fn written(name: &str, events: Vec<Value>) -> Result<Vec<Recorded>, Box<dyn Error>> {
+        let dir = TestDir::new("metricsreport", name)?;
+        let path = dir.join("journal.jsonl");
+        let mut journal = Journal::open(&path)?;
+        for (seq, mut e) in (1u64..).zip(events) {
+            e["seq"] = seq.into();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            journal.append(serde_json::from_value::<Event>(e)?)?;
+        }
+        Ok(read_all(&path)?.events)
+    }
+
+    fn value(rows: &[MetricRow], id: MetricId, key: &str) -> Option<MetricValue> {
+        rows.iter().find(|r| r.id == id)?.values.get(key).copied()
+    }
+
+    #[test]
+    fn unknown_main_state_is_not_checked() -> Result<(), Box<dyn Error>> {
+        let main = |s: &str| ev("main_state", json!({"data": {"state": s}}));
+        let recs = written("unknown", vec![main("green"), main("unknown")])?;
+        let now = recs.last().map_or(0, Recorded::at_ms) + 1000;
+        let rows = report_core(&recs, now, 3600, ALL);
+        assert_eq!(
+            value(&rows, MetricId::MainGreenShare, ""),
+            Some(MetricValue::NotChecked)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn empty_journal_gives_no_data_rows() {
+        let rows = report_core(&[], 1000, 3600, ALL);
+        assert_eq!(rows.len(), 12);
+        assert!(rows.iter().all(|r| r.values.get("") == Some(&MetricValue::NoData)));
+    }
+}
