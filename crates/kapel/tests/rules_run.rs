@@ -4,6 +4,9 @@
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
+use kapel_env::violation::{FoundBy, Violation};
+use kapel_wire::keeperwire::after_violation;
+use kapel_wire::violation::record_violation;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,7 +123,7 @@ fn served(
     files: &[(&str, &str)],
     kind: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    Ok(served_events(name, extra, files, (1, ""))?
+    Ok(served_events(name, extra, files, (1, ""), "")?
         .iter()
         .rev()
         .find(|e| e.kind == kind)
@@ -128,12 +131,13 @@ fn served(
         .unwrap_or_default())
 }
 
-/// Serves a project as above for `secs`, or until an event of kind `stop` is journaled; gives the journal's events.
+/// Serves a project as above (journal seeded with a rule the keeper accepted with check `accepted`, if any) for `secs`, or until an event of kind `stop` is journaled; gives the journal's events.
 fn served_events(
     name: &str,
     extra: &str,
     files: &[(&str, &str)],
     (secs, stop): (u64, &str),
+    accepted: &str,
 ) -> Result<Vec<kapel_journal::Event>, Box<dyn std::error::Error>> {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
     let repo = dir.0.join("repo");
@@ -163,6 +167,11 @@ fn served_events(
         .arg(&claude);
     assert!(sh.status()?.success());
     let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    for _ in 0..2 * usize::from(!accepted.is_empty()) {
+        let found = Violation::new("seeded", "a.txt", "executor", FoundBy::Review).map_err(|e| format!("{e:?}"))?;
+        record_violation(&mut core, "sample", &found)?;
+        after_violation(&mut core, "sample", "seeded", Some(accepted))?;
+    }
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),
@@ -210,7 +219,7 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
         |id: &str| format!(r#"[{{"id": "{id}", "scope": "project_only", "text": "Never frobnicate the widgets."}}]"#);
     let (one, two) = (text("r-1"), text("r-2"));
     let files = [("rules.json", one.as_str()), ("more.json", two.as_str())];
-    let events = served_events("nodone", "", &files, (60, "gate_result"))?;
+    let events = served_events("nodone", "", &files, (60, "gate_result"), "")?;
     let gate = events
         .iter()
         .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));
@@ -227,12 +236,30 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
 
 #[test]
 fn a_reported_violation_is_journaled_and_planned() -> R {
-    let events = served_events("violated", "", &[("rules.json", RULES)], (60, "rule_item_added"))?;
+    let events = served_events("violated", "", &[("rules.json", RULES)], (60, "rule_item_added"), "")?;
     let kind = |kind: &str| events.iter().find(|e| e.kind == kind).and_then(|e| e.data.clone());
     assert!(
         kind("rule_violated").is_some_and(|d| d["rule"] == "own-1"),
         "{events:?}"
     );
     assert!(kind("rule_item_added").is_some_and(|d| d["parent"] == json!(["own-1"])));
+    Ok(())
+}
+
+#[test]
+fn an_accepted_failing_check_keeps_the_unit_from_done() -> R {
+    let events = served_events("keeper", "", &[("rules.json", RULES)], (60, "gate_result"), "false")?;
+    let gate = events
+        .iter()
+        .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));
+    let data = gate.and_then(|e| e.data.clone()).unwrap_or_default();
+    assert!(data["outcome"] == "red", "{data}");
+    assert!(
+        data["failed_steps"].to_string().contains("rules keeper seeded"),
+        "{data}"
+    );
+    let merged =
+        |e: &&kapel_journal::Event| e.kind == "status" && e.data.as_ref().is_some_and(|d| d["status"] == "merged");
+    assert!(events.iter().find(merged).is_none());
     Ok(())
 }

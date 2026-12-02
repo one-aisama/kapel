@@ -12,7 +12,7 @@ use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_project::rulessource::OwnRules;
 use kapel_runs::local::Step;
-use kapel_wire::keeperwire::after_violation;
+use kapel_wire::keeperwire::{accepted_checks, after_violation};
 use kapel_wire::rulereport::{apply, parse};
 use kapel_wire::rulescheck::{change_core_limit, recheck_rules_core};
 use serde::Deserialize;
@@ -145,6 +145,19 @@ pub fn rules_steps(project: &str, events: &[Recorded]) -> Vec<Step> {
         .iter()
         .filter(|(kind, _)| red(kind))
         .map(|(_, name)| step(name))
+        .collect()
+}
+
+/// One step per check the rules keeper accepted for the project, run like the system checks (R-094).
+pub fn keeper_steps(project: &str, events: &[Recorded], timeout_secs: u64) -> Vec<Step> {
+    accepted_checks(events, project)
+        .into_iter()
+        .map(|(rule, run)| Step {
+            name: format!("rules keeper {rule}"),
+            run,
+            heavy: true,
+            timeout_secs,
+        })
         .collect()
 }
 
