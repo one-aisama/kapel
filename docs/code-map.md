@@ -304,7 +304,7 @@
 | `crates/kapel-tui/src/pages/card/jobs.rs` | Stub of the jobs tab of the card page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/card/sessions.rs` | Stub of the sessions tab of the card page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/card/settings.rs` | Stub of the settings tab of the card page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/card/state.rs` | The State tab of the project card: sessions by state and token use by model (R-127). |
+| `crates/kapel-tui/src/pages/card/state.rs` | The State tab of the project card: sessions by state, token use by model and the project block (R-127). |
 | `crates/kapel-tui/src/pages/card/structure.rs` | Stub of the structure tab of the card page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/connect.rs` | Connect page: the page dispatches by tab to devices and harnesses (R-120). |
 | `crates/kapel-tui/src/pages/connect/devices.rs` | Stub of the devices tab of the connect page; its content comes in a later unit. |
