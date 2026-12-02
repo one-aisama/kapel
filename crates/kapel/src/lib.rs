@@ -11,6 +11,7 @@ pub mod devcheck;
 pub mod devdesk;
 pub mod devloss;
 pub mod devpool;
+pub mod devprobe;
 pub mod drive;
 pub mod envcheck;
 pub mod feed;

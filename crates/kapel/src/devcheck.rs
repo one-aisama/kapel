@@ -26,9 +26,17 @@ pub fn check_local_device(claude: &str, project: &str) -> Result<String, String>
 
 /// The version of a program that exits with success within the limit; `None` when it is not present.
 fn probe(command: &str, flag: &str, limit: Duration) -> Option<String> {
+    let output = run_within(Command::new(command).arg(flag), limit)?;
+    let text = output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let mut words = text.iter().flat_map(|t| t.split_whitespace());
+    let version = words.find(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    Some(version.unwrap_or("0").to_string())
+}
+
+/// The standard output and error of a command that exits with success within the limit.
+pub(crate) fn run_within(command: &mut Command, limit: Duration) -> Option<[Vec<u8>; 2]> {
     let started = Instant::now();
-    let mut child = Command::new(command)
-        .arg(flag)
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -40,14 +48,10 @@ fn probe(command: &str, flag: &str, limit: Duration) -> Option<String> {
         return None;
     }
     // A process left behind may hold a pipe open: the wait for the output is bounded too.
-    let output = output.map(|o| {
+    Some(output.map(|o| {
         o.recv_timeout(limit.saturating_sub(started.elapsed()))
             .unwrap_or_default()
-    });
-    let text = output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let mut words = text.iter().flat_map(|t| t.split_whitespace());
-    let version = words.find(|w| w.starts_with(|c: char| c.is_ascii_digit()));
-    Some(version.unwrap_or("0").to_string())
+    }))
 }
 
 /// Reads a pipe to its end on a thread of its own and sends the bytes.
