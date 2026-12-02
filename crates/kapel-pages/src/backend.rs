@@ -8,7 +8,8 @@ use crate::{
 use kapel_core::core::Core;
 use kapel_core::pages::{Pages, Refusal};
 use kapel_link::{
-    Action, DeviceRow, Done, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings, Query,
+    Action, DeviceRow, Done, Health, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings,
+    Query,
 };
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
@@ -113,6 +114,9 @@ impl<L: Live> Backend<L> {
             }
             (Query::Settings, _) => Page::Settings(tuisettings::rows(events)),
             (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
+            (Query::Health, _) => Page::Health(Health {
+                journal_fault: core.journal_fault().map(str::to_string),
+            }),
             _ => return Err(Refusal::Unavailable("not served yet".to_string())),
         })
     }
