@@ -555,6 +555,7 @@ dependencies = [
  "kapel-merge",
  "kapel-metrics",
  "kapel-model",
+ "kapel-pages",
  "kapel-plan",
  "kapel-project",
  "kapel-reqs",
