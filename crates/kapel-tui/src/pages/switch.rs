@@ -75,6 +75,13 @@ fn page_of(app: &App) -> (Vec<Row>, Vec<String>) {
     build(&app.source.sessions(), &projects)
 }
 
+/// The position of the current session among the selectable rows; the first one when it has no row.
+pub fn position(app: &App) -> usize {
+    let ids = page_of(app).1;
+    let at = ids.iter().position(|id| Some(id) == app.session.as_ref());
+    at.unwrap_or(0)
+}
+
 /// The page.
 pub struct Switch;
 
@@ -107,7 +114,7 @@ impl PageImpl for Switch {
 mod tests {
     use super::*;
     use crate::draw::rows::Kind;
-    use crate::shot::{ctrl, press, sample_app};
+    use crate::shot::{ctrl, press, render_text, sample_app};
     use ratatui::crossterm::event::KeyCode;
 
     #[test]
@@ -152,5 +159,19 @@ mod tests {
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_deref(), Some("cart"));
+    }
+
+    #[test]
+    fn the_picker_opens_on_the_current_session_and_enter_changes_the_place() {
+        let mut app = sample_app();
+        app.open_session("cart");
+        ctrl(&mut app, 's');
+        assert_eq!(app.win().map(|w| w.sel), Some(1));
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+        assert!(app.stack.is_empty());
+        assert_eq!(app.session.as_deref(), Some("restore"));
+        let text = render_text(&mut app, 160, 48);
+        let top = text.lines().find(|l| !l.is_empty()).unwrap_or_default();
+        assert!(top.contains("desk-linux ~/wt/restore"), "{top}");
     }
 }
