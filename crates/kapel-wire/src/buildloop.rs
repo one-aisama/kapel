@@ -280,7 +280,7 @@ pub fn step(
         Signal::Rework { unit } => {
             refuse_archived(core, ctx.project)?;
             let events = core.events_after(0);
-            if !is_running(events, ctx.project, &unit) || open_run(events, &unit).is_some() {
+            if !is_running(events, ctx.project, &unit) || open_run(events, ctx.project, &unit).is_some() {
                 return Err(LoopError::NotRunning(unit));
             }
             let stop = core.batch(|core| check_usage(core, reading, ctx.settings, ctx.running_subcenters))?;

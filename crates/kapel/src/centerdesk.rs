@@ -4,7 +4,7 @@ use crate::centerlaunch::{CenterParts, launch_center};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
 use kapel_journal::Event;
-use kapel_plan::UsageReading;
+use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::give_up;
 use kapel_wire::centercase::{Case, open_cases};
@@ -27,6 +27,11 @@ impl CenterDesk {
             stop_percent,
             open: None,
         }
+    }
+
+    /// Replaces the plan the desk reads its cases from.
+    pub fn replan(&mut self, plan: &PlanFile) {
+        self.parts.plan = plan.clone();
     }
 
     /// Calls the center for the first open case, unless it is busy, absent or the usage is too high.

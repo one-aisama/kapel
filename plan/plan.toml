@@ -11589,7 +11589,7 @@ what = """R-120, R-125, R-127: new modules crates/kapel-pages/src/live.rs and ba
 id = "U-983"
 item = "P-037"
 title = "Owner action: answer a notification"
-deps = ["U-982"]
+deps = ["U-1198"]
 files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -13059,7 +13059,7 @@ what = """R-094. In wire_rules.rs: when feed.rs builds the gate steps of a unit,
 id = "U-1118"
 item = "P-044"
 title = "kapel serve: red system checks count as triggers and did-not-help commands are applied"
-deps = ["U-1117", "U-1111"]
+deps = ["U-1117", "U-1195"]
 files = ["crates/kapel/src/wire_help.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/help_run.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13234,7 +13234,7 @@ what = """R-054. Wire the separate review into the local run. In the pending rev
 id = "U-1134"
 item = "P-018"
 title = "kapel: end-to-end test of the weakening review"
-deps = ["U-1133"]
+deps = ["U-1203"]
 files = ["crates/kapel/tests/weakening.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -13256,7 +13256,7 @@ what = """R-078, R-049, R-079, R-099. New module kapel-wire/src/fullrun.rs, jour
 id = "U-1136"
 item = "P-008"
 title = "kapel: the full run of a snapshot as a real run with reuse of the same input"
-deps = ["U-1135"]
+deps = ["U-1200"]
 files = ["crates/kapel/src/fullrunjob.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13465,7 +13465,7 @@ what = """R-141. In centerturn.rs, for the cases that are not NoConnection or Ke
 id = "U-1155"
 item = "P-005"
 title = "a changed check of the unit's system changes the gate fingerprint"
-deps = ["U-1133"]
+deps = ["U-1203"]
 files = ["crates/kapel-wire/src/gatefp.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/reviews.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire -p kapel"
@@ -13858,3 +13858,147 @@ files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/systemgat
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-100. Only tests: in gateresult.rs, systemgate.rs, gatepath.rs, skeletongate.rs, mergerun.rs, mergeapply.rs, giveout.rs, mergeadmit.rs, lifecycle_tests.rs, lifecycle_system_tests.rs and crates/kapel-wire/tests/loop.rs replace every test call of status::record_move by record_move_in with the project the test already uses ("demo" or the like), and every test State::from_events(..).status(id) by status_in(project, id). No production change. If a file also appears in another unit of item P-041 that is not merged yet, leave that file out and name it in the summary. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+# ---------- units added by a sub-center for item P-041: SC-76: project keying, last stages
+
+[[unit]]
+id = "U-1192"
+item = "P-041"
+title = "Callers of the unit list build the status map of one project"
+deps = ["U-1190", "U-1185"]
+files = ["crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/mergeapply.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel-wire && cargo test -p kapel"
+what = """R-100. Core::units() lists one entry per (project, unit id) and UnitView has a `project` field. Every caller that turns the list into a map by unit id or looks a unit up by id must now take only the entries of its project: pick::statuses (give_out_ready passes ctx.project), giveout::give_out_next facts, mergeapply::finish_and_give_out, and crates/kapel/src/feed.rs (the queued-unit search, with parts.project.name). Add the project parameter where a function has none; update callers and tests. Test: two projects share U-1 with different statuses; give-out of one project is decided from its own status only. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id; no compatibility with old journals. Existing checks must not be weakened."""
+
+[[unit]]
+id = "U-1193"
+item = "P-041"
+title = "Switch status moves to the project key and remove the project-blind functions"
+deps = ["U-1192", "U-1179", "U-1180", "U-1181", "U-1182", "U-1183", "U-1184", "U-1186", "U-1187", "U-1188", "U-1189", "U-1191"]
+files = ["crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/base.rs", "crates/kapel-journal/src/state.rs"]
+size = 100
+check = "cargo test -p kapel-wire && cargo test -p kapel-journal"
+what = """R-100. Last stage of the keying. status::record_move_in and status_event callers read the current status with State::status_in(project, unit); delete status::record_move, status::status_event and base::draft (everything uses the _in forms); in kapel-journal State delete the project-blind unit, status and last_move_ms and the map behind them (the project-keyed ones stay; rename nothing). Fix every remaining caller the compiler names (grep the whole workspace: crates/kapel, kapel-project, kapel-sessions too, and code other sub-centers added meanwhile), using the project the code already has. Tests that wrote with the old functions use the _in forms with their project. Keep the unit small: if it does not fit, commit what you have and propose the cut. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id; no compatibility with old journals. Existing checks must not be weakened."""
+
+# ---------- cut of U-1111 by the center: over the size limit (199 lines). U-1111 dropped; its draft is on unit/U-1111.
+
+[[unit]]
+id = "U-1194"
+item = "P-044"
+title = "kapel-wire: check triggers and did-not-help marks are journaled"
+deps = ["U-1109"]
+files = ["crates/kapel-wire/src/helpwire.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-089, R-097. New module helpwire.rs. record_trigger(core, project, check) records check_triggered {check}. mark_not_helped(core, project, check, reason, role, cause: Option<u64>) refuses a blank reason and more marks than recorded triggers of the check in that project (nothing recorded; counts from kapel_metrics::check_counts over the project's events) and records check_marked {check, reason}; no owner inbox record is ever written. Tests on a real journal: a mark after a trigger is recorded and counted by check_counts; a blank reason and a mark without a trigger record nothing; no inbox event appears."""
+
+[[unit]]
+id = "U-1195"
+item = "P-044"
+title = "kapel-wire: a check with too many did-not-help marks is switched off with a record"
+deps = ["U-1194"]
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-089. In helpwire.rs add judge(core, project, check, limit_percent: u32) -> after a mark: builds helpcount::CheckStats from the journal counts, finds the element of that id among the checks of the systems in the journal (systemword::systems_from_journal), evaluates with helpcount::evaluate. SwitchOff: switch the element off with SystemStore::switch_element (Actor::Center), journal its system_changed event the way other system changes are journaled in this crate, and record the check_switched_off record. SecurityProtected: record security_check_needs_fix only. A check already disabled is not switched again. mark_not_helped calls judge with helpcount::DEFAULT_LIMIT_PERCENT. Tests: 11 marks of 100 triggers switch a quality check off with a record and system_checks no longer lists it; 10 of 100 does nothing; a security check stays on and gets the needs-fix record."""
+
+# ---------- units added by a sub-center for item P-043: SC-82: the revert branch must work with older git (Windows)
+
+[[unit]]
+id = "U-1196"
+item = "P-043"
+title = "kapel-wire: the revert branch works with the git versions Kapel meets"
+deps = []
+files = ["crates/kapel-wire/src/rollbackbranch.rs"]
+size = 80
+check = "cargo test -p kapel-wire rollbackbranch"
+what = """R-082, defect of U-1101: git merge-tree with --merge-base is refused by older git (the Windows device) so both tests fail there. Replace it in revert_branch by a form every git of the last years has: make a temporary detached worktree of the main tip in a new folder under the system temp folder (hooks off as in mergerun::prepare_merge), run git merge-recursive <bad_commit> -- HEAD <good_commit> in it (exit status 1 with unmerged files is a conflict; any other failure is a git error), then git write-tree, commit-tree with parent tip as now, update-ref as now, and always remove the worktree (worktree remove --force, then prune). A conflict still creates no branch. Keep all other behaviour, names and tests; the two existing tests must pass on Linux and Windows (the verification on Windows is the center's: wincheck.sh test -p kapel-wire rollbackbranch)."""
+
+# ---------- cut of U-982 by the center: over the size limit (about 170 lines, limit 150). U-982 dropped; its draft is on unit/U-982.
+
+[[unit]]
+id = "U-1197"
+item = "P-037"
+title = "Pages backend: the Live hook and the page queries read from the journal"
+deps = ["U-1163", "U-978", "U-1145", "U-980", "U-981"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-120, R-125, R-127: new modules crates/kapel-pages/src/live.rs and backend.rs (kapel-runs as dependency if used). live.rs: `pub trait Live: Send` with default methods: plan(&mut self, project:&str) -> Option<kapel_plan::PlanFile> (None); asks(&mut self, session:&str) -> Vec<kapel_link::Ask> (empty); machines(&mut self) -> Vec<kapel_link::Machine> (empty); folders(&mut self, device:&str, path:&str) -> Result<kapel_link::Folders, Refusal> (Unavailable with a short reason); outside(&mut self, project:&str) -> Vec<String> (empty). `pub struct NoLive;` implements it. Refusal is kapel_core::pages::Refusal. backend.rs: `pub struct Backend<L: Live> { pub live: L, pub list: kapel_runs::list::RunList }` with new(live), and `pub fn page_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Result<Page, Refusal>` dispatching only these queries in this part: Projects (projects::project_rows), ProjectSessions and Sessions (tree; outside filled from live per project), ProjectState and ProjectInfo (card), ProjectStructure (structure with live.plan; none: Unavailable "no plan for this project"), ProjectJobs (jobs::jobs). Every other query answers Unavailable "not served yet". A query for an unregistered project is Refused. Tests use a Core on a temp journal. Test: with a registered project, Projects answers; an unknown project is refused; ProjectStructure without a plan is unavailable. Draft: the dropped unit's code is on branch unit/U-982 (`git show unit/U-982:crates/kapel-pages/src/backend.rs`); take only this part."""
+
+[[unit]]
+id = "U-1198"
+item = "P-037"
+title = "Pages backend: processes, project settings, connect, systems, notifications and folders"
+deps = ["U-1197"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-120, R-125, R-124, R-137, R-138: crates/kapel-pages/src/backend.rs: page_at answers the rest of the queries except Settings and NewProjectChoices (later units, they stay Unavailable): Processes = live.machines() plus jobs::jobs(events, None); an empty machine list is filled from connect::devices (name, state, other fields None); ProjectSettings = archive::archived, current_system, the names of systems that are not archived (connect::systems), connect::connections; Devices, Connections, Systems (a systems error is Refused with its text); Notifications = notices::notifications, with the questions of a session item filled from live.asks when its kind is Question; Folders = live.folders. Tests use a Core on a temp journal. Test: Processes, ProjectSettings and Notifications answer on a journal with a registered project, a withdrawn device and one open inbox item. Draft: the dropped unit's code is on branch unit/U-982; take only this part."""
+
+# ---------- cut of U-1135 by the center: SC-80: over the size limit (208 lines). U-1135 dropped; its draft is on unit/U-1135.
+
+[[unit]]
+id = "U-1199"
+item = "P-008"
+title = "kapel-wire: full run events, writers and the fold of the journal"
+deps = ["U-1177"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-078, R-049, R-079, R-099. New module kapel-wire/src/fullrun.rs, journal only, no processes. Program events: snapshot_taken {number, head, units}, snapshot_green {number, head, units, reused}, snapshot_red {number, head, units}, full_run_no_result {number, head, units}; commit = head. Writers for each (numbers continue from the journal), and a fold over the events giving: merged, the effective merges in order as (unit, merge commit, old commit), taken from the main_move_started events (data units/old/new, written by admit_and_move) that are not followed by a main_move_failed of the same new commit; awaiting, those whose unit's status is Merged now and that no snapshot_red names as unresolved; last_green_head (head of the latest snapshot_green); since_green, the merges after the one that ends at last_green_head (all merges when none); open_red, the latest snapshot_red that has no later unit_rolled_back event with the same data.snapshot number. Tests on a real journal: a failed move is no merge; green updates last_green_head and since_green; a red is open until unit_rolled_back of its number. Draft: the dropped unit's code is on branch unit/U-1135 (`git show unit/U-1135:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1200"
+item = "P-008"
+title = "kapel-wire: take one snapshot of all awaiting merges"
+deps = ["U-1199"]
+files = ["crates/kapel-wire/src/fullrun.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-078, R-049. In kapel-wire/src/fullrun.rs add take_snapshot(core or fold, ...) using kapel_merge::snapshot::Tracker (its pub fields) for the one-run-at-a-time rule: from the fold it takes ONE snapshot holding all awaiting units with head = the newest awaiting merge, or nothing when there is none, a run is going, or a red is open; its number continues from the journal and the Tracker is kept in step with it. Test: three merges make one snapshot with all three; nothing while a red is open. Draft: the dropped unit's code is on branch unit/U-1135 (`git show unit/U-1135:<path>`); take only this part."""
+
+# ---------- cut of U-1133 by the center: SC-80: over the size limit (250 lines). U-1133 dropped; its draft is on unit/U-1133.
+
+[[unit]]
+id = "U-1201"
+item = "P-018"
+title = "kapel: the logic of the separate weakening review of a commit"
+deps = ["U-1161"]
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-054. New module crates/kapel/src/wire_weakening.rs, logic only, not hooked into reviews.rs yet: from the unit's change (kapel_wire::unitdiff::read_unit_change(repo, base, commit)) and codegate::find_weakenings it says whether the tests are weakened, gives one text line per weakening, finds whether the journal already has a weakening_review for this unit and tip (Fingerprint::of(commit, env_version)), reads the session number of the second reviewer from the weakening_review_started event, and turns its answer into a gate Verdict with kapel_wire::reviewfacts::unit_verdict and records it with kapel_wire::codegate::record_weakening_review. A diff that cannot be read means 'no second review' (today's behavior). Unit tests on a real journal and a small repository for each function. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1202"
+item = "P-018"
+title = "kapel: a commit that weakens tests waits for its separate review"
+deps = ["U-1201"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-054. Hook wire_weakening into crates/kapel/src/reviews.rs (small edit): when gate result and the ordinary verdict are both there and it accepted, and the tests are weakened with no weakening review for the tip, do not give Gated yet: give Signal::WeakeningReview once (pending fields asked and second); the answer of the second reviewer is routed by its session number in answer() (the ordinary reviewer's number cannot answer for it), recorded, and then Gated is given with the ordinary verdict. An unreadable answer, a dropped second reviewer or a rejected start ends the review like the ordinary ones do (never a pass); waits_for_review covers the second reviewer. Test: waits and asks once. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1203"
+item = "P-018"
+title = "kapel: tests of the second reviewer's answer"
+deps = ["U-1202"]
+files = ["crates/kapel/src/reviews.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-054. Tests in crates/kapel/src/reviews.rs (or a tests module it already has) on a real journal and a small repository: an accepted answer of the second reviewer records the weakening review and gives Gated; the ordinary reviewer's number cannot answer for the second one; a failed answer never opens the weakened tests step. Draft: the dropped unit's code is on branch unit/U-1133 (`git show unit/U-1133:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-013: SC-80: the stop tests survive a long stall on Windows
+
+[[unit]]
+id = "U-1204"
+item = "P-013"
+title = "kapel: the stop tests' stand-in waits longer than a loaded Windows machine stalls"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 5
+check = "cargo test -p kapel --lib stop"
+what = """R-116. On Windows main was red once in stop::tests::a_close_without_an_answer_fails with the error code 10060 (a timed out read or accept after the stand-in's 5 second PATIENCE). The failure was not reproduced on Windows (the stop tests alone, and the whole kapel library tests twice, pass); a failure needs both sides of the test to time out, so the machine stalled for more than 5 seconds under load. In crates/kapel/src/stop.rs tests raise PATIENCE (the longest the stand-in waits for a connection or for the end of one, and the stop's wait where it must not expire) from 5 seconds to 30 seconds; PATIENCE is only an upper bound, the tests that expect the wait to expire keep SHORT (200 ms), so what the tests check does not change. Check that every assertion that compares an elapsed time to PATIENCE still holds (no_answer_within_the_wait_fails_with_nothing_on_stdout asserts elapsed < PATIENCE, which is still true). No product code changes."""

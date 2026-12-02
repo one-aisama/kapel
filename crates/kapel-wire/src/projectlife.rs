@@ -93,7 +93,7 @@ pub fn archive_project(
         let mut left_queue = Vec::new();
         let state = State::from_events(core.events_after(0));
         for unit in project_units(core.events_after(0), project) {
-            if state.status(&unit) == Some(UnitStatus::InMergeQueue) {
+            if state.status_in(project, &unit) == Some(UnitStatus::InMergeQueue) {
                 leave_merge_queue(core, project, &unit)?;
                 left_queue.push(unit);
             }
@@ -134,7 +134,7 @@ fn project_units(events: &[Recorded], project: &str) -> BTreeSet<String> {
 fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeError> {
     for unit in project_units(core.events_after(0), project) {
         let events = core.events_after(0);
-        let Some((run, device)) = open_run(events, &unit) else {
+        let Some((run, device)) = open_run(events, project, &unit) else {
             continue;
         };
         let id = run.0.to_string();
@@ -152,7 +152,7 @@ fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeEr
         if since_start.any(of_unit) {
             continue;
         }
-        let waits = State::from_events(events).status(&unit) == Some(UnitStatus::WaitsAnswer);
+        let waits = State::from_events(events).status_in(project, &unit) == Some(UnitStatus::WaitsAnswer);
         record_run_finished(core, project, run, &unit, Some(&device), RunOutcome::NoResult)?;
         record_active_ended(core, project, ActiveKind::Line, &id)?;
         if waits {
@@ -453,7 +453,7 @@ mod tests {
         return_project(&mut core, "demo", who(Role::Owner))?;
 
         let events = core.events_after(0);
-        assert!(open_run(events, "U-1").is_some());
+        assert!(open_run(events, "demo", "U-1").is_some());
         let lines: Vec<_> = active_now(events).into_iter().map(|a| a.unit).collect();
         assert_eq!(lines, [Some("U-1".to_string())]);
         let finished = events
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(finished, [ended("U-2"), ended("U-3")]);
         let state = State::from_events(events);
         for unit in ["U-1", "U-2", "U-3"] {
-            assert_eq!(state.status(unit), Some(UnitStatus::Running), "{unit}");
+            assert_eq!(state.status_in("demo", unit), Some(UnitStatus::Running), "{unit}");
         }
         for unit in ["U-2", "U-3"] {
             let signal = Signal::Rework { unit: unit.into() };
@@ -527,10 +527,10 @@ mod tests {
             .map(|e| (e.project.as_str(), e.unit.as_deref()))
             .collect();
         assert_eq!(left, [("p", Some("U-1"))]);
-        assert!(open_run(events, "U-1").is_none());
+        assert!(open_run(events, "p", "U-1").is_none());
         let state = State::from_events(events);
-        assert_eq!(state.status("U-1"), Some(UnitStatus::Running));
-        assert_eq!(state.status("U-2"), Some(UnitStatus::InMergeQueue));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Running));
+        assert_eq!(state.status_in("q", "U-2"), Some(UnitStatus::InMergeQueue));
         Ok(())
     }
 }

@@ -1,12 +1,15 @@
 //! The owner's answer on a version releases it or adds a correction plan item (R-081).
 
+use crate::base::draft_in;
 use crate::plan::plan_change_event;
 use crate::release::{ReleaseAnswer, ReleaseError, release_version};
-use crate::versions::{VersionsError, channels_from_journal};
+use crate::versions::{VersionsError, channels_from_journal, restore_version};
 use kapel_core::core::{Core, CoreError};
+use kapel_merge::ownerno::{NoAction, NoOnStable, on_owner_no};
 use kapel_merge::version::Version;
 use kapel_metrics::kind::PLAN_CHANGE;
 use kapel_model::Role;
+use serde_json::json;
 
 /// What the owner's answer did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,10 +21,15 @@ pub enum Answered {
         item: String,
         reason: String,
     },
-    /// A no on a version that already was stable; nothing more is done here.
-    DeclinedStable {
+    /// A no on a stable version while the project has no setting for it: nothing was done.
+    NoSetting {
         version: Version,
-        reason: String,
+    },
+    /// A no on the latest stable version with the setting rollback: `restored` is back in stable as `release_as`.
+    RolledBack {
+        bad: Version,
+        restored: Version,
+        release_as: Version,
     },
 }
 
@@ -59,25 +67,59 @@ fn free_item(core: &Core, project: &str, version: Version) -> String {
     item
 }
 
-/// Applies the owner's recorded word on `version`: a yes releases it; a no keeps it in fast and, if it
-/// was not stable, adds the correction item with the version as parent, in the same batch as the release
-/// record (R-081). Without the word nothing changes and nothing is recorded.
-pub fn answer_version(core: &mut Core, project: &str, version: Version) -> Result<Answered, AnswerVersionError> {
+/// Applies the owner's recorded word on `version`: a yes releases it; a no keeps it in fast and adds the
+/// correction item with the version as parent (R-081). A no on a stable version follows `on_no` (R-082):
+/// without a setting only the event `version_no_setting_missing` is recorded; the rollback restores the
+/// previous stable version when `version` is the latest stable one. All records of one answer are one batch.
+/// Without the word nothing changes and nothing is recorded.
+pub fn answer_version(
+    core: &mut Core,
+    project: &str,
+    version: Version,
+    on_no: Option<NoOnStable>,
+) -> Result<Answered, AnswerVersionError> {
     let mut channels = channels_from_journal(core.events_after(0), project).map_err(AnswerVersionError::Versions)?;
     let was_stable = channels.stable.contains(&version);
+    let previous = match channels.stable.as_slice() {
+        [.., previous, last] if *last == version => Some(*previous),
+        _ => None,
+    };
+    let newest = channels.versions.iter().map(|r| r.version).max().unwrap_or(version);
     let item = free_item(core, project, version);
-    let answer = core.batch(|core| {
+    core.batch(|core| {
         let answer = release_version(core, project, &mut channels, &version).map_err(AnswerVersionError::Release)?;
-        if matches!(answer, ReleaseAnswer::Declined { .. }) && !was_stable {
-            let parent = [version.to_string()];
-            core.record(plan_change_event(project, "added", &item, &parent, Role::Program))?;
+        let reason = match answer {
+            ReleaseAnswer::Ready(ready) => return Ok(Answered::Released(ready.version)),
+            ReleaseAnswer::Declined { reason, .. } => reason,
+        };
+        if was_stable {
+            let Some(setting) = on_no else {
+                let data = json!({"version": version.to_string(), "reason": reason});
+                core.record(draft_in(
+                    project,
+                    "version_no_setting_missing",
+                    Role::Program,
+                    None,
+                    data,
+                ))?;
+                return Ok(Answered::NoSetting { version });
+            };
+            if let (Some(restored), NoOnStable::Rollback) = (previous, setting) {
+                let action = on_owner_no(setting, restored, version, newest, &reason);
+                if let NoAction::Rollback { restore, release_as } = action {
+                    restore_version(core, project, version, restore, release_as)
+                        .map_err(AnswerVersionError::Versions)?;
+                    return Ok(Answered::RolledBack {
+                        bad: version,
+                        restored: restore,
+                        release_as,
+                    });
+                }
+            }
         }
-        Ok::<_, AnswerVersionError>(answer)
-    })?;
-    Ok(match answer {
-        ReleaseAnswer::Ready(ready) => Answered::Released(ready.version),
-        ReleaseAnswer::Declined { version, reason } if was_stable => Answered::DeclinedStable { version, reason },
-        ReleaseAnswer::Declined { version, reason } => Answered::Corrected { version, item, reason },
+        let parent = [version.to_string()];
+        core.record(plan_change_event(project, "added", &item, &parent, Role::Program))?;
+        Ok(Answered::Corrected { version, item, reason })
     })
 }
 
@@ -130,7 +172,7 @@ mod tests {
     fn no_word_is_refused_and_records_nothing() -> R {
         let (_dir, mut core, v) = setup("noword")?;
         let events = core.events_after(0).len();
-        let outcome = answer_version(&mut core, "p", v);
+        let outcome = answer_version(&mut core, "p", v, None);
         assert!(matches!(
             outcome,
             Err(AnswerVersionError::Release(ReleaseError::Refused(_)))
@@ -143,7 +185,7 @@ mod tests {
     fn yes_releases() -> R {
         let (_dir, mut core, v) = setup("yes")?;
         say(&mut core, v, Verdict::Yes, None)?;
-        assert!(matches!(answer_version(&mut core, "p", v), Ok(Answered::Released(r)) if r == v));
+        assert!(matches!(answer_version(&mut core, "p", v, None), Ok(Answered::Released(r)) if r == v));
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!(channels.stable, [v]);
         assert!(plan_events(&core).is_empty());
@@ -154,7 +196,7 @@ mod tests {
     fn no_keeps_the_version_in_fast_and_adds_the_item_with_the_version_as_parent() -> R {
         let (_dir, mut core, v) = setup("no")?;
         say(&mut core, v, Verdict::No, Some("broken"))?;
-        let outcome = answer_version(&mut core, "p", v);
+        let outcome = answer_version(&mut core, "p", v, None);
         let item = "fix-0.1.0".to_string();
         let reason = "broken".to_string();
         assert!(matches!(outcome, Ok(a) if a == Answered::Corrected { version: v, item, reason }));
@@ -163,8 +205,70 @@ mod tests {
         let want = json!({"change": "added", "item": "fix-0.1.0", "parent": ["0.1.0"]});
         assert_eq!(plan_events(&core), [want]);
         say(&mut core, v, Verdict::No, Some("again"))?;
-        let again = answer_version(&mut core, "p", v);
+        let again = answer_version(&mut core, "p", v, None);
         assert!(matches!(again, Ok(Answered::Corrected { item, .. }) if item == "fix-0.1.0-2"));
+        Ok(())
+    }
+
+    /// Versions 0.1.0 and 0.1.1 are both released; the owner then says no on 0.1.1 and `on_no` is applied.
+    fn no_on_second(
+        name: &str,
+        on_no: Option<NoOnStable>,
+    ) -> Result<(Core, Answered, TestDir), Box<dyn std::error::Error>> {
+        let (dir, mut core, first) = setup(name)?;
+        let second = publish_version(&mut core, "p", "bbb")?;
+        for v in [first, second] {
+            say(&mut core, v, Verdict::Yes, None)?;
+            answer_version(&mut core, "p", v, None).map_err(|e| format!("{e:?}"))?;
+        }
+        say(&mut core, second, Verdict::No, Some("bad"))?;
+        let answer = answer_version(&mut core, "p", second, on_no).map_err(|e| format!("{e:?}"))?;
+        Ok((core, answer, dir))
+    }
+
+    #[test]
+    fn no_on_stable_with_rollback_restores_the_previous_code_under_a_higher_number() -> R {
+        let (core, answer, _dir) = no_on_second("rollback", Some(NoOnStable::Rollback))?;
+        let v = |patch| Version {
+            major: 0,
+            minor: 1,
+            patch,
+        };
+        let want = Answered::RolledBack {
+            bad: v(1),
+            restored: v(0),
+            release_as: v(2),
+        };
+        assert_eq!(answer, want);
+        let channels = channels_from_journal(core.events_after(0), "p")?;
+        assert_eq!(channels.stable.last(), Some(&v(2)));
+        assert!(plan_events(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn no_on_stable_with_correction_only_keeps_the_version_and_adds_the_item() -> R {
+        let (core, answer, _dir) = no_on_second("correction", Some(NoOnStable::CorrectionOnly))?;
+        assert!(matches!(answer, Answered::Corrected { ref item, .. } if item == "fix-0.1.1"));
+        let channels = channels_from_journal(core.events_after(0), "p")?;
+        assert_eq!(channels.stable.len(), 2);
+        let want = json!({"change": "added", "item": "fix-0.1.1", "parent": ["0.1.1"]});
+        assert_eq!(plan_events(&core), [want]);
+        Ok(())
+    }
+
+    #[test]
+    fn no_on_stable_without_a_setting_records_the_missing_setting_only() -> R {
+        let (core, answer, _dir) = no_on_second("nosetting", None)?;
+        assert!(matches!(answer, Answered::NoSetting { .. }));
+        let channels = channels_from_journal(core.events_after(0), "p")?;
+        assert_eq!(channels.stable.len(), 2);
+        assert!(plan_events(&core).is_empty());
+        let missing = core
+            .events_after(0)
+            .iter()
+            .filter(|r| r.event().kind == "version_no_setting_missing");
+        assert_eq!(missing.count(), 1);
         Ok(())
     }
 }

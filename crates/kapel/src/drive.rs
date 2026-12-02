@@ -59,6 +59,8 @@ pub trait Feed: Send {
     fn signals(&mut self, core: &mut Core) -> Vec<Signal>;
     /// The commit the main branch is at now.
     fn base_tip(&mut self) -> Option<String>;
+    /// The plan was replaced by one with the center's cuts (R-031).
+    fn replan(&mut self, _plan: &PlanFile) {}
 }
 
 /// Drives the build loop of one project, one scheduled turn at a time.
@@ -126,6 +128,13 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let signals = self.feed.signals(core);
+        let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
+        if cut != self.plan {
+            self.executor.replan(&cut);
+            self.feed.replan(&cut);
+            self.plan = cut;
+            self.unchanged = None;
+        }
         self.inputs.base_tip = self.feed.base_tip();
         let ctx = LoopContext {
             plan: &self.plan,
@@ -254,6 +263,35 @@ mod tests {
         assert_eq!(turn(), "[]");
         let started = turn();
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_of_the_center_starts_its_first_part() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let part = |id: &str| serde_json::json!({"title": id, "what": "w", "files": ["a.rs"], "size": 5, "check": "c"});
+        let data = serde_json::json!({"outcome": "cut", "ids": ["U-1a", "U-1b"], "parts": [part("a"), part("b")]});
+        let event = serde_json::json!({"seq": 0, "kind": "center_decision", "project": "demo",
+            "who": {"role": "center"}, "unit": "U-1", "data": data});
+        core.record(serde_json::from_value(event).unwrap()).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let mut driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc")].into())),
+        );
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1a""#), "{started}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

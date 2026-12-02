@@ -284,6 +284,13 @@ impl Feed for LocalFeed {
     fn base_tip(&mut self) -> Option<String> {
         main_tip(&self.parts.repo, &self.parts.project.main_branch)
     }
+
+    fn replan(&mut self, plan: &PlanFile) {
+        self.parts.plan = plan.clone();
+        if let Some(desk) = &mut self.center {
+            desk.replan(plan);
+        }
+    }
 }
 
 fn context(parts: &FeedParts) -> ReviewCtx<'_> {

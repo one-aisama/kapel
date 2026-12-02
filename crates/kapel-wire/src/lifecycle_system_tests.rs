@@ -155,7 +155,7 @@ fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
     send(&mut core, full)?;
     archive_system(&mut core, "kapel", "web", &author).map_err(|e| format!("{e:?}"))?;
     let reopened = Core::open(&dir.join("j.jsonl"))?;
-    let status = State::from_events(reopened.events_after(0)).status("U-1");
+    let status = State::from_events(reopened.events_after(0)).status_in("shop", "U-1");
     assert_eq!(status, Some(UnitStatus::Done));
     assert_eq!(of(&reopened, "U-1").as_deref(), Some("web"));
     let events = reopened.events_after(0).iter().map(Recorded::event);
