@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::projectfiles::load_project;
+use crate::wire_basereview::review_requirements;
 use crate::wire_skeleton::run_skeleton;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
@@ -18,6 +20,7 @@ use kapel_reqs::form;
 use kapel_runs::local::Limiter;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::word::words_from_events;
+use sha2::{Digest, Sha256};
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
 fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::de::Error>) -> Result<T, String> {
@@ -27,14 +30,24 @@ fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::
     parse(&text).map_err(|error| named(error.to_string()))
 }
 
+/// What the steps run besides reading files.
+pub struct StepEnv {
+    /// The claude program of the project review.
+    pub claude: String,
+    /// Runs the parts of the Skeleton step.
+    pub limiter: Limiter,
+    /// The time limit of the project review.
+    pub review_timeout: Duration,
+}
+
 /// Checks the step against the files of the project folder; returns the event for the caller to append.
-/// The Skeleton step runs its parts through `limiter`.
+/// The Base version step reviews the requirements, and only when it is the next step.
 pub fn record_step(
     project_dir: &Path,
     events: &[Recorded],
     who: Who,
     step: Step,
-    limiter: &Limiter,
+    env: &StepEnv,
 ) -> Result<Event, String> {
     let files = load_project(project_dir)?;
     let project = files.file.name.as_str();
@@ -88,6 +101,41 @@ pub fn record_step(
                 words: &words,
             })
         }
+        Step::BaseVersion => {
+            let refused = |error: String| format!("step {} refused: {error}", step.label());
+            // Out of order, no reviewer is started.
+            steplog::progress(project, events)
+                .complete(step)
+                .map_err(|error| refused(format!("{error:?}")))?;
+            let report = form::check(&files.requirements);
+            if report.exit_code() != 0 {
+                return Err(refused(format!("the form check is red\n{report}")));
+            }
+            let role = &files.file.roles.reviewer;
+            let requirements = &files.requirements;
+            let (review_passed, review) = review_requirements(
+                &env.claude,
+                &files.repo,
+                &role.model,
+                role.effort,
+                requirements,
+                env.review_timeout,
+            )?;
+            // The template makes the first baseline.
+            let evidence = Evidence::BaseVersion {
+                number: 1,
+                review_passed,
+            };
+            let mut event = record(evidence).map_err(|error| format!("{error}: {review}"))?;
+            if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+                data.insert(
+                    "requirements_sha256".into(),
+                    format!("{:x}", Sha256::digest(requirements)).into(),
+                );
+                data.insert("review".into(), review.into());
+            }
+            Ok(event)
+        }
         Step::Structure => {
             let structure = evidence_file(&files.repo, "structure.toml", toml::from_str::<Structure>)?;
             let baseline = steplog::baseline(project, events);
@@ -98,13 +146,12 @@ pub fn record_step(
             })
         }
         Step::Skeleton => {
-            let skeleton = run_skeleton(&files, limiter)?;
+            let skeleton = run_skeleton(&files, &env.limiter)?;
             record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))
         }
         Step::Plan => record(Evidence::Plan {
             items: files.plan.items.len(),
         }),
-        _ => Err(format!("step {} is not supported yet", step.label())),
     }
 }
 
@@ -210,7 +257,7 @@ decision = { owner = { option = 0 } }"#,
         for step in Step::all().into_iter().take_while(|step| *step != upto) {
             let event = match step {
                 Step::Description | Step::Principles | Step::Requirements => {
-                    record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default())?
+                    record_step(&dir.0, &dir.events()?, who(), step, &env("claude"))?
                 }
                 Step::BaseVersion => Event {
                     data: Some(serde_json::json!({ "step": step, "baseline": 1 })),
@@ -223,11 +270,19 @@ decision = { owner = { option = 0 } }"#,
         Ok(())
     }
 
+    fn env(claude: &str) -> StepEnv {
+        StepEnv {
+            claude: claude.into(),
+            limiter: Limiter::default(),
+            review_timeout: Duration::from_secs(10),
+        }
+    }
+
     #[test]
     fn description_then_principles_are_recorded_in_order() -> Outcome {
         let mut dir = Dir::new("order")?;
         for step in [Step::Description, Step::Principles] {
-            let event = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default())?;
+            let event = record_step(&dir.0, &dir.events()?, who(), step, &env("claude"))?;
             dir.1.append(event)?;
         }
         assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Requirements));
@@ -240,7 +295,6 @@ decision = { owner = { option = 0 } }"#,
         let incomplete = "task='t'\ngoal=''\nin_scope=[]\nout_of_scope=[]\nscenarios=[]\nconstraints=[]\nunclear=[]";
         let cases = [
             (FILES[4].0, Some(FILES[4].1), Step::Principles, "Skipped"),
-            (FILES[4].0, Some(FILES[4].1), Step::BaseVersion, "not supported yet"),
             (FILES[4].0, Some(FILES[4].1), Step::Skeleton, "skeleton.toml: "),
             (FILES[3].0, None, Step::Description, "description.toml: "),
             (
@@ -256,7 +310,7 @@ decision = { owner = { option = 0 } }"#,
                 Some(text) => std::fs::write(dir.0.join(file), text)?,
                 None => std::fs::remove_file(dir.0.join(file))?,
             }
-            let error = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default()).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
         Ok(())
@@ -267,7 +321,7 @@ decision = { owner = { option = 0 } }"#,
         let mut dir = Dir::new("walk")?;
         walk(&mut dir, Step::Plan)?;
         assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Plan));
-        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &Limiter::default())?;
+        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         dir.1.append(event)?;
         assert_eq!(progress("demo", &dir.events()?).next(), None);
         Ok(())
@@ -289,7 +343,7 @@ decision = { owner = { option = 0 } }"#,
             let mut dir = Dir::new(&format!("defect-{index}"))?;
             walk(&mut dir, step)?;
             std::fs::write(dir.0.join(file), text)?;
-            let error = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default()).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
         Ok(())
@@ -321,7 +375,7 @@ decision = { owner = { option = 0 } }"#,
                 if let Some(verdict) = verdict {
                     say(&mut dir, kind, target.clone(), verdict)?;
                 }
-                let error = record_step(&dir.0, &dir.events()?, who(), step, &Limiter::default()).err();
+                let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
                 assert_eq!(error.is_none(), verdict == Some(Verdict::Yes), "{verdict:?}: {error:?}");
                 assert!(error.is_none_or(|error| error.contains("CheckFailed")));
             }
@@ -344,7 +398,7 @@ decision = { owner = { option = 0 } }"#,
                 walk(&mut dir, Step::Structure)?;
             }
             std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &Limiter::default()).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }
@@ -361,9 +415,88 @@ decision = { owner = { option = 0 } }"#,
             let mut dir = Dir::new(&format!("step-skeleton-{index}"))?;
             walk(&mut dir, Step::Skeleton)?;
             commit_skeleton(&dir.0, ["true", linter, "true"])?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &Limiter::default()).err();
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    /// A stand-in claude that marks its start in the project folder and answers `verdict` and the model and effort it got.
+    #[cfg(target_os = "linux")]
+    fn stand_in(dir: &Dir, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            r#"#!/bin/sh
+touch started
+prev=x
+for a in "$@"; do [ "$prev" = --model ] && model=$a; [ "$prev" = --effort ] && effort=$a; prev=$a; done
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s\n' '{{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}}'
+    printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"VERDICT: {verdict}\n'"$model $effort"'"}}'
+done
+"#
+        );
+        let path = dir.0.join("claude.sh");
+        std::fs::write(&path, script)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        Ok(env(&path.to_string_lossy()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_base_version_is_recorded_when_the_review_passes_and_nothing_when_it_fails() -> Outcome {
+        // The verdict, and what the error holds when the step is refused.
+        let cases = [("pass", ""), ("fail", "CheckFailed(BaseVersion)): model-b high")];
+        for (verdict, expected) in cases {
+            let mut dir = Dir::new(&format!("base-{verdict}"))?;
+            walk(&mut dir, Step::BaseVersion)?;
+            let env = stand_in(&dir, verdict)?;
+            let result = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env);
+            assert_eq!(result.is_ok(), expected.is_empty(), "{result:?}");
+            let baseline = match result {
+                Ok(event) => {
+                    let data = event.data.clone().ok_or("no data")?;
+                    assert_eq!(data["review"], "model-b high");
+                    let digest = "fd39e1151c2df2ba608a2627664f185c769d37fd436fd44c38f91b1be607b1c7";
+                    assert_eq!(data["requirements_sha256"], digest);
+                    dir.1.append(event)?;
+                    Some(1)
+                }
+                Err(error) => {
+                    assert!(error.contains(expected), "{error}");
+                    None
+                }
+            };
+            let events = dir.events()?;
+            assert_eq!(steplog::baseline("demo", &events), baseline);
+            assert_eq!(
+                progress("demo", &events).next() == Some(Step::Stack),
+                baseline.is_some()
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_reviewer_is_started_out_of_order_or_on_a_red_form_check() -> Outcome {
+        // Whether the steps before are walked, the requirements text, and what the error holds.
+        let cases = [
+            (false, FILES[2].1, "Skipped"),
+            (true, "### R-001 Add\n- What: add", "form check is red"),
+        ];
+        for (index, (walked, requirements, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("base-early-{index}"))?;
+            if walked {
+                walk(&mut dir, Step::BaseVersion)?;
+            }
+            std::fs::write(dir.0.join(FILES[2].0), requirements)?;
+            let env = stand_in(&dir, "pass")?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env).err();
+            assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
+            assert!(!dir.0.join("started").exists());
         }
         Ok(())
     }
