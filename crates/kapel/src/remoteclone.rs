@@ -33,7 +33,9 @@ impl RemoteRepo {
     /// Runs git with `args` on the device; a non-zero exit of git is still an output.
     pub fn git(&self, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> Result<SshOutput, String> {
         let argv: Vec<&str> = std::iter::once("git").chain(args.iter().copied()).collect();
-        let line = command_line(self.os, env, &argv).map_err(|error| error.to_string())?;
+        let english = [("LC_ALL", "C"), ("LANG", "C")];
+        let env: Vec<(&str, &str)> = english.iter().copied().chain(env.iter().copied()).collect();
+        let line = command_line(self.os, &env, &argv).map_err(|error| error.to_string())?;
         sshrun::run(&self.device.target, &line, input, LIMIT).map_err(|error| error.to_string())
     }
 
@@ -60,6 +62,7 @@ fn plain_name(name: &str) -> bool {
 /// Runs git on the core in `repo` and gives its stdout.
 fn core_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut git = Command::new("git");
+    git.env("LC_ALL", "C").env("LANG", "C");
     git.arg("-C").arg(repo).args(args);
     let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
     if output.status.success() {
@@ -116,6 +119,8 @@ mod tests {
         /// `script` is the body of the stand-in ssh.
         fn new(name: &str, script: &str) -> Self {
             let folder = std::env::temp_dir().join(format!("kapel-remoteclone-{}-{name}", std::process::id()));
+            // A stale folder of a killed run with the same process number.
+            drop(std::fs::remove_dir_all(&folder));
             std::fs::create_dir_all(folder.join("repo")).unwrap();
             // A child sh writes the script, so this process never holds it open for writing.
             let write = r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod +x "$1""#;
@@ -201,6 +206,14 @@ mod tests {
             failure(&["a", "b"], 3, " oops \n"),
             "git a b failed with exit code 3: oops"
         );
+    }
+
+    #[test]
+    fn git_prints_english_words_under_a_russian_locale() {
+        let russian = format!("export LC_ALL=ru_RU.UTF-8 LANG=ru_RU.UTF-8; {LOCAL_SH}");
+        let fixture = Fixture::new("english", &russian);
+        let bad = fixture.remote().git(&["no-such-command"], &[], b"").unwrap();
+        assert!(bad.stderr.contains("not a git command"), "{}", bad.stderr);
     }
 
     #[test]
