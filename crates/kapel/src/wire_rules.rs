@@ -6,9 +6,11 @@ use kapel_env::coderules::{CodeRule, CodeRules, RuleScope};
 use kapel_env::generalrules::general_code_rules;
 use kapel_env::onehome::{PlacedText, find};
 use kapel_env::rulescore::check_core;
+use kapel_journal::Recorded;
 use kapel_metrics::Settings;
 use kapel_project::localproject::LocalProject;
 use kapel_project::rulessource::OwnRules;
+use kapel_runs::local::Step;
 use kapel_wire::rulescheck::{change_core_limit, recheck_rules_core};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,6 +18,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LIMIT: &str = "rules_core_limit";
+const CORE: &str = "rules_core_checked";
+const ONE_HOME: &str = "rules_one_home_checked";
 
 /// One rule as written in a project's rules file.
 #[derive(Deserialize)]
@@ -94,7 +98,7 @@ pub fn check_rules(
     let limit = usize::try_from(settings.get(LIMIT).unwrap_or_default()).unwrap_or(usize::MAX);
     let check = check_core(&[section.as_str()], limit);
     let data = json!({ "lines": check.lines, "limit": check.limit, "red": check.is_red() });
-    journal(core, project, "rules_core_checked", data)?;
+    journal(core, project, CORE, data)?;
     let placed = loaded
         .rules
         .rules()
@@ -112,7 +116,31 @@ pub fn check_rules(
     journal(
         core,
         project,
-        "rules_one_home_checked",
+        ONE_HOME,
         json!({ "red": !findings.is_empty(), "findings": findings }),
     )
+}
+
+/// One step that always fails, for each red verdict of the latest rules checks of the project; first in the gate.
+pub fn rules_steps(project: &str, events: &[Recorded]) -> Vec<Step> {
+    let red = |kind: &str| {
+        let last = events
+            .iter()
+            .rev()
+            .map(Recorded::event)
+            .find(|e| e.project == project && e.kind == kind);
+        last.is_some_and(|e| e.data.as_ref().is_some_and(|data| data["red"] == true))
+    };
+    let step = |name: &str| Step {
+        name: name.to_owned(),
+        run: "false".to_owned(),
+        heavy: false,
+        timeout_secs: 60,
+    };
+    let named = [(CORE, "rules core"), (ONE_HOME, "rules one home")];
+    named
+        .iter()
+        .filter(|(kind, _)| red(kind))
+        .map(|(_, name)| step(name))
+        .collect()
 }
