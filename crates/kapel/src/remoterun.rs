@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use kapel_device::sshrun::{self, SshOutput};
 use kapel_device::{linux_script, quote_sh};
+use kapel_runs::local::Step;
 
 use crate::remoteclone::RemoteRepo;
 use crate::remotesandbox::sandbox_words;
@@ -30,6 +31,34 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
         quote_sh(folder)
     ))?;
     (probe.code == 0).then_some(wrap)
+}
+
+/// Exit code of one step run in `folder` on the device; `None` is no result (R-064). A heavy step
+/// goes through the limiter of the device; the connection is cut a little after the step's limit.
+pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
+    if step.timeout_secs == 0 {
+        return None;
+    }
+    let wrap = sandbox_prefix(remote, folder)?;
+    let limiter = if step.heavy {
+        remote.device.limiter.as_slice()
+    } else {
+        &[]
+    };
+    let words: String = limiter.iter().map(|word| format!("{} ", quote_sh(word))).collect();
+    let script = format!(
+        "cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
+        quote_sh(folder),
+        step.timeout_secs,
+        quote_sh(&step.run)
+    );
+    let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
+    let code = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit)
+        .ok()?
+        .code;
+    let busy = !limiter.is_empty() && code == remote.device.busy_code;
+    // 124 is a timeout, 128+N a signal, 255 a lost connection.
+    (!matches!(code, 124 | 129..=192 | 255) && !busy).then_some(code)
 }
 
 #[cfg(test)]
@@ -118,6 +147,83 @@ mod tests {
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(log.contains("timeout -k 5 30 ") && log.contains("mkdir -p"), "{log}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn step(heavy: bool, timeout_secs: u64) -> Step {
+        Step {
+            name: "s".into(),
+            run: "echo it's".into(),
+            heavy,
+            timeout_secs,
+        }
+    }
+
+    /// A remote whose probe passes and whose step ends with `code`.
+    fn ending(dir: &Path, code: i32) -> RemoteRepo {
+        remote(
+            dir,
+            "/home/u",
+            &format!("case \"$last\" in *mkdir*) exit 0;; esac; exit {code}"),
+        )
+    }
+
+    #[test]
+    fn a_step_is_green_or_red_by_its_code() {
+        let dir = temp("codes");
+        let folder = "/srv/root/proj-a/U-1";
+        assert_eq!(run_step(&ending(&dir, 0), folder, &step(false, 60)), Some(0));
+        assert_eq!(run_step(&ending(&dir, 1), folder, &step(false, 60)), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_timeout_or_a_signal_is_no_result() {
+        let dir = temp("signal");
+        let folder = "/srv/root/proj-a/U-1";
+        for code in [124, 137, 255] {
+            assert_eq!(run_step(&ending(&dir, code), folder, &step(false, 60)), None, "{code}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_busy_code_is_no_result_only_with_the_limiter() {
+        let dir = temp("busy");
+        let folder = "/srv/root/proj-a/U-1";
+        let mut busy = ending(&dir, 78);
+        assert_eq!(run_step(&busy, folder, &step(true, 60)), Some(78));
+        busy.device.limiter = vec!["limit".into(), "--".into()];
+        assert_eq!(run_step(&busy, folder, &step(true, 60)), None);
+        assert_eq!(run_step(&busy, folder, &step(false, 60)), Some(78));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_limiter_words_come_first_only_for_a_heavy_step() {
+        let dir = temp("words");
+        let mut remote = ending(&dir, 0);
+        remote.device.limiter = vec!["limit".into(), "--".into()];
+        let folder = "/srv/root/proj-a/U-1";
+        run_step(&remote, folder, &step(true, 60));
+        run_step(&remote, folder, &step(false, 60));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let runs: Vec<&str> = log.lines().filter(|line| !line.contains("mkdir")).collect();
+        assert_eq!(runs.len(), 2, "{log}");
+        let (limit, timeout) = (runs[0].find("limit"), runs[0].find("timeout -k 5 60 "));
+        assert!(limit.is_some() && limit < timeout, "{log}");
+        assert!(
+            !runs[1].contains("limit") && runs[1].contains("&& timeout -k 5 60 "),
+            "{log}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_zero_timeout_sends_nothing() {
+        let dir = temp("zero");
+        assert_eq!(run_step(&ending(&dir, 0), "/srv/root/proj-a/U-1", &step(true, 0)), None);
+        assert!(!dir.join("log").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
