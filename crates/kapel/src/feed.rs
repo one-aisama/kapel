@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
+use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
@@ -62,6 +63,7 @@ pub struct LocalFeed {
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
     resume: Resume,
+    full: FullRunner,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     reading: Option<UsageReading>,
@@ -79,6 +81,7 @@ impl LocalFeed {
             merge: None,
             held: HashSet::new(),
             resume: Resume::default(),
+            full: FullRunner::default(),
             rollbacks: Rollbacks::default(),
             center: None,
             reading: None,
@@ -186,6 +189,7 @@ impl LocalFeed {
                 .units
                 .join(format!("merge-{unit}-{}-{number}", std::process::id())),
             main_branch: parts.project.main_branch.clone(),
+            env_version: parts.project.env_version.clone(),
             unit: unit.clone(),
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
@@ -280,6 +284,7 @@ impl Feed for LocalFeed {
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
+        signals.extend(self.full.advance(core, &self.parts));
         let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
         self.rollbacks
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);

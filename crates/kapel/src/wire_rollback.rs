@@ -88,6 +88,7 @@ impl Rollbacks {
             repo: repo.to_path_buf(),
             folder,
             main_branch: main.clone(),
+            env_version: project.env_version.clone(),
             unit: name,
             change,
             code_map: project.code_map.as_ref().map(Into::into),

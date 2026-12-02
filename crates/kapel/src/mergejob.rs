@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::JoinHandle;
 
+use crate::fullrunjob::record_merge_checked;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Who};
@@ -25,6 +26,7 @@ pub struct MergeAsk {
     pub repo: PathBuf,
     pub folder: PathBuf,
     pub main_branch: String,
+    pub env_version: String,
     pub unit: String,
     pub change: String,
     pub code_map: Option<PathBuf>,
@@ -40,6 +42,8 @@ pub enum Checked {
         new: String,
         tree: MapTree,
         gate: Gate,
+        /// The commands of the gate steps, green when the gate is.
+        steps: Vec<String>,
         /// The end of the output of a failed prepare of the gate.
         prepare_output: Option<String>,
     },
@@ -98,6 +102,7 @@ fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, M
                     new,
                     tree,
                     gate,
+                    steps: steps.iter().map(|step| step.run.clone()).collect(),
                     prepare_output,
                 })
             }
@@ -155,8 +160,13 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     let (old, merged) = match checked {
         Checked::Conflict { old } => (old, None),
         Checked::Merged {
-            old, new, tree, gate, ..
-        } => (old, Some((new, tree, gate))),
+            old,
+            new,
+            tree,
+            gate,
+            steps,
+            ..
+        } => (old, Some((new, tree, gate, steps))),
     };
     let mut queue = Queue::new(&old);
     let entry = Entry {
@@ -167,14 +177,14 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     let stack = vec![ask.change.clone()];
     let check = Check { base: old, stack };
     let green = match merged {
-        Some((new, tree, gate)) => match gate.outcome() {
-            RunOutcome::Green => Some((new, tree)),
+        Some((new, tree, gate, steps)) => match gate.outcome() {
+            RunOutcome::Green => Some((new, tree, steps)),
             RunOutcome::Red => None,
             RunOutcome::NoResult => return Err("the merge gate gave no result".to_owned()),
         },
         None => None,
     };
-    let Some((new, tree)) = green else {
+    let Some((new, tree, green_steps)) = green else {
         let failed = queue.fail(&check, &ask.change);
         let failed = failed.map_err(|error| format!("{error:?}"))?;
         return Ok(Settled::Signals(vec![Signal::MergeFailed(failed)]));
@@ -187,17 +197,14 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     match admit_and_move(core, &ask.project, &mut queue, &check, &tree, repo, main, &new) {
         Ok(admitted) => {
             crate::wire_versions::published(core, &ask.project, &new);
+            // A failed write only means that the full run cannot reuse this check (R-055).
+            record_merge_checked(core, &ask.project, &new, &ask.env_version, &green_steps);
             let codemap_built = ask.code_map.is_some();
             let merged = Signal::Merged {
                 admitted,
                 codemap_built,
             };
-            // The full gate ran on the merged commit, so it counts as the full run (R-055).
-            let full = Signal::FullRun {
-                unit: ask.unit,
-                green: true,
-            };
-            Ok(Settled::Signals(vec![merged, full]))
+            Ok(Settled::Signals(vec![merged]))
         }
         Err(error @ MergeRunError::MainMoved) => Ok(Settled::Retry(error.to_string())),
         Err(MergeRunError::JournalFault(why)) => Ok(Settled::Retry(why)),
@@ -302,6 +309,7 @@ pub(crate) mod tests {
                 repo: self.0.join("repo"),
                 folder: self.0.join("merge"),
                 main_branch: "main".to_owned(),
+                env_version: "1".to_owned(),
                 unit: "U-1".to_owned(),
                 change: self.git(&["rev-parse", "unit/U-1"])?,
                 code_map: None,
@@ -332,7 +340,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_green_merge_moves_main_and_counts_as_the_full_run() -> Outcome {
+    fn a_green_merge_moves_main_and_records_merge_checked() -> Outcome {
         let temp = Temp::forked("settle-green", "unit.rs")?;
         let ran = temp.merge(30)?;
         let Ok(Checked::Merged { new, .. }) = &ran.result else {
@@ -347,16 +355,13 @@ pub(crate) mod tests {
                 admitted,
                 codemap_built,
             },
-            full,
         ] = signals.as_slice()
         else {
-            return Err("expected Merged, then FullRun".into());
+            return Err("expected only Merged".into());
         };
         assert_eq!(admitted.merged.len(), 1);
         assert_eq!(admitted.merged[0].unit, "U-1");
         assert!(!codemap_built);
-        let unit = "U-1".to_owned();
-        assert_eq!(*full, Signal::FullRun { unit, green: true });
         assert_eq!(temp.git(&["rev-parse", "main"])?, new);
         Ok(())
     }
