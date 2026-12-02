@@ -2,6 +2,7 @@
 
 pub mod centerlaunch;
 mod claudeargs;
+pub mod cleaning;
 pub mod detach;
 pub mod devcheck;
 pub mod drive;
@@ -19,6 +20,7 @@ pub mod queued;
 pub mod recover;
 pub mod remoteclone;
 pub mod remotelaunch;
+pub mod remoterun;
 pub mod remotesandbox;
 pub mod resume;
 mod reviewjournal;
@@ -35,3 +37,4 @@ pub mod wire_register;
 pub mod wire_secrets;
 pub mod wire_skeleton;
 pub mod wire_steps;
+pub mod wire_versions;

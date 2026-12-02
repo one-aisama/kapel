@@ -362,7 +362,7 @@ fn merge_failed(core: &mut Core, project: &str, failed: &Failed) -> Result<StepO
     if !is_queued(core.events_after(0), &unit) {
         return Err(LoopError::NotQueued(unit));
     }
-    apply_merge_failure(core, failed, &starters(core.events_after(0)))?;
+    apply_merge_failure(core, project, failed, &starters(core.events_after(0)))?;
     if is_queued(core.events_after(0), &unit) {
         let proof = MoveProof {
             merged: false,
@@ -385,7 +385,7 @@ fn merge(
     if let Some(entry) = entries.find(|e| state.status(&e.unit) != Some(UnitStatus::InMergeQueue)) {
         return Err(LoopError::NotQueued(entry.unit.clone()));
     }
-    apply_merge(core, admitted, &starters(core.events_after(0)))?;
+    apply_merge(core, project, admitted, &starters(core.events_after(0)))?;
     for entry in &admitted.merged {
         record_merge_finished(core, project, &entry.unit)?;
     }
@@ -415,7 +415,7 @@ fn full_run(
         if !green {
             return Ok(None);
         }
-        enlist(core, ctx.plan)?;
+        enlist(core, ctx.project, ctx.plan)?;
         if !gives_out(ctx.project, core.events_after(0)) {
             let proof = MoveProof {
                 merged: true,
@@ -426,6 +426,7 @@ fn full_run(
         }
         let results = finish_and_give_out(
             core,
+            ctx.project,
             ctx.plan,
             &unit,
             green,

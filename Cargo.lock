@@ -684,6 +684,7 @@ dependencies = [
  "kapel-core",
  "kapel-journal",
  "kapel-link",
+ "kapel-metrics",
  "kapel-model",
  "kapel-plan",
  "kapel-project",
