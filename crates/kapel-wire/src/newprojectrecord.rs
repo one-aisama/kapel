@@ -233,4 +233,50 @@ mod tests {
         assert!(matches!(made, Err(CreateError::Folders(_))) && count == 0);
         Ok(())
     }
+
+    type Attempt = (Result<Registration, CreateError>, Vec<u8>, Vec<u8>);
+
+    /// Creates `bad` on a journal that may already hold a project; returns the result and the file bytes before and after.
+    fn attempt(
+        first: Option<&NewProjectPlan>,
+        bad: &NewProjectPlan,
+        role: Role,
+    ) -> Result<Attempt, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("newprojectrecord", "bytes")?;
+        let path = dir.join("j.jsonl");
+        let mut core = open_with_connection(&path)?;
+        if let Some(first) = first {
+            create_project(&mut core, first, who(Role::Owner), &package()).map_err(|e| e.to_string())?;
+        }
+        let before = std::fs::read(&path)?;
+        let made = create_project(&mut core, bad, who(role), &package());
+        Ok((made, before, std::fs::read(&path)?))
+    }
+
+    #[test]
+    fn a_refused_draft_leaves_the_journal_byte_identical() -> Result<(), Box<dyn std::error::Error>> {
+        let mut unknown_connection = plan();
+        unknown_connection.primary = "z".into();
+        let mut unknown_system = plan();
+        unknown_system.system = "nope".into();
+        let table = [
+            (None, unknown_connection, Role::Owner, "connection"),
+            (None, unknown_system, Role::Owner, "system"),
+            (None, plan(), Role::Center, "owner"),
+            (Some(plan()), plan(), Role::Owner, "registry"),
+        ];
+        for (first, bad, role, expected) in table {
+            let (made, before, after) = attempt(first.as_ref(), &bad, role)?;
+            let kind = match made {
+                Err(CreateError::Connections(_)) => "connection",
+                Err(CreateError::System(_)) => "system",
+                Err(CreateError::NotOwner) => "owner",
+                Err(CreateError::Registry(_)) => "registry",
+                other => return Err(format!("{expected}: {other:?}").into()),
+            };
+            assert_eq!(kind, expected);
+            assert_eq!(before, after, "{expected}");
+        }
+        Ok(())
+    }
 }
