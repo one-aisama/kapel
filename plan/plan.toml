@@ -15681,3 +15681,45 @@ files = ["crates/kapel-tui/src/pages/quit.rs", "locales/tui/notices.ru.toml", "l
 size = 60
 check = "cargo test -p kapel-tui"
 what = """src/pages/quit.rs: the quit window of the template, with the quit keys in the notices locale files. Test: the quit window test of the draft. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py. Draft: the dropped unit's code is on branch unit/U-945 (`git show unit/U-945:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73B: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-1363"
+item = "P-038"
+title = "TUI every-page test checks the crumbs again"
+deps = ["U-1356", "U-1362"]
+files = ["crates/kapel-tui/src/pages/mod.rs"]
+size = 30
+check = "cargo test -p kapel-tui"
+what = """In src/pages/mod.rs the every-page test only calls crumb() and asserts nothing since pages gained crumbs: with the offline source assert for each Page variant that implementation() gives the page's own behaviour, e.g. that a page with a crumb returns its locale text and a stub page returns an empty one. A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1364"
+item = "P-038"
+title = "TUI command list tests: a click on a row and /project with a tab and no name"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/screen/slash.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """Tests only, in src/screen/slash.rs: a click on a Slash hit of a drawn frame runs that command; '/project structure' typed without a name opens that tab for the current session's project. A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1365"
+item = "P-038"
+title = "TUI job state label test fails on a missing locale key"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/data/processes.rs"]
+size = 15
+check = "cargo test -p kapel-tui"
+what = """In the test of src/data/processes.rs also assert that each JobState label differs from its locale key, since t() returns the key itself when it is missing. A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1366"
+item = "P-038"
+title = "TUI sample owner's word test checks the stored note"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/sample/card.rs"]
+size = 30
+check = "cargo test -p kapel-tui"
+what = """Tests only, in src/sample/card.rs: after set_owner_word the structure of that project shows the new note on that work; cycle_link_effort changes medium to high (read through card_info). A non-blocking review note; keep the rules for kapel-tui of P-038 (no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
