@@ -210,7 +210,14 @@ mod tests {
 
     #[test]
     fn link_state_labels() {
-        assert_eq!(LinkState::LimitUsed.label(), t("common.link_limit"));
-        assert_ne!(LinkState::Connected.label(), "common.link_connected");
+        for (state, key) in [
+            (LinkState::Connected, "common.link_connected"),
+            (LinkState::LimitUsed, "common.link_limit"),
+            (LinkState::NoLogin, "common.link_no_login"),
+            (LinkState::Disconnected, "common.link_off"),
+        ] {
+            assert_eq!(state.label(), t(key));
+            assert_ne!(state.label(), key);
+        }
     }
 }
