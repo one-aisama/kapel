@@ -3,15 +3,48 @@
 use std::time::Duration;
 
 use kapel_core::core::Core;
-use kapel_device::{card_from_probe, missing_for_sessions, parse_ssh_devices, probe_over_ssh};
+use kapel_device::{
+    ClaudePin, DeviceCard, Mismatch, Probed, Verdict, card_from_probe, confirm, missing_for_sessions,
+    parse_ssh_devices, probe_over_ssh,
+};
 use kapel_wire::device::device_event;
 use serde_json::json;
 
 use crate::devjournal::card_data;
+use crate::localconfig::local_pin;
 use crate::remoteclone::RemoteRepo;
 
 /// The longest one probe step may take.
 const STEP: Duration = Duration::from_secs(60);
+
+/// R-062, R-008: the card confirmed against what its device reported, with the Claude Code version the local config
+/// pins (else the probed one). A missing session program and a card without memory are mismatches too.
+pub(crate) fn judge(card: &DeviceCard, probed: &Probed, config_text: &str) -> Result<Verdict, String> {
+    let pin = local_pin(config_text, probed.claude_version.clone())?.and_then(|pin| pin.version);
+    // With no version to pin there is no claude either, which is a mismatch of its own.
+    let mut found = match confirm(card, probed, &ClaudePin(pin.unwrap_or_default())) {
+        Verdict::Confirmed => Vec::new(),
+        Verdict::Rejected(found) => found,
+    };
+    // The one mismatch about memory: a card that states none is not a card a device can be held to.
+    if card.memory_mib == 0 {
+        found.push(Mismatch::MemoryOverstated);
+    }
+    for name in missing_for_sessions(card) {
+        let mismatch = match name {
+            "claude" => Mismatch::ClaudeMissing,
+            _ => Mismatch::ProgramMissing(name.to_string()),
+        };
+        if !found.contains(&mismatch) {
+            found.push(mismatch);
+        }
+    }
+    Ok(if found.is_empty() {
+        Verdict::Confirmed
+    } else {
+        Verdict::Rejected(found)
+    })
+}
 
 /// Probes the device `device_id` of the config for `project` and journals the outcome.
 /// The journal and the errors never hold the key, the user or the address.
@@ -32,21 +65,19 @@ pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &st
         &device.projects,
         device.kind,
     );
-    let missing = missing_for_sessions(&card);
-    if !missing.is_empty() || card.memory_mib == 0 {
-        let reason = format!(
-            "missing programs: {}; memory {} MiB",
-            missing.join(", "),
-            card.memory_mib
-        );
-        let event = device_event("device_rejected", &card.id, json!({ "reason": reason }));
-        core.record(event).map_err(|error| error.to_string())?;
-        return Err(format!("device {device_id} is rejected: {reason}"));
+    let verdict = judge(&card, &probed, config_text)?;
+    let mut record = |kind, data| {
+        let event = device_event(kind, &card.id, data);
+        core.record(event).map(drop).map_err(|error| error.to_string())
+    };
+    record("device_added", card_data(&card))?;
+    if let Verdict::Rejected(found) = verdict {
+        let reasons: Vec<String> = found.iter().map(Mismatch::journal_reason).collect();
+        record("device_rejected", json!({ "reason": reasons.join(",") }))?;
+        let named: Vec<String> = found.iter().map(Mismatch::message).collect();
+        return Err(format!("device {device_id} is rejected: {}", named.join(", ")));
     }
-    for (kind, data) in [("device_added", card_data(&card)), ("device_confirmed", json!({}))] {
-        core.record(device_event(kind, &card.id, data))
-            .map_err(|error| error.to_string())?;
-    }
+    record("device_confirmed", json!({}))?;
     Ok(RemoteRepo {
         device,
         os: card.os,
@@ -58,6 +89,8 @@ pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &st
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use crate::devpool::DevicePool;
+    use kapel_device::parse_probe;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -152,7 +185,55 @@ esac"#;
         let mut core = stand.journal();
         let config = stand.config("'proj-a'", stand.0.join("ssh").to_str().unwrap());
         let error = connect(&mut core, &config, "dev-a", "proj-a").unwrap_err();
-        assert!(error.contains("claude"), "{error}");
-        assert_eq!(all_kinds(&core), ["device_rejected"]);
+        assert!(error.contains("Claude Code is not on the device"), "{error}");
+        assert_eq!(all_kinds(&core), ["device_added", "device_rejected"]);
+    }
+
+    /// Connects a stand-in device that runs claude 2.1.0 under a config that pins `pin`.
+    fn pinned(name: &str, pin: &str) -> (Stand, Core, Result<RemoteRepo, String>) {
+        let stand = Stand::new(name, "echo claude_version=2.1.0");
+        let mut core = stand.journal();
+        let devices = stand.config("'proj-a'", stand.0.join("ssh").to_str().unwrap());
+        let config = format!("claude_version = '{pin}'\n{devices}");
+        let outcome = connect(&mut core, &config, "dev-a", "proj-a");
+        (stand, core, outcome)
+    }
+
+    #[test]
+    fn a_claude_equal_to_the_configured_pin_is_confirmed() {
+        let (_stand, core, outcome) = pinned("pinned", "2.1.0");
+        assert!(outcome.is_ok());
+        assert_eq!(all_kinds(&core), ["device_added", "device_confirmed"]);
+        let pool = DevicePool::rebuild(core.events_after(0), "proj-a").pool;
+        assert_eq!(pool.in_pool_ids(), ["dev-a"]);
+    }
+
+    #[test]
+    fn a_claude_other_than_the_configured_pin_is_refused_and_stays_out_of_the_pool() {
+        let (_stand, core, outcome) = pinned("unpinned", "2.0.0");
+        let error = outcome.err().unwrap();
+        assert!(error.contains("not the pinned version"), "{error}");
+        assert_eq!(all_kinds(&core), ["device_added", "device_rejected"]);
+        let last = core.events_after(0).last().unwrap().event();
+        assert_eq!(last.data, Some(json!({ "reason": "claude_version_not_pinned" })));
+        let text = format!("{error} {:?}", core.events_after(0));
+        for secret in ["test-key", "builder", "host.example"] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        let pool = DevicePool::rebuild(core.events_after(0), "proj-a").pool;
+        assert!(pool.in_pool_ids().is_empty());
+    }
+
+    #[test]
+    fn a_card_without_memory_is_rejected() {
+        let probe = "os=windows\nos_version=10.0\nmemory_mib=8192\ncores=4\ncpu_model=cpu-y\n\
+            program:git=git version 2.50\nclaude_version=2.1.0\n";
+        let probed = parse_probe(probe).unwrap();
+        let id = kapel_device::DeviceId::new("dev-a").unwrap();
+        let mut card = card_from_probe(id, &probed, "0.1", &[], kapel_device::Kind::Own);
+        assert_eq!(judge(&card, &probed, ""), Ok(Verdict::Confirmed));
+        card.memory_mib = 0;
+        let rejected = Verdict::Rejected(vec![Mismatch::MemoryOverstated]);
+        assert_eq!(judge(&card, &probed, ""), Ok(rejected));
     }
 }
