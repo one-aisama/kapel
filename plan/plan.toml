@@ -14288,3 +14288,15 @@ files = ["crates/kapel/src/fullrunjob.rs"]
 size = 5
 check = "cargo test -p kapel fullrunjob"
 what = """On Windows clippy with warnings denied fails: unused import kapel_model::RunOutcome in the tests module of crates/kapel/src/fullrunjob.rs (the import is used only by tests that are compiled on Linux only). Put the import under the same cfg as the tests that use it (or move it into them) so that no configuration has an unused import. No behavior change. Check: cargo test -p kapel fullrunjob and clippy with warnings denied."""
+
+# ---------- units added by a sub-center for item P-037: the lock file misses the kapel-device dependency of kapel-pages that U-985 added to the manifest; every cargo run in the main folder rewrites it and the merge refuses a dirty main folder
+
+[[unit]]
+id = "U-1231"
+item = "P-037"
+title = "The lock file lists kapel-device as a dependency of kapel-pages"
+deps = []
+files = ["Cargo.lock"]
+size = 5
+check = "cargo test -p kapel-pages"
+what = """U-985 added kapel-device to crates/kapel-pages/Cargo.toml but Cargo.lock was not committed with it, so a cargo run in the main folder rewrites Cargo.lock and the merge program refuses the dirty folder. Run cargo (offline) in the unit worktree so Cargo.lock gets the line "kapel-device" in the dependencies of the kapel-pages package, and commit Cargo.lock only. No code change. Test: cargo test -p kapel-pages passes and git status shows no change to Cargo.lock after it."""
