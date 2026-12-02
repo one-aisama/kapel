@@ -13411,7 +13411,7 @@ what = """New file crates/kapel-wire/src/metricsreport.rs (module added to lib.r
 id = "U-1150"
 item = "P-046"
 title = "Metrics report: load, shares, freshness, rules, context and cost metrics"
-deps = ["U-1149"]
+deps = ["U-1167"]
 files = ["crates/kapel-wire/src/metricsreport.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -13580,3 +13580,25 @@ files = ["crates/kapel-wire/src/newprojectrecord.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
 what = """R-142, R-099. In newprojectrecord.rs add tests only (a small fix of the code if a test shows a fault): an unknown connection, an unknown system and a non-owner author each return their refusal and leave the journal byte-identical (compare the file before and after); a repeated project name is refused and writes nothing. Reuse the helpers of the first part. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- cut of U-1149 by the center: over the size limit (161 lines, limit 150). U-1149 dropped; its draft is on unit/U-1149.
+
+[[unit]]
+id = "U-1166"
+item = "P-046"
+title = "Metrics report: report_core code with the empty and not-checked tests"
+deps = []
+files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """New file crates/kapel-wire/src/metricsreport.rs (module added to lib.rs): `struct MetricRow { id: MetricId, values: BTreeMap<String, MetricValue> }` (key empty string for a single value, otherwise a unit, device, project, check or role name) and `fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, window: Window) -> Vec<MetricRow>` computing with the existing kapel-metrics functions only: unit waiting, short-run waiting, repeats, rework share, green share of the main branch (with NotChecked), failed release share, mean recovery, plan volatility, plan growth, items without a parent, appeals to the owner, guard triggers. Reads only journal events. Serves R-105. Tests in this part: a journal with an unknown main state shows NotChecked; an empty journal gives NoData rows and no panic. Keep the code compact. The reference-value test for all 12 metrics is the next part, not this one."""
+
+[[unit]]
+id = "U-1167"
+item = "P-046"
+title = "Metrics report: reference values test for the 12 core metrics"
+deps = ["U-1166"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/metricsreport.rs add the test module part with a helper that writes known events through kapel_journal into a temporary journal and a test that report_core gives the reference value for each of the 12 metrics (waiting, short-run waiting, repeats, rework, green share, failed releases, recovery, volatility, growth, items without a parent, owner appeals, guard triggers). Tests only, plus any small fix of report_core the reference values show to be wrong. Serves R-105."""
