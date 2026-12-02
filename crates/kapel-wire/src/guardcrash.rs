@@ -133,7 +133,7 @@ mod tests {
             .events_after(0)
             .iter()
             .find(|r| r.event().kind == "package_restored");
-        let data = restored.map(|r| r.event().data.clone()).flatten();
+        let data = restored.and_then(|r| r.event().data.clone());
         assert_eq!(data, Some(json!({"system": "web", "from": 2, "to": 3, "check": "c1"})));
         let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
         assert_eq!(store.get("web").map(|e| e.system().version().0), Some(3));
