@@ -5,9 +5,9 @@ use kapel_env::package::Package;
 use kapel_journal::Who;
 use kapel_model::Role;
 use kapel_project::card::{ProjectKind, Registration};
-use kapel_project::connections::ConnectionsError;
+use kapel_project::connections::{ConnectionsError, set_connections};
 use kapel_project::newproject::NewProjectPlan;
-use kapel_project::projectfolders::FoldersError;
+use kapel_project::projectfolders::{DeviceFolder, FoldersError, ProjectFolders, folders_event};
 use kapel_project::projectsystem::SwitchError;
 use kapel_project::registry::{register_next, registration_event, registry};
 
@@ -57,8 +57,26 @@ pub fn create_project(
         let existing = registry(core.events_after(0));
         let made = register_next(&existing, &plan.name, ProjectKind::New, default_package);
         let registration = made.map_err(|e| CreateError::Registry(format!("{e:?}")))?;
-        let event = registration_event(&registration, who).map_err(|e| CreateError::Registry(e.to_string()))?;
+        let event = registration_event(&registration, who.clone()).map_err(|e| CreateError::Registry(e.to_string()))?;
         core.record(event)?;
+        let name = plan.name.as_str();
+        let listed = set_connections(
+            name,
+            core.events_after(0),
+            who.clone(),
+            &plan.connections,
+            &plan.primary,
+        );
+        core.record(listed.map_err(CreateError::Connections)?)?;
+        let on = |device: &String, folder: &str| DeviceFolder {
+            device: device.clone(),
+            folder: folder.to_string(),
+        };
+        let folders = ProjectFolders {
+            primary: on(&plan.device, &plan.folder.path),
+            others: plan.more_devices.iter().map(|(d, f)| on(d, &f.path)).collect(),
+        };
+        core.record(folders_event(name, who, &folders).map_err(CreateError::Folders)?)?;
         Ok(registration)
     })
 }
@@ -66,10 +84,14 @@ pub fn create_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connectionlife::add_connection;
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::Version;
+    use kapel_project::connections::project_connections;
     use kapel_project::newproject::FolderChoice;
+    use kapel_project::projectfolders::project_folders;
+    use kapel_system::connection::Connection;
 
     fn who(role: Role) -> Who {
         Who {
@@ -96,6 +118,18 @@ mod tests {
         }
     }
 
+    fn open_with_connection(path: &std::path::Path) -> Result<Core, Box<dyn std::error::Error>> {
+        let mut core = Core::open(path)?;
+        let connection = Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "work".into(),
+            device: "d1".into(),
+        };
+        add_connection(&mut core, &connection)?;
+        Ok(core)
+    }
+
     fn plan() -> NewProjectPlan {
         let folder = FolderChoice {
             path: "/work/p".into(),
@@ -107,7 +141,13 @@ mod tests {
             connections: vec!["a".into()],
             device: "d1".into(),
             folder,
-            more_devices: vec![],
+            more_devices: vec![(
+                "d2".into(),
+                FolderChoice {
+                    path: "/srv/p".into(),
+                    create: false,
+                },
+            )],
             system: "web".into(),
         }
     }
@@ -117,15 +157,42 @@ mod tests {
         for (role, allowed) in [(Role::Owner, true), (Role::Center, false), (Role::Executor, false)] {
             let dir = TestDir::new("newprojectrecord", "journal")?;
             let path = dir.join("j.jsonl");
-            let mut core = Core::open(&path)?;
+            let mut core = open_with_connection(&path)?;
             let made = create_project(&mut core, &plan(), who(role), &package());
             assert_eq!(made.is_ok(), allowed);
             let events = Core::open(&path)?.events_after(0).to_vec();
             match made {
-                Ok(reg) => assert_eq!(registry(&events), [reg]),
+                Ok(reg) => {
+                    assert_eq!(registry(&events), [reg]);
+                    let listed = project_connections("p", &events).ok_or("no listing")?;
+                    assert_eq!((listed.connections, listed.primary), (vec!["a".into()], "a".into()));
+                    let folders = project_folders("p", &events).ok_or("no folders")?;
+                    assert_eq!((folders.primary.folder.as_str(), folders.others.len()), ("/work/p", 1));
+                }
                 Err(e) => assert!(matches!(e, CreateError::NotOwner) && registry(&events).is_empty()),
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_step_writes_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let refused = |edit: fn(&mut NewProjectPlan)| {
+            let dir = TestDir::new("newprojectrecord", "refused")?;
+            let path = dir.join("j.jsonl");
+            let mut core = open_with_connection(&path)?;
+            let mut bad = plan();
+            edit(&mut bad);
+            let made = create_project(&mut core, &bad, who(Role::Owner), &package());
+            Ok::<_, Box<dyn std::error::Error>>((made, registry(Core::open(&path)?.events_after(0)).len()))
+        };
+        let (made, count) = refused(|p| p.primary = "z".into())?;
+        assert!(
+            matches!(made, Err(CreateError::Connections(_))) && count == 0,
+            "{made:?} {count}"
+        );
+        let (made, count) = refused(|p| p.device = "d2".into())?;
+        assert!(matches!(made, Err(CreateError::Folders(_))) && count == 0);
         Ok(())
     }
 }
