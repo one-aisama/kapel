@@ -140,6 +140,10 @@ impl FreshTree for MapTree {
 /// Admits the green merge `new` of the checked stack and moves the main branch to it. The queue
 /// changes only after both succeed; its head is then `new`. With the journal faulted nothing
 /// moves; `main_move_started` is journaled before the move, `main_move_failed` after a failed one (R-118).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the plan fixes the project as one more argument after core"
+)]
 pub fn admit_and_move(
     core: &mut Core,
     project: &str,
