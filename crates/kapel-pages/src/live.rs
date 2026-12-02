@@ -21,6 +21,8 @@ pub trait Live: Send {
     fn outside(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
     }
+    /// Stops the processes of the sessions an archive closed.
+    fn close_sessions(&mut self, _numbers: &[String]) {}
     fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
