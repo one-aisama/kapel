@@ -11227,7 +11227,7 @@ what = """src/pages/sessions.rs (R-126): live sessions grouped by project (centr
 id = "U-947"
 item = "P-038"
 title = "TUI session picker"
-deps = ["U-946"]
+deps = ["U-1379"]
 files = ["crates/kapel-tui/src/pages/switch.rs", "crates/kapel-tui/src/app.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
 size = 70
 check = "cargo test -p kapel-tui"
@@ -15831,3 +15831,35 @@ files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml",
 size = 65
 check = "cargo test -p kapel-tui"
 what = """In src/pages/card/state.rs (R-127): main branch, works of the structure in progress and waiting, job counts active, queued and failed. Test: the numbers follow the sample structure and jobs. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs state_rows)."""
+
+# ---------- cut of U-946 by the center: cut before work, likely over the size limit (SC-73c). U-946 dropped; cut before work.
+
+[[unit]]
+id = "U-1377"
+item = "P-038"
+title = "TUI sessions page: live sessions grouped by project"
+deps = ["U-1362"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """src/pages/sessions.rs (R-126): live sessions grouped by project (central with project and context, sub-sessions and lines under it as a tree, no role words), then system sessions and outside sessions, columns session, project, context, state; hints. Tests: grouping and order, no finished session among the live rows. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
+
+[[unit]]
+id = "U-1378"
+item = "P-038"
+title = "TUI sessions page: journal, search and Enter"
+deps = ["U-1377"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """In src/pages/sessions.rs: the journal of finished sessions below the live ones, search by name and project with its empty texts, Enter makes the selected session the work area. Tests: finished only in the journal, search filters, Enter opens. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
+
+[[unit]]
+id = "U-1379"
+item = "P-038"
+title = "TUI sessions page: peek and answer"
+deps = ["U-1378"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In src/pages/sessions.rs: Space peeks at the selected session in the panel (name, connection and folder, last answer, question with numbered answer keys or a no-question text), digits answer from the peek through the source, hints change while peeking. Test: a peek answer closes the question. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/sessions.rs)."""
