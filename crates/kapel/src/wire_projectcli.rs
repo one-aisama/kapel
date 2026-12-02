@@ -1,7 +1,9 @@
 //! Program commands that register a project and record its template steps on the journal of a stopped core (R-108, R-109, R-110).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project;
 use crate::wire_register::register_event;
 use crate::wire_steps::{StepEnv, record_step};
@@ -13,6 +15,7 @@ use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
+use kapel_runs::local::parse_limiter;
 
 fn who(role: Role) -> Who {
     Who {
@@ -76,6 +79,46 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
             next.map_or("none", Step::label)
         ))
     })
+}
+
+/// Builds the step environment from the local config: claude, the limiter and a review limit of 10 minutes.
+fn step_env() -> Result<StepEnv, String> {
+    let text = local_config_text(&|k| std::env::var(k).ok())?;
+    Ok(StepEnv {
+        claude: "claude".into(),
+        limiter: parse_limiter(&text).map_err(|e| format!("local config: {e}"))?,
+        review_timeout: Duration::from_secs(600),
+    })
+}
+
+/// Records the step of the command line; the Skeleton step needs the sandbox, which Windows has not.
+pub fn run_step(journal: &Path, socket: &Path, project: &Path, step_name: &str) -> Result<String, String> {
+    if cfg!(windows) && step_name == "skeleton" {
+        return Err("the skeleton step needs the sandbox: not on Windows".into());
+    }
+    step(journal, socket, project, step_name, &step_env()?)
+}
+
+/// Runs `work` on the resolved journal and socket and gives the exit code: the text to stdout, an error to stderr.
+pub fn run(
+    name: &str,
+    paths: Option<(PathBuf, PathBuf)>,
+    work: impl FnOnce(&Path, &Path) -> Result<String, String>,
+) -> i32 {
+    let Some((journal, socket)) = paths else {
+        eprintln!("kapel {name}: no home directory; pass --journal and --socket");
+        return 2;
+    };
+    match work(&journal, &socket) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("kapel {name}: {e}");
+            1
+        }
+    }
 }
 
 #[cfg(test)]
