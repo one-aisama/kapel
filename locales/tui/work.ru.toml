@@ -1,3 +1,5 @@
 # TUI texts of the area `work` (Russian).
 background = "Процессы: задания {jobs} · в очереди {queued} · вливания {merges}"
 above = "↑ строк выше: {count}"
+question = "Согласование"
+answer = "ответ: {number} {option}"

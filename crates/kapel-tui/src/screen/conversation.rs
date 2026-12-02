@@ -4,7 +4,7 @@ use super::Lay;
 use crate::app::App;
 use crate::data::work::Message;
 use crate::draw::hit::Hit;
-use crate::draw::widgets::{Spans, put, put_spans, trunc, width, wrap};
+use crate::draw::widgets::{Spans, hint_lines, put, put_spans, spans_width, trunc, width, wrap};
 use crate::text::{fill, t};
 use crate::theme;
 use ratatui::buffer::Buffer;
@@ -74,9 +74,11 @@ fn lines(messages: &[Message], w: usize) -> Vec<Spans> {
             Message::User(text) => prose(&mut out, "❯ ", text, text_w, theme::dim(), theme::bright()),
             Message::Agent(text) => prose(&mut out, "● ", text, text_w, theme::text(), theme::text()),
             Message::Note(text) => prose(&mut out, "· ", text, text_w, theme::dim(), theme::dim()),
-            Message::Question { text, .. } => {
-                prose(&mut out, "? ", text, text_w, theme::accent(), theme::bright());
-            }
+            Message::Question {
+                text,
+                options,
+                answered,
+            } => question(&mut out, text, options, *answered, w.saturating_sub(2).clamp(30, 84)),
             Message::Tool { name, arg, result } => {
                 out.push(vec![
                     ("◆ ".to_owned(), theme::faint()),
@@ -110,11 +112,57 @@ fn prose(out: &mut Vec<Spans>, mark: &str, text: &str, w: usize, mark_style: Sty
     }
 }
 
+/// The box of a question, `w` cells wide: the options while it is open, then the answer.
+fn question(out: &mut Vec<Spans>, text: &str, options: &[String], answered: Option<usize>, w: usize) {
+    let inner = w - 4;
+    let (title_style, text_style) = match answered {
+        None => (theme::accent(), theme::bright()),
+        Some(_) => (theme::dim(), theme::dim()),
+    };
+    let parts = |text: &str, style: Style| -> Vec<Spans> {
+        let wrapped = wrap(text, inner).into_iter();
+        wrapped.map(|part| vec![(trunc(&part, inner), style)]).collect()
+    };
+    let mut body = parts(text, text_style);
+    match answered {
+        None => {
+            let keys = options.iter().enumerate();
+            let keys = keys.map(|(i, option)| ((i + 1).to_string(), trunc(option, inner - 3)));
+            body.push(Spans::new());
+            body.extend(hint_lines(
+                &keys.collect::<Vec<_>>(),
+                u16::try_from(inner).unwrap_or(u16::MAX),
+            ));
+        }
+        Some(i) => {
+            let number = (i + 1).to_string();
+            let option = options.get(i).map_or("", String::as_str);
+            let answer = fill("work.answer", &[("number", &number), ("option", option)]);
+            body.extend(parts(&answer, theme::text()));
+        }
+    }
+    let title = t("work.question");
+    let rest = "─".repeat(w.saturating_sub(usize::from(width(&title)) + 5));
+    out.push(vec![
+        ("┌─ ".to_owned(), theme::faint()),
+        (title, title_style),
+        (format!(" {rest}┐"), theme::faint()),
+    ]);
+    for mut line in body {
+        let pad = inner.saturating_sub(usize::from(spans_width(&line)));
+        line.insert(0, ("│ ".to_owned(), theme::faint()));
+        line.push((format!("{} │", " ".repeat(pad)), theme::faint()));
+        out.push(line);
+    }
+    out.push(vec![(format!("└{}┘", "─".repeat(w - 2)), theme::faint())]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::work::WorkSource;
     use crate::sample::Sample;
-    use crate::source::Offline;
+    use crate::source::{Offline, Source};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -132,6 +180,32 @@ mod tests {
         let text = frame(&mut app, 160, 48);
         assert!(text.contains("src/cart/session.rs"));
         assert!(text.contains("Allow: merge the branch fix-cart into main?"));
+    }
+
+    /// The lines of the last box of the conversation, as plain text.
+    fn last_box(source: &dyn Source) -> Vec<String> {
+        let all = lines(&source.conversation("shop-bot"), 100);
+        let text = |line: &Spans| line.iter().map(|(part, _)| part.as_str()).collect::<String>();
+        let mut shown: Vec<String> = all.iter().map(text).collect();
+        assert_eq!(shown.pop().as_deref(), Some(""));
+        let top = shown.iter().rposition(|line| line.starts_with('┌')).expect("box");
+        shown.split_off(top)
+    }
+
+    #[test]
+    fn the_sample_conversation_ends_in_the_open_question_box() {
+        let mut sample = Sample::default();
+        let open = last_box(&sample);
+        assert!(open[0].contains(&t("work.question")));
+        assert!(open[1].contains("Allow: merge the branch fix-cart into main?"));
+        assert!(open[3].contains("1 yes  |  2 yes, always in this project  |  3 no"));
+        assert!(open[4].starts_with('└') && open.len() == 5);
+        assert!(open.iter().all(|line| width(line) == 84));
+        assert_eq!(sample.answer("shop-bot", 2), Ok(()));
+        let answered = last_box(&sample);
+        let answer = fill("work.answer", &[("number", "3"), ("option", "no")]);
+        assert!(answered[2].contains(&answer) && answered.len() == 4);
+        assert!(answered.iter().all(|line| !line.contains("1 yes") && width(line) == 84));
     }
 
     #[test]
