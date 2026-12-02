@@ -5,3 +5,8 @@
 pub struct Browse {
     pub dir: String,
 }
+
+/// The page.
+pub struct Folders;
+
+impl crate::pages::PageImpl for Folders {}

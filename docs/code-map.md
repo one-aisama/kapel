@@ -293,6 +293,16 @@
 | `crates/kapel-tui/src/draw/widgets.rs` | Small drawing helpers shared by the screens: text fitting, clipped writes and key hints (R-121). |
 | `crates/kapel-tui/src/draw/window.rs` | Window rectangle and frame (R-121, R-129). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
+| `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
+| `crates/kapel-tui/src/pages/card/info.rs` | Stub of the info tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/jobs.rs` | Stub of the jobs tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/sessions.rs` | Stub of the sessions tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/settings.rs` | Stub of the settings tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/state.rs` | Stub of the state tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/structure.rs` | Stub of the structure tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/connect.rs` | Connect page: the page dispatches by tab to devices and harnesses (R-120). |
+| `crates/kapel-tui/src/pages/connect/devices.rs` | Stub of the devices tab of the connect page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/connect/harnesses.rs` | Stub of the harnesses tab of the connect page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/device.rs` | Stub of the device page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/device_new.rs` | The state of the new device form. |
 | `crates/kapel-tui/src/pages/folders.rs` | The state of the folder browser state. |

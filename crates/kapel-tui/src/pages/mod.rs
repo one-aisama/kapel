@@ -1,5 +1,7 @@
 //! The page and window types of the interface (R-120, R-129).
 
+pub mod card;
+pub mod connect;
 pub mod device;
 pub mod device_new;
 pub mod folders;
@@ -112,11 +114,6 @@ pub trait PageImpl {
     }
 }
 
-/// The page that does nothing yet; every page uses it until it gets its own module.
-pub struct Stub;
-
-impl PageImpl for Stub {}
-
 /// The implementation of a page.
 pub fn implementation(page: &Page) -> &'static dyn PageImpl {
     match page {
@@ -136,7 +133,11 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::Systems => &systems::Systems,
         Page::System(_) => &system::System,
         Page::Settings => &settings::Settings,
-        Page::Project(_) | Page::NewProject | Page::Folders(_) | Page::Connect | Page::DeviceNew => &Stub,
+        Page::Project(_) => &card::Card,
+        Page::NewProject => &newproject::Newproject,
+        Page::Folders(_) => &folders::Folders,
+        Page::Connect => &connect::Connect,
+        Page::DeviceNew => &device_new::DeviceNew,
     }
 }
 
