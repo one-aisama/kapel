@@ -14958,7 +14958,7 @@ what = """R-142: HostLive keeps the Live default for folders and create_folder, 
 id = "U-1293"
 item = "P-037"
 title = "kapel serve: the folder browser of an ssh device"
-deps = ["U-1292"]
+deps = ["U-1317"]
 files = ["crates/kapel/src/pagessshfolders.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -15193,3 +15193,25 @@ files = ["crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/main.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-073, R-051. main.rs (the `device connect` command) holds a line-for-line copy of the private helper on_stopped_core of wire_projectcli.rs (open the journal when no core answers on the socket, run the action, record a clean stop whatever it returned). Make the helper of wire_projectcli.rs pub, use it from main.rs and delete the copy. Behaviour and messages stay as they are; the existing tests keep passing; add no new behaviour."""
+
+# ---------- cut of U-1292 by the center: over the size limit (163 lines, limit 150). U-1292 dropped; its draft is on unit/U-1292.
+
+[[unit]]
+id = "U-1316"
+item = "P-037"
+title = "kapel serve: the folder browser of this device behind the live hook"
+deps = []
+files = ["crates/kapel/src/pagesfolders.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/pageslive.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-142: new file crates/kapel/src/pagesfolders.rs (module in lib.rs) over kapel_project::folders: list the subfolders of a path of this device (an empty path means the home folder of the user, read from the environment; the answer names the path listed) and create the folder named by a full path (its parent must exist); a FolderError becomes Refusal::Refused with its text. crates/kapel/src/pageslive.rs overrides folders and create_folder: device `local` is served, any other device answers Refusal::Unavailable saying there is no folder browser for it. A short unit test of the override (list, create, other device) in pageslive.rs or pagesfolders.rs; no socket test here."""
+
+[[unit]]
+id = "U-1317"
+item = "P-037"
+title = "kapel serve: the folder browser through the real socket"
+deps = ["U-1316"]
+files = ["crates/kapel/tests/page_folders.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: end-to-end test in a new file crates/kapel/tests/page_folders.rs through the real socket: Query::Folders lists a temp folder, Action::CreateFolder makes one that the next query lists, a relative path and an unknown device are refused. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
