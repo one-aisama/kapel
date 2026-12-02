@@ -427,6 +427,7 @@
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |
 | `crates/kapel/src/remoteclone.rs` | A git handle on a remote device: the unit folder and the bare repository outside the agent's reach (R-005, R-015). |
+| `crates/kapel/src/remoteconnect.rs` | Connects an ssh device: probe, admission of the project and the card in the journal (R-061, R-062, R-073). |
 | `crates/kapel/src/remotehandin.rs` | Reads the tip of a remote unit folder in the judge repository (R-058, R-077, R-015). |
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
