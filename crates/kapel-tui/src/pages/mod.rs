@@ -1,8 +1,23 @@
 //! The page and window types of the interface (R-120, R-129).
 
+pub mod device;
 pub mod device_new;
 pub mod folders;
+pub mod harness;
+pub mod harness_new;
 pub mod newproject;
+pub mod notices;
+pub mod pick;
+pub mod processes;
+pub mod projects;
+pub mod quit;
+pub mod sessions;
+pub mod settings;
+pub mod switch;
+pub mod system;
+pub mod system_picker;
+pub mod systems;
+pub mod work;
 
 use crate::app::{App, EditKind};
 use crate::draw::view::View;
@@ -103,8 +118,26 @@ pub struct Stub;
 impl PageImpl for Stub {}
 
 /// The implementation of a page.
-pub fn implementation(_page: &Page) -> &'static dyn PageImpl {
-    &Stub
+pub fn implementation(page: &Page) -> &'static dyn PageImpl {
+    match page {
+        Page::Sessions => &sessions::Sessions,
+        Page::Switch => &switch::Switch,
+        Page::Notices => &notices::Notices,
+        Page::Quit => &quit::Quit,
+        Page::Projects => &projects::Projects,
+        Page::Work { .. } => &work::Work,
+        Page::SystemPicker(_) => &system_picker::SystemPicker,
+        Page::PickLinks => &pick::PickLinks,
+        Page::PickDevices => &pick::PickDevices,
+        Page::Processes => &processes::Processes,
+        Page::Device(_) => &device::Device,
+        Page::Harness(_) => &harness::Harness,
+        Page::HarnessNew => &harness_new::HarnessNew,
+        Page::Systems => &systems::Systems,
+        Page::System(_) => &system::System,
+        Page::Settings => &settings::Settings,
+        Page::Project(_) | Page::NewProject | Page::Folders(_) | Page::Connect | Page::DeviceNew => &Stub,
+    }
 }
 
 #[cfg(test)]
