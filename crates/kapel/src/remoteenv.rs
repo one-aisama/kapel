@@ -34,9 +34,35 @@ fn checked(remote: &RemoteRepo, args: &[&str], input: &[u8]) -> Result<Vec<u8>, 
     Ok(output.stdout)
 }
 
+/// Git's exit code when it dies on what it reads.
+const GIT_FATAL: i32 = 128;
+
+/// Why the installed package was not read; `broken` when it is there but damaged or invalid.
+struct Unread {
+    broken: bool,
+    error: String,
+}
+
+impl Unread {
+    fn broken(error: String) -> Self {
+        Self { broken: true, error }
+    }
+}
+
+impl From<String> for Unread {
+    /// An error before git answered, such as an unreachable device, says nothing about the package.
+    fn from(error: String) -> Self {
+        Self { broken: false, error }
+    }
+}
+
 /// The installed package; a missing repository or ref is `None`, anything unreadable or invalid an error.
 /// Reading creates nothing on the device.
 pub fn installed(remote: &RemoteRepo) -> Result<Option<Package>, String> {
+    read(remote).map_err(|unread| unread.error)
+}
+
+fn read(remote: &RemoteRepo) -> Result<Option<Package>, Unread> {
     let repository = repository(remote)?;
     // `-C` tells an absent folder from one that is there but is no repository.
     let args = ["-C", &repository, "--git-dir=.", "cat-file", "blob", REF];
@@ -49,10 +75,16 @@ pub fn installed(remote: &RemoteRepo) -> Result<Option<Package>, String> {
         if output.stderr == format!("fatal: Not a valid object name {REF}") {
             return Ok(None);
         }
-        return Err(failed("reading the installed package", &output));
+        return Err(Unread {
+            broken: output.code == GIT_FATAL,
+            error: failed("reading the installed package", &output),
+        });
     }
-    let package: Package = serde_json::from_slice(&output.stdout).map_err(|e| format!("installed package: {e}"))?;
-    package.validate().map_err(|e| format!("installed package: {e:?}"))?;
+    let package: Package =
+        serde_json::from_slice(&output.stdout).map_err(|e| Unread::broken(format!("installed package: {e}")))?;
+    package
+        .validate()
+        .map_err(|e| Unread::broken(format!("installed package: {e:?}")))?;
     Ok(Some(package))
 }
 
@@ -80,7 +112,10 @@ pub fn ensure(remote: &RemoteRepo, project: &LocalProject) -> Result<(), String>
 
 /// Whether the device holds the expected version; any error leaves the version unknown and blocks.
 pub fn check(remote: &RemoteRepo, expected: Version) -> Gate {
-    let version = installed(remote).ok().flatten().map(|p| p.version);
+    judge(remote, expected, installed(remote).ok().flatten().map(|p| p.version))
+}
+
+fn judge(remote: &RemoteRepo, expected: Version, version: Option<Version>) -> Gate {
     let report = DeviceReport {
         device: remote.device.id.as_str().into(),
         version,
@@ -93,7 +128,11 @@ pub(crate) fn driver_check(remote: Arc<RemoteRepo>, project: LocalProject) -> Re
     ensure(&remote, &project)?;
     let expected = envcheck::package(&project)?.version;
     Ok(Box::new(move || {
-        let mut event = envcheck::blocked_event(&check(&remote, expected))?;
+        let found = read(&remote);
+        let broken = found.as_ref().is_err_and(|unread| unread.broken);
+        let version = found.ok().flatten().map(|p| p.version);
+        let mut event = envcheck::blocked_event(&judge(&remote, expected, version))?;
+        envcheck::mark_owner(&mut event, broken, version, expected);
         event.device = Some(remote.device.id.as_str().into());
         if let Err(error) = ensure(&remote, &project) {
             eprintln!("kapel serve: the environment package is not installed on the device: {error}");
@@ -109,6 +148,7 @@ mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_env::devicecheck::BlockReason;
     use kapel_project::localproject::parse_project;
+    use std::path::PathBuf;
 
     fn project(version: u32) -> LocalProject {
         let text = format!(
@@ -174,6 +214,22 @@ mod tests {
         assert_eq!(event.kind, "unit_withheld");
         assert_eq!(event.device.as_deref(), Some("dev-a"));
         assert_eq!(check(), None);
+    }
+
+    #[test]
+    fn the_driver_check_marks_a_newer_or_damaged_package_but_not_an_unreachable_device() {
+        let script = format!(r#"[ -e "$0.down" ] && {{ echo 'no route' >&2; exit 255; }}; {LOCAL_SH}"#);
+        let fixture = Fixture::new("env-owner", &script);
+        let remote = Arc::new(fixture.remote());
+        let mut check = driver_check(remote.clone(), project(2)).unwrap();
+        let mut needs_owner = || check().unwrap().data.unwrap()["needs_owner"].clone();
+        std::fs::remove_dir_all(repository(&remote).unwrap()).unwrap();
+        assert_eq!(ensure(&remote, &project(3)), Ok(()));
+        assert_eq!(needs_owner(), "newer");
+        std::fs::write(PathBuf::from(repository(&remote).unwrap()).join(REF), "damaged\n").unwrap();
+        assert_eq!(needs_owner(), "broken");
+        std::fs::write(fixture.0.join("ssh.down"), "").unwrap();
+        assert!(needs_owner().is_null());
     }
 
     #[test]
