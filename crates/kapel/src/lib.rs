@@ -40,6 +40,7 @@ pub mod pageslive;
 pub mod pagessshfolders;
 pub mod projectfiles;
 pub mod queued;
+pub mod recheck;
 pub mod recover;
 pub mod redbisect;
 pub mod remoteclone;
