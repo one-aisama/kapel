@@ -107,6 +107,20 @@ pub fn start_next_center(
     })
 }
 
+/// The (from, to) pairs of the hand-overs of the project, in journal order.
+pub fn center_links(events: &[Recorded], project: &str) -> Vec<(String, String)> {
+    let text = |data: &serde_json::Value, key: &str| data[key].as_str().map(str::to_owned);
+    events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == HANDOVER && e.project == project)
+        .filter_map(|e| {
+            let data = e.data.as_ref()?;
+            Some((text(data, "from")?, text(data, "to")?))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +258,29 @@ mod tests {
         let got = start_next_center(&mut core, "p", &center("2", "b"), None);
         assert!(matches!(got, Err(HandoverError::AnotherOpen(_))));
         assert_eq!(kinds(&core), before);
+        Ok(())
+    }
+
+    #[test]
+    fn links_follow_the_handovers() -> R {
+        let dir = TestDir::new("handover", "links")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_created(&mut core, &center("1", "a"), "p")?;
+        record_kind(&mut core, &center("1", "a"), "session_init")?;
+        start_next_center(&mut core, "p", &center("2", "b"), Some("1"))?;
+        start_next_center(&mut core, "p", &center("3", "c"), Some("2"))?;
+        let want = [("1", "2"), ("2", "3")].map(|(a, b)| (a.to_string(), b.to_string()));
+        assert_eq!(center_links(core.events_after(0), "p"), want);
+        assert!(center_links(core.events_after(0), "q").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn first_center_gives_no_link() -> R {
+        let dir = TestDir::new("handover", "nolink")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        start_next_center(&mut core, "p", &center("1", "a"), None)?;
+        assert!(center_links(core.events_after(0), "p").is_empty());
         Ok(())
     }
 }
