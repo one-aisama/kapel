@@ -109,15 +109,11 @@ mod tests {
 
     /// Every section title, and every session row as prefix with name, project and context.
     fn lines(rows: &[Row]) -> Vec<String> {
-        rows.iter()
-            .filter_map(|r| match r.kind {
-                Kind::Head => Some(format!("# {}", r.cells[0].text)),
-                Kind::Item => {
-                    let cells = &r.cells;
-                    let (name, project) = (&cells[0].text, &cells[1].text);
-                    Some(format!("{}{name} | {project} | {}", r.pre, cells[2].text))
-                }
-                _ => None,
+        let shown = rows.iter().filter(|r| matches!(r.kind, Kind::Head | Kind::Item));
+        shown
+            .map(|r| {
+                let cells: Vec<&str> = r.cells.iter().take(3).map(|c| c.text.as_str()).collect();
+                format!("{}{}", r.pre, cells.join(" | "))
             })
             .collect()
     }
@@ -128,12 +124,11 @@ mod tests {
         app.go(Page::Sessions);
         assert_eq!(app.title(), t("sessions.crumb"));
         let view = app.win().map(|w| Sessions.view(&app, w)).unwrap_or_default();
-        let head = |key: &str| format!("# {}", t(key));
         let system = format!("\"Quick fixes\" | {} | 12k / 200k", t("sessions.system_project"));
         assert_eq!(
             lines(&view.rows),
             [
-                head("sessions.head_projects"),
+                t("sessions.head_projects"),
                 "shop-bot: general build | shop-bot | 84k / 200k".to_owned(),
                 "├─ Cart and payment |  | 61k / 200k".to_owned(),
                 "│  ├─ Line: saving the cart |  | 23k / 200k".to_owned(),
@@ -143,9 +138,9 @@ mod tests {
                 "      └─ Return review |  | 9k / 200k".to_owned(),
                 "crm-sync: general build | crm-sync | 40k / 200k".to_owned(),
                 "kapel: general build | kapel | 52k / 200k".to_owned(),
-                head("sessions.head_systems"),
+                t("sessions.head_systems"),
                 system,
-                head("sessions.head_outside"),
+                t("sessions.head_outside"),
                 "terminal on desk-linux | kapel | 30k / 200k".to_owned(),
             ]
         );
@@ -166,10 +161,6 @@ mod tests {
             finished.state = SessionState::Done;
         }
         let shown = lines(&rows(&sessions, &["alpha".to_owned()]));
-        let only = [
-            format!("# {}", t("sessions.head_projects")),
-            "center | alpha | —".to_owned(),
-        ];
-        assert_eq!(shown, only);
+        assert_eq!(shown, [t("sessions.head_projects"), "center | alpha | —".to_owned()]);
     }
 }
