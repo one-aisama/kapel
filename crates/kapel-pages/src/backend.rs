@@ -93,7 +93,7 @@ impl<L: Live> Backend<L> {
                 Page::Sessions(all.into_iter().map(|s| self.with_outside(s)).collect())
             }
             (Query::Processes, _) => {
-                let mut machines = self.live.machines();
+                let mut machines = self.live.machines(events);
                 if machines.is_empty() {
                     machines = connect::devices(events).into_iter().map(machine).collect();
                 }
@@ -175,7 +175,7 @@ impl<L: Live> Pages for Backend<L> {
 mod tests {
     use super::*;
     use crate::live::NoLive;
-    use kapel_journal::KAPEL_WIDE;
+    use kapel_journal::{KAPEL_WIDE, Recorded};
     use kapel_link::{MetricFigure, MetricLine};
     use kapel_metrics::MetricId;
     use serde_json::json;
@@ -269,6 +269,45 @@ mod tests {
         assert!(matches!(settings, Ok(Page::ProjectSettings(s)) if !s.archived));
         let notes = backend.page_at(&core, &Query::Notifications, 0);
         assert!(matches!(notes, Ok(Page::Notifications(n)) if n.len() == 1));
+        Ok(())
+    }
+
+    /// Keeps the event numbers each device hook was handed.
+    #[derive(Default)]
+    struct Handed(Vec<Vec<u64>>);
+
+    impl Live for Handed {
+        fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
+            self.0.push(events.iter().map(|r| r.event().seq).collect());
+            Vec::new()
+        }
+
+        fn device_cards(&mut self, events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
+            self.0.push(events.iter().map(|r| r.event().seq).collect());
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn the_device_hooks_are_handed_the_events_of_the_core() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-handed-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        put(&mut core, "device_retired", Some("d1"), json!({}))?;
+        let all: Vec<_> = core.events_after(0).iter().map(|r| r.event().seq).collect();
+        let mut backend = Backend::new(Handed::default());
+        backend
+            .page_at(&core, &Query::Processes, 0)
+            .map_err(|e| format!("{e:?}"))?;
+        for action in [
+            Action::WithdrawDevice { device: "d1".into() },
+            Action::ReconnectDevice { device: "d1".into() },
+        ] {
+            let refused = backend.act(&mut core, &action);
+            assert!(matches!(refused, Err(Refusal::Unavailable(_))), "{refused:?}");
+        }
+        assert_eq!(backend.live.0, [all.clone(), all.clone(), all]);
         Ok(())
     }
 
