@@ -19,6 +19,7 @@ kapel-model = { path = "../kapel-model" }
 kapel-metrics = { path = "../kapel-metrics" }
 kapel-plan = { path = "../kapel-plan" }
 kapel-wire = { path = "../kapel-wire" }
+kapel-word = { path = "../kapel-word" }
 kapel-project = { path = "../kapel-project" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }

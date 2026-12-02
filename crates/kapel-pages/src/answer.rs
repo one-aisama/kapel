@@ -6,12 +6,14 @@ use kapel_core::pages::Refusal;
 use kapel_link::{Done, Reply};
 use kapel_sessions::openrequest::OwnerReply;
 use kapel_sessions::{Group, Registry, sessions_by_state};
+use kapel_word::{Inbox, InboxItem, InboxKind, ItemState, Origin, Verdict, WordRecorder};
+use serde_json::Value;
 
 fn refused(text: impl Into<String>) -> Refusal {
     Refusal::Refused(text.into())
 }
 
-/// Answers the notification `session/<n>` as the owner; inbox items are refused for now.
+/// Answers the notification `session/<n>` as the owner.
 pub fn answer(
     core: &mut Core,
     live: &mut dyn Live,
@@ -21,6 +23,7 @@ pub fn answer(
 ) -> Result<Done, Refusal> {
     match notification.split_once('/') {
         Some(("session", number)) => answer_session(core, live, number, reply, now_ms),
+        Some(("inbox", id)) => answer_inbox(core, id, reply, now_ms),
         _ => Err(refused(format!("no notification {notification}"))),
     }
 }
@@ -53,6 +56,70 @@ fn answer_session(
         .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     Ok(Done {
         seq: Some(recorded.event().seq),
+    })
+}
+
+fn answer_inbox(core: &mut Core, id: &str, reply: &Reply, now_ms: u64) -> Result<Done, Refusal> {
+    let events = core.events_after(0);
+    if !kapel_wire::inbox::waiting_from_events(events)
+        .iter()
+        .any(|w| w.id == id)
+    {
+        return Err(refused(format!("inbox item {id} does not wait for the owner")));
+    }
+    let added = events.iter().map(|r| r.event());
+    let added = added.filter(|e| e.kind == "inbox_item_added");
+    let mut added = added.filter(|e| e.data.as_ref().and_then(|d| d.get("id")).and_then(Value::as_str) == Some(id));
+    let event = added
+        .next_back()
+        .ok_or_else(|| refused(format!("inbox item {id} has no record")))?;
+    let data = event.data.clone().unwrap_or_default();
+    let text = |key: &str| data.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let kind: InboxKind = serde_json::from_value(Value::String(text("kind"))).map_err(|e| refused(e.to_string()))?;
+    if kind == InboxKind::PlanItemChange {
+        return Err(refused("a plan item change cannot be answered from the notification"));
+    }
+    let options = data.get("options").and_then(Value::as_array);
+    let item = InboxItem {
+        id: text("id"),
+        project: text("project"),
+        kind,
+        title: text("title"),
+        subject: text("subject"),
+        options: options
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+        recommended: data
+            .get("recommended")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok()),
+        waits_unit: event.unit.clone(),
+        plan_change: None,
+        state: ItemState::Open,
+    };
+    let (choice, words, verdict, reason) = match reply {
+        Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
+        Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
+        Reply::Text { text } => (None, text.clone(), None, None),
+        Reply::Choice { index, text } => (usize::try_from(*index).ok(), text.clone(), None, None),
+        _ => return Err(refused("this reply does not fit an inbox item")),
+    };
+    let mut inbox = Inbox::default();
+    inbox.add(item).map_err(|e| refused(format!("{e:?}")))?;
+    let origin = Origin::OwnerPanel { panel: "tui".into() };
+    let mut recorder = WordRecorder::new();
+    let answer = inbox.answer(id, origin, choice, words, now_ms, verdict, reason, &mut recorder);
+    let answer = answer.map_err(|e| refused(format!("{e:?}")))?;
+    core.batch(|core| {
+        kapel_wire::word::record_word(core, &answer.word)?;
+        kapel_wire::inbox::record_answer(core, &answer)
+    })
+    .map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    Ok(Done {
+        seq: core.events_after(0).last().map(|r| r.event().seq),
     })
 }
 
@@ -102,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn session_request_is_answered_and_inbox_refused() -> R {
+    fn session_request_is_answered_and_unknown_inbox_refused() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-answer-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
@@ -121,6 +188,25 @@ mod tests {
         assert_eq!(host.got, [("1".to_string(), OwnerReply::Allow)]);
         assert_eq!(done.seq, core.events_after(0).last().map(|r| r.event().seq));
         assert_eq!(core.events_after(0).len(), before + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn version_release_is_answered_once() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-inbox-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let item =
+            InboxItem::new("i1", "p", InboxKind::VersionRelease, "Release?", "v1").map_err(|e| format!("{e:?}"))?;
+        kapel_wire::inbox::record_item(&mut core, &item)?;
+        let mut host = Host::default();
+        let yes = Reply::Yes { text: "go".into() };
+        answer(&mut core, &mut host, "inbox/i1", &yes, 9).map_err(|e| format!("{e:?}"))?;
+        let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds[1..], ["inbox_item_added", "owner_word", "inbox_item_answered"]);
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        assert!(answer(&mut core, &mut host, "inbox/i1", &yes, 10).is_err());
+        assert_eq!(core.events_after(0).len(), 4);
         Ok(())
     }
 }
