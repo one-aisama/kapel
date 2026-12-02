@@ -14132,3 +14132,25 @@ files = ["crates/kapel/tests/project_steps.rs"]
 size = 100
 check = "cargo test -p kapel --test project_steps"
 what = """R-108, R-109, R-110. Extend crates/kapel/tests/project_steps.rs from the previous unit: the owner words for view confirmation and stack are put in the journal with kapel_wire::word::record_word (the program has no command that records the owner's word; a comment says so); the steps are recorded in template order up to skeleton; a new driver then gives the unit out (Started); the journal holds the project_step_done events in template order. No production code change; a defect found is reported, not hidden. Keep tests compact. Draft: the dropped unit's code is on branch unit/U-1129 (`git show unit/U-1129:crates/kapel/tests/project_steps.rs`); take only this part."""
+
+# ---------- cut of U-1102 by the center: over the size limit (230 lines, limit 150). U-1102 dropped; its draft is on unit/U-1102.
+
+[[unit]]
+id = "U-1217"
+item = "P-043"
+title = "kapel: the rollback goes through the merge queue (module and feed hook)"
+deps = ["U-1100", "U-1101"]
+files = ["crates/kapel/src/wire_rollback.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-082: new module wire_rollback.rs: pub struct Rollbacks (Default) holding at most one running merge thread; pub fn step(&mut self, core, repo, units folder, &LocalProject, gate steps, &Limiter). A pending rollback is a version_restored event of the project with no later rollback_merged or rollback_failed event for its bad version. step starts it: the commits of `of` and bad come from the version_published or version_restored events, rollbackbranch::revert_branch makes unit/rollback-<bad>, mergejob::spawn_merge runs the same merge gate in a new folder under the units folder; when the thread ends, mergejob::settle moves main through the queue: Merged records rollback_merged {version: bad}; a red gate, conflict or hold records rollback_failed {version: bad, reason}; Retry records nothing. The loop signals of settle are dropped. LocalFeed holds one Rollbacks and calls step once per signals() call; keep the edit of feed.rs to a few lines. Tests here: only a small unit test of the pending-rollback reading on journal events; the end-to-end test is the next part. Draft: the dropped unit's code is on branch unit/U-1102 (`git show unit/U-1102:<path>`); take only this part (no e2e test)."""
+
+[[unit]]
+id = "U-1218"
+item = "P-043"
+title = "kapel: end-to-end test of a rollback through the merge queue"
+deps = ["U-1217"]
+files = ["crates/kapel/src/wire_rollback.rs"]
+size = 100
+check = "cargo test -p kapel wire_rollback"
+what = """R-082: add to wire_rollback.rs the test a_no_with_rollback_takes_the_change_back_through_the_queue on a real temp repository: two merged changes published as versions and released by recorded words; after a no on the second with rollback and repeated Rollbacks::step calls, main no longer holds the second change, keeps the first, and rollback_merged is journaled. Draft: the dropped unit's test is on branch unit/U-1102 (`git show unit/U-1102:crates/kapel/src/wire_rollback.rs`, the tests module); take only the test."""
