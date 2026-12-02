@@ -11477,7 +11477,7 @@ what = """crates/kapel-tui/tests/paths.rs: no visible text of any shot addresses
 id = "U-972"
 item = "P-038"
 title = "TUI terminal loop and command line"
-deps = ["U-971"]
+deps = ["U-1438"]
 files = ["crates/kapel-tui/src/run.rs", "crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16479,3 +16479,25 @@ files = ["crates/kapel-tui/tests/layout.rs"]
 size = 85
 check = "cargo test -p kapel-tui"
 what = """In crates/kapel-tui/tests/layout.rs: one size for every large window (R-121); content never touches the border; hints centred. Fix a defect found only if it is a few lines in the file that causes it; otherwise report it. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/tests.rs)."""
+
+# ---------- cut of U-971 by the center: cut before work, likely over the size limit (SC-73c). U-971 dropped; cut before work.
+
+[[unit]]
+id = "U-1437"
+item = "P-038"
+title = "TUI path tests: forbidden words"
+deps = ["U-1436"]
+files = ["crates/kapel-tui/tests/paths.rs", "crates/kapel-tui/src/text.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """crates/kapel-tui/tests/paths.rs: no visible text of any shot addresses the owner and none holds the replaced old names (the forbidden word lists are arrays in locales/tui/common.ru.toml and common.en.toml, with the template's lists in Russian); no role word in the session trees (R-126, list from the locale too). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/tests.rs)."""
+
+[[unit]]
+id = "U-1438"
+item = "P-038"
+title = "TUI path tests: key and mouse paths"
+deps = ["U-1437"]
+files = ["crates/kapel-tui/tests/paths.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/tests/paths.rs: key path home to the Structure tab of a project and back with Enter and Esc (R-121); mouse path home, project, tab, close, notifications, answer, menu. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/tests.rs)."""
