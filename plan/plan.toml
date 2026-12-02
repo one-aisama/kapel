@@ -16613,3 +16613,15 @@ files = ["crates/kapel/src/drive.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """R-017, R-099 (review note of U-1442): in crates/kapel/src/drive.rs the id of the owner's environment package notice names the device, the fault and the version but not the project, and waiting items and their answers are matched by id alone, so the same fault on one device in a second project of the same journal adds no item for that project. Make the id name the project too, keeping the withdrawal after a passing check limited to the driver's own project and device (a device name that is the start of another device name must still not match). Test: two projects with the same fault on one device each get a waiting item; a passing check of one withdraws only its own."""
+
+# ---------- units added by a sub-center for item P-047: Windows check of main red: tests reopen a journal left by an earlier run with the same process id
+
+[[unit]]
+id = "U-1449"
+item = "P-047"
+title = "kapel tests start from an empty temp folder in the wait, crash and settings tests"
+deps = []
+files = ["crates/kapel/src/testdir.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/runwait.rs", "crates/kapel/src/wire_guard.rs", "crates/kapel/src/wire_settings.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel"
+what = """The Windows check of main is red in five tests of crates/kapel: three in runwait.rs, one in wire_guard.rs, one in wire_settings.rs. Cause: each builds its temp folder from a tag and the process id only and never empties or removes it; the system reuses process ids and keeps the temp folder, so a later run opens the journal of an earlier one (doubled event counts, a duplicate system, an old bad event). Fix: add a test-only module crates/kapel/src/testdir.rs (declared in lib.rs under cfg(test), not public) with a TestDir guard like crates/kapel-wire/src/testdir.rs: new(prefix, name) removes any old folder, creates it again and returns io::Result; drop removes it; Deref to Path. Use it in the tests of the three files; keep the guard alive for as long as the Core of that folder, bound before the Core so that the Core is dropped first. Add one test in testdir.rs: a file left in the folder is gone after new is called again with the same names, and the folder is gone after drop. No product code changes, no test switched off per system."""
