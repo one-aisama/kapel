@@ -14110,3 +14110,25 @@ files = ["crates/kapel-wire/src/centerhandover.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-141. In centerhandover.rs: `pub fn center_links(events: &[Recorded], project: &str) -> Vec<(String, String)>` (from, to) in journal order. Tests: links after two hand-overs; the first center with no previous gives no link. Draft: branch unit/U-1024; take only this part."""
+
+# ---------- cut of U-1129 by the center: over the size limit (205 lines, limit 150). U-1129 dropped; its draft is on unit/U-1129.
+
+[[unit]]
+id = "U-1215"
+item = "P-045"
+title = "End to end: a registered project waits for the skeleton and refuses skipped steps"
+deps = ["U-1128"]
+files = ["crates/kapel/tests/project_steps.rs"]
+size = 100
+check = "cargo test -p kapel --test project_steps"
+what = """R-108, R-109, R-110. New test crates/kapel/tests/project_steps.rs (Linux only), in the manner of crates/kapel/tests/local_run.rs with a stand-in claude that also answers the requirements review with VERDICT: pass. Shared helpers: a temp project repository with .kapel/project.toml, a plan with one unit, a requirements document that passes the form check, the files of .kapel/template/. Tests: register new through crate wire_projectcli gives the card text; build_driver and one turn gives no unit and reports AwaitingSkeleton; the steps stack, structure and skeleton recorded before their turn are refused; the journal holds one project_registered. No production code change; a defect found is reported, not hidden. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers. Draft: the dropped unit's code is on branch unit/U-1129 (`git show unit/U-1129:crates/kapel/tests/project_steps.rs`); take only this part."""
+
+[[unit]]
+id = "U-1216"
+item = "P-045"
+title = "End to end: after the template steps and the skeleton the first unit is given out"
+deps = ["U-1215"]
+files = ["crates/kapel/tests/project_steps.rs"]
+size = 100
+check = "cargo test -p kapel --test project_steps"
+what = """R-108, R-109, R-110. Extend crates/kapel/tests/project_steps.rs from the previous unit: the owner words for view confirmation and stack are put in the journal with kapel_wire::word::record_word (the program has no command that records the owner's word; a comment says so); the steps are recorded in template order up to skeleton; a new driver then gives the unit out (Started); the journal holds the project_step_done events in template order. No production code change; a defect found is reported, not hidden. Keep tests compact. Draft: the dropped unit's code is on branch unit/U-1129 (`git show unit/U-1129:crates/kapel/tests/project_steps.rs`); take only this part."""
