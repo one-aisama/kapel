@@ -568,9 +568,7 @@ mod tests {
         }
         start_line(&mut core, "p", &mut StandIn(None), "U-1").map_err(|e| format!("{e:?}"))?;
         end_run(&mut core, "p", "U-1", RunOutcome::Green, UnitStatus::AtGate).map_err(|e| format!("{e:?}"))?;
-        record_move_in(&mut core, "p", "U-1", UnitStatus::InMergeQueue, Role::Program, &proof)
-            .map_err(|e| format!("{e:?}"))?;
-        // The same id in q: its chain is written with the current status given explicitly.
+        // The same id in q, written last and in the queue while p's unit is at the gate.
         let mut current = None;
         for to in [
             UnitStatus::InList,
@@ -586,9 +584,9 @@ mod tests {
 
         let done = archive_project(&mut core, &mut RunList::default(), "p", who(Role::Owner))?;
 
-        assert_eq!(done.left_queue, ["U-1"]);
+        assert!(done.left_queue.is_empty());
         let state = State::from_events(core.events_after(0));
-        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::Running));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::AtGate));
         assert_eq!(state.status_in("q", "U-1"), Some(UnitStatus::InMergeQueue));
         Ok(())
     }
