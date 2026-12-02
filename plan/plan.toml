@@ -11317,7 +11317,7 @@ what = """card/jobs.rs: active and queued jobs of the project (number, job, mach
 id = "U-956"
 item = "P-038"
 title = "TUI project card: settings tab and the system picker"
-deps = ["U-955"]
+deps = ["U-1396"]
 files = ["crates/kapel-tui/src/pages/card/settings.rs", "crates/kapel-tui/src/pages/system_picker.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16017,3 +16017,35 @@ files = ["crates/kapel/src/pagescreation.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-142: in crates/kapel/src/pagescreation.rs a function that launches the built creation session on the host with the center rules (as crates/kapel/src/centerlaunch.rs launches) and records its creation (kapel_wire::session::record_created); if the record fails after the launch the session is closed. One test with a stand-in claude script: it runs in the chosen folder and gets the prompt, and the journal has the session record with the connection."""
+
+# ---------- cut of U-955 by the center: cut before work, likely over the size limit (SC-73c). U-955 dropped; cut before work.
+
+[[unit]]
+id = "U-1394"
+item = "P-038"
+title = "TUI project card Jobs tab"
+deps = ["U-1391"]
+files = ["crates/kapel-tui/src/pages/card/jobs.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/card/jobs.rs: active and queued jobs of the project (number, job, machine, time, state), journal of done and failed below, Enter opens the job's live session. Tests: journal split, Enter opens the session. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs jobs_rows)."""
+
+[[unit]]
+id = "U-1395"
+item = "P-038"
+title = "TUI project card Information tab: places and connections"
+deps = ["U-1394"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/card/info.rs (R-127): devices and folders (primary marked), repository, the connections of the project with the model of the central sessions and limit bars. Test: info names folders, repository and connections. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs info_rows)."""
+
+[[unit]]
+id = "U-1396"
+item = "P-038"
+title = "TUI project card Information tab: use and totals"
+deps = ["U-1395"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """In src/pages/card/info.rs (R-127): token and limit use, project system, total sessions and jobs. Test: the totals shown follow the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs info_rows)."""
