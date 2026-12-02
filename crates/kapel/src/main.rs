@@ -4,17 +4,19 @@ use kapel::detach::{RELAY, relay, start_core};
 use kapel::drive::{Driver, TURN, serve_loop};
 use kapel::serve::local_driver;
 use kapel::stop::stop;
+use kapel::wire_projectcli::{register, run, run_step};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
+use kapel_project::card::ProjectKind;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -36,6 +38,18 @@ enum Command {
     Stop {
         socket: Option<PathBuf>,
     },
+    Register {
+        project: PathBuf,
+        kind: ProjectKind,
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
+    Step {
+        step: String,
+        project: PathBuf,
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
     /// Hidden: how `start` launches the core on Windows.
     Relay,
 }
@@ -44,13 +58,25 @@ enum Command {
 fn parse(args: &[String]) -> Result<Command, &'static str> {
     let mut rest = args.iter().skip(1).map(String::as_str);
     let name = rest.next();
-    let (mut journal, mut socket, mut project) = (None, None, None);
+    let step = if name == Some("step") {
+        rest.next().map(String::from)
+    } else {
+        None
+    };
+    let (mut journal, mut socket, mut project, mut kind) = (None, None, None, None);
     while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
             "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
-            "--project" if name == Some("serve") => project = Some(value),
+            "--project" if matches!(name, Some("serve" | "register" | "step")) => project = Some(value),
+            "--kind" if name == Some("register") => {
+                kind = Some(match value.to_str() {
+                    Some("new") => ProjectKind::New,
+                    Some("existing") => ProjectKind::Existing,
+                    _ => return Err(USAGE),
+                })
+            }
             _ => return Err(USAGE),
         }
     }
@@ -64,6 +90,18 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         Some("start") => Ok(Command::Start { journal, socket }),
         Some("status") => Ok(Command::Status { socket }),
         Some("stop") => Ok(Command::Stop { socket }),
+        Some("register") => Ok(Command::Register {
+            project: project.ok_or(USAGE)?,
+            kind: kind.ok_or(USAGE)?,
+            journal,
+            socket,
+        }),
+        Some("step") => Ok(Command::Step {
+            step: step.ok_or(USAGE)?,
+            project: project.ok_or(USAGE)?,
+            journal,
+            socket,
+        }),
         Some(RELAY) => Ok(Command::Relay),
         _ => Err(USAGE),
     }
@@ -201,7 +239,13 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     });
-    let (default_journal, default_socket) = default_paths(&|k| std::env::var(k).ok()).unzip();
+    let defaults = default_paths(&|k| std::env::var(k).ok());
+    let (default_journal, default_socket) = defaults.clone().unzip();
+    let paths = |journal: Option<PathBuf>, socket: Option<PathBuf>| {
+        journal
+            .or(defaults.clone().map(|d| d.0))
+            .zip(socket.or(defaults.clone().map(|d| d.1)))
+    };
     let code = match command {
         Command::Version => {
             println!("kapel {}", env!("CARGO_PKG_VERSION"));
@@ -241,6 +285,20 @@ fn main() {
                 2
             }
         },
+        Command::Register {
+            project,
+            kind,
+            journal,
+            socket,
+        } => run("register", paths(journal, socket), |j, s| {
+            register(j, s, &project, kind)
+        }),
+        Command::Step {
+            step,
+            project,
+            journal,
+            socket,
+        } => run("step", paths(journal, socket), |j, s| run_step(j, s, &project, &step)),
         Command::Relay => relay().map_or(1, |()| 0),
         Command::Stop { socket } => match socket.or(default_socket) {
             Some(socket) => stop(&socket, &mut std::io::stdout()),
@@ -306,8 +364,45 @@ mod tests {
                 socket: Some("s".into())
             })
         );
+        let (reg, step) = (
+            parse(&args(&[
+                "kapel",
+                "register",
+                "--project",
+                "d",
+                "--kind",
+                "existing",
+                "--socket",
+                "s",
+            ])),
+            parse(&args(&["kapel", "step", "stack", "--project", "d", "--journal", "j"])),
+        );
+        assert_eq!(
+            reg,
+            Ok(Command::Register {
+                project: "d".into(),
+                kind: ProjectKind::Existing,
+                journal: None,
+                socket: Some("s".into())
+            })
+        );
+        assert_eq!(
+            step,
+            Ok(Command::Step {
+                step: "stack".into(),
+                project: "d".into(),
+                journal: Some("j".into()),
+                socket: None
+            })
+        );
         for bad in [
             &["kapel", "nope"][..],
+            &["kapel", "register", "--project", "d"],
+            &["kapel", "register", "--kind", "new"],
+            &["kapel", "register", "--project", "d", "--kind", "old"],
+            &["kapel", "step", "--project", "d"],
+            &["kapel", "step", "stack"],
+            &["kapel", "step", "stack", "--project", "d", "--kind", "new"],
             &["kapel", "status", "--journal", "j"],
             &["kapel", "stop", "--journal", "j"],
             &["kapel", "serve", "--socket"],
