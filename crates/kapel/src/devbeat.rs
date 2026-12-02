@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use kapel_device::card::DeviceId;
 use kapel_device::pool::{Pool, PoolState};
-use kapel_device::silent::{heartbeat_withdrawn, retired_ids};
+use kapel_device::silent::heartbeat_withdrawn;
 use kapel_device::sshconfig::SshDevice;
 use kapel_device::sshprobe::probe_over_ssh;
 use kapel_device::vanish::heartbeat;
@@ -46,14 +46,10 @@ pub struct Beater {
 }
 
 impl Beater {
-    /// Probes every pool device whose probe is due and records its sign of life. Devices that were
-    /// probed before stay probed while they are vanished or checking; a silent one is left alone.
+    /// Probes every pool device whose probe is due, whatever its state, and records its sign of
+    /// life; a silent one is left alone.
     pub fn tick(&mut self, pool: &mut Pool, alive: &mut dyn Alive, now: u64, interval_secs: u64) {
-        let mut ids: Vec<String> = pool.in_pool_ids().into_iter().map(String::from).collect();
-        ids.extend(retired_ids(pool).into_iter().map(String::from));
-        ids.extend(self.last_probe.keys().cloned());
-        ids.sort();
-        ids.dedup();
+        let ids: Vec<String> = pool.all_ids().into_iter().map(String::from).collect();
         for id in ids {
             let due = self
                 .last_probe
@@ -150,5 +146,30 @@ mod tests {
         assert_eq!(pool.last_seen(&id), Some(100));
         beater.tick(&mut pool, &mut Answers(vec!["a"]), 130, 30);
         assert_eq!(pool.last_seen(&id), Some(130));
+    }
+
+    #[test]
+    fn checking_device_that_answers_gets_last_seen() {
+        let (mut pool, id) = pool_with("a", PoolState::Checking);
+        beat(&mut pool, &mut Answers(vec!["a"]), 40);
+        assert_eq!(pool.last_seen(&id), Some(40));
+    }
+
+    #[test]
+    fn fresh_beater_moves_vanished_device_to_checking() {
+        let (mut pool, id) = pool_with("a", PoolState::Vanished);
+        Beater::default().tick(&mut pool, &mut Answers(vec!["a"]), 20, 10);
+        assert_eq!(pool.state(&id), Some(PoolState::Checking));
+    }
+
+    #[test]
+    fn newly_added_device_is_probed() {
+        let (mut pool, _) = pool_with("a", PoolState::InPool);
+        let (other, _) = pool_with("b", PoolState::InPool);
+        let card = other.card(&DeviceId::new("b").unwrap()).cloned().unwrap();
+        pool.add(card, 3).unwrap();
+        let mut asked = Answers(vec!["b"]);
+        beat(&mut pool, &mut asked, 90);
+        assert_eq!(pool.last_seen(&DeviceId::new("b").unwrap()), Some(90));
     }
 }

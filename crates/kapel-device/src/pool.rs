@@ -174,6 +174,11 @@ impl Pool {
         self.entries.get(id.as_str()).map(|e| &e.card)
     }
 
+    /// Every device id of the pool, whatever its state.
+    pub fn all_ids(&self) -> Vec<&str> {
+        self.entries.keys().map(String::as_str).collect()
+    }
+
     pub fn in_pool_ids(&self) -> Vec<&str> {
         let in_pool = self.entries.iter().filter(|(_, e)| e.state == PoolState::InPool);
         in_pool.map(|(id, _)| id.as_str()).collect()
