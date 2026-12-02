@@ -113,7 +113,7 @@ impl LocalFeed {
         if tag.record.role == Role::Reviewer {
             let (ctx, text) = (context(&self.parts), (!is_error).then_some(text));
             if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
-                report_violations(core, &ctx.project, &self.parts.plan, &self.rules, text);
+                report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
             }
             signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
         } else {
