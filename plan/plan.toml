@@ -10769,7 +10769,7 @@ what = """R-005, R-013, R-015, R-057. New module kapel remoteharness.rs: RemoteH
 id = "U-903"
 item = "P-036"
 title = "connect a remote device: probe, admission and the card in the journal"
-deps = ["U-902"]
+deps = ["U-1223"]
 files = ["crates/kapel/src/remoteconnect.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -14186,3 +14186,25 @@ files = ["crates/kapel-tui/src/sample/cardinfo.rs", "crates/kapel-tui/src/sample
 size = 50
 check = "cargo test -p kapel-tui"
 what = """In the sample source (src/sample/cardinfo.rs, wired in src/sample/card.rs) implement set_project_system, cycle_link_model (opus, sonnet, haiku, then opus again) and cycle_link_effort. Tests: model cycles opus, sonnet, haiku; setting an unknown system is NotFound; an unknown link id is NotFound. Template as before. Draft: the dropped unit's code is on branch unit/U-934 (`git show unit/U-934:<path>`); take only this part."""
+
+# ---------- cut of U-902 by the center: over size: 172 lines. U-902 dropped; its draft is on unit/U-902.
+
+[[unit]]
+id = "U-1222"
+item = "P-036"
+title = "the remote harness: request, parents, base and the refusal of a reviewer without a base"
+deps = ["U-901"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-013, R-057. New module kapel remoteharness.rs: RemoteHarness { local: LocalHarness, remote: Arc<RemoteRepo> } implements kapel_wire::sessionexec::Harness. harness.rs gets only small pub(crate) accessors (the unit asked for a session number, the parts) and its test helpers made pub(crate); do not move its code. request: local.request, then session.device = the device id and session.folder = remote.folder(unit). unit_system, replan, parents, base: local. launch in this part: a reviewer needs the core's <units>/<unit>.base file, else it is refused; the executor branch returns an error saying it is not built yet (the next unit fills it). Tests use a stand-in ssh: a small sh script in a temp folder (written by a child sh process, so it is never busy when run; removed on drop) that takes its LAST argument as the remote command and runs it with `exec sh -c`; no network, no real host. Test names of hosts and users are placeholders such as builder@host.example; never write a dotted four-part number. Tests (unix): request has the device and the remote folder; a reviewer without a base is refused. Draft: the dropped unit's code is on branch unit/U-902 (`git show unit/U-902:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1223"
+item = "P-036"
+title = "the remote harness: launch of an executor on Linux and Windows"
+deps = ["U-1222"]
+files = ["crates/kapel/src/remoteharness.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-005, R-015, R-057. In remoteharness.rs fill launch for an executor: when the core's <units>/<unit>.base file is absent, take the tip of the main branch (unitdirs::main_tip), remote.create(repo, unit, tip) and only then write the base file; when present, reuse the folder (rework). Then started.launch(remote.os, rules) as LocalHarness does, flags from claude_flags with the launch args, and on Linux linux_launch, on Windows launcher_text + windows_launch with the launcher at <root>/<project>/<unit>.<session number>.cmd (outside the unit folder). claude is "claude" on Windows; on Linux the claude word from the harness parts. Same stand-in ssh as the first part. Test (unix, Linux remote): an executor launch through the stand-in with a stand-in claude makes the remote folder, writes the base and starts claude in it with --setting-sources= and --settings. Draft: the dropped unit's code is on branch unit/U-902 (`git show unit/U-902:<path>`); take only this part."""
