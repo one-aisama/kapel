@@ -106,6 +106,7 @@ mod tests {
 
     fn ms(state: MainState, at_ms: u64) -> EventView {
         EventView {
+            project: "p".to_string(),
             unit: None,
             kind: MAIN_STATE.to_string(),
             at_ms,

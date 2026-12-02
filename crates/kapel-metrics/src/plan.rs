@@ -106,6 +106,7 @@ mod tests {
 
     fn ev(kind: &str, at_ms: u64, plan: Option<PlanChange>) -> EventView {
         EventView {
+            project: "p".to_string(),
             unit: None,
             kind: kind.to_string(),
             at_ms,
