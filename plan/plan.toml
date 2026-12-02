@@ -13246,7 +13246,7 @@ what = """R-054. New end-to-end test crates/kapel/tests/weakening.rs (Linux, sam
 id = "U-1135"
 item = "P-008"
 title = "kapel-wire: snapshots and results of full runs in the journal"
-deps = ["U-1093"]
+deps = ["U-1177"]
 files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -13692,3 +13692,25 @@ files = ["crates/kapel-wire/src/metricsreport.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
 what = """In crates/kapel-wire/src/metricsreport.rs add the cost rows (cost of a merged unit in tokens by role and the share of runs without a merge: cost.rs unit_cost and unmerged_run_share; take the token records, the merged set and the sub-center set from the journal events as the cost module documents) and `fn report(events, project, now_ms, short_limit_secs, window, all_rules) -> Vec<MetricRow>` joining report_core, report_rest and the cost rows, one row per MetricId of MetricId::ALL in that order. Serves R-105. Tests: a journal with token events gives the reference cost by role and the unmerged share; `report` has exactly one row per MetricId; an empty journal gives NoData rows without a panic."""
+
+# ---------- cut of U-1093 by the center: SC-80: over the size limit (154 lines). U-1093 dropped; its draft is on unit/U-1093.
+
+[[unit]]
+id = "U-1176"
+item = "P-013"
+title = "kapel: a faulted journal stops the turn and is retried; a merge is retried, not held"
+deps = ["U-1092"]
+files = ["crates/kapel/src/journalgate.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-118. Wire core.journal_fault() and core.retry_journal() into the real loop. New module crates/kapel/src/journalgate.rs with JournalGate::open called first in Driver::turn (drive.rs; small edit): while the journal is faulted it calls retry_journal(); while that still fails the turn does nothing at all (no usage reading, no feed signals, no gate, no merge) and prints the fault to stderr once per distinct fault text; after a successful retry it records one program event merge_refused {"reason": "journal write failure", "fault": <text>} and goes on. In mergejob.rs settle returns Settled::Retry at once while the journal is faulted, and MergeRunError::JournalFault is Retry, never Held. Unit tests of the gate and of settle. The end-to-end test is the next part. Draft: the dropped unit's code is on branch unit/U-1093 (`git show unit/U-1093:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1177"
+item = "P-013"
+title = "kapel: end-to-end test of the journal fault"
+deps = ["U-1176"]
+files = ["crates/kapel/tests/journal_fault.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-118. End-to-end test crates/kapel/tests/journal_fault.rs (Linux, same shape and stand-in claude as tests/local_run.rs, every wait has a deadline): run until the journal shows the unit in the merge queue, set the fault with core.fail_journal_for_tests and make the journal file read-only (chmod 0o400; skip with a message if the file can still be opened for writing, e.g. as root), turn the driver several times: main does not move and the unit is not done; make it writable again: the unit reaches Done, the journal has journal_recovered and merge_refused. Draft: the dropped unit's code is on branch unit/U-1093 (`git show unit/U-1093:<path>`); take only this part."""
