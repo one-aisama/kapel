@@ -236,6 +236,7 @@ mod tests {
                 run("run_finished", "U-1", "p"),
                 run("run_finished", "U-2", "q"),
                 ev("codemap_built", json!({})),
+                ev("merge_finished", json!({"unit": "U-1"})),
                 ev("check_triggered", json!({"data": {"check": "c"}})),
                 ev("check_marked", json!({"data": {"check": "c", "reason": "x"}})),
                 ev("rule_violated", json!({"data": {"rule": "a"}})),
@@ -245,19 +246,20 @@ mod tests {
         )?;
         let at = |i: usize| recs.get(i).map_or(0, Recorded::at_ms);
         let rules = ["a".to_string(), "b".to_string()];
-        let rows = report_rest(&recs, "p", at(8), &rules);
+        let rows = report_rest(&recs, "p", at(9), &rules);
         let share = |part, whole| Some(MetricValue::Share { part, whole });
         let num = |n: f64| Some(MetricValue::Number(n));
         assert_eq!(
             value(&rows, MetricId::DeviceLoad, "d1"),
-            share(at(1) - at(0), at(8) - at(0))
+            share(at(1) - at(0), at(9) - at(0))
         );
         assert_eq!(value(&rows, MetricId::ProjectShare, "q"), share(1, 2));
         assert_eq!(value(&rows, MetricId::DidNotHelpShare, "c"), share(1, 1));
+        assert_eq!(value(&rows, MetricId::DidNotHelpShare, ""), share(1, 1));
         assert_eq!(value(&rows, MetricId::RuleViolations, "a"), num(1.0));
         assert_eq!(value(&rows, MetricId::LoadedRules, "s1"), share(1, 2));
         assert_eq!(value(&rows, MetricId::PermanentContextSize, "center"), num(100.0));
-        assert!(value(&rows, MetricId::CodeMapFreshness, "").is_some());
+        assert_eq!(value(&rows, MetricId::CodeMapFreshness, ""), num(1.0));
         Ok(())
     }
 
