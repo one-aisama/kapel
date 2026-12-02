@@ -12,6 +12,7 @@ use kapel_plan::MoveProof;
 /// Rebuilds the failure counter of one unit from its `merge_failed` events, in journal order (R-048, R-059, R-075).
 pub fn counter_from_events(
     events: &[Recorded],
+    project: &str,
     unit: &str,
     settings: &CounterSettings,
 ) -> (UnitCounter, CounterAction) {
@@ -20,7 +21,7 @@ pub fn counter_from_events(
     let failed = events
         .iter()
         .map(Recorded::event)
-        .filter(|e| e.kind == "merge_failed" && e.unit.as_deref() == Some(unit));
+        .filter(|e| e.kind == "merge_failed" && e.project == project && e.unit.as_deref() == Some(unit));
     for _ in failed {
         action = counter.record(settings, "merge", RunOutcome::Red, &["merge".to_string()]);
     }
@@ -45,15 +46,15 @@ pub fn on_merge_failed(
     record_failure(core, project, f).map_err(MergeFailError::Core)?;
     let unit = &f.removed.unit;
     record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, proof).map_err(MergeFailError::Move)?;
-    Ok(counter_from_events(core.events_after(0), unit, settings).1)
+    Ok(counter_from_events(core.events_after(0), project, unit, settings).1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::record_move;
     use crate::testdir::TestDir;
     use kapel_core::core::{Core, CoreError};
+    use kapel_journal::State;
     use kapel_merge::queue::{Check, Entry, Queue};
 
     /// Records one merge failure per name in `culprits` ("c1" is unit U-1) and returns the journal events.
@@ -82,7 +83,7 @@ mod tests {
     #[test]
     fn below_the_threshold_gives_continue() -> Result<(), CoreError> {
         let events = journal("below", &["c1", "c1"])?;
-        let (counter, action) = counter_from_events(&events, "U-1", &CounterSettings::default());
+        let (counter, action) = counter_from_events(&events, "p", "U-1", &CounterSettings::default());
         assert_eq!((counter.failures, action), (2, CounterAction::Continue));
         Ok(())
     }
@@ -90,7 +91,7 @@ mod tests {
     #[test]
     fn reaching_the_threshold_gives_cut_finer() -> Result<(), CoreError> {
         let events = journal("reach", &["c1", "c1", "c1"])?;
-        let (counter, action) = counter_from_events(&events, "U-1", &CounterSettings::default());
+        let (counter, action) = counter_from_events(&events, "p", "U-1", &CounterSettings::default());
         assert_eq!((counter.cuts, action), (1, CounterAction::CutFiner));
         Ok(())
     }
@@ -98,10 +99,33 @@ mod tests {
     #[test]
     fn events_of_another_unit_are_ignored() -> Result<(), CoreError> {
         let events = journal("other", &["c1", "c2", "c2", "c2"])?;
-        let (counter, action) = counter_from_events(&events, "U-1", &CounterSettings::default());
+        let (counter, action) = counter_from_events(&events, "p", "U-1", &CounterSettings::default());
         assert_eq!((counter.failures, action), (1, CounterAction::Continue));
-        let (none, action) = counter_from_events(&events, "U-9", &CounterSettings::default());
+        let (none, action) = counter_from_events(&events, "p", "U-9", &CounterSettings::default());
         assert_eq!((none, action), (UnitCounter::default(), CounterAction::Continue));
+        Ok(())
+    }
+
+    #[test]
+    fn projects_sharing_a_unit_id_keep_separate_counters() -> Result<(), CoreError> {
+        let dir = TestDir::new("counter", "projects").map_err(|e| CoreError::JournalFault(e.to_string()))?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        for project in ["p", "q", "q"] {
+            record_failure(&mut core, project, &failed("c1")?)?;
+        }
+        let settings = CounterSettings::default();
+        assert_eq!(
+            counter_from_events(core.events_after(0), "p", "U-1", &settings)
+                .0
+                .failures,
+            1
+        );
+        assert_eq!(
+            counter_from_events(core.events_after(0), "q", "U-1", &settings)
+                .0
+                .failures,
+            2
+        );
         Ok(())
     }
 
@@ -110,8 +134,8 @@ mod tests {
         let events = journal("twice", &["c1", "c1", "c1", "c1"])?;
         let settings = CounterSettings::default();
         assert_eq!(
-            counter_from_events(&events, "U-1", &settings),
-            counter_from_events(&events, "U-1", &settings)
+            counter_from_events(&events, "p", "U-1", &settings),
+            counter_from_events(&events, "p", "U-1", &settings)
         );
         Ok(())
     }
@@ -142,7 +166,7 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let path = [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate];
         for to in path.into_iter().chain([UnitStatus::InMergeQueue, UnitStatus::Merged]) {
-            record_move(&mut core, unit, to, Role::Program, &NONE).map_err(|_| CoreError::SeqExhausted)?;
+            record_move_in(&mut core, "p", unit, to, Role::Program, &NONE).map_err(|_| CoreError::SeqExhausted)?;
         }
         Ok((dir, core))
     }
@@ -153,7 +177,8 @@ mod tests {
         let action = on_merge_failed(&mut core, "p", &failed("c1")?, &CounterSettings::default(), &NONE);
         assert!(matches!(action, Ok(CounterAction::Continue)));
         assert!(core.events_after(0).iter().any(|r| r.event().kind == "merge_failed"));
-        assert_eq!(core.units()[0].status, Some(UnitStatus::RolledBack));
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::RolledBack));
         Ok(())
     }
 
