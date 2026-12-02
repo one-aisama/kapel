@@ -447,7 +447,7 @@
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |
 | `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |
 | `crates/kapel/src/devcheck.rs` | The local device check before the build loop starts (R-057, R-061, R-083). |
-| `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list and the upkeep tick of the loop (R-060, R-063, R-115). |
+| `crates/kapel/src/devdesk.rs` | The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-063, R-067, R-068, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
 | `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, confirmed for the local device, shown as views (R-060, R-062, R-067). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |

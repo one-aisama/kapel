@@ -1,17 +1,24 @@
-//! The device desk: the pool, the run list and the upkeep tick of the loop (R-060, R-063, R-115).
+//! The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-063, R-067, R-068, R-072).
 
 use crate::devbeat::{Alive, Beater};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::runmirror::RunMirror;
+use crate::runorder::{next_waiting, rule_from_settings};
+use crate::runplace::{Decision, first_to_start};
 use crate::runwait::Waits;
 use kapel_core::core::{Core, CoreError};
-use kapel_device::DeviceId;
+use kapel_device::fit::Load;
 use kapel_device::silent::heartbeat_withdrawn;
 use kapel_device::waitreason::WaitReason;
+use kapel_device::{DeviceCard, DeviceId};
 use kapel_metrics::settings::Settings;
 use kapel_wire::inbox::waiting_from_events;
 use kapel_word::{Inbox, InboxItem};
+use std::collections::BTreeMap;
+
+/// A run needs at least this share of free processor on its device.
+const MIN_FREE_CPU: u8 = 10;
 
 /// What the desk says about the next start: go ahead, or hold it back for a reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,9 +30,10 @@ pub enum Verdict {
 pub struct DeviceDesk {
     pub pool: DevicePool,
     pub mirror: RunMirror,
+    /// The measured load per device; the caller keeps it current.
+    pub loads: BTreeMap<String, Load>,
     pub inbox: Inbox,
     beater: Beater,
-    #[expect(dead_code, reason = "the decision step, built next, notes the waits")]
     waits: Waits,
     alive: Box<dyn Alive + Send>,
     project: String,
@@ -47,6 +55,7 @@ impl DeviceDesk {
         Ok(Self {
             pool: DevicePool::rebuild(events, project),
             mirror: RunMirror::from_events(events, project),
+            loads: BTreeMap::new(),
             inbox,
             beater: Beater::default(),
             waits: Waits::default(),
@@ -55,7 +64,7 @@ impl DeviceDesk {
         })
     }
 
-    /// One round of upkeep: the pool from the journal, the run list, the sign of life and the device loss.
+    /// One round: the pool from the journal, the run list, the sign of life, the device loss and the next start.
     pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
         let silent = settings.get("device_silent_secs").unwrap_or(120);
         if silent == 0 {
@@ -67,8 +76,37 @@ impl DeviceDesk {
         let probe = settings.get("device_probe_secs").unwrap_or(30);
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
-        // The decision for the next start goes here; until then the desk holds nothing back.
-        Ok(Verdict::Free)
+        self.decide(core, settings, now)
+    }
+
+    /// R-067, R-068, R-072: holds the next start back only when no waiting run can be placed; starts nothing.
+    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+        let projects = std::slice::from_ref(&self.project);
+        let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
+        let views = self.pool.views(&self.loads);
+        let card = |name: &str| self.pool.pool.card(&DeviceId::new(name).ok()?).cloned();
+        let cards: BTreeMap<String, DeviceCard> = views
+            .iter()
+            .filter_map(|v| Some((v.name.clone(), card(&v.name)?)))
+            .collect();
+        let list = &self.mirror.list;
+        let order = next_waiting(list, now, &rule);
+        match first_to_start(list, &views, &cards, &order, MIN_FREE_CPU) {
+            None => Ok(Verdict::Free),
+            Some((run, Decision::Go(_))) => {
+                self.waits.cleared(run);
+                Ok(Verdict::Free)
+            }
+            Some((run, Decision::Wait(reason, need))) => {
+                let number = run.0.to_string();
+                let mut events = core.events_after(0).iter().map(|r| r.event());
+                let queued = events.rfind(|e| e.project == self.project && e.run.as_deref() == Some(&number));
+                let unit = queued.and_then(|e| e.unit.clone()).unwrap_or_else(|| "-".to_owned());
+                self.waits
+                    .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
+                Ok(Verdict::Waits(reason))
+            }
+        }
     }
 
     /// The pool from the journal again, keeping each later sign of life: a rebuild knows only journal times.
@@ -95,7 +133,6 @@ mod tests {
     use kapel_wire::device::device_event;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use serde_json::json;
-    use std::collections::BTreeMap;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -153,6 +190,30 @@ mod tests {
         desk.tick(&mut core, &settings, LATE)?;
         assert_eq!((vanished(&core), desk.mirror.list.runs().len()), (1, 1));
         assert!(desk.mirror.list.running_on("a").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_device_holds_a_queued_run_with_one_event() -> R {
+        let mut core = journal("busy")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let load = Load {
+            used_memory_mib: 0,
+            busy_cores: 4,
+            sessions: 1,
+        };
+        desk.loads.insert("a".to_owned(), load);
+        let settings = Settings::default();
+        let first = desk.tick(&mut core, &settings, LATE)?;
+        let second = desk.tick(&mut core, &settings, LATE + 10)?;
+        assert_eq!([first, second], [Verdict::Waits(WaitReason::Busy); 2]);
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let waits: Vec<_> = events
+            .filter(|e| e.kind == "run_waits")
+            .map(|e| e.unit.as_deref())
+            .collect();
+        assert_eq!(waits, [Some("U-2")]);
         Ok(())
     }
 
