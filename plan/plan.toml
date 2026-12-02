@@ -13658,3 +13658,15 @@ files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-064, R-067. In remoterun.rs add, from the draft, run_step(remote, folder, step) -> Option<i32> with the outcome rules of kapel-runs local.rs exit_of: timeout_secs 0 is None; sandbox_prefix else None; a heavy step gets the device's limiter prefix first: `<limiter...> timeout -k 5 <secs> <wrap> bash -c <run>`, quoted through linux_script, run from the folder; ssh limit is the timeout plus 120 s; None for an ssh error, 124, 129..=192 and the busy code when the limiter was used. Tests with the same kind of stand-in: green and red; 124 and a signal code; busy code; the limiter words come first only for a heavy step; zero timeout sends nothing."""
+
+# ---------- units added by a sub-center for item P-036: SC-72: urgent, git reads must not depend on the language of the machine (asked by the center)
+
+[[unit]]
+id = "U-1173"
+item = "P-036"
+title = "remote clone: every git the product runs speaks English"
+deps = []
+files = ["crates/kapel/src/remoteclone.rs"]
+size = 40
+check = "cargo test -p kapel remoteclone"
+what = """R-015, R-077; urgent, fixes two tests that are red in other gates (checked_names_the_git_words_and_the_stderr, the_clone_is_on_the_unit_branch_at_base_with_exact_bytes_config_and_identity). On a machine with a non-English locale git prints its errors in that language, while the product reads them. In crates/kapel/src/remoteclone.rs: RemoteRepo::git always adds the env entries LC_ALL=C and LANG=C (before the caller's env; the command_line builders already quote env for Linux and Windows), and core_git sets LC_ALL=C and LANG=C on its Command. Keep every check of the tests as it is. The test Fixture::new removes its folder first when it exists (a stale one of a killed run with the same process number), so create never meets an existing folder. Prove it: run `LC_ALL=ru_RU.UTF-8 LANG=ru_RU.UTF-8 cargo test -p kapel remoteclone` through the build helper at least 5 times in a row, all green; say the counts in the summary. Add a test that git run through RemoteRepo::git under LC_ALL=ru_RU.UTF-8 in the test process still prints the English words (the not a git command error)."""
