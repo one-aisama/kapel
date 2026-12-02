@@ -13575,7 +13575,7 @@ what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(c
 id = "U-1165"
 item = "P-040"
 title = "kapel-wire: a refused new-project draft writes nothing"
-deps = ["U-1164"]
+deps = ["U-1207"]
 files = ["crates/kapel-wire/src/newprojectrecord.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
@@ -14002,3 +14002,35 @@ files = ["crates/kapel/src/stop.rs"]
 size = 5
 check = "cargo test -p kapel --lib stop"
 what = """R-116. On Windows main was red once in stop::tests::a_close_without_an_answer_fails with the error code 10060 (a timed out read or accept after the stand-in's 5 second PATIENCE). The failure was not reproduced on Windows (the stop tests alone, and the whole kapel library tests twice, pass); a failure needs both sides of the test to time out, so the machine stalled for more than 5 seconds under load. In crates/kapel/src/stop.rs tests raise PATIENCE (the longest the stand-in waits for a connection or for the end of one, and the stop's wait where it must not expire) from 5 seconds to 30 seconds; PATIENCE is only an upper bound, the tests that expect the wait to expire keep SHORT (200 ms), so what the tests check does not change. Check that every assertion that compares an elapsed time to PATIENCE still holds (no_answer_within_the_wait_fails_with_nothing_on_stdout asserts elapsed < PATIENCE, which is still true). No product code changes."""
+
+# ---------- cut of U-1164 by the center: over the size limit (about 180 lines). U-1164 dropped; its draft is on unit/U-1164.
+
+[[unit]]
+id = "U-1205"
+item = "P-040"
+title = "kapel-wire: a new project is registered by the owner only"
+deps = ["U-999", "U-1038", "U-1054"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-142. New module newprojectrecord.rs. `pub enum CreateError` (one variant per step refusal: NotOwner, Registry(..), Connections(..), System(..), Folders(..), Core(CoreError)) with a plain Display and std::error::Error; `pub fn create_project(core: &mut Core, plan: &NewProjectPlan, who: Who, default_package: &Package) -> Result<Registration, CreateError>` for now only: the author must be the owner, then one Core::batch with the registration event (kapel_project::registry::register_next over registry(events) with ProjectKind::New, registration_event). Later parts add the other steps to the same batch. Tests: a non-owner is refused and writes nothing; the owner's registration reads back after reopen. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part. Every .rs file starts with a `//!` purpose line. Tests are tables with small shared helpers; the limit counts tests too."""
+
+[[unit]]
+id = "U-1206"
+item = "P-040"
+title = "kapel-wire: a new project records its connections and folders"
+deps = ["U-1205"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-142. In newprojectrecord.rs add to the same batch of create_project: kapel_project::connections::set_connections with plan.connections and plan.primary, then kapel_project::projectfolders::folders_event (primary device and folder, other devices as others); their refusals map to CreateError. Test: the connections, primary and folders read back after reopen (project_connections, project_folders); a refused step writes nothing. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part. Tests are tables with small shared helpers; the limit counts tests too."""
+
+[[unit]]
+id = "U-1207"
+item = "P-040"
+title = "kapel-wire: a new project records its system"
+deps = ["U-1206"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-142. In newprojectrecord.rs add the system switch to the same batch: kapel_project::projectsystem::switch_system with the store the journal gives (crate::systemword::systems_from_journal, as crate::projectlife does), using default_package; refusal maps to CreateError::System. Test: current_system reads back after reopen; the full success test over registry, project_connections, current_system, project_folders. Shared fixtures of the test (system, package, plan) stay in one small test helper module. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part."""
