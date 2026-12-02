@@ -161,7 +161,7 @@ pub fn admit_and_move(
     let admitted = admit_checked(core, project, &mut next, check, true, tree).map_err(MergeRunError::Admit)?;
     let units: Vec<&str> = admitted.merged.iter().map(|entry| entry.unit.as_str()).collect();
     let mut started = draft_in(
-        "kapel",
+        project,
         "main_move_started",
         Role::Program,
         None,
@@ -173,7 +173,7 @@ pub fn admit_and_move(
     if let Err(error) = move_main(repo, main_branch, &check.base, new) {
         let data = json!({"old": check.base, "new": new, "reason": error.to_string()});
         // A failed write sets the fault; the move error is the one to return.
-        drop(core.record(draft_in("kapel", "main_move_failed", Role::Program, None, data)));
+        drop(core.record(draft_in(project, "main_move_failed", Role::Program, None, data)));
         return Err(error);
     }
     next.head = new.to_string();
@@ -590,6 +590,7 @@ mod tests {
         let started: Vec<_> = started.collect();
         assert_eq!(started.len(), 1);
         assert_eq!(started[0].commit.as_deref(), Some(new.as_str()));
+        assert_eq!(started[0].project, "demo");
         let data = json!({"units": ["U-1"], "old": check.base, "new": new});
         assert_eq!(started[0].data, Some(data));
         Ok(())
