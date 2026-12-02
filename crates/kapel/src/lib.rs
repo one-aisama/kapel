@@ -5,6 +5,7 @@ pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
 pub mod detach;
+pub mod devcard;
 pub mod devcheck;
 pub mod drive;
 pub mod envcheck;
