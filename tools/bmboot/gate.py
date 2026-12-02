@@ -142,6 +142,9 @@ def steps(unit_check):
     s = []
     if os.path.exists("Cargo.toml"):
         s += [("format", "cargo fmt --all -- --check", False),
+              # Cargo.lock must match the manifests: a unit that adds a dependency without its lock line left main's
+              # lock to be rewritten by the next build in the main folder, which blocked every merge (2026-12-02)
+              ("lock file", "cargo metadata --locked --offline --format-version 1", False),
               ("lint and types", "cargo clippy --workspace --all-targets -- -D warnings", True),
               ("tests", "cargo test --workspace", True)]
     if unit_check and covered_by_workspace_tests(unit_check) and os.path.exists("Cargo.toml"):
