@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 /// The card one `device_added` event describes; `None` when its data cannot be read.
 fn card_of(device: &str, data: &Value, project: &str) -> Option<DeviceCard> {
-    let card = if device == "local" {
+    // The short form of the local event holds only the system.
+    let card = if device == "local" && data.get("memory_mib").is_none() {
         json!({
             "id": device, "os": data.get("os")?, "os_version": "local", "memory_mib": 1,
             "processor": {"cores": 1, "model": "local"}, "programs": {},

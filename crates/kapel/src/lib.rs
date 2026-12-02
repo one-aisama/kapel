@@ -9,6 +9,7 @@ pub mod devbeat;
 pub mod devcard;
 pub mod devcheck;
 pub mod devdesk;
+pub mod devjournal;
 pub mod devloss;
 pub mod devpool;
 pub mod devprobe;
