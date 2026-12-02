@@ -14557,3 +14557,35 @@ files = ["crates/kapel/src/rollbackjob.rs"]
 size = 95
 check = "cargo test -p kapel"
 what = """R-079, R-041, R-118. In crates/kapel/src/rollbackjob.rs add move_main, the event note helper and settle_rollback: it moves main through admit_and_move, then moves the unit to RolledBack from Merged or from Done and records the unit_rolled_back and fix_unit_needed events; an error result, a moved main or a faulted journal records rollback_failed and leaves main and the status. Tests: a green revert moves main and rolls the unit back from merged and from done; a red revert leaves main and the status; a journal that is closed to writing leaves main. Draft: the dropped unit's code is on branch unit/U-1139 (`git show unit/U-1139:<path>`); take only this part."""
+
+# ---------- cut of U-1052 by the center: over the size limit (174 lines, limit 150). U-1052 dropped; its draft is on unit/U-1052.
+
+[[unit]]
+id = "U-1256"
+item = "P-037"
+title = "Owner action: archive a system"
+deps = ["U-988", "U-1049"]
+files = ["crates/kapel-pages/src/systemactions.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-136: new module crates/kapel-pages/src/systemactions.rs (register it in lib.rs; add the dependencies it needs to the crate manifest and Cargo.lock). `pub fn archive(core, name) -> Result<Done, Refusal>` with kapel_wire::systemlife::archive_system(core, "kapel", name, &LifeAuthor) where the author is kapel_system::record::LifeAuthor::new of a Who with role Owner and no session (read the current signatures in kapel-system and kapel-wire, they win over this text). A journal write error is Unavailable, every other refusal is Refused with its text; an archive refused because the system is in use or has units at work must name those projects or units in the reason. Done.seq = the seq of the system event written. Test: archive a system; archiving a system a project is built by is refused with the project in the reason. Draft: the dropped unit's code is on branch unit/U-1052 (`git show unit/U-1052:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1257"
+item = "P-037"
+title = "Owner action: copy a system"
+deps = ["U-1256"]
+files = ["crates/kapel-pages/src/systemactions.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-136: systemactions.rs: `pub fn copy(core, source, name, owner_word: Option<&str>) -> Result<Done, Refusal>` with kapel_wire::systemword::copy_system_by(core, "kapel", &actor, &LifeAuthor, source, name), actor = Actor::owner_word(reference) when a word reference is given, else Actor::Center (read the current signatures, they win over this text). A journal write error is Unavailable, every other refusal is Refused with its text. Done.seq = the seq of the system event written. Test: copy a system and the copy is listed; a copy onto a taken name is refused. Draft: the dropped unit's code is on branch unit/U-1052 (`git show unit/U-1052:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1258"
+item = "P-037"
+title = "Link actions: archive and copy a system"
+deps = ["U-1257"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-136: crates/kapel-link/src/action.rs: Action gains ArchiveSystem{name: String} and CopySystem{source: String, name: String, owner_word: Option<String>}; add them to the round-trip test. backend.rs: act dispatches ArchiveSystem to systemactions::archive and CopySystem to systemactions::copy (owner_word as Option<&str>). Test: the round trip of both actions; an archive through Pages::act reaches the journal. Draft: the dropped unit's code is on branch unit/U-1052 (`git show unit/U-1052:<path>`); take only this part."""
