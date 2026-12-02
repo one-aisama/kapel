@@ -11147,7 +11147,7 @@ what = """src/screen/mod.rs: layout(area) as in the template; draw(frame, app): 
 id = "U-939"
 item = "P-038"
 title = "TUI headless rendering helpers for tests and shots"
-deps = ["U-938"]
+deps = ["U-1286"]
 files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 80
 check = "cargo test -p kapel-tui"
@@ -14855,3 +14855,35 @@ files = ["crates/kapel/src/fullrunner.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-079, R-041. In crates/kapel/src/fullrunner.rs, after snapshot_bisected run spawn_rollback and settle_rollback for the guilty unit, checked with the full steps of the other merged units; a failed rollback or a panicked rollback thread leaves rollback_failed in the journal, prints one stderr line and leaves the queue stopped. Tests: the found case now ends with fix_unit_needed and no open red; a failed bisection leaves the queue stopped and is tried once. Draft: the dropped unit's code is on branch unit/U-1264 (`git show unit/U-1264:crates/kapel/src/fullrunner.rs`); take only this part."""
+
+# ---------- cut of U-938 by the center: over the size limit (261 lines, limit 150). U-938 dropped; its draft is on unit/U-938.
+
+[[unit]]
+id = "U-1284"
+item = "P-038"
+title = "TUI screen layout and draw with the stubs of its pieces"
+deps = ["U-1274"]
+files = ["crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/home.rs", "crates/kapel-tui/src/screen/conversation.rs", "crates/kapel-tui/src/screen/slash.rs", "crates/kapel-tui/src/screen/help.rs", "crates/kapel-tui/src/screen/footer.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/screen/mod.rs (module in src/lib.rs): Lay and layout(area) as in the template; draw(frame, app): theme set, clear hits and marks, too small terminal message (common.too_small), the home or the work area (calls home::draw, conversation::draw, input::draw_box, slash::draw, footer::hints, help::draw, which are empty stubs in their own files: home, conversation, slash, help, footer, and draw_box in input.rs). No top line and no window yet. Test with ratatui TestBackend and the offline source: a 40x10 terminal shows only the message. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/mod.rs, src/ui/work.rs top_line, src/app.rs mouse). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-938 (`git show unit/U-938:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1285"
+item = "P-038"
+title = "TUI top line and the window of the top page"
+deps = ["U-1284"]
+files = ["crates/kapel-tui/src/screen/top.rs", "crates/kapel-tui/src/screen/mod.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/screen/top.rs (R-123): left the device and folder of the current session (hit Place; without a session the text of the new key shell.no_session), right the notifications counter (hit Notices, accent when above zero), the context used of available and the menu hit; the left part is clipped so it never runs under the right part; keys in locales/tui/shell.ru.toml and shell.en.toml. In src/screen/mod.rs call it and draw the window of the last Win through draw/modal.rs (fitted view, confirm or toast as the message line). Test at 160x48: the right part of the top line ends at the input box edge. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/mod.rs, src/ui/work.rs top_line, src/app.rs mouse). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-938 (`git show unit/U-938:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1286"
+item = "P-038"
+title = "TUI mouse: click on hits and wheel"
+deps = ["U-1285"]
+files = ["crates/kapel-tui/src/mouse.rs", "crates/kapel-tui/src/lib.rs", "crates/kapel-tui/src/screen/mod.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """New src/mouse.rs (module in src/lib.rs) with App::handle_mouse: left click acts on the last hit under the pointer (Close, Tab, Row via the page row_click, Place, Notices, Menu, Prev, Next, Answer; clicks on HomeRow and Slash do nothing yet), wheel moves the selection or scrolls. Test: a click on the notifications counter of a drawn frame opens Notices. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/mod.rs, src/ui/work.rs top_line, src/app.rs mouse). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-938 (`git show unit/U-938:<path>`); take only this part."""
