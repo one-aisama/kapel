@@ -1,5 +1,6 @@
 //! Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016).
 
+use crate::pick::statuses;
 use crate::status::{MoveRecordError, record_move_in};
 use crate::usageguard::{check_usage, give_out};
 use kapel_core::core::{Core, CoreError};
@@ -49,11 +50,7 @@ pub fn give_out_next(
 ) -> Result<(), GiveOutError> {
     let stop = check_usage(core, reading, settings, running_subcenters)?;
     let facts = GiveOutFacts {
-        statuses: core
-            .units()
-            .into_iter()
-            .filter_map(|u| Some((u.id, u.status?)))
-            .collect(),
+        statuses: statuses(core, project),
         base_tip: inputs.base_tip.clone(),
         env_version_checked: inputs.env_version_checked,
         known_requirements: inputs.known_requirements.clone(),
