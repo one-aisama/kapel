@@ -341,12 +341,12 @@
 | `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
 | `crates/kapel-tui/src/screen/conversation.rs` | The work area: session line, conversation and the line of background work (R-125, R-129). |
-| `crates/kapel-tui/src/screen/footer.rs` | Stub of the footer hints; their content comes in a later unit. |
-| `crates/kapel-tui/src/screen/help.rs` | Stub of the help window; its content comes in a later unit. |
+| `crates/kapel-tui/src/screen/footer.rs` | The footer hints: the keys that work in the current place (R-121). |
+| `crates/kapel-tui/src/screen/help.rs` | The help window: the keys of the interface, over everything until any key (R-121). |
 | `crates/kapel-tui/src/screen/home.rs` | The home screen: a centred box with the menu, and a tip line (R-120). |
 | `crates/kapel-tui/src/screen/input.rs` | Keys of the screen when no window is open: the home menu and the input line (R-121, R-125). |
 | `crates/kapel-tui/src/screen/inputbox.rs` | The input box: the typed text, with model, effort and connection on its lower border (R-125). |
-| `crates/kapel-tui/src/screen/mod.rs` | The screen under the windows: the home screen and the work area (R-120, R-129). |
+| `crates/kapel-tui/src/screen/mod.rs` | The screen: the home screen or the work area, the footer, the windows and help (R-120, R-129). |
 | `crates/kapel-tui/src/screen/slash.rs` | The command list above the input: the commands, their matching, keys, run and drawing (R-120, R-121). |
 | `crates/kapel-tui/src/screen/top.rs` | The top line: the place of the session, notifications, context and the menu (R-123). |
 | `crates/kapel-tui/src/shot.rs` | Headless rendering and input helpers for tests and shots (R-121, R-123). |

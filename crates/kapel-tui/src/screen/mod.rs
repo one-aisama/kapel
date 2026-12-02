@@ -1,4 +1,4 @@
-//! The screen under the windows: the home screen and the work area (R-120, R-129).
+//! The screen: the home screen or the work area, the footer, the windows and help (R-120, R-129).
 
 pub mod conversation;
 pub mod footer;
