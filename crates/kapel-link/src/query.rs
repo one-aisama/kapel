@@ -22,6 +22,7 @@ pub enum Query {
     Settings,
     NewProjectChoices,
     Folders { device: String, path: String },
+    Health,
 }
 
 #[cfg(test)]
@@ -51,6 +52,7 @@ mod tests {
                 device: "d".to_string(),
                 path: "a\nb".to_string(),
             },
+            Query::Health,
         ];
         for query in queries {
             let line = serde_json::to_string(&query)?;
