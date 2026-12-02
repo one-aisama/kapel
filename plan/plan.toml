@@ -13602,3 +13602,15 @@ files = ["crates/kapel-wire/src/metricsreport.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In crates/kapel-wire/src/metricsreport.rs add the test module part with a helper that writes known events through kapel_journal into a temporary journal and a test that report_core gives the reference value for each of the 12 metrics (waiting, short-run waiting, repeats, rework, green share, failed releases, recovery, volatility, growth, items without a parent, owner appeals, guard triggers). Tests only, plus any small fix of report_core the reference values show to be wrong. Serves R-105."""
+
+# ---------- units added by a sub-center for item P-041: SC-76: project keying, readers (metrics)
+
+[[unit]]
+id = "U-1168"
+item = "P-041"
+title = "Per-unit metrics are keyed by project and unit id"
+deps = []
+files = ["crates/kapel-metrics/src/waiting.rs", "crates/kapel-metrics/src/plan.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """R-100, R-105. In kapel-metrics waiting.rs, EventView gains `pub project: String` (From<&Recorded> fills it from the event project). waiting_per_unit and attempts_per_unit return BTreeMap<(String, String), _> keyed by (project, unit id), and rework_share counts rework per (project, unit id), so two projects that both have a U-1 never mix. Update the EventView literals in the tests of kapel-metrics (and any other crate that builds one; grep EventView { first). Test: two projects with the same unit id and different status or run events give separate waiting times, attempts and rework counts. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. Existing checks must not be weakened."""
