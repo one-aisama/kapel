@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::card::{CardSource, Section, Structure, Work, WorkState};
+use crate::data::card::{CardInfo, CardSource, Section, Structure, Work, WorkState};
 use crate::text;
 
 /// Sample state of the project card: the structure of every project.
 pub struct State {
     pub projects: BTreeMap<String, Structure>,
+    pub info: super::cardinfo::State,
 }
 
 type Works<'a> = &'a [(&'a str, WorkState)];
@@ -86,6 +87,7 @@ impl Default for State {
         let named = [("shop-bot", shop), ("crm-sync", crm), ("kapel", kapel)];
         Self {
             projects: named.map(|(n, s)| (n.to_owned(), s)).into(),
+            info: Default::default(),
         }
     }
 }
@@ -145,6 +147,14 @@ impl CardSource for Sample {
         });
         Ok(())
     }
+
+    fn card_info(&self, project: &str) -> Option<CardInfo> {
+        self.card.info.infos.get(project).cloned()
+    }
+
+    fn systems_to_choose(&self) -> Vec<(String, String)> {
+        self.card.info.systems.clone()
+    }
 }
 
 #[cfg(test)]
@@ -186,5 +196,14 @@ mod tests {
         assert_eq!(set, Ok(()));
         assert_eq!(sample.structure("crm-sync").parts[0].state(), PartState::Empty);
         assert_eq!(sample.set_owner_word("crm-sync", "deals-report", "keep"), Ok(()));
+    }
+
+    #[test]
+    fn a_sample_project_holds_links_and_an_unknown_one_none() {
+        let sample = Sample::default();
+        let info = sample.card_info("shop-bot");
+        assert_eq!(info.map(|i| i.links.len()), Some(4));
+        assert_eq!(sample.card_info("nope"), None);
+        assert_eq!(sample.systems_to_choose().len(), 2);
     }
 }
