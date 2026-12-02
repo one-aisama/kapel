@@ -340,7 +340,7 @@
 | `crates/kapel-tui/src/screen/conversation.rs` | Stub of the conversation of the work area; its content comes in a later unit. |
 | `crates/kapel-tui/src/screen/footer.rs` | Stub of the footer hints; their content comes in a later unit. |
 | `crates/kapel-tui/src/screen/help.rs` | Stub of the help window; its content comes in a later unit. |
-| `crates/kapel-tui/src/screen/home.rs` | Stub of the home screen; its content comes in a later unit. |
+| `crates/kapel-tui/src/screen/home.rs` | The home screen: a centred box with the menu, and a tip line (R-120). |
 | `crates/kapel-tui/src/screen/input.rs` | Keys of the screen when no window is open (R-121). |
 | `crates/kapel-tui/src/screen/mod.rs` | The screen under the windows: the home screen and the work area (R-120, R-129). |
 | `crates/kapel-tui/src/screen/slash.rs` | Stub of the command list; its content comes in a later unit. |
