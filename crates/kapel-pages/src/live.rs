@@ -34,6 +34,15 @@ pub trait Live: Send {
     fn close_sessions(&mut self, _numbers: &[String]) {}
     /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
     fn left_queue(&mut self, _units: &[String]) {}
+    /// Called after the owner's yes or no on a version release is journaled, so the program can release or handle the no.
+    fn version_answered(
+        &mut self,
+        _core: &mut kapel_core::core::Core,
+        _project: &str,
+        _version: &str,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
     fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
