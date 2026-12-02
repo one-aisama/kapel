@@ -1,6 +1,7 @@
 //! Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105).
 
 use kapel_journal::Recorded;
+use kapel_metrics::{CostRole, TokenRecord, unit_cost, unmerged_run_share};
 use kapel_metrics::{
     EventView, LoadedRules, MetricId, MetricValue, Window, attempts_per_unit, check_counts, code_map_staleness,
     codemap_times, context_size, context_sizes, device_load, did_not_help_share, failed_release_share, finished_runs,
@@ -8,7 +9,7 @@ use kapel_metrics::{
     owner_appeals, plan_growth, plan_volatility, project_share, rework_share, rule_violations, rules_loaded, run_spans,
     run_times, short_run_waiting, violated_rules, waiting_per_unit,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One metric with its values: the key is empty for a single value, else the unit, device, project, check or role.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +104,81 @@ pub fn report_rest(events: &[Recorded], project: &str, now_ms: u64, all_rules: &
             (false, false) => r,
             _ => single(r.id, MetricValue::NoData),
         })
+        .collect()
+}
+
+/// The cost row: tokens per merged unit by role and the share of runs without a merge. Merged units are those with a
+/// `merged` status event, sub-centers are the owners of `subcenter_scope` events, a token record is a `tokens_used` event.
+fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
+    let views: Vec<_> = events.iter().map(Recorded::event).collect();
+    let units_of = |kind: &str, status: Option<&str>| -> Vec<String> {
+        let of_kind = views.iter().filter(|e| e.kind == kind);
+        let of_status = of_kind.filter(|e| status.is_none_or(|s| e.data.as_ref().is_some_and(|d| d["status"] == s)));
+        of_status.filter_map(|e| e.unit.clone()).collect()
+    };
+    let merged: BTreeSet<String> = units_of("status", Some("merged")).into_iter().collect();
+    let subcenters = views
+        .iter()
+        .filter(|e| e.kind == "subcenter_scope")
+        .filter_map(|e| Some(e.data.as_ref()?.get("owner")?.as_str()?.to_string()))
+        .collect();
+    let records: Vec<TokenRecord> = views
+        .iter()
+        .filter(|e| e.kind == "tokens_used")
+        .filter_map(|e| {
+            let tokens = e.data.as_ref()?.get("tokens")?.as_u64()?;
+            Some(TokenRecord {
+                unit: e.unit.clone()?,
+                role: e.who.role,
+                tokens,
+                session: e.who.session.clone(),
+            })
+        })
+        .collect();
+    let cost = unit_cost(&records, &merged, &subcenters);
+    let by_role = [
+        ("center", CostRole::Center),
+        ("sub_center", CostRole::SubCenter),
+        ("executor", CostRole::Executor),
+        ("reviewer", CostRole::Reviewer),
+        ("other", CostRole::Other),
+    ];
+    let mut values: Vec<(String, MetricValue)> = by_role
+        .into_iter()
+        .map(|(name, role)| {
+            (
+                name,
+                cost.per_merged_unit(role)
+                    .map_or(MetricValue::NoData, MetricValue::Number),
+            )
+        })
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
+    values.push((
+        "unmerged_runs".into(),
+        unmerged_run_share(&units_of("run_finished", None), &merged),
+    ));
+    if events.is_empty() {
+        return vec![single(MetricId::UnitCost, MetricValue::NoData)];
+    }
+    vec![row(MetricId::UnitCost, values)]
+}
+
+/// All twenty metrics of R-105, one row per `MetricId` in the order of `MetricId::ALL`.
+pub fn report(
+    events: &[Recorded],
+    project: &str,
+    now_ms: u64,
+    short_limit_secs: u64,
+    window: Window,
+    all_rules: &[String],
+) -> Vec<MetricRow> {
+    let mut rows = report_core(events, now_ms, short_limit_secs, window);
+    rows.extend(report_rest(events, project, now_ms, all_rules));
+    rows.extend(cost_rows(events));
+    MetricId::ALL
+        .iter()
+        .filter_map(|id| rows.iter().find(|r| r.id == *id).cloned())
         .collect()
 }
 
@@ -307,6 +383,49 @@ mod tests {
     fn empty_journal_gives_no_data_for_the_remaining_metrics() {
         let rows = report_rest(&[], "p", 1000, &[]);
         assert_eq!(rows.len(), 7);
+        assert!(rows.iter().all(|r| r.values.get("") == Some(&MetricValue::NoData)));
+    }
+
+    #[test]
+    fn cost_by_role_and_the_unmerged_share() -> Result<(), Box<dyn Error>> {
+        let tokens = |unit: &str, role: &str, n: u64, session: &str| {
+            let mut e = ev("tokens_used", json!({"unit": unit, "data": {"tokens": n}}));
+            e["who"] = json!({"role": role, "session": session});
+            e
+        };
+        let run = |unit: &str| ev("run_finished", json!({"unit": unit, "run": "r"}));
+        let merged = ev("status", json!({"unit": "U-1", "data": {"status": "merged"}}));
+        let recs = written(
+            "cost",
+            vec![
+                ev("subcenter_scope", json!({"data": {"owner": "7"}})),
+                tokens("U-1", "executor", 1000, "1"),
+                tokens("U-1", "center", 40, "7"),
+                tokens("U-1", "center", 10, "2"),
+                tokens("U-2", "executor", 500, "1"),
+                merged,
+                run("U-1"),
+                run("U-2"),
+            ],
+        )?;
+        let rows = report(&recs, "p", 1000, 3600, ALL, &[]);
+        let num = |n: f64| Some(MetricValue::Number(n));
+        assert_eq!(value(&rows, MetricId::UnitCost, "executor"), num(1000.0));
+        assert_eq!(value(&rows, MetricId::UnitCost, "sub_center"), num(40.0));
+        assert_eq!(value(&rows, MetricId::UnitCost, "center"), num(10.0));
+        assert_eq!(value(&rows, MetricId::UnitCost, "reviewer"), num(0.0));
+        let share = Some(MetricValue::Share { part: 1, whole: 2 });
+        assert_eq!(value(&rows, MetricId::UnitCost, "unmerged_runs"), share);
+        let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+        assert_eq!(ids, MetricId::ALL);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_journal_gives_one_no_data_row_per_metric() {
+        let rows = report(&[], "p", 1000, 3600, ALL, &[]);
+        let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+        assert_eq!(ids, MetricId::ALL);
         assert!(rows.iter().all(|r| r.values.get("") == Some(&MetricValue::NoData)));
     }
 }
