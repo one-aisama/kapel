@@ -147,6 +147,7 @@ mod tests {
     fn moves_of_one_unit_id_in_two_projects_carry_each_project() {
         let (_dir, mut core) = temp_core("projects");
         let first = record_move_in(&mut core, "p", "U-1", UnitStatus::InList, Role::Program, &NONE).unwrap();
+        record_move_in(&mut core, "q", "U-1", UnitStatus::InList, Role::Program, &NONE).unwrap();
         let second = record_move_in(&mut core, "q", "U-1", UnitStatus::Running, Role::Program, &NONE).unwrap();
         assert_eq!(
             (first.event().project.as_str(), second.event().project.as_str()),
