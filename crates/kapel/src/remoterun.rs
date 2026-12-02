@@ -48,12 +48,14 @@ mod tests {
             dir.display()
         );
         let ssh = dir.join("ssh");
-        std::fs::write(&ssh, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::process::Command::new("chmod")
-            .arg("+x")
+        // A child sh writes the script, so this process never holds it open for writing.
+        let written = std::process::Command::new("sh")
+            .args(["-c", r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod +x "$1""#, "sh"])
             .arg(&ssh)
+            .arg(script)
             .status()
             .unwrap();
+        assert!(written.success());
         let target = SshTarget::new("builder", "host.example", dir.join("key"), None).unwrap();
         let device = SshDevice {
             id: DeviceId::new("dev-a").unwrap(),
