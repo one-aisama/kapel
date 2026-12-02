@@ -1,16 +1,27 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
 use crate::host::Host;
+use crate::pagesfolders;
 use crate::projectfiles::load_project;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_link::Ask;
+use kapel_link::{Ask, Folders};
 use kapel_pages::live::Live;
 use kapel_plan::PlanFile;
 use kapel_sessions::OwnerReply;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The folder browser serves this device only.
+fn this_device(device: &str) -> Result<(), Refusal> {
+    if device == "local" {
+        Ok(())
+    } else {
+        let why = format!("there is no folder browser for the device {device}");
+        Err(Refusal::Unavailable(why))
+    }
+}
 
 /// The live facts the session host holds; all else keeps the defaults of [`Live`].
 pub struct HostLive {
@@ -44,6 +55,16 @@ impl Live for HostLive {
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {
         self.host.asks(session)
+    }
+
+    fn folders(&mut self, device: &str, path: &str) -> Result<Folders, Refusal> {
+        this_device(device)?;
+        pagesfolders::list(path)
+    }
+
+    fn create_folder(&mut self, device: &str, path: &str) -> Result<(), Refusal> {
+        this_device(device)?;
+        pagesfolders::create(path)
     }
 
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
@@ -147,6 +168,30 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn folders_are_listed_and_created_on_this_device_only() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, _repo) = sample("pagesfolders")?;
+        let root = dir.0.join("browsed");
+        std::fs::create_dir(&root)?;
+        let path = root.display().to_string();
+        let made = root.join("new").display().to_string();
+        let mut live = HostLive::new(Arc::new(Host::new()?));
+        assert_eq!(live.create_folder("local", &made), Ok(()));
+        let listed = Folders {
+            path: path.clone(),
+            entries: vec!["new".into()],
+        };
+        assert_eq!(live.folders("local", &path), Ok(listed));
+        let home = live.folders("local", "").map(|folders| folders.path);
+        assert_eq!(home.ok(), std::env::var("HOME").ok());
+        let taken = live.create_folder("local", &made);
+        assert_eq!(taken, Err(Refusal::Refused("the name is already taken".into())));
+        let other = Refusal::Unavailable("there is no folder browser for the device far".into());
+        assert_eq!(live.folders("far", &path), Err(other.clone()));
+        assert_eq!(live.create_folder("far", &made), Err(other));
         Ok(())
     }
 }
