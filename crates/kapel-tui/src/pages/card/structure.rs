@@ -1,8 +1,8 @@
-//! The Structure tab of the project card: the tree of parts and works with their states (R-127).
+//! The Structure tab of the project card: the tree of parts and works, then the journal of finished works (R-127).
 
 use crate::app::App;
 use crate::data::card::{PartState, Section, WorkState};
-use crate::draw::rows::{Cell, Row, Table, c, cs, item, text};
+use crate::draw::rows::{Cell, Row, Table, blank, c, cs, head, info, item, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::t;
@@ -41,34 +41,57 @@ fn fork(last: bool) -> (&'static str, &'static str) {
     if last { ("└─ ", "   ") } else { ("├─ ", "│  ") }
 }
 
+/// A selectable line of the tree with the id of its work; a section has none.
+type Entry = (Row, Option<String>);
+
 /// Adds what the section holds: its sub-sections, then its own works.
-fn walk(section: &Section, indent: &str, rows: &mut Vec<Row>) {
+fn walk(section: &Section, indent: &str, lines: &mut Vec<Entry>) {
     let mut left = section.sections.len() + section.works.len();
     for sub in &section.sections {
         left -= 1;
         let (branch, below) = fork(left == 0);
         let row = line_of(c(&sub.title), part_cell(sub.state()));
-        rows.push(row.pre(format!("{indent}{branch}")));
-        walk(sub, &format!("{indent}{below}"), rows);
+        lines.push((row.pre(format!("{indent}{branch}")), None));
+        walk(sub, &format!("{indent}{below}"), lines);
     }
     for work in &section.works {
         left -= 1;
         let (branch, _) = fork(left == 0);
         let row = line_of(c(&work.title), work_cell(work.state));
-        rows.push(row.pre(format!("{indent}{branch}")));
+        lines.push((row.pre(format!("{indent}{branch}")), Some(work.id.clone())));
     }
+}
+
+/// The lines of the tree from top to bottom.
+fn entries(parts: &[Section]) -> Vec<Entry> {
+    let mut lines = Vec::new();
+    for part in parts {
+        let title = cs(&part.title, theme::bright());
+        lines.push((line_of(title, part_cell(part.state())), None));
+        walk(part, "", &mut lines);
+    }
+    lines
 }
 
 /// The tree of the parts, or the text of a project without a structure.
 fn tree_rows(parts: &[Section]) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for part in parts {
-        let title = cs(&part.title, theme::bright());
-        rows.push(line_of(title, part_cell(part.state())));
-        walk(part, "", &mut rows);
-    }
+    let mut rows: Vec<Row> = entries(parts).into_iter().map(|(row, _)| row).collect();
     if rows.is_empty() {
         rows.push(text(t("card.no_structure")));
+    }
+    rows
+}
+
+/// The journal: the date and the name of every finished work.
+fn journal_rows(done: &[(String, String)]) -> Vec<Row> {
+    let table = Table::new(&[5], &[], STATE);
+    let mut rows = vec![blank(), head(t("card.head_done"))];
+    rows.extend(done.iter().map(|(date, name)| {
+        let state = cs(t("card.work_done"), theme::dim());
+        info(vec![c(date), c(name), state]).t(&table)
+    }));
+    if done.is_empty() {
+        rows.push(text(t("card.no_done")));
     }
     rows
 }
@@ -81,9 +104,27 @@ impl PageImpl for Structure {
         let Page::Project(name) = &win.page else {
             return View::default();
         };
+        let structure = app.source.structure(name);
+        let mut rows = tree_rows(&structure.parts);
+        rows.extend(journal_rows(&structure.done));
         View {
-            rows: tree_rows(&app.source.structure(name).parts),
+            rows,
             ..View::default()
+        }
+    }
+
+    fn enter(&self, app: &mut App, win: &Win) {
+        let Page::Project(name) = &win.page else {
+            return;
+        };
+        let lines = entries(&app.source.structure(name).parts);
+        match lines.into_iter().nth(win.sel) {
+            Some((_, Some(work))) => app.open(Page::Work {
+                project: name.clone(),
+                work,
+            }),
+            Some((_, None)) => app.say(t("card.section_state")),
+            None => {}
         }
     }
 }
@@ -92,7 +133,8 @@ impl PageImpl for Structure {
 mod tests {
     use super::*;
     use crate::data::card::Work;
-    use crate::shot::sample_app;
+    use crate::shot::{press, sample_app};
+    use ratatui::crossterm::event::KeyCode;
 
     fn section(title: &str, sections: Vec<Section>, works: &[(&str, WorkState)]) -> Section {
         let work = |&(name, state): &(&str, WorkState)| Work {
@@ -169,5 +211,39 @@ mod tests {
         let view = app.win().map(|w| Structure.view(&app, w)).unwrap_or_default();
         assert_eq!(view.rows[0].cells[0].text, "Contacts");
         assert_eq!(tree_rows(&[])[0].cells[0].text, t("card.no_structure"));
+    }
+
+    #[test]
+    fn finished_works_are_only_in_the_journal() {
+        let mut app = sample_app();
+        app.project_page("crm-sync", 2);
+        let view = app.win().map(|w| Structure.view(&app, w)).unwrap_or_default();
+        let head_done = t("card.head_done");
+        let at = view
+            .rows
+            .iter()
+            .position(|r| r.cells.first().is_some_and(|c| c.text == head_done));
+        let (above, below) = view.rows.split_at(at.unwrap_or_default());
+        let name = "Import from a table";
+        assert!(above.iter().all(|r| r.cells.iter().all(|c| c.text != name)));
+        let finished: Vec<_> = below[1..].iter().flat_map(|r| &r.cells).map(|c| &c.text).collect();
+        assert_eq!(finished, ["09.11", name, &t("card.work_done")]);
+        assert_eq!(view.selectable(), above.len() - 1);
+        assert_eq!(journal_rows(&[])[2].cells[0].text, t("card.no_done"));
+    }
+
+    #[test]
+    fn enter_opens_a_work_and_explains_the_state_of_a_section() {
+        let mut app = sample_app();
+        app.project_page("crm-sync", 2);
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+        assert_eq!(app.toast, Some(t("card.section_state")));
+        assert_eq!(app.stack.len(), 2);
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        let page = Page::Work {
+            project: "crm-sync".to_owned(),
+            work: "contact-channels".to_owned(),
+        };
+        assert_eq!(app.win().map(|w| &w.page), Some(&page));
     }
 }
