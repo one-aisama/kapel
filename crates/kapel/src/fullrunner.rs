@@ -1,5 +1,6 @@
 //! The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055).
 
+use std::path::PathBuf;
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
@@ -13,7 +14,9 @@ use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{full_steps, reused, spawn_full_run};
+use crate::mergejob::{MergeAsk, Ran, Settled};
 use crate::redbisect::spawn_bisect;
+use crate::rollbackjob::{settle_rollback, spawn_rollback};
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -32,6 +35,7 @@ pub struct FullRunner {
     /// The number of the open red that was tried: only a restart tries it again.
     tried: Option<u64>,
     bisecting: Option<JoinHandle<Result<Guilty, BisectError>>>,
+    rolling: Option<(String, JoinHandle<Ran>)>,
 }
 
 impl FullRunner {
@@ -78,24 +82,38 @@ impl FullRunner {
         Vec::new()
     }
 
-    /// Bisects the open red and records the guilty unit. A failed bisection is journaled and printed.
-    /// The red stays open in both cases, so the merge queue stays stopped.
+    /// Takes the open red one step further: bisection, then the rollback of the guilty unit. A failed
+    /// step is journaled and printed, and the red stays open, so the merge queue stays stopped.
     fn red(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns) {
         let data = runs.open_red.as_ref().and_then(|red| red.data.as_ref());
         let number = data.and_then(|data| data["number"].as_u64()).unwrap_or_default();
-        if let Some(thread) = self.bisecting.take() {
+        if let Some((unit, thread)) = self.rolling.take() {
+            if !thread.is_finished() {
+                self.rolling = Some((unit, thread));
+                return;
+            }
+            let why = match thread.join() {
+                // A failed settle records `rollback_failed` itself.
+                Ok(ran) => match settle_rollback(core, ran, &unit) {
+                    Settled::Held(why) | Settled::Retry(why) => why,
+                    Settled::Signals(_) | Settled::Left => return,
+                },
+                Err(_) => {
+                    let why = "the rollback thread panicked".to_owned();
+                    let event = program_event(parts, "rollback_failed", &unit, json!({"reason": why}));
+                    record(core, event);
+                    why
+                }
+            };
+            eprintln!("kapel: snapshot {number} stays red, the rollback of unit {unit:?} failed: {why}");
+        } else if let Some(thread) = self.bisecting.take() {
             if !thread.is_finished() {
                 self.bisecting = Some(thread);
                 return;
             }
             let found = thread.join().map_err(|_| "the bisect thread panicked".to_owned());
             match found.and_then(|found| found.map_err(|error| format!("{error:?}"))) {
-                Ok(Guilty {
-                    unit, change, probes, ..
-                }) => {
-                    let data = json!({"snapshot": number, "unit": unit, "commit": change, "probes": probes});
-                    record(core, program_event(parts, "snapshot_bisected", &unit, data));
-                }
+                Ok(guilty) => self.roll_back(core, parts, runs, number, guilty),
                 Err(why) => {
                     eprintln!("kapel: snapshot {number} stays red, its bisection failed: {why}");
                     let data = json!({"snapshot": number, "reason": why});
@@ -117,6 +135,33 @@ impl FullRunner {
                 &parts.limiter,
             ));
         }
+    }
+
+    /// Records the guilty unit and starts its revert, checked with the steps of the other merges.
+    fn roll_back(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns, number: u64, guilty: Guilty) {
+        let Guilty {
+            unit, change, probes, ..
+        } = guilty;
+        let data = json!({"snapshot": number, "unit": unit, "commit": change, "probes": probes});
+        record(core, program_event(parts, "snapshot_bisected", &unit, data));
+        let merged = runs.since_green.iter().map(|merge| merge.0.clone());
+        let others: Vec<String> = merged.filter(|other| *other != unit).collect();
+        // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
+        let mut plan = parts.plan.clone();
+        plan.units.retain(|other| other.id != unit);
+        let steps = full_steps(&parts.project, &plan, &others, core.events_after(0));
+        let ask = MergeAsk {
+            project: parts.project.name.clone(),
+            repo: parts.repo.clone(),
+            folder: parts.units.join(format!("rollback-{unit}-{}", std::process::id())),
+            main_branch: parts.project.main_branch.clone(),
+            env_version: parts.project.env_version.clone(),
+            unit: unit.clone(),
+            change: String::new(),
+            code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+        };
+        let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone());
+        self.rolling = Some((unit, thread));
     }
 
     fn finish(&mut self, core: &mut Core, going: Going) -> Vec<Signal> {
@@ -184,18 +229,25 @@ mod tests {
         roles = { executor = { model = "a", effort = "medium" }, reviewer = { model = "b", effort = "high" } }
     "#;
 
-    #[test]
-    fn an_open_red_is_bisected_and_the_guilty_unit_is_recorded() -> Outcome {
-        let temp = Temp::forked("fullred-found", "unit.rs")?;
+    /// A journal with a red snapshot of the merged `U-1`, whose plan check is `check`; the runner
+    /// advances until an event of the kind `last` is written.
+    fn red(
+        label: &str,
+        check: &str,
+        last: &str,
+    ) -> Result<(Temp, FeedParts, Core, FullRunner), Box<dyn std::error::Error>> {
+        let temp = Temp::forked(label, "unit.rs")?;
         let old = temp.git(&["rev-parse", "main"])?;
         temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
         let head = temp.git(&["rev-parse", "main"])?;
-        let plan = "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\ncheck = \"test ! -f unit.rs\"";
+        let plan = format!(
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\ncheck = \"{check}\""
+        );
         let parts = FeedParts {
             repo: temp.0.join("repo"),
             units: temp.0.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
-            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            plan: kapel_plan::parse_plan(&plan).map_err(|error| format!("{error:?}"))?,
             host: Arc::new(Host::new()?),
             limiter: toml::from_str("")?,
             assumed: None,
@@ -208,18 +260,39 @@ mod tests {
         snapshot_red(&mut core, 1, &head, &["U-1".to_owned()])?;
         let mut runner = FullRunner::default();
         let deadline = Instant::now() + Duration::from_secs(60);
-        let bisected = loop {
+        while !core.events_after(0).iter().any(|r| r.event().kind == last) && Instant::now() < deadline {
             assert!(runner.advance(&mut core, &parts).is_empty());
-            let mut events = core.events_after(0).iter().map(|r| r.event());
-            if let Some(event) = events.find(|event| event.kind == "snapshot_bisected") {
-                break event.clone();
-            }
-            assert!(Instant::now() < deadline, "no snapshot_bisected");
             std::thread::sleep(Duration::from_millis(10));
-        };
+        }
+        Ok((temp, parts, core, runner))
+    }
+
+    #[test]
+    fn an_open_red_is_bisected_and_the_guilty_unit_is_rolled_back() -> Outcome {
+        let (_temp, parts, core, _) = red("fullred-found", "test ! -f unit.rs", "fix_unit_needed")?;
+        let events: Vec<&Event> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let bisected = events.iter().find(|event| event.kind == "snapshot_bisected");
+        let bisected = bisected.ok_or("no snapshot_bisected")?;
         assert_eq!(bisected.unit.as_deref(), Some("U-1"));
-        let expected = json!({"snapshot": 1, "unit": "U-1", "commit": head, "probes": 1});
-        assert_eq!(bisected.data, Some(expected));
+        let data = bisected.data.clone().unwrap_or_default();
+        assert_eq!(
+            (&data["snapshot"], &data["unit"], &data["probes"]),
+            (&json!(1), &json!("U-1"), &json!(1))
+        );
+        assert!(fold(&core, &parts.project.name).open_red.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_bisection_leaves_the_queue_stopped_and_is_tried_once() -> Outcome {
+        let (_temp, parts, mut core, mut runner) = red("fullred-failed", "true", "snapshot_bisect_failed")?;
+        let written = core.events_after(0).len();
+        assert!(runner.advance(&mut core, &parts).is_empty());
+        assert!(runner.bisecting.is_none() && runner.rolling.is_none());
+        assert_eq!(core.events_after(0).len(), written);
+        let last = core.events_after(0).last().map(|r| r.event().kind.as_str());
+        assert_eq!(last, Some("snapshot_bisect_failed"));
+        assert!(fold(&core, &parts.project.name).open_red.is_some());
         Ok(())
     }
 }
