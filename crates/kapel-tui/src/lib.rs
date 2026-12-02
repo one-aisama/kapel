@@ -3,8 +3,10 @@
 pub mod app;
 pub mod data;
 pub mod draw;
+pub mod keys;
 pub mod pages;
 pub mod sample;
+pub mod screen;
 pub mod source;
 pub mod text;
 pub mod theme;
