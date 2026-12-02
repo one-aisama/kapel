@@ -44,15 +44,11 @@ impl Rollbacks {
                 Settled::Held(why) => Some(why),
                 Settled::Retry(_) | Settled::Left => return,
             };
-            match failed {
-                None => note(core, &project.name, "rollback_merged", json!({"version": bad})),
-                Some(reason) => note(
-                    core,
-                    &project.name,
-                    "rollback_failed",
-                    json!({"version": bad, "reason": reason}),
-                ),
-            }
+            let (kind, data) = match failed {
+                None => ("rollback_merged", json!({"version": bad})),
+                Some(reason) => ("rollback_failed", json!({"version": bad, "reason": reason})),
+            };
+            note(core, &project.name, kind, data);
         }
         let Some((of, bad)) = pending(core.events_after(0), &project.name) else {
             return;
