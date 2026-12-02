@@ -5,10 +5,12 @@ use std::path::Path;
 
 use crate::projectfiles::load_project;
 use kapel_journal::{Event, Recorded, Who};
+use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
 use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog;
 use kapel_project::template::Step;
+use kapel_reqs::form;
 use kapel_wire::settingslog::settings_from_events;
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
@@ -44,6 +46,19 @@ pub fn record_step(project_dir: &Path, events: &[Recorded], who: Who, step: Step
                 settings: &settings,
             })
         }
+        Step::Requirements => {
+            let report = form::check(&files.requirements);
+            let form_check = if report.exit_code() == 0 {
+                RunOutcome::Green
+            } else {
+                RunOutcome::Red
+            };
+            record(Evidence::Requirements { form_check })
+                .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
+        }
+        Step::Plan => record(Evidence::Plan {
+            items: files.plan.items.len(),
+        }),
         _ => Err(format!("step {} is not supported yet", step.label())),
     }
 }
@@ -54,7 +69,7 @@ mod tests {
     use crate::wire_register::register_event;
     use kapel_journal::{Journal, read_all};
     use kapel_project::card::ProjectKind;
-    use kapel_project::steplog::progress;
+    use kapel_project::steplog::{progress, step_event};
     use std::path::PathBuf;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -72,8 +87,14 @@ env_version = "1"
 roles.executor = { model = "model-a", effort = "medium" }
 roles.reviewer = { model = "model-b", effort = "high" }"#,
         ),
-        ("plan.toml", "wave = 1\nitem = []"),
-        ("requirements.md", ""),
+        (
+            "plan.toml",
+            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nwave = 1",
+        ),
+        (
+            "requirements.md",
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: derived\n",
+        ),
         (
             ".kapel/template/description.toml",
             r#"task = "a list"
@@ -123,6 +144,20 @@ unclear = []"#,
         }
     }
 
+    /// Journals the steps before `upto`: the supported ones from their files, the others by `step_event`.
+    fn walk(dir: &mut Dir, upto: Step) -> Outcome {
+        for step in Step::all().into_iter().take_while(|step| *step != upto) {
+            let event = match step {
+                Step::Description | Step::Principles | Step::Requirements => {
+                    record_step(&dir.0, &dir.events()?, who(), step)?
+                }
+                _ => step_event("demo", step, who()),
+            };
+            dir.1.append(event)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn description_then_principles_are_recorded_in_order() -> Outcome {
         let mut dir = Dir::new("order")?;
@@ -155,6 +190,39 @@ unclear = []"#,
                 Some(text) => std::fs::write(dir.0.join(file), text)?,
                 None => std::fs::remove_file(dir.0.join(file))?,
             }
+            let error = record_step(&dir.0, &dir.events()?, who(), step).err();
+            assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn requirements_and_plan_are_recorded_around_the_steps_between() -> Outcome {
+        let mut dir = Dir::new("walk")?;
+        walk(&mut dir, Step::Plan)?;
+        assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Plan));
+        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan)?;
+        dir.1.append(event)?;
+        assert_eq!(progress("demo", &dir.events()?).next(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_requirements_finding_and_an_empty_plan_are_refused() -> Outcome {
+        // The file to replace, its new text, the step, and what the error holds.
+        let cases = [
+            (
+                FILES[2].0,
+                "### R-001 Add\n- What: add",
+                Step::Requirements,
+                "R-001: the 'Check' line is missing",
+            ),
+            (FILES[1].0, "wave = 1", Step::Plan, "CheckFailed(Plan)"),
+        ];
+        for (index, (file, text, step, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("defect-{index}"))?;
+            walk(&mut dir, step)?;
+            std::fs::write(dir.0.join(file), text)?;
             let error = record_step(&dir.0, &dir.events()?, who(), step).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
