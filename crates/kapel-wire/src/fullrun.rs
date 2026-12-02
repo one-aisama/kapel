@@ -3,6 +3,7 @@
 use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, State};
+use kapel_merge::snapshot::{Snapshot, SnapshotState, Tracker};
 use kapel_model::{Role, UnitStatus};
 use serde_json::{Value, json};
 
@@ -98,6 +99,28 @@ pub fn full_run_no_result(core: &mut Core, number: u64, head: &str, units: &[Str
     write(core, "full_run_no_result", head, data)
 }
 
+/// Takes ONE snapshot of all awaiting units, headed at the newest awaiting merge; nothing when none await,
+/// a red is open or a full run is going. The snapshot gets the journal's number and the tracker keeps it.
+pub fn take_snapshot(core: &mut Core, tracker: &mut Tracker) -> Result<Option<u64>, CoreError> {
+    let runs = fold(core);
+    let Some(head) = runs.awaiting.last().map(|m| m.1.clone()) else {
+        return Ok(None);
+    };
+    if runs.open_red.is_some() || tracker.running.is_some() {
+        return Ok(None);
+    }
+    let merged_units: Vec<String> = runs.awaiting.into_iter().map(|m| m.0).collect();
+    let number = snapshot_taken(core, &head, &merged_units)?;
+    tracker.accumulated.clear();
+    tracker.snapshots.push(Snapshot {
+        number: u32::try_from(number).unwrap_or(u32::MAX),
+        head,
+        merged_units,
+        state: SnapshotState::Pending,
+    });
+    Ok(Some(number))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +188,38 @@ mod tests {
         record(&mut core, "unit_rolled_back", Some("U-1"), json!({"snapshot": number}))?;
         assert!(fold(&core).open_red.is_none());
         assert_eq!(units(&fold(&core).awaiting), ["U-1", "U-2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn three_merges_make_one_snapshot_with_all_three() -> R {
+        let dir = TestDir::new("fullrun", "three")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        for (unit, old, new) in [("U-1", "m0", "m1"), ("U-2", "m1", "m2"), ("U-3", "m2", "m3")] {
+            merge(&mut core, unit, old, new)?;
+        }
+        let mut tracker = Tracker::default();
+        assert_eq!(take_snapshot(&mut core, &mut tracker)?, Some(1));
+        assert_eq!(tracker.snapshots.len(), 1);
+        let taken = &tracker.snapshots[0];
+        assert_eq!((taken.number, taken.head.as_str()), (1, "m3"));
+        assert_eq!(taken.merged_units, ["U-1", "U-2", "U-3"]);
+        tracker.running = Some(1);
+        assert_eq!(take_snapshot(&mut core, &mut tracker)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn no_snapshot_while_a_red_is_open() -> R {
+        let dir = TestDir::new("fullrun", "no-snapshot-red")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let mut tracker = Tracker::default();
+        assert_eq!(take_snapshot(&mut core, &mut tracker)?, None);
+        merge(&mut core, "U-1", "m0", "m1")?;
+        snapshot_red(&mut core, 1, "m1", &["U-1".into()])?;
+        merge(&mut core, "U-2", "m1", "m2")?;
+        assert_eq!(take_snapshot(&mut core, &mut tracker)?, None);
+        assert!(tracker.snapshots.is_empty());
         Ok(())
     }
 }
