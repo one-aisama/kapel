@@ -234,12 +234,14 @@ mod tests {
         Ok(())
     }
 
+    type Attempt = (Result<Registration, CreateError>, Vec<u8>, Vec<u8>);
+
     /// Creates `bad` on a journal that may already hold a project; returns the result and the file bytes before and after.
     fn attempt(
         first: Option<&NewProjectPlan>,
         bad: &NewProjectPlan,
         role: Role,
-    ) -> Result<(Result<Registration, CreateError>, Vec<u8>, Vec<u8>), Box<dyn std::error::Error>> {
+    ) -> Result<Attempt, Box<dyn std::error::Error>> {
         let dir = TestDir::new("newprojectrecord", "bytes")?;
         let path = dir.join("j.jsonl");
         let mut core = open_with_connection(&path)?;
