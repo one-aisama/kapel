@@ -11,16 +11,18 @@ use kapel_project::archiveeffects::gives_out;
 use kapel_project::systemuse::given_out_event;
 use std::collections::HashMap;
 
-fn statuses(core: &Core) -> HashMap<String, UnitStatus> {
+/// The statuses of the units of `project` by unit id.
+pub(crate) fn statuses(core: &Core, project: &str) -> HashMap<String, UnitStatus> {
     core.units()
         .into_iter()
+        .filter(|u| u.project == project)
         .filter_map(|u| Some((u.id, u.status?)))
         .collect()
 }
 
 /// Puts every plan unit that has no status in the journal into the list, in plan order (R-091).
 pub fn enlist(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), MoveRecordError> {
-    let known = statuses(core);
+    let known = statuses(core, project);
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
@@ -70,7 +72,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
     if !gives_out(ctx.project, core.events_after(0)) {
         return Ok(picked);
     }
-    let ready = ready_units(ctx.plan, &statuses(core));
+    let ready = ready_units(ctx.plan, &statuses(core, ctx.project));
     if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
         picked.awaiting_skeleton = true;
         return Ok(picked);
@@ -109,6 +111,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::status_event_in;
     use crate::testdir::TestDir;
     use kapel_plan::parse_plan;
 
@@ -146,8 +149,8 @@ mod tests {
             .map(|r| r.event().unit.as_deref())
             .collect();
         assert_eq!(moved, [Some("U-1"), Some("U-2")]);
-        assert_eq!(statuses(&core)["U-1"], UnitStatus::InList);
-        assert_eq!(statuses(&core)["U-2"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::InList);
         let before = core.events_after(0).len();
         enlist(&mut core, "demo", &plan).unwrap();
         assert_eq!(core.events_after(0).len(), before);
@@ -173,8 +176,8 @@ mod tests {
         let first = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         assert_eq!(first.unit.as_deref(), Some("U-1"));
         assert!(first.refused.is_empty());
-        assert_eq!(statuses(&core)["U-1"], UnitStatus::Running);
-        assert_eq!(statuses(&core)["U-2"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::Running);
+        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::InList);
         let second = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         assert_eq!(second.unit, None);
         assert!(second.refused.is_empty());
@@ -239,8 +242,8 @@ mod tests {
         assert_eq!(refused, ["U-1"]);
         let reasons = &picked.refused[0].1;
         assert!(reasons.iter().all(|r| r.kind != RefusalKind::UsageThreshold));
-        assert_eq!(statuses(&core)["U-1"], UnitStatus::InList);
-        assert_eq!(statuses(&core)["U-2"], UnitStatus::Running);
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::Running);
     }
 
     #[test]
@@ -268,6 +271,30 @@ mod tests {
         let events = core.events_after(0);
         let stops = events.iter().filter(|r| r.event().kind == "usage_stop").count();
         assert_eq!(stops, 1);
-        assert_eq!(statuses(&core)["U-1"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
+    }
+
+    #[test]
+    fn a_unit_id_shared_with_another_project_is_decided_from_its_own_status() {
+        let dir = TestDir::new("pick", "shared").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let plan = parse_plan(PLAN).unwrap();
+        enlist(&mut core, "demo", &plan).unwrap();
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        // The other project works on its own U-1; it is told apart by the project only.
+        let mut from = None;
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            let event = status_event_in("other", "U-1", from, to, Role::Program, &proof).unwrap();
+            core.record(event).unwrap();
+            from = Some(to);
+        }
+        assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
+        assert_eq!(statuses(&core, "other")["U-1"], UnitStatus::Running);
+        assert_eq!(statuses(&core, "other").len(), 1);
+        assert_eq!(ready_units(&plan, &statuses(&core, "demo")), ["U-1"]);
+        assert!(ready_units(&plan, &statuses(&core, "other")).is_empty());
     }
 }

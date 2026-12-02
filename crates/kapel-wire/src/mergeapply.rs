@@ -2,6 +2,7 @@
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::merge::{record_failure_by, record_merge_by};
+use crate::pick::statuses;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::Core;
 use kapel_journal::State;
@@ -67,11 +68,7 @@ pub fn finish_and_give_out(
         full_run_green,
     };
     record_move_in(core, project, unit_id, UnitStatus::Done, Role::Program, &proof)?;
-    let statuses: HashMap<String, UnitStatus> = core
-        .units()
-        .into_iter()
-        .filter_map(|u| Some((u.id, u.status?)))
-        .collect();
+    let statuses = statuses(core, project);
     let mut results = Vec::new();
     for id in ready_units(plan, &statuses) {
         let result = give_out_next(core, project, plan, id, inputs, reading, settings, running_subcenters);
