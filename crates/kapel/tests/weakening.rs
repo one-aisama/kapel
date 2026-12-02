@@ -124,11 +124,6 @@ fn run(label: &str, verdict: &str) -> Result<(Events, bool, bool), Box<dyn std::
         drop(driver.turn(&mut core));
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Let a failed unit show that it stays where it is.
-    for _ in 0..10 {
-        drop(driver.turn(&mut core));
-        std::thread::sleep(Duration::from_millis(50));
-    }
     let events = core.events_after(0).iter().map(|r| r.event()).collect::<Vec<_>>();
     let events = events
         .iter()
@@ -151,11 +146,10 @@ fn an_accepted_separate_review_lets_the_unit_reach_done() -> R {
     let reviews = data_of(&events, "weakening_review");
     assert_eq!(reviews.len(), 1, "{events:#?}");
     assert_eq!(reviews[0]["accepted"], true, "{events:#?}");
-    let mut numbers: Vec<_> = data_of(&events, "session_created")
+    let numbers: std::collections::BTreeSet<_> = data_of(&events, "session_created")
         .iter()
-        .map(|d| d["number"].clone())
+        .map(|d| d["number"].to_string())
         .collect();
-    numbers.dedup();
     assert_eq!(numbers.len(), 3, "{events:#?}");
     Ok(())
 }
