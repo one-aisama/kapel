@@ -23,7 +23,7 @@ pub fn answer(
 ) -> Result<Done, Refusal> {
     match notification.split_once('/') {
         Some(("session", number)) => answer_session(core, live, number, reply, now_ms),
-        Some(("inbox", id)) => answer_inbox(core, id, reply, now_ms),
+        Some(("inbox", id)) => answer_inbox(core, live, id, reply, now_ms),
         _ => Err(refused(format!("no notification {notification}"))),
     }
 }
@@ -59,7 +59,7 @@ fn answer_session(
     })
 }
 
-fn answer_inbox(core: &mut Core, id: &str, reply: &Reply, now_ms: u64) -> Result<Done, Refusal> {
+fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, now_ms: u64) -> Result<Done, Refusal> {
     let events = core.events_after(0);
     if !kapel_wire::inbox::waiting_from_events(events)
         .iter()
@@ -118,6 +118,13 @@ fn answer_inbox(core: &mut Core, id: &str, reply: &Reply, now_ms: u64) -> Result
         kapel_wire::inbox::record_answer(core, &answer)
     })
     .map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    if kind == InboxKind::VersionRelease {
+        live.version_answered(core, &text("project"), &text("subject"))
+            .map_err(|r| {
+                let (Refusal::Refused(why) | Refusal::Unavailable(why)) = r;
+                refused(format!("the answer is recorded; {why}"))
+            })?;
+    }
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
     })
@@ -140,6 +147,7 @@ mod tests {
     struct Host {
         fail: bool,
         got: Vec<(String, OwnerReply)>,
+        versions: Vec<(String, String)>,
     }
 
     impl Live for Host {
@@ -149,6 +157,11 @@ mod tests {
             }
             self.got.push((session.into(), reply.clone()));
             Ok(())
+        }
+
+        fn version_answered(&mut self, _core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
+            self.versions.push((project.into(), version.into()));
+            if self.fail { Err(refused("no channel")) } else { Ok(()) }
         }
     }
 
@@ -207,6 +220,34 @@ mod tests {
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         assert!(answer(&mut core, &mut host, "inbox/i1", &yes, 10).is_err());
         assert_eq!(core.events_after(0).len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn version_hook_gets_yes_and_no_but_not_other_kinds_and_keeps_the_answer() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-hook-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let new = |id, kind| InboxItem::new(id, "p", kind, "t", "v1").map_err(|e| format!("{e:?}"));
+        for (id, kind) in [("i1", InboxKind::VersionRelease), ("i2", InboxKind::VersionRelease)] {
+            kapel_wire::inbox::record_item(&mut core, &new(id, kind)?)?;
+        }
+        kapel_wire::inbox::record_item(&mut core, &new("i3", InboxKind::SecurityPermission)?)?;
+        kapel_wire::inbox::record_item(&mut core, &new("i4", InboxKind::VersionRelease)?)?;
+        let mut host = Host::default();
+        let yes = Reply::Yes { text: "go".into() };
+        let no = Reply::No { reason: "wait".into() };
+        answer(&mut core, &mut host, "inbox/i1", &yes, 1).map_err(|e| format!("{e:?}"))?;
+        answer(&mut core, &mut host, "inbox/i2", &no, 2).map_err(|e| format!("{e:?}"))?;
+        answer(&mut core, &mut host, "inbox/i3", &yes, 3).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.versions.len(), 2);
+        assert!(host.versions.iter().all(|v| *v == ("p".to_string(), "v1".to_string())));
+        host.fail = true;
+        let Err(Refusal::Refused(text)) = answer(&mut core, &mut host, "inbox/i4", &yes, 4) else {
+            return Err("the failing hook must refuse".into());
+        };
+        assert!(text.contains("recorded") && text.ends_with("no channel"));
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 }
