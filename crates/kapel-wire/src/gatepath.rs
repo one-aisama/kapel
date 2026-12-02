@@ -15,6 +15,7 @@ use crate::unitdiff::{UnitDiffError, read_unit_change};
 
 /// The commit of a unit at the gate and where its change is read from.
 pub struct GateInput<'a> {
+    pub project: &'a str,
     pub unit: &'a str,
     pub repo: &'a Path,
     pub base: &'a str,
@@ -50,9 +51,9 @@ pub fn settle_unit_gate(
     let findings = codegate::find_weakenings(&change);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.unit, &tip);
     let steps = codegate::code_steps(&findings, reviewed);
-    codegate::record_code_checks(core, input.unit, input.commit, &findings, &steps)?;
+    codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
-    settle_commit(core, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
+    settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
 }
 
 #[cfg(test)]
@@ -136,6 +137,7 @@ mod tests {
             let words = [Linux, Windows].map(|os| system_name(os).to_string());
             settings.change_list("required_systems", &words, "owner", "start", 1)?;
             let input = GateInput {
+                project: "demo",
                 unit: "U-1",
                 repo: &self.repo,
                 base: &self.base,
@@ -146,6 +148,8 @@ mod tests {
             let events = self.core.events_after(0);
             let status = State::from_events(events).status("U-1");
             let mut events = events.iter().map(|r| r.event());
+            let mut checks = events.clone().filter(|e| e.kind == "code_check");
+            assert!(checks.all(|e| e.project == "demo"));
             let result = events.rfind(|e| e.kind == "gate_result").and_then(|e| e.data.as_ref());
             let failed = result.ok_or("no gate_result")?["failed_steps"].clone();
             Ok((settled, status, failed))
@@ -165,6 +169,7 @@ mod tests {
         let mut core = Core::open(&journal.join("journal.jsonl"))?;
         let verdict = accepted(Fingerprint::of("tip", "1"))?;
         let input = GateInput {
+            project: "demo",
             unit: "U-1",
             repo: &repo,
             base: "base",
@@ -214,6 +219,7 @@ mod tests {
         let verdict = accepted(tip.clone())?;
         assert!(codegate::record_weakening_review(
             &mut unit.core,
+            "demo",
             "U-1",
             &verdict,
             &tip

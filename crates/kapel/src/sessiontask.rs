@@ -3,8 +3,11 @@
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Rule, Session, SessionError};
-use kapel_sessions::SessionRecord;
-use std::sync::mpsc;
+use kapel_sessions::{
+    DeviceCaps, OpenRequests, OwnerReply, RejectReason, SessionRecord, StartCheck, answer_open, check_start,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Which session an event belongs to: its record and its unit.
@@ -12,6 +15,35 @@ use tokio::sync::mpsc::UnboundedReceiver;
 pub struct Tag {
     pub record: SessionRecord,
     pub unit: String,
+}
+
+/// What the init line of a session has to show (R-008).
+#[derive(Debug, Clone)]
+pub struct Pin {
+    /// None pins no version: only the capabilities are checked.
+    pub version: Option<String>,
+    pub required: Vec<String>,
+}
+
+impl Pin {
+    /// Why `line` rejects the session of `record`; only an init line can.
+    fn rejects(&self, record: &SessionRecord, line: &Incoming) -> Option<RejectReason> {
+        let Incoming::Init {
+            version, capabilities, ..
+        } = line
+        else {
+            return None;
+        };
+        let caps = DeviceCaps {
+            device: record.device.clone(),
+            pinned_version: self.version.as_ref().unwrap_or(version).clone(),
+            required: self.required.clone(),
+        };
+        match check_start(&caps, version, capabilities) {
+            StartCheck::Ok => None,
+            StartCheck::Rejected { reason } => Some(reason),
+        }
+    }
 }
 
 /// Everything needed to start one session and give it its first prompt.
@@ -22,11 +54,17 @@ pub struct Launching {
     pub hooks: Vec<HookSpec>,
     pub rule: Rule,
     pub prompt: String,
+    pub pin: Option<Pin>,
 }
 
 /// What a session showed: a stream line, or its end with the error text, if any.
 pub enum Seen {
     Line(Incoming),
+    /// A permission request was answered: by the session's rule the one just shown, or by the
+    /// owner the oldest open one.
+    Answered,
+    /// The init line just shown fails the pin; the session ends.
+    Rejected(RejectReason),
     Closed(Option<String>),
 }
 
@@ -42,6 +80,8 @@ pub type Reply = mpsc::Sender<Result<(), String>>;
 /// A command to one session task.
 pub enum Command {
     Send(String),
+    /// The owner's reply to the oldest open request; the `Reply` gets the outcome.
+    Answer(OwnerReply, Reply),
     Close,
 }
 
@@ -53,14 +93,26 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
     Ok(session)
 }
 
+/// `rule`, with `answered` telling whether it answered the last request it was asked about.
+fn watched(mut rule: Rule, answered: Arc<AtomicBool>) -> Rule {
+    Box::new(move |request| {
+        let answer = rule(request);
+        answered.store(answer.is_some(), Ordering::Relaxed);
+        answer
+    })
+}
+
 /// The life of one session: from its start to its Closed event.
 pub(crate) async fn run(
-    l: Launching,
+    mut l: Launching,
     reply: Reply,
     mut commands: UnboundedReceiver<Command>,
     seen: mpsc::Sender<HostEvent>,
 ) {
-    let tag = l.tag.clone();
+    let (tag, pin) = (l.tag.clone(), l.pin.clone());
+    let answered = Arc::new(AtomicBool::new(false));
+    l.rule = watched(l.rule, answered.clone());
+    let mut open = OpenRequests::default();
     let mut session = match start(l).await {
         Ok(session) => session,
         Err(e) => return drop(reply.send(Err(e))),
@@ -71,8 +123,11 @@ pub(crate) async fn run(
         drop(seen.send(HostEvent { tag, seen: what }));
     };
     let error = loop {
-        // A command cancels `next()`, so it is only sent between turns (after a result line),
-        // when `next()` is not in the middle of answering a request.
+        // A command cancels `next()`. `Send` is only sent between turns (after a result line),
+        // when `next()` is not in the middle of answering a request. `Answer` comes within a turn,
+        // while the session waits for it: `next()` then waits for the next line in a channel
+        // receive, and cancelling that loses no line. `next()` also suspends while it writes a
+        // rule's answer to another request; that is one short line into a pipe the harness reads.
         tokio::select! {
             command = commands.recv() => match command {
                 Some(Command::Send(text)) => {
@@ -80,10 +135,34 @@ pub(crate) async fn run(
                         break Some(e.to_string());
                     }
                 }
+                Some(Command::Answer(owner, reply)) => {
+                    let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
+                    if outcome.is_ok() {
+                        // Before the reply: the event is there when the caller goes on.
+                        emit(Seen::Answered);
+                    }
+                    drop(reply.send(outcome.map_err(|e| e.to_string())));
+                }
                 Some(Command::Close) | None => break None,
             },
             line = session.next() => match line {
-                Some(Ok(line)) => emit(Seen::Line(line)),
+                Some(Ok(line)) => {
+                    let rejected = pin.as_ref().and_then(|pin| pin.rejects(&tag.record, &line));
+                    // `next()` asks the rule about a permission request just before it returns it.
+                    let asked = matches!(line, Incoming::CanUseTool { .. });
+                    let ruled = asked && answered.load(Ordering::Relaxed);
+                    if asked && !ruled {
+                        open.hold(&tag.record.number, &line);
+                    }
+                    emit(Seen::Line(line));
+                    if ruled {
+                        emit(Seen::Answered);
+                    }
+                    if let Some(reason) = rejected {
+                        emit(Seen::Rejected(reason));
+                        break None;
+                    }
+                }
                 Some(Err(SessionError::Parse(_))) => {}
                 Some(Err(e)) => break Some(e.to_string()),
                 None => break None,
@@ -106,7 +185,7 @@ pub(crate) mod tests {
     const LIMIT: Duration = Duration::from_secs(10);
 
     const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-        echo '{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}'
+        echo '{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}'
         echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
     ;; esac; done"#;
 
@@ -134,6 +213,7 @@ pub(crate) mod tests {
             hooks: Vec::new(),
             rule: Box::new(|_| None),
             prompt: "go".into(),
+            pin: None,
         })
     }
 
@@ -205,6 +285,42 @@ pub(crate) mod tests {
         session.commands.send(Command::Close)?;
         assert!(matches!(next(&session)?, Seen::Closed(None)));
         assert!(session.task.join().is_ok());
+        Ok(())
+    }
+
+    fn pin(version: Option<&str>, required: &str) -> Option<Pin> {
+        Some(Pin {
+            version: version.map(String::from),
+            required: vec![required.into()],
+        })
+    }
+
+    #[test]
+    fn an_init_that_fails_the_pin_ends_the_session_and_a_matching_one_passes() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mismatch = RejectReason::VersionMismatch {
+            pinned: "9.9".into(),
+            seen: "2.0".into(),
+            missing: Vec::new(),
+        };
+        let lacking = RejectReason::MissingCapabilities(vec!["b".into()]);
+        for (pin, reason) in [(pin(Some("9.9"), "a"), mismatch), (pin(None, "b"), lacking)] {
+            let mut l = launching("sh")?;
+            l.pin = pin;
+            let session = hosted(l)?;
+            assert!(matches!(next(&session)?, Seen::Line(Incoming::Init { .. })));
+            assert!(matches!(next(&session)?, Seen::Rejected(got) if got == reason));
+            // The task ends with no command: a result line read before the kill is not shown.
+            assert!(matches!(next(&session)?, Seen::Closed(None)));
+            assert!(session.task.join().is_ok());
+        }
+        for pin in [pin(Some("2.0"), "a"), pin(None, "a")] {
+            let mut l = launching("sh")?;
+            l.pin = pin;
+            let session = hosted(l)?;
+            assert!(matches!(next(&session)?, Seen::Line(Incoming::Init { .. })));
+            assert!(done(&next(&session)?));
+        }
         Ok(())
     }
 

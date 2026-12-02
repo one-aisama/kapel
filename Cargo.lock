@@ -561,7 +561,9 @@ dependencies = [
  "kapel-runs",
  "kapel-sessions",
  "kapel-wire",
+ "kapel-word",
  "serde_json",
+ "sha2",
  "tokio",
  "toml",
 ]
@@ -592,6 +594,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "kapel-journal",
+ "kapel-link",
  "kapel-model",
  "serde",
  "serde_json",
@@ -675,6 +678,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-pages"
+version = "0.1.0"
+dependencies = [
+ "kapel-core",
+ "kapel-journal",
+ "kapel-link",
+ "kapel-model",
+ "kapel-plan",
+ "kapel-project",
+ "kapel-sessions",
+ "kapel-system",
+ "kapel-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "kapel-plan"
 version = "0.1.0"
 dependencies = [
@@ -689,6 +708,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-env",
  "kapel-journal",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-runs",
@@ -788,6 +808,7 @@ dependencies = [
  "kapel-word",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

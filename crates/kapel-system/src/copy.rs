@@ -3,7 +3,7 @@
 use kapel_env::change::Actor;
 use serde_json::json;
 
-use crate::record::{Author, SystemEvent};
+use crate::record::{LifeAuthor, SystemEvent};
 use crate::store::{Origin, StoreError, SystemStore};
 
 /// Why a copy of a system is refused.
@@ -22,7 +22,7 @@ impl SystemStore {
         source: &str,
         new_name: &str,
         actor: &Actor,
-        author: &Author,
+        author: impl Into<LifeAuthor>,
     ) -> Result<SystemEvent, CopyError> {
         let entry = self.entries.get(source);
         let entry = entry.ok_or_else(|| CopyError::UnknownSource(source.into()))?;
@@ -32,7 +32,7 @@ impl SystemStore {
         };
         let mut copy = entry.system.clone();
         copy.name = new_name.into();
-        let created = self.create_with(copy, actor, author);
+        let created = self.save_new(copy, actor, author.into().who());
         let mut event = created.map_err(CopyError::Refused)?;
         event.kind = "system_copied".into();
         event.data["origin"] = json!({"system": origin.system, "version": origin.version});
@@ -50,6 +50,8 @@ mod tests {
     use crate::store::tests::{author, system};
     use crate::system::{System, SystemError};
     use kapel_env::change::Change;
+    use kapel_journal::Who;
+    use kapel_model::Role;
 
     fn store() -> SystemStore {
         let mut store = SystemStore::default();
@@ -122,6 +124,23 @@ mod tests {
             let refused = Err(CopyError::Refused(error));
             assert_eq!(copy(&mut store, name, &Actor::Center), refused);
         }
+        assert_eq!(store.entries, before);
+    }
+
+    #[test]
+    fn an_owner_copy_of_switched_off_security_still_needs_the_word() {
+        let mut store = store();
+        switch_off(&mut store, "web");
+        let before = store.entries.clone();
+        let owner = LifeAuthor::new(Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        });
+        let refused = store.copy_system("web", "docs", &Actor::Center, owner.unwrap());
+        let required = StoreError::OwnerWordRequired("secrets".into());
+        assert_eq!(refused, Err(CopyError::Refused(required)));
         assert_eq!(store.entries, before);
     }
 

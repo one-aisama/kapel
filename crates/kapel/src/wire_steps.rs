@@ -1,0 +1,503 @@
+//! Template step evidence read from the project folder and checked for the journal (R-109, R-023).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::projectfiles::load_project;
+use crate::wire_basereview::review_requirements;
+use crate::wire_skeleton::run_skeleton;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_model::outcome::RunOutcome;
+use kapel_project::description::Description;
+use kapel_project::retelling::Retelling;
+use kapel_project::stack::StackRecord;
+use kapel_project::stepcheck::Evidence;
+use kapel_project::steplog;
+use kapel_project::structure::Structure;
+use kapel_project::template::Step;
+use kapel_reqs::form;
+use kapel_runs::local::Limiter;
+use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::word::words_from_events;
+use sha2::{Digest, Sha256};
+
+/// Reads and parses a file of .kapel/template/; the error names its path.
+fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::de::Error>) -> Result<T, String> {
+    let path = repo.join(".kapel/template").join(name);
+    let named = |error: String| format!("{}: {error}", path.display());
+    let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
+    parse(&text).map_err(|error| named(error.to_string()))
+}
+
+/// What the steps run besides reading files.
+pub struct StepEnv {
+    /// The claude program of the project review.
+    pub claude: String,
+    /// Runs the parts of the Skeleton step.
+    pub limiter: Limiter,
+    /// The time limit of the project review.
+    pub review_timeout: Duration,
+}
+
+/// Checks the step against the files of the project folder; returns the event for the caller to append.
+/// The Base version step reviews the requirements, and only when it is the next step.
+pub fn record_step(
+    project_dir: &Path,
+    events: &[Recorded],
+    who: Who,
+    step: Step,
+    env: &StepEnv,
+) -> Result<Event, String> {
+    let files = load_project(project_dir)?;
+    let project = files.file.name.as_str();
+    let record = |evidence: Evidence| {
+        steplog::record(project, events, who, &evidence)
+            .map_err(|refusal| format!("step {} refused: {refusal:?}", step.label()))
+    };
+    match step {
+        Step::Description => {
+            let description = evidence_file(&files.repo, "description.toml", toml::from_str::<Description>)?;
+            record(Evidence::Description(&description))
+        }
+        Step::Principles => {
+            let parse = toml::from_str::<BTreeMap<String, Vec<String>>>;
+            let mut keys = evidence_file(&files.repo, "principles.toml", parse)?;
+            let principles = keys.remove("principles").filter(|_| keys.is_empty());
+            let principles = principles.ok_or("principles.toml: the only key must be principles")?;
+            let settings = settings_from_events(events, project).map_err(|error| error.to_string())?;
+            record(Evidence::Principles {
+                principles: &principles,
+                code_rules: None,
+                settings: &settings,
+            })
+        }
+        Step::Requirements => {
+            let report = form::check(&files.requirements);
+            let form_check = if report.exit_code() == 0 {
+                RunOutcome::Green
+            } else {
+                RunOutcome::Red
+            };
+            record(Evidence::Requirements { form_check })
+                .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
+        }
+        // The owner's words come from the journal only: the agent writes the project folder.
+        Step::ViewConfirmation => {
+            let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>)?;
+            let words = words_from_events(events);
+            record(Evidence::ViewConfirmation {
+                project,
+                retelling: &retelling,
+                words: &words,
+            })
+        }
+        Step::Stack => {
+            let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
+            let words = words_from_events(events);
+            record(Evidence::Stack {
+                project,
+                record: &stack,
+                words: &words,
+            })
+        }
+        Step::BaseVersion => {
+            let refused = |error: String| format!("step {} refused: {error}", step.label());
+            // Out of order, no reviewer is started.
+            steplog::progress(project, events)
+                .complete(step)
+                .map_err(|error| refused(format!("{error:?}")))?;
+            let report = form::check(&files.requirements);
+            if report.exit_code() != 0 {
+                return Err(refused(format!("the form check is red\n{report}")));
+            }
+            let role = &files.file.roles.reviewer;
+            let requirements = &files.requirements;
+            let (review_passed, review) = review_requirements(
+                &env.claude,
+                &files.repo,
+                &role.model,
+                role.effort,
+                requirements,
+                env.review_timeout,
+            )?;
+            // The template makes the first baseline.
+            let evidence = Evidence::BaseVersion {
+                number: 1,
+                review_passed,
+            };
+            let mut event = record(evidence).map_err(|error| format!("{error}: {review}"))?;
+            if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+                data.insert(
+                    "requirements_sha256".into(),
+                    format!("{:x}", Sha256::digest(requirements)).into(),
+                );
+                data.insert("review".into(), review.into());
+            }
+            Ok(event)
+        }
+        Step::Structure => {
+            let structure = evidence_file(&files.repo, "structure.toml", toml::from_str::<Structure>)?;
+            let baseline = steplog::baseline(project, events);
+            let baseline = baseline.ok_or("step Structure refused: the journal has no baseline of the requirements")?;
+            record(Evidence::Structure {
+                structure: &structure,
+                baseline,
+            })
+        }
+        Step::Skeleton => {
+            let skeleton = run_skeleton(&files, &env.limiter)?;
+            record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))
+        }
+        Step::Plan => record(Evidence::Plan {
+            items: files.plan.items.len(),
+        }),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::wire_register::register_event;
+    use kapel_journal::{Journal, read_all};
+    use kapel_project::card::ProjectKind;
+    use kapel_project::steplog::{progress, step_event};
+    use kapel_wire::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+    use std::path::PathBuf;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    const FILES: [(&str, &str); 8] = [
+        (
+            ".kapel/project.toml",
+            r#"name = "demo"
+plan = "plan.toml"
+requirements = "requirements.md"
+main_branch = "main"
+units_folder = "units"
+required_systems = ["linux"]
+env_version = "1"
+roles.executor = { model = "model-a", effort = "medium" }
+roles.reviewer = { model = "model-b", effort = "high" }"#,
+        ),
+        (
+            "plan.toml",
+            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nwave = 1",
+        ),
+        (
+            "requirements.md",
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: derived\n",
+        ),
+        (
+            ".kapel/template/description.toml",
+            r#"task = "a list"
+goal = "track"
+in_scope = ["add"]
+out_of_scope = ["share"]
+scenarios = [{ text = "add", check = "listed" }]
+constraints = ["offline"]
+unclear = []"#,
+        ),
+        (".kapel/template/principles.toml", r#"principles = ["tests first"]"#),
+        (".kapel/template/retelling.toml", "number = 1\ntext = \"a list\""),
+        (
+            ".kapel/template/stack.toml",
+            r#"context = "a tool"
+options = [{ name = "Rust", comparison = "fast" }, { name = "Go", comparison = "simple" }]
+recommended = 0
+consequences = "longer builds"
+decision = { owner = { option = 0 } }"#,
+        ),
+        (
+            ".kapel/template/structure.toml",
+            "[system_in_environment]\ntext = \"user\"\nbaseline = 1\n[major_parts]\ntext = \"core\"\nbaseline = 1",
+        ),
+    ];
+
+    fn who() -> Who {
+        Who {
+            role: kapel_model::Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    /// A temp project folder with a journal of its registration; removed when dropped.
+    pub(crate) struct Dir(pub(crate) PathBuf, Journal);
+
+    impl Dir {
+        pub(crate) fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
+            let root = std::env::temp_dir().join(format!("kapel-wire-steps-{tag}-{}", std::process::id()));
+            std::fs::create_dir_all(root.join(".kapel/template"))?;
+            for (name, text) in FILES {
+                std::fs::write(root.join(name), text)?;
+            }
+            let mut journal = Journal::open(&root.join("journal.jsonl"))?;
+            let (_, event) = register_event(&[], "demo", ProjectKind::New, who())?.ok_or("registered")?;
+            journal.append(event)?;
+            Ok(Self(root, journal))
+        }
+
+        fn events(&self) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+            Ok(read_all(&self.0.join("journal.jsonl"))?.events)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    /// Journals the steps before `upto`: the first three from their files, the others by `step_event`;
+    /// the base version keeps the baseline 1.
+    fn walk(dir: &mut Dir, upto: Step) -> Outcome {
+        for step in Step::all().into_iter().take_while(|step| *step != upto) {
+            let event = match step {
+                Step::Description | Step::Principles | Step::Requirements => {
+                    record_step(&dir.0, &dir.events()?, who(), step, &env("claude"))?
+                }
+                Step::BaseVersion => Event {
+                    data: Some(serde_json::json!({ "step": step, "baseline": 1 })),
+                    ..step_event("demo", step, who())
+                },
+                _ => step_event("demo", step, who()),
+            };
+            dir.1.append(event)?;
+        }
+        Ok(())
+    }
+
+    fn env(claude: &str) -> StepEnv {
+        StepEnv {
+            claude: claude.into(),
+            limiter: Limiter::default(),
+            review_timeout: Duration::from_secs(10),
+        }
+    }
+
+    #[test]
+    fn description_then_principles_are_recorded_in_order() -> Outcome {
+        let mut dir = Dir::new("order")?;
+        for step in [Step::Description, Step::Principles] {
+            let event = record_step(&dir.0, &dir.events()?, who(), step, &env("claude"))?;
+            dir.1.append(event)?;
+        }
+        assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Requirements));
+        Ok(())
+    }
+
+    #[test]
+    fn refused_steps_say_why() -> Outcome {
+        // The file to replace (None removes it), the step, and what the error holds.
+        let incomplete = "task='t'\ngoal=''\nin_scope=[]\nout_of_scope=[]\nscenarios=[]\nconstraints=[]\nunclear=[]";
+        let cases = [
+            (FILES[4].0, Some(FILES[4].1), Step::Principles, "Skipped"),
+            (FILES[4].0, Some(FILES[4].1), Step::Skeleton, "skeleton.toml: "),
+            (FILES[3].0, None, Step::Description, "description.toml: "),
+            (
+                FILES[3].0,
+                Some(incomplete),
+                Step::Description,
+                "CheckFailed(Description)",
+            ),
+        ];
+        for (index, (file, text, step, expected)) in cases.into_iter().enumerate() {
+            let dir = Dir::new(&format!("refused-{index}"))?;
+            match text {
+                Some(text) => std::fs::write(dir.0.join(file), text)?,
+                None => std::fs::remove_file(dir.0.join(file))?,
+            }
+            let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
+            assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn requirements_and_plan_are_recorded_around_the_steps_between() -> Outcome {
+        let mut dir = Dir::new("walk")?;
+        walk(&mut dir, Step::Plan)?;
+        assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Plan));
+        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        dir.1.append(event)?;
+        assert_eq!(progress("demo", &dir.events()?).next(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_requirements_finding_and_an_empty_plan_are_refused() -> Outcome {
+        // The file to replace, its new text, the step, and what the error holds.
+        let cases = [
+            (
+                FILES[2].0,
+                "### R-001 Add\n- What: add",
+                Step::Requirements,
+                "R-001: the 'Check' line is missing",
+            ),
+            (FILES[1].0, "wave = 1", Step::Plan, "CheckFailed(Plan)"),
+        ];
+        for (index, (file, text, step, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("defect-{index}"))?;
+            walk(&mut dir, step)?;
+            std::fs::write(dir.0.join(file), text)?;
+            let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
+            assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
+        }
+        Ok(())
+    }
+
+    /// Journals the owner's word of the kind on the target of project "demo".
+    fn say(dir: &mut Dir, kind: WordKind, target: String, verdict: Verdict) -> Outcome {
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let word = OwnerWord::new(kind, "so be it".into(), subject, 1, Some(verdict), None, None);
+        dir.1.append(word_event(&word.map_err(|error| format!("{error:?}"))?))?;
+        Ok(())
+    }
+
+    #[test]
+    fn view_and_stack_need_the_owner_word_from_the_journal() -> Outcome {
+        let retelling = toml::from_str::<Retelling>(FILES[5].1)?;
+        let cases = [
+            (Step::ViewConfirmation, WordKind::View, retelling.target()),
+            (Step::Stack, WordKind::Stack, StackRecord::target().to_string()),
+        ];
+        for (index, (step, kind, target)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("word-{index}"))?;
+            walk(&mut dir, step)?;
+            // No word, then a no, are refused; the latest yes passes.
+            for verdict in [None, Some(Verdict::No), Some(Verdict::Yes)] {
+                if let Some(verdict) = verdict {
+                    say(&mut dir, kind, target.clone(), verdict)?;
+                }
+                let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
+                assert_eq!(error.is_none(), verdict == Some(Verdict::Yes), "{verdict:?}: {error:?}");
+                assert!(error.is_none_or(|error| error.contains("CheckFailed")));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn structure_needs_the_journal_baseline_in_both_diagrams() -> Outcome {
+        // The new baseline line of structure.toml, whether the journal has a baseline, and what the error holds.
+        let cases = [
+            ("baseline = 1", true, ""),
+            ("baseline = 2", true, "CheckFailed(Structure)"),
+            ("", true, "CheckFailed(Structure)"),
+            ("baseline = 1", false, "no baseline"),
+        ];
+        for (index, (line, based, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("structure-{index}"))?;
+            if based {
+                walk(&mut dir, Step::Structure)?;
+            }
+            std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude")).err();
+            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
+            assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_skeleton_step_is_recorded_when_green_and_lists_its_problems_when_not() -> Outcome {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        // The linter command, and what the error holds.
+        let cases = [("true", ""), ("exit 3", "Red(Linter)")];
+        for (index, (linter, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("step-skeleton-{index}"))?;
+            walk(&mut dir, Step::Skeleton)?;
+            commit_skeleton(&dir.0, ["true", linter, "true"])?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
+            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
+            assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    /// A stand-in claude that marks its start in the project folder and answers `verdict` and the model and effort it got.
+    #[cfg(target_os = "linux")]
+    fn stand_in(dir: &Dir, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            r#"#!/bin/sh
+touch started
+prev=x
+for a in "$@"; do [ "$prev" = --model ] && model=$a; [ "$prev" = --effort ] && effort=$a; prev=$a; done
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s\n' '{{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}}'
+    printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"VERDICT: {verdict}\n'"$model $effort"'"}}'
+done
+"#
+        );
+        let path = dir.0.join("claude.sh");
+        std::fs::write(&path, script)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        Ok(env(&path.to_string_lossy()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_base_version_is_recorded_when_the_review_passes_and_nothing_when_it_fails() -> Outcome {
+        // The verdict, and what the error holds when the step is refused.
+        let cases = [("pass", ""), ("fail", "CheckFailed(BaseVersion)): model-b high")];
+        for (verdict, expected) in cases {
+            let mut dir = Dir::new(&format!("base-{verdict}"))?;
+            walk(&mut dir, Step::BaseVersion)?;
+            let env = stand_in(&dir, verdict)?;
+            let result = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env);
+            assert_eq!(result.is_ok(), expected.is_empty(), "{result:?}");
+            let baseline = match result {
+                Ok(event) => {
+                    let data = event.data.clone().ok_or("no data")?;
+                    assert_eq!(data["review"], "model-b high");
+                    let digest = "fd39e1151c2df2ba608a2627664f185c769d37fd436fd44c38f91b1be607b1c7";
+                    assert_eq!(data["requirements_sha256"], digest);
+                    dir.1.append(event)?;
+                    Some(1)
+                }
+                Err(error) => {
+                    assert!(error.contains(expected), "{error}");
+                    None
+                }
+            };
+            let events = dir.events()?;
+            assert_eq!(steplog::baseline("demo", &events), baseline);
+            assert_eq!(
+                progress("demo", &events).next() == Some(Step::Stack),
+                baseline.is_some()
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_reviewer_is_started_out_of_order_or_on_a_red_form_check() -> Outcome {
+        // Whether the steps before are walked, the requirements text, and what the error holds.
+        let cases = [
+            (false, FILES[2].1, "Skipped"),
+            (true, "### R-001 Add\n- What: add", "form check is red"),
+        ];
+        for (index, (walked, requirements, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("base-early-{index}"))?;
+            if walked {
+                walk(&mut dir, Step::BaseVersion)?;
+            }
+            std::fs::write(dir.0.join(FILES[2].0), requirements)?;
+            let env = stand_in(&dir, "pass")?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env).err();
+            assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
+            assert!(!dir.0.join("started").exists());
+        }
+        Ok(())
+    }
+}

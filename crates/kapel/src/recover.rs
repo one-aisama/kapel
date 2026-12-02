@@ -63,7 +63,7 @@ fn orphan_units(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), C
             let device = started.and_then(|e| e.device.as_deref());
             record_run_finished(core, project, run, unit, device, RunOutcome::NoResult)?;
             if (active_now(&before).iter()).any(|a| a.kind == ActiveKind::Line && a.id == id) {
-                record_active_ended(core, ActiveKind::Line, &id)?;
+                record_active_ended(core, project, ActiveKind::Line, &id)?;
             }
         }
         core.record(program_event(project, ORPHANED, Some(unit)))?;
@@ -92,7 +92,7 @@ fn run_event<'a>(events: &'a [Recorded], project: &str, kind: &str, run: &Option
 }
 
 /// A program event with the restart as its reason; seq 0, `Core::record` sets it.
-fn program_event(project: &str, kind: &str, unit: Option<&str>) -> Event {
+pub(crate) fn program_event(project: &str, kind: &str, unit: Option<&str>) -> Event {
     let who = Who {
         role: Role::Program,
         session: None,
@@ -214,7 +214,7 @@ mod tests {
         }
         record_run_queued(&mut core, "p", RunId(1), "U-1")?;
         record_run_started(&mut core, "p", RunId(1), "U-1", "d")?;
-        record_active_started(&mut core, ActiveKind::Line, "1", Some("U-1"), "1")?;
+        record_active_started(&mut core, "p", ActiveKind::Line, "1", Some("U-1"), "1")?;
         record_run_queued(&mut core, "p", RunId(2), "U-2")?;
         record_run_queued(&mut core, "p", RunId(4), "U-4")?;
         record_run_finished(&mut core, "p", RunId(4), "U-4", None, RunOutcome::Green)?;

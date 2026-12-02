@@ -64,6 +64,18 @@ impl Host {
         self.order(number, Command::Send(text.into()));
     }
 
+    /// Answers the session's oldest open request with the owner's reply (R-139); blocks until the
+    /// session task has answered. After an error the request, if any, stays open.
+    pub fn answer(&self, number: &str, reply: kapel_sessions::OwnerReply) -> Result<(), String> {
+        let (outcome, answer) = mpsc::channel();
+        let order = Order::To(number.into(), Command::Answer(reply, outcome));
+        self.orders.send(order).map_err(|_| ENDED.to_string())?;
+        // A command for no session, or for an ended one, is dropped and its reply channel with it.
+        answer
+            .recv()
+            .map_err(|_| format!("there is no live session {number}"))?
+    }
+
     /// Closes a session; its Closed event follows.
     pub fn close(&self, number: &str) {
         self.order(number, Command::Close);
@@ -108,7 +120,9 @@ async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEven
 mod tests {
     use super::*;
     use crate::sessiontask::tests::launching;
-    use kapel_claude::Incoming;
+    use kapel_claude::{Incoming, outgoing};
+    use kapel_sessions::OwnerReply;
+    use serde_json::{Value, json};
     use std::time::{Duration, Instant};
 
     /// Polls the host until it has shown `count` events of session 7.
@@ -151,6 +165,52 @@ mod tests {
         host.close("7");
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
         assert!(host.launch(launching("no-such-program")?).is_err());
+        Ok(())
+    }
+
+    /// A stand-in that asks to use the tool `$0` on a user message and echoes each answer it gets.
+    const ASKING: &str = r#"while read -r line; do case "$line" in
+        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"'"$0"'","input":{"questions":[{"question":"a?"}]}}}' ;;
+        *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
+    esac; done"#;
+
+    /// A host whose session 7 has asked to use `tool` and waits for an answer.
+    fn waiting(tool: &str) -> Result<Host, Box<dyn std::error::Error>> {
+        let host = Host::new()?;
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into(), tool.into()];
+        host.launch(l)?;
+        let asked = polled(&host, 1);
+        assert!(matches!(asked.as_slice(), [Seen::Line(Incoming::CanUseTool { .. })]));
+        Ok(host)
+    }
+
+    /// Whether the host shows an answered request and then the stand-in got an allow with `input`.
+    fn reached(host: &Host, input: &Value) -> Result<bool, serde_json::Error> {
+        let want: Value = serde_json::from_str(&outgoing::allow_tool("q1", input))?;
+        let seen = polled(host, 2);
+        Ok(matches!(seen.as_slice(), [Seen::Answered, Seen::Line(Incoming::Other(echo))] if echo["got"] == want))
+    }
+
+    #[test]
+    fn an_allow_reaches_the_session_and_an_unknown_number_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+        let host = waiting("Bash")?;
+        let unknown = host.answer("8", OwnerReply::Allow);
+        assert_eq!(unknown, Err("there is no live session 8".into()));
+        host.answer("7", OwnerReply::Allow)?;
+        assert!(reached(&host, &json!({"questions": [{"question": "a?"}]}))?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_reply_leaves_the_question_open_for_a_text() -> Result<(), Box<dyn std::error::Error>> {
+        let host = waiting("AskUserQuestion")?;
+        let refused = host.answer("7", OwnerReply::Allow);
+        assert_eq!(refused, Err("a question needs a text answer".into()));
+        // The first events after the refusal: it showed none and sent nothing.
+        host.answer("7", OwnerReply::Text("Blue".into()))?;
+        let input = json!({"questions": [{"question": "a?"}], "answers": {"a?": "Blue"}});
+        assert!(reached(&host, &input)?);
         Ok(())
     }
 }

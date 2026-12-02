@@ -50,7 +50,7 @@ pub fn apply_cut(
         let parent = [old.item.clone()];
         let added = ids.iter().map(|id| ("added", id.as_str()));
         for (change, id) in std::iter::once(("removed", unit)).chain(added) {
-            let changed = record_plan_change(core, change, id, &parent, Role::Center);
+            let changed = record_plan_change(core, project, change, id, &parent, Role::Center);
             changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         Ok(())
