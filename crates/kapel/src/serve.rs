@@ -119,6 +119,8 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
     };
     let loaded = crate::wire_rules::load_rules(&repo, &file)?;
     crate::wire_rules::check_rules(core, &file, &loaded, &mut settings)?;
+    let ids = loaded.rules.rules().iter().zip(&loaded.places);
+    let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
     let harness = LocalHarness::new(parts, next);
     let executor = SessionExecutor::new(harness, name.clone(), plan.clone(), rules, None);
@@ -131,6 +133,7 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         limiter,
         assumed,
     });
+    feed = feed.with_rules(known);
     if let Some(desk) = desk {
         feed = feed.with_center(desk);
     }

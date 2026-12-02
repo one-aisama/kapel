@@ -8,9 +8,12 @@ use kapel_env::onehome::{PlacedText, find};
 use kapel_env::rulescore::check_core;
 use kapel_journal::Recorded;
 use kapel_metrics::Settings;
+use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_project::rulessource::OwnRules;
 use kapel_runs::local::Step;
+use kapel_wire::keeperwire::after_violation;
+use kapel_wire::rulereport::{apply, parse};
 use kapel_wire::rulescheck::{change_core_limit, recheck_rules_core};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -143,4 +146,29 @@ pub fn rules_steps(project: &str, events: &[Recorded]) -> Vec<Step> {
         .filter(|(kind, _)| red(kind))
         .map(|(_, name)| step(name))
         .collect()
+}
+
+/// Journals the rules a reviewer's answer reports as violated and plans their conversion; a failure is printed (R-087, R-094).
+pub fn report_violations(
+    core: &mut Core,
+    project: &str,
+    plan: &PlanFile,
+    rules: &[(String, Option<String>)],
+    text: &str,
+) {
+    let ids: Vec<String> = rules.iter().map(|(id, _)| id.clone()).collect();
+    let who = "the executor of the reviewed unit";
+    if let Err(error) = apply(core, project, plan, plan.wave, &ids, text, who) {
+        eprintln!("kapel: the reported rule violations: {error}");
+        return;
+    }
+    for (rule, _) in parse(text) {
+        let check = rules
+            .iter()
+            .find(|(id, _)| *id == rule)
+            .and_then(|(_, check)| check.as_deref());
+        if let Err(error) = after_violation(core, project, &rule, check) {
+            eprintln!("kapel: the rule {rule} after its violation: {error}");
+        }
+    }
 }
