@@ -2,12 +2,13 @@
 
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_env::change::Actor;
 use kapel_journal::Who;
 use kapel_link::Done;
 use kapel_model::Role;
 use kapel_system::record::LifeAuthor;
 use kapel_wire::systemlife::archive_system;
-use kapel_wire::systemword::LiveError;
+use kapel_wire::systemword::{LiveError, copy_system_by};
 
 const PROJECT: &str = "kapel";
 
@@ -34,6 +35,18 @@ fn finish(core: &Core, result: Result<(), LiveError>) -> Result<Done, Refusal> {
 /// Archives the system; the refusal names the projects or units that still use it.
 pub fn archive(core: &mut Core, name: &str) -> Result<Done, Refusal> {
     let result = archive_system(core, PROJECT, name, &author()?);
+    finish(core, result)
+}
+
+/// Copies the system under a new name; the owner's word is cited by its journal reference.
+pub fn copy(core: &mut Core, source: &str, name: &str, owner_word: Option<&str>) -> Result<Done, Refusal> {
+    let actor = match owner_word {
+        Some(reference) => {
+            Actor::owner_word(reference).ok_or_else(|| Refusal::Refused("blank owner word".to_string()))?
+        }
+        None => Actor::Center,
+    };
+    let result = copy_system_by(core, PROJECT, &actor, &author()?, source, name);
     finish(core, result)
 }
 
@@ -117,6 +130,52 @@ mod tests {
             matches!(&refused, Err(Refusal::Refused(r)) if r.contains("shop")),
             "{refused:?}"
         );
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_is_listed_and_a_copy_onto_a_taken_name_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-syscopy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package,
+        };
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: PROJECT,
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+
+        let copied = copy(&mut core, "web", "web2", None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(copied.seq, core.events_after(0).last().map(|r| r.event().seq));
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        assert!(store.get("web2").is_some());
+        let refused = copy(&mut core, "web", "web2", None);
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
