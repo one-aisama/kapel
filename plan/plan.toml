@@ -10819,7 +10819,7 @@ what = """R-064, R-067, R-077. New module kapel remoterun.rs: run_step(remote: &
 id = "U-908"
 item = "P-036"
 title = "the gate of a remote device: prepare, steps and Windows"
-deps = ["U-907", "U-896"]
+deps = ["U-1172", "U-896"]
 files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13636,3 +13636,25 @@ files = ["crates/kapel/src/remotehandin.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-058, R-077. In remotehandin.rs add, from the draft: fetch_remote_tip(remote, repo, scratch, unit, base): fetch_judge_tip, then for Commit(tip): on the device `git -C <judge> bundle create -q - <base>..refs/heads/unit/<unit>`; write the bytes to a new file in scratch (removed afterwards, also on error); on the core `git -C repo fetch -q --no-tags <file> +refs/heads/unit/<unit>:refs/heads/unit/<unit>`; the core branch must then be exactly the tip, else error. Other answers pass through. Test: a commit made in the remote folder arrives in the core repository at the tip, the scratch file is gone."""
+
+# ---------- cut of U-907 by the center: over size: 162 lines. U-907 dropped; its draft is on unit/U-907.
+
+[[unit]]
+id = "U-1171"
+item = "P-036"
+title = "the sandbox prefix of a remote Linux device"
+deps = ["U-906", "U-1142"]
+files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-077, R-053. New module kapel remoterun.rs, from the draft: sandbox_prefix(remote, folder) -> Option<String>: ask the device its home (printf %s of HOME), make cargo home <root>/<project>.cargo and build <root>/<project>.build with mkdir -p, build sandbox_words, and run `timeout -k 5 30 <wrap> true` through linux_script; unless it exits 0 the answer is None (never unsandboxed); otherwise the quoted wrap words ready to precede a command. Any ssh error is None. Tests (unix) with a stand-in ssh that answers by the content of the command: a good sandbox gives the prefix; a failing probe gives None; a lost connection gives None; the probe is sent before anything else runs."""
+
+[[unit]]
+id = "U-1172"
+item = "P-036"
+title = "a run step on a remote Linux device under its limiter"
+deps = ["U-1171"]
+files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-064, R-067. In remoterun.rs add, from the draft, run_step(remote, folder, step) -> Option<i32> with the outcome rules of kapel-runs local.rs exit_of: timeout_secs 0 is None; sandbox_prefix else None; a heavy step gets the device's limiter prefix first: `<limiter...> timeout -k 5 <secs> <wrap> bash -c <run>`, quoted through linux_script, run from the folder; ssh limit is the timeout plus 120 s; None for an ssh error, 124, 129..=192 and the busy code when the limiter was used. Tests with the same kind of stand-in: green and red; 124 and a signal code; busy code; the limiter words come first only for a heavy step; zero timeout sends nothing."""
