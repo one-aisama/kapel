@@ -15181,3 +15181,15 @@ files = ["crates/kapel-tui/src/screen/inputbox.rs", "crates/kapel-tui/src/screen
 size = 70
 check = "cargo test -p kapel-tui"
 what = """New src/screen/inputbox.rs (module in src/screen/mod.rs, called from draw instead of the draw_box stub of screen/input.rs, which is removed if then unused): the input box with model, effort and connection on its lower border and the typed text. Test: the typed text and the model are on the frame of a sample session. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/ui/work.rs session_line, conv_lines, status_line, input_box). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files (locales/tui/work.ru.toml and work.en.toml), no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-941 (`git show unit/U-941:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-047: SC-81: review note of U-1305 (R-051): one helper instead of a copy
+
+[[unit]]
+id = "U-1315"
+item = "P-047"
+title = "device connect reuses the stopped-core helper of the project commands"
+deps = ["U-1305"]
+files = ["crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/main.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-073, R-051. main.rs (the `device connect` command) holds a line-for-line copy of the private helper on_stopped_core of wire_projectcli.rs (open the journal when no core answers on the socket, run the action, record a clean stop whatever it returned). Make the helper of wire_projectcli.rs pub, use it from main.rs and delete the copy. Behaviour and messages stay as they are; the existing tests keep passing; add no new behaviour."""
