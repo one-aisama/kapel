@@ -100,7 +100,7 @@ pub fn handle_answer(
 mod tests {
     use super::*;
     use crate::centercase::{CaseKind, open_cases};
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_model::UnitStatus::{self, InList, Running, Stuck};
     use kapel_plan::{MoveProof, parse_plan};
@@ -117,7 +117,7 @@ mod tests {
             full_run_green: false,
         };
         for to in path {
-            record_move(&mut core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let case = open_cases(core.events_after(0), "web", &plan).pop();

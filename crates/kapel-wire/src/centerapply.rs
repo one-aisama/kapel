@@ -3,7 +3,7 @@
 use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centercase::Case;
-use crate::status::record_move;
+use crate::status::record_move_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_core::failures::stuck_analysis;
 use kapel_gate::counter::CounterSettings;
@@ -77,7 +77,7 @@ pub fn apply_rework(
                 merged: false,
                 full_run_green: false,
             };
-            let moved = record_move(core, unit, to, Role::Program, &proof);
+            let moved = record_move_in(core, project, unit, to, Role::Program, &proof);
             moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         let signal = || Signal::Rework { unit: unit.to_string() };
@@ -141,7 +141,7 @@ mod tests {
             full_run_green: false,
         };
         for to in path {
-            record_move(core, "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(core, "web", "U-1", *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         Ok(())
     }

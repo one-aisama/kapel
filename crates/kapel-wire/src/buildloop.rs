@@ -280,7 +280,7 @@ pub fn step(
         Signal::Rework { unit } => {
             refuse_archived(core, ctx.project)?;
             let events = core.events_after(0);
-            if !is_running(events, &unit) || open_run(events, &unit).is_some() {
+            if !is_running(events, ctx.project, &unit) || open_run(events, ctx.project, &unit).is_some() {
                 return Err(LoopError::NotRunning(unit));
             }
             let stop = core.batch(|core| check_usage(core, reading, ctx.settings, ctx.running_subcenters))?;
@@ -335,12 +335,12 @@ pub(crate) fn refuse_archived(core: &Core, project: &str) -> Result<(), LoopErro
     }
 }
 
-pub(crate) fn is_running(events: &[Recorded], unit: &str) -> bool {
-    State::from_events(events).status(unit) == Some(UnitStatus::Running)
+pub(crate) fn is_running(events: &[Recorded], project: &str, unit: &str) -> bool {
+    State::from_events(events).status_in(project, unit) == Some(UnitStatus::Running)
 }
 
-fn is_queued(events: &[Recorded], unit: &str) -> bool {
-    State::from_events(events).status(unit) == Some(UnitStatus::InMergeQueue)
+fn is_queued(events: &[Recorded], project: &str, unit: &str) -> bool {
+    State::from_events(events).status_in(project, unit) == Some(UnitStatus::InMergeQueue)
 }
 
 /// Ends the open run of a running unit and settles its gate result and review verdict.
@@ -376,11 +376,11 @@ fn keep_out_of_queue(core: &mut Core, project: &str, settled: StepOutcome) -> Re
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
 fn merge_failed(core: &mut Core, project: &str, failed: &Failed) -> Result<StepOutcome, LoopError> {
     let unit = failed.removed.unit.clone();
-    if !is_queued(core.events_after(0), &unit) {
+    if !is_queued(core.events_after(0), project, &unit) {
         return Err(LoopError::NotQueued(unit));
     }
     apply_merge_failure(core, project, failed, &starters(core.events_after(0)))?;
-    if is_queued(core.events_after(0), &unit) {
+    if is_queued(core.events_after(0), project, &unit) {
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
@@ -399,7 +399,7 @@ fn merge(
 ) -> Result<Vec<StepOutcome>, LoopError> {
     let state = State::from_events(core.events_after(0));
     let mut entries = admitted.merged.iter();
-    if let Some(entry) = entries.find(|e| state.status(&e.unit) != Some(UnitStatus::InMergeQueue)) {
+    if let Some(entry) = entries.find(|e| state.status_in(project, &e.unit) != Some(UnitStatus::InMergeQueue)) {
         return Err(LoopError::NotQueued(entry.unit.clone()));
     }
     apply_merge(core, project, admitted, &starters(core.events_after(0)))?;
@@ -426,7 +426,7 @@ fn full_run(
     green: bool,
 ) -> Result<Vec<StepOutcome>, LoopError> {
     let results = core.batch(|core| {
-        if State::from_events(core.events_after(0)).status(&unit) != Some(UnitStatus::Merged) {
+        if State::from_events(core.events_after(0)).status_in(ctx.project, &unit) != Some(UnitStatus::Merged) {
             return Err(LoopError::NotMerged(unit.clone()));
         }
         if !green {
@@ -510,7 +510,7 @@ pub(crate) mod tests {
     use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -743,7 +743,10 @@ pub(crate) mod tests {
                 (StepOutcome::NeedsCenter { unit }, UnitStatus::Running)
             };
             assert_eq!(done, [want]);
-            assert_eq!(State::from_events(core.events_after(0)).status("U-1"), Some(status));
+            assert_eq!(
+                State::from_events(core.events_after(0)).status_in("demo", "U-1"),
+                Some(status)
+            );
             let settled = core.events_after(0).iter().rev().map(Recorded::event);
             let settled = settled.skip_while(|e| e.kind != "status").take(3);
             let projects: Vec<&str> = settled.map(|e| e.project.as_str()).collect();
@@ -839,7 +842,10 @@ pub(crate) mod tests {
             let done = send(&mut core, merged(&["U-1"])).map_err(|e| format!("{e:?}"))?;
             assert_eq!(done, [StepOutcome::Merged { unit: "U-1".into() }]);
             let events = core.events_after(0);
-            assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Merged));
+            assert_eq!(
+                State::from_events(events).status_in("demo", "U-1"),
+                Some(UnitStatus::Merged)
+            );
             let by: Vec<_> = events
                 .iter()
                 .map(Recorded::event)
@@ -913,7 +919,10 @@ pub(crate) mod tests {
         let done = send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
         assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
         let events = core.events_after(0);
-        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Running));
+        assert_eq!(
+            State::from_events(events).status_in("demo", "U-1"),
+            Some(UnitStatus::Running)
+        );
         let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
         assert!(kinds.contains(&"merge_failed"));
         assert!(!kinds.contains(&"merge_finished"));
@@ -999,7 +1008,7 @@ pub(crate) mod tests {
             let recorded = core.events_after(0).len();
             let done = send(&mut core, percent, full)?;
             let finished = StepOutcome::Done { unit: "U-1".into() };
-            let status = State::from_events(core.events_after(0)).status("U-2");
+            let status = State::from_events(core.events_after(0)).status_in("demo", "U-2");
             if !green {
                 assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
                 assert_eq!(core.events_after(0).len(), recorded);
@@ -1008,7 +1017,7 @@ pub(crate) mod tests {
                 let unit = "U-2".to_string();
                 assert_eq!(done, [finished, StepOutcome::Started { unit, run: RunId(2) }]);
                 assert_eq!(status, Some(UnitStatus::Running));
-                let first = State::from_events(core.events_after(0)).status("U-1");
+                let first = State::from_events(core.events_after(0)).status_in("demo", "U-1");
                 assert_eq!(first, Some(UnitStatus::Done));
             } else {
                 let [first, StepOutcome::Refused { unit, refusals }] = done.as_slice() else {
@@ -1078,7 +1087,7 @@ pub(crate) mod tests {
         };
         use UnitStatus::{AtGate, InList, InMergeQueue, Merged, Running};
         for to in [InList, Running, AtGate, InMergeQueue, Merged] {
-            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let full = Signal::FullRun {
             unit: "U-1".into(),
@@ -1205,7 +1214,7 @@ pub(crate) mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
-            record_move(&mut core, "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let full = Signal::FullRun {
             unit: "U-2".into(),
@@ -1213,8 +1222,14 @@ pub(crate) mod tests {
         };
         send(&mut core, full)?;
         let events = core.events_after(0);
-        assert_eq!(State::from_events(events).status("U-1"), Some(UnitStatus::Running));
-        assert_eq!(State::from_events(events).status("U-3"), Some(UnitStatus::Running));
+        assert_eq!(
+            State::from_events(events).status_in("demo", "U-1"),
+            Some(UnitStatus::Running)
+        );
+        assert_eq!(
+            State::from_events(events).status_in("demo", "U-3"),
+            Some(UnitStatus::Running)
+        );
         let systems = ["U-1", "U-2", "U-3"].map(|unit| system_of_unit("demo", unit, events));
         assert_eq!(systems, ["web", "docs", "docs"].map(|s| Some(s.to_string())));
         Ok(())
@@ -1283,7 +1298,7 @@ pub(crate) mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
-            record_move(core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         Ok(())
     }
@@ -1318,8 +1333,8 @@ pub(crate) mod tests {
         assert_eq!(send(&mut core, &ctx, Signal::Next)?, [StepOutcome::Idle]);
         assert_eq!(core.events_after(0).len(), recorded);
         let state = State::from_events(core.events_after(0));
-        assert_eq!(state.status("U-1"), Some(UnitStatus::Done));
-        assert_eq!(state.status("U-2"), Some(UnitStatus::InList));
+        assert_eq!(state.status_in("demo", "U-1"), Some(UnitStatus::Done));
+        assert_eq!(state.status_in("demo", "U-2"), Some(UnitStatus::InList));
         set_archived(&mut core, false)?;
         let started = StepOutcome::Started {
             unit: "U-2".into(),
@@ -1479,7 +1494,11 @@ pub(crate) mod tests {
             };
             assert_eq!(done, [want], "{case}");
             let events = core.events_after(0);
-            assert_eq!(State::from_events(events).status("U-1"), Some(status), "{case}");
+            assert_eq!(
+                State::from_events(events).status_in("demo", "U-1"),
+                Some(status),
+                "{case}"
+            );
             let left = events.iter().map(Recorded::event).filter(|e| e.kind == "queue_left");
             let left: Vec<_> = left.map(|e| (e.project.as_str(), e.unit.as_deref())).collect();
             let want_left = if archived { vec![("demo", Some("U-1"))] } else { vec![] };
