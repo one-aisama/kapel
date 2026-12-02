@@ -1,1 +1,2 @@
 # TUI texts of the area `work` (English).
+background = "Processes: jobs {jobs} · queued {queued} · merges {merges}"
