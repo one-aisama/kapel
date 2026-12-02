@@ -15215,3 +15215,25 @@ files = ["crates/kapel/tests/page_folders.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-142: end-to-end test in a new file crates/kapel/tests/page_folders.rs through the real socket: Query::Folders lists a temp folder, Action::CreateFolder makes one that the next query lists, a relative path and an unknown device are refused. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink)."""
+
+# ---------- units added by a sub-center for item P-009: SC-80d: a unit withheld for a broken or newer environment package reaches the notifications
+
+[[unit]]
+id = "U-1318"
+item = "P-009"
+title = "kapel: a withheld unit says when only the owner can repair the environment package"
+deps = []
+files = ["crates/kapel/src/envcheck.rs", "crates/kapel/src/remoteenv.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083, R-017. The drivers' environment checks (envcheck.rs driver_check, remoteenv.rs driver_check) install a missing or older package themselves, but a broken installed package or one newer than the project's env_version stays withheld until someone repairs it. Mark exactly these two cases in the unit_withheld event: add to its data the key needs_owner with the value "broken" (the installed package cannot be read or is invalid) or "newer" (its version is above the expected one). A missing or older package gets no such key. On an ssh device an error of reaching the device (the error of RemoteRepo::git itself) is not "broken" and gets no key; an installed blob or ref that git reads as damaged or that is not a valid package is "broken". Keep one small shared helper in envcheck.rs for adding the key. Tests: local newer and broken carry the key, older does not; remote newer carries it, an unreachable stand-in ssh does not."""
+
+[[unit]]
+id = "U-1319"
+item = "P-009"
+title = "kapel: a unit withheld for a package only the owner can repair is listed in the notifications"
+deps = ["U-1318"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/env_notice.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-083, R-017, R-124. In crates/kapel/src/drive.rs, when the environment gate records a withheld answer whose data has the key needs_owner (values broken, newer), also add an inbox item of kind DeviceNeeded for the driver's project (kapel_wire::inbox::record_item, as runwait.rs does), unless an item with the same id still waits (kapel_wire::inbox::waiting_from_events). The id is built from the device, the needs_owner value and the event's package version, so a restart does not add it twice. The title uses neutral nouns and never addresses the owner, for example 'Environment package on device local: newer than the project (installed 3, expected 2)' or '... : broken'; the subject is the device name. A withheld answer without the key adds no item. A failed journal write prints one stderr line and the unit stays withheld. End to end test in a new file crates/kapel/tests/env_notice.rs (cfg(target_os = "linux"), same sample project and stand-in claude as tests/env_version.rs): a newer installed package gives, after several driver turns, no started unit and exactly one entry in the page Query::Notifications of kapel_pages::backend::Backend (with kapel_pages::live::NoLive) naming the package; a broken installed file gives one entry too; an older one gives none. Add dev-dependencies only if the test needs them."""
