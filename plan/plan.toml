@@ -13726,3 +13726,135 @@ files = ["crates/kapel-runs/src/local.rs"]
 size = 5
 check = "cargo test -p kapel-runs"
 what = """The test a_step_killed_by_a_signal_is_no_result in crates/kapel-runs/src/local.rs runs `kill -SEGV $$`, which makes a real core dump of the shell on every test run. Replace the step with `kill -KILL $$` (exit by a signal that writes no core dump; the meaning stays: a step ended by a signal has no result). Nothing else in the workspace sends SEGV, ABRT or QUIT (checked); no other change."""
+
+# ---------- units added by a sub-center for item P-041: SC-76: project keying, readers
+
+[[unit]]
+id = "U-1179"
+item = "P-041"
+title = "Merge admit and queue-left readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/mergeadmit.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. mergeadmit::left_queue takes the project (admit_checked passes it). Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1180"
+item = "P-041"
+title = "Failure counter readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/failure.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-100. counter::counter_from_events and failure::record_counter_action (the merge_failed cause lookup) take the project; on_merge_failed passes it. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1181"
+item = "P-041"
+title = "Weakening review reader uses project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100. codegate::weakening_reviewed takes the project; gatepath passes input.project. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1182"
+item = "P-041"
+title = "Withdraw readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/withdraw.rs", "crates/kapel-wire/src/centerwithdraw.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-100. withdraw::apply_withdraw reads the status with the project; centerwithdraw reads the status with its project. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1183"
+item = "P-041"
+title = "Hand-in and session admission readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. handin::accept_hand_in (status and the session_created lookup) and sessionexec::admit read with the project. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1184"
+item = "P-041"
+title = "Line start and open run readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/projectlife.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. linestart::open_run takes the project (callers in gated.rs, projectlife.rs, buildloop.rs, centercase.rs get it) and linestart::start_line reads the status with its project. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1185"
+item = "P-041"
+title = "Build loop readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/buildloop_faults.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. buildloop::is_running, is_queued, merge, full_run and starters (the active_started lookup) read with the project; buildloop_faults.rs too; all State uses of the build loop tests. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1186"
+item = "P-041"
+title = "Project archive readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/projectlife.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-100. projectlife::archive_project and end_working_lines read the status with the project (project_units may stay). Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1187"
+item = "P-041"
+title = "Center apply readers use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/centercutapply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. centerapply, centerask and centercutapply read the status with the project of the case (add the project parameter where a function has none). Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1188"
+item = "P-041"
+title = "Recovery, resume and queued readers in the program use project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel/src/recover.rs", "crates/kapel/src/resume.rs", "crates/kapel/src/queued.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-100. kapel/src/recover.rs, resume.rs and queued.rs (its left_queue too) read the status and the queue events with the project of the local project; drive.rs test only if it needs it. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1189"
+item = "P-041"
+title = "System use reader uses project and unit"
+deps = ["U-1021"]
+files = ["crates/kapel-project/src/systemuse.rs"]
+size = 50
+check = "cargo test -p kapel-project"
+what = """R-100. kapel-project systemuse.rs: system_of_unit and units_at_work (if present) read statuses with State::status_in(project, unit). Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1190"
+item = "P-041"
+title = "Core unit list is keyed by project and unit id"
+deps = ["U-1021"]
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/protocol.rs", "crates/kapel-core/tests/interface_closed.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """R-100. kapel-core Core::units() lists one UnitView per (project, unit id) pair, sorted by project then id; UnitView gains `pub project: String` (protocol.rs; update the construction sites and the kapel-core tests; do not change server.rs unless the compiler needs it). Test: two projects sharing U-1 give two entries with their own status. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
+
+[[unit]]
+id = "U-1191"
+item = "P-041"
+title = "Test seeding of the gate, system and merge modules uses record_move_in"
+deps = ["U-1021"]
+files = ["crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/systemgate.rs", "crates/kapel-wire/src/skeletongate.rs", "crates/kapel-wire/src/mergerun.rs", "crates/kapel-wire/src/lifecycle_tests.rs", "crates/kapel-wire/src/lifecycle_system_tests.rs", "crates/kapel-wire/tests/loop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-100. Only tests: in gateresult.rs, systemgate.rs, gatepath.rs, skeletongate.rs, mergerun.rs, mergeapply.rs, giveout.rs, mergeadmit.rs, lifecycle_tests.rs, lifecycle_system_tests.rs and crates/kapel-wire/tests/loop.rs replace every test call of status::record_move by record_move_in with the project the test already uses ("demo" or the like), and every test State::from_events(..).status(id) by status_in(project, id). No production change. If a file also appears in another unit of item P-041 that is not merged yet, leave that file out and name it in the summary. Staged change of the decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. All event writers already carry the real project. In THIS unit, in the listed files (production and tests): replace every read of a unit's status by unit id alone (State::from_events(..).status(unit), unit, last_move_ms) with State::status_in(project, unit) (unit_in, last_move_ms_in), and every event lookup by unit id alone with one that also requires event.project == project. The project comes from the function's context, or becomes a new `project: &str` parameter (after core or first) and every caller is updated. In the tests of these files write statuses with status::record_move_in(core, project, unit, ..) (never the old record_move) and keep the old status::record_move out of them. Note: record_move_in itself still reads the current status project-blind in this stage, so a test with two projects that share a unit id must write its second project's first status through core.record(status::status_event_in(project, unit, None, to, who, proof)?) (current given explicitly), not through record_move_in. Add one test with two projects sharing a unit id that shows the reader does not mix them. Existing checks must not be weakened; other modules' code may only get the new argument at call sites."""
