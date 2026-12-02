@@ -15466,7 +15466,7 @@ what = """R-063, R-064, R-115. New module kapel lostfeed.rs holding the logic, w
 id = "U-1342"
 item = "P-047"
 title = "a remote session cut off from its device is retried, not counted"
-deps = ["U-1341", "U-1339"]
+deps = ["U-1370", "U-1339"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -15526,7 +15526,7 @@ what = """R-057, R-058, R-005. DECISION: a reviewer always runs on the core (R-0
 id = "U-1348"
 item = "P-047"
 title = "the feed reads a hand-in from the device of its session"
-deps = ["U-1345", "U-1341"]
+deps = ["U-1345", "U-1370"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/remotefeed.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -15745,3 +15745,25 @@ files = ["crates/kapel/tests/page_devices.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-120, R-137: end-to-end test in a new file crates/kapel/tests/page_devices.rs through the real socket: the processes page shows a journaled ssh device with its memory and a running run as busy; withdraw and reconnect of that device through the socket succeed. The served core is built as crates/kapel/tests/owner_answer.rs does (build_driver, serve_loop, pages(Some(driver)), kapel_core::client::CoreLink). Keep the file under 150 lines."""
+
+# ---------- cut of U-1341 by the center: over the size limit (153 lines, limit 150). U-1341 dropped; its draft is on unit/U-1341.
+
+[[unit]]
+id = "U-1369"
+item = "P-047"
+title = "the sessions of a lost line are closed and marked finished"
+deps = ["U-1338", "U-1340", "U-1337"]
+files = ["crates/kapel/src/lostfeed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. New public module kapel lostfeed.rs: `pub fn signals(core: &mut Core, project: &str, host: &Host, finished: &mut HashSet<String>) -> Vec<Signal>`: lostline::settle_lost with setting device_loss_retries (kapel_wire::settingslog::settings_from_events, else the default); for each Retry or GiveUp, the host sessions of that unit on that device (kapel_sessions::Registry: project matches, record.device is the device, state not terminal, and a journal event of the session names the unit) are closed with host.close and put into finished; GiveUp also adds Signal::NoHandIn for the unit; a settle error prints one stderr line and gives no signal. Not yet hooked into the feed. One test only (unix): a retried unit has its session closed and marked finished and gives no signal. Draft: the dropped unit's code is on branch unit/U-1341 (`git show unit/U-1341:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1370"
+item = "P-047"
+title = "the feed settles the lost lines before the resume"
+deps = ["U-1369"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs", "crates/kapel/tests/device_desk.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. In LocalFeed::signals of feed.rs call lostfeed::signals before the resume signals and append the resume's to its result, so that a retried unit is given out by resume::Resume::signals in the same or the next turn. Adjust the lost-device test of tests/device_desk.rs: the lost run is now closed with no result and the unit stays Running. Add to lostfeed.rs the test that a unit out of retries (device_loss_retries 0) has its session closed and gives NoHandIn, and show in a test that the resume then signals a Rework for a retried unit even after it had already recovered. Draft: the dropped unit's code is on branch unit/U-1341 (`git show unit/U-1341:<path>`); take only this part."""
