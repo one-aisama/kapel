@@ -2,8 +2,8 @@
 
 use crate::live::Live;
 use crate::{
-    answer, card, connect, create, deviceactions, jobs, lifecycle, notices, projects, structure, systemactions, tree,
-    tuisettings,
+    answer, card, connect, create, deviceactions, jobs, lifecycle, notices, projects, stepword, structure,
+    systemactions, tree, tuisettings,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{Pages, Refusal};
@@ -148,6 +148,16 @@ impl<L: Live> Pages for Backend<L> {
             Action::CreateProject { project } => create::create(core, live, project),
             Action::CreateFolder { device, path } => live.create_folder(device, path).map(|()| Done { seq: None }),
             Action::SetSetting { key, value } => tuisettings::set(core, key, value),
+            Action::AnswerStep {
+                project,
+                step,
+                target,
+                reply,
+            } => {
+                let parsed = serde_json::from_value(serde_json::Value::String(step.clone()))
+                    .map_err(|_| Refusal::Refused(format!("unknown step {step}")))?;
+                stepword::answer_step(core, project, parsed, target, reply, now_ms())
+            }
         }
     }
 }
@@ -264,6 +274,31 @@ mod tests {
         let done = backend.act(&mut core, &action);
         assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
         assert_eq!(core.events_after(0).len(), before + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_word_reaches_the_journal_and_an_unknown_step_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-backend-step-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut backend = Backend::new(NoLive);
+        let step = |step: &str| Action::AnswerStep {
+            project: "p".into(),
+            step: step.into(),
+            target: "stack".into(),
+            reply: kapel_link::Reply::Yes { text: "yes".into() },
+        };
+        let before = core.events_after(0).len();
+        let done = backend.act(&mut core, &step("stack"));
+        assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        assert_eq!(core.events_after(0).len(), before + 1);
+        let refused = backend.act(&mut core, &step("nonsense"));
+        assert!(
+            matches!(&refused, Err(Refusal::Refused(m)) if m.contains("nonsense")),
+            "{refused:?}"
+        );
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
