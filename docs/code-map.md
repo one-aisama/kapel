@@ -95,6 +95,7 @@
 | `crates/kapel-link/src/action.rs` | Owner actions of the client link and the replies to notifications (R-124, R-125, R-134..R-138, R-142). |
 | `crates/kapel-link/src/health.rs` | The health page of the client link: the journal write fault of the core (R-103). |
 | `crates/kapel-link/src/lib.rs` | Crate kapel-link: the message types of the client link between the TUI and the core (R-120, R-125). |
+| `crates/kapel-link/src/metrics.rs` | Types of the metrics page of the client link: each metric with its definition and figures (R-105, R-107). |
 | `crates/kapel-link/src/newproject.rs` | The step order of a new project, shared by the TUI and the core (R-142). |
 | `crates/kapel-link/src/other.rs` | Types of the connect, systems, notifications and settings pages of the client link (R-124, R-137, R-138, R-142). |
 | `crates/kapel-link/src/page.rs` | The pages of the client link: what the core answers to each page query (R-120, R-125). |
