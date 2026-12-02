@@ -11447,7 +11447,7 @@ what = """src/pages/folders.rs: shows the folder on the target device, sub-folde
 id = "U-969"
 item = "P-038"
 title = "TUI shot list of every page"
-deps = ["U-1385", "U-968"]
+deps = ["U-1385", "U-1432"]
 files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/shotlist.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16413,3 +16413,25 @@ files = ["crates/kapel-tui/src/pages/pick.rs", "locales/tui/newproject.ru.toml",
 size = 70
 check = "cargo test -p kapel-tui"
 what = """In src/pages/pick.rs: PickDevices lists devices except the main one and withdrawn ones, Enter opens the folder browser for it, Enter again removes it. Test: the list and removing. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs pick_enter)."""
+
+# ---------- cut of U-968 by the center: cut before work, likely over the size limit (SC-73c). U-968 dropped; cut before work.
+
+[[unit]]
+id = "U-1431"
+item = "P-038"
+title = "TUI folder browser: navigate"
+deps = ["U-1430"]
+files = ["crates/kapel-tui/src/pages/folders.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """src/pages/folders.rs: shows the folder on the target device and its sub-folders (Enter goes in, Backspace goes up); opening starts at the current choice or its nearest existing parent. Tests as in the template. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs folders_view and open_folders)."""
+
+[[unit]]
+id = "U-1432"
+item = "P-038"
+title = "TUI folder browser: new folder and choose"
+deps = ["U-1431"]
+files = ["crates/kapel-tui/src/pages/folders.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """In src/pages/folders.rs: a new folder row (text entry, created and entered; names with a slash refused) and a choose row that returns to the form with the folder (for an extra device it adds the device with it and returns past the picker). Tests as in the template. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs folders_enter and commit_folder)."""
