@@ -50,6 +50,33 @@ fn commit_of(repo: &Path, name: &str) -> Result<String, RollbackError> {
     git_ok(repo, &["rev-parse", "--verify", &format!("{name}^{{commit}}")])
 }
 
+/// Merges the change back in a temporary detached worktree of `tip` and returns the tree written.
+fn merged_tree(repo: &Path, tip: &str, good: &str, bad: &str) -> Result<String, RollbackError> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let folder = std::env::temp_dir().join(format!("kapel-revert-{}-{nanos}", std::process::id()));
+    let path = folder.to_string_lossy().to_string();
+    let result = git_ok(repo, &["worktree", "add", "--detach", &path, tip]).and_then(|_| merge_in(&folder, good, bad));
+    let removed = git(repo, &["worktree", "remove", "--force", &path]);
+    let _ = git(repo, &["worktree", "prune"]);
+    if removed.is_err() || folder.exists() {
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    result
+}
+
+fn merge_in(worktree: &Path, good: &str, bad: &str) -> Result<String, RollbackError> {
+    let merged = git(worktree, &["merge-recursive", bad, "--", "HEAD", good])?;
+    match merged.status.code() {
+        Some(0) => git_ok(worktree, &["write-tree"]),
+        Some(1) => Err(RollbackError::Conflict),
+        _ => Err(RollbackError::Git(
+            String::from_utf8_lossy(&merged.stderr).trim().to_string(),
+        )),
+    }
+}
+
 /// Makes `refs/heads/unit/<name>` hold one commit on the tip of `main_branch` that takes back the
 /// change from `good_commit` to `bad_commit` and keeps later work. Returns the new commit.
 pub fn revert_branch(
@@ -67,27 +94,8 @@ pub fn revert_branch(
         commit_of(repo, good_commit)?,
         commit_of(repo, bad_commit)?,
     );
-    let merged = git(
-        repo,
-        &[
-            "merge-tree",
-            "--write-tree",
-            &format!("--merge-base={bad}"),
-            &tip,
-            &good,
-        ],
-    )?;
-    let text = String::from_utf8_lossy(&merged.stdout);
-    match merged.status.code() {
-        Some(0) => {}
-        Some(1) => return Err(RollbackError::Conflict),
-        _ => {
-            return Err(RollbackError::Git(
-                String::from_utf8_lossy(&merged.stderr).trim().to_string(),
-            ));
-        }
-    }
-    let tree = text.lines().next().unwrap_or_default();
+    let tree = merged_tree(repo, &tip, &good, &bad)?;
+    let tree = tree.as_str();
     if git_ok(repo, &["rev-parse", &format!("{tip}^{{tree}}")])? == tree {
         return Err(RollbackError::Empty);
     }
