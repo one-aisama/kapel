@@ -131,9 +131,14 @@ impl CardSource for Sample {
     }
 
     fn add_remark(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
-        let section = self.holder_of(project, work)?;
+        let parts = &mut self.card.projects.get_mut(project).ok_or(Refusal::NotFound)?.parts;
+        let id = (1..)
+            .map(|n| format!("remark-{n}"))
+            .find(|id| holder(parts, id).is_none())
+            .ok_or(Refusal::NotFound)?;
+        let section = holder(parts, work).ok_or(Refusal::NotFound)?;
         section.works.push(Work {
-            id: text.to_lowercase().replace(' ', "-"),
+            id,
             title: text.to_owned(),
             state: WorkState::New,
             note: Some(text::t("card.remark_note")),
@@ -157,6 +162,20 @@ mod tests {
         let titles: Vec<_> = payment.works.iter().map(|w| w.title.as_str()).collect();
         assert_eq!(titles, ["Confirm a payment", "Promo codes", "Refund flow"]);
         assert_eq!(payment.works[2].note, Some(text::t("card.remark_note")));
+    }
+
+    #[test]
+    fn a_repeated_remark_gets_its_own_id() {
+        let mut sample = Sample::default();
+        for _ in 0..2 {
+            assert_eq!(sample.add_remark("shop-bot", "promo-codes", "Promo codes"), Ok(()));
+        }
+        let set = sample.set_work_state("shop-bot", "remark-2", WorkState::Removed);
+        assert_eq!(set, Ok(()));
+        let parts = sample.structure("shop-bot").parts;
+        let states: Vec<_> = parts[1].sections[1].works.iter().map(|w| w.state).collect();
+        assert_eq!(states[2], WorkState::New);
+        assert_eq!(states[3], WorkState::Removed);
     }
 
     #[test]
