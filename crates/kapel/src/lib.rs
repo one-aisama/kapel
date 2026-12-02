@@ -36,6 +36,7 @@ pub mod remoteserve;
 pub mod resume;
 mod reviewjournal;
 pub mod reviews;
+pub mod runmirror;
 pub mod serve;
 pub mod sessiontask;
 pub mod stop;
