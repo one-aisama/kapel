@@ -1,6 +1,7 @@
 //! Data and actions of the project card (R-125, R-127).
 
 use crate::data::Refusal;
+use crate::text::t;
 
 /// Where a work stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,6 +71,67 @@ pub struct Structure {
     pub done: Vec<(String, String)>,
 }
 
+/// Token use of one model.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TokenUse {
+    pub model: String,
+    pub percent: u32,
+    pub amount: String,
+}
+
+/// A device and the folder of the project on it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Folder {
+    pub device: String,
+    pub dir: String,
+    pub primary: bool,
+}
+
+/// Where a connection of a project stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LinkState {
+    Connected,
+    LimitUsed,
+    NoLogin,
+    Disconnected,
+}
+
+impl LinkState {
+    /// The visible name of the state.
+    pub fn label(self) -> String {
+        t(match self {
+            Self::Connected => "common.link_connected",
+            Self::LimitUsed => "common.link_limit",
+            Self::NoLogin => "common.link_no_login",
+            Self::Disconnected => "common.link_off",
+        })
+    }
+}
+
+/// One connection of a project (R-127, R-140).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Link {
+    pub id: String,
+    /// Harness and account.
+    pub label: String,
+    pub model: String,
+    pub effort: String,
+    pub state: LinkState,
+    pub limit_percent: u32,
+}
+
+/// The Information and Settings tabs of a project card.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CardInfo {
+    pub folders: Vec<Folder>,
+    pub repository: String,
+    pub tokens: Vec<TokenUse>,
+    pub links: Vec<Link>,
+    pub system: String,
+    pub sessions_total: u32,
+    pub jobs_total: u32,
+}
+
 /// What the project card reads and does.
 pub trait CardSource {
     /// The structure of the project with this name.
@@ -88,6 +150,30 @@ pub trait CardSource {
 
     /// Adds a new work to the section that holds this work.
     fn add_remark(&mut self, _project: &str, _work: &str, _text: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// The information of the project with this name.
+    fn card_info(&self, _project: &str) -> Option<CardInfo> {
+        None
+    }
+
+    /// Names and descriptions of the systems a project can use.
+    fn systems_to_choose(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn set_project_system(&mut self, _project: &str, _system: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Moves the connection to its next model.
+    fn cycle_link_model(&mut self, _project: &str, _link: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Moves the connection to its next effort.
+    fn cycle_link_effort(&mut self, _project: &str, _link: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
 }
@@ -120,5 +206,18 @@ mod tests {
         };
         sec.sections.push(sub);
         assert_eq!(sec.state(), PartState::Waiting);
+    }
+
+    #[test]
+    fn link_state_labels() {
+        for (state, key) in [
+            (LinkState::Connected, "common.link_connected"),
+            (LinkState::LimitUsed, "common.link_limit"),
+            (LinkState::NoLogin, "common.link_no_login"),
+            (LinkState::Disconnected, "common.link_off"),
+        ] {
+            assert_eq!(state.label(), t(key));
+            assert_ne!(state.label(), key);
+        }
     }
 }
