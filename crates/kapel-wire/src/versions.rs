@@ -1,4 +1,4 @@
-//! A green snapshot gets a version number, recorded in the journal (R-080).
+//! A green snapshot gets a version number, and a restored one returns to stable (R-080, R-082).
 
 use crate::base::draft_in;
 use crate::inbox::record_item;
