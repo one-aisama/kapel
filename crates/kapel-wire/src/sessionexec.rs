@@ -113,7 +113,7 @@ impl<H: Harness> SessionExecutor<H> {
     /// A reviewer start that passed its checks and was launched; it reviews the latest handed-in commit of the unit.
     /// With no such commit or no base it is refused without an event.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
-    fn start_review(&mut self, unit: &str, events: &[Recorded]) -> Result<SessionRecord, Rejected> {
+    fn start_review(&mut self, unit: &str, events: &[Recorded], extra: &str) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
         self.harness.unit_system(system_of_unit(&self.project, unit, events));
         let request = self.requested(Role::Reviewer, unit)?;
@@ -136,6 +136,7 @@ impl<H: Harness> SessionExecutor<H> {
                 }
             })?;
         on_connection(&mut started.record, &self.project, events);
+        started.prompt.push_str(extra);
         self.launch_recorded(&started, Some(unit))?;
         Ok(started.record)
     }
@@ -228,7 +229,22 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     }
 
     fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
-        Some(self.start_review(unit, events))
+        Some(self.start_review(unit, events, ""))
+    }
+
+    fn weakening_review(
+        &mut self,
+        unit: &str,
+        findings: &[String],
+        events: &[Recorded],
+    ) -> Option<Result<SessionRecord, Rejected>> {
+        let lines: String = findings.iter().map(|f| format!("- {f}\n")).collect();
+        let extra = format!(
+            "\n## This is the separate review of weakened tests\n{lines}\
+             Is each weakening justified by the unit and its parent requirements?\n\
+             The first line of your answer is exactly VERDICT: pass or VERDICT: fail.\n"
+        );
+        Some(self.start_review(unit, events, &extra))
     }
 
     fn subcenter(
@@ -579,6 +595,32 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             assert_eq!((refused.reason.as_str(), refused.event), (reason, None));
             assert_eq!(executor.harness.launched.len(), 1);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_weakening_review_prompt_carries_the_findings_and_the_verdict_line() -> R {
+        let dir = TestDir::new("sessionexec", "weakening")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = serde_json::json!({"unit": "U-001", "commit": "c1"});
+        let mut event = crate::base::draft_in("p", "result_handed_in", Role::Executor, Some("U-001"), data);
+        event.seq = core.next_seq()?;
+        core.append(event)?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-2".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let findings = ["test a deleted".to_string(), "threshold b lowered".to_string()];
+        let started = executor.weakening_review("U-001", &findings, core.events_after(0));
+        started.ok_or("no review")?.map_err(|refused| refused.reason)?;
+        let prompt = executor.harness.launched.first().ok_or("not launched")?;
+        assert!(prompt.contains("separate review of weakened tests\n- test a deleted\n- threshold b lowered\n"));
+        assert!(prompt.ends_with("exactly VERDICT: pass or VERDICT: fail.\n"));
         Ok(())
     }
 

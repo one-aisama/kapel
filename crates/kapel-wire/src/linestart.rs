@@ -45,6 +45,16 @@ pub trait Executor {
         None
     }
 
+    /// Starts the separate reviewer of weakened tests of a unit's latest hand-in; `None`: this executor starts none.
+    fn weakening_review(
+        &mut self,
+        _unit: &str,
+        _findings: &[String],
+        _events: &[Recorded],
+    ) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
     /// Starts a sub-center next to the `existing` scopes; `None`: this executor starts no sub-centers.
     fn subcenter(
         &mut self,
