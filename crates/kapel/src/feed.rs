@@ -34,6 +34,7 @@ use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
+use crate::wire_rollback::Rollbacks;
 use kapel_metrics::settings::Settings;
 
 /// What the feed of one project is made from.
@@ -61,6 +62,7 @@ pub struct LocalFeed {
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
     resume: Resume,
+    rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     reading: Option<UsageReading>,
 }
@@ -77,6 +79,7 @@ impl LocalFeed {
             merge: None,
             held: HashSet::new(),
             resume: Resume::default(),
+            rollbacks: Rollbacks::default(),
             center: None,
             reading: None,
         }
@@ -277,6 +280,9 @@ impl Feed for LocalFeed {
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
+        let (parts, steps) = (&self.parts, steps(&self.parts, "", core.events_after(0)));
+        self.rollbacks
+            .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
             desk.advance(core, reading);
         }
