@@ -683,6 +683,7 @@ name = "kapel-pages"
 version = "0.1.0"
 dependencies = [
  "kapel-core",
+ "kapel-env",
  "kapel-journal",
  "kapel-link",
  "kapel-metrics",

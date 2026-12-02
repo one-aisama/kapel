@@ -22,6 +22,7 @@ pub mod projectfiles;
 pub mod queued;
 pub mod recover;
 pub mod remoteclone;
+pub mod remoteconnect;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
