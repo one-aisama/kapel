@@ -16535,3 +16535,15 @@ files = ["crates/kapel-tui/src/pages/mod.rs"]
 size = 25
 check = "cargo test -p kapel-tui"
 what = """R-120. In the test every_page_has_an_implementation of src/pages/mod.rs, merged page units that add a crumb turn the full run red, because every page outside a fixed list must return an empty crumb. Change only that test: Notices, Quit and Projects keep their exact locale text; for every other page, with the offline source, assert that the crumb never shows a raw locale key (t() returns the key itself when it is missing, so the crumb must not contain a dot followed by the word crumb); an empty crumb or a locale text both pass. Check the exact-text pages are also not equal to their key. Tests only; keep the rules for kapel-tui of P-038."""
+
+# ---------- units added by a sub-center for item P-037: SC-74d: the program withdraws its own environment package notice when the cause is gone (center decision)
+
+[[unit]]
+id = "U-1442"
+item = "P-037"
+title = "The program withdraws its environment package notice once the package checks good"
+deps = ["U-1304"]
+files = ["crates/kapel-wire/src/inbox.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-017, R-124: crates/kapel/src/drive.rs journals an owner inbox item (ids starting `environment-package-<device>-`) when a unit is withheld because the device's environment package is broken or newer, but nothing closes it without the owner's answer, so it stays after the repair. Decision: the program withdraws its own notice when its cause is gone, journaled as a separate event. In crates/kapel-wire/src/inbox.rs add the event kind `inbox_item_withdrawn` (role program, data item_id and reason) with a record function, and waiting_from_events drops a withdrawn item, so it leaves the notifications page and an answer to it is refused as not waiting (check crates/kapel-pages/src/answer.rs finds only waiting items; if not, say so in the report). When the environment check of the driver passes, the driver withdraws every waiting package item of its own project and its own device only (the driver is told the device name where serve.rs sets the check: local, or the ssh device), also after a restart; an item of another device or another kind stays. Tests: a withheld newer package then a passing check leaves no waiting item and exactly one withdrawal event, further passing turns add none, an item of another device stays; a later new fault is raised again as a waiting item (the same id may be added again after a withdrawal)."""
