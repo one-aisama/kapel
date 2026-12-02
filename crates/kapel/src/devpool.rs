@@ -1,14 +1,12 @@
-//! The device pool of the loop: rebuilt from the journal, confirmed for the local device, shown as views (R-060, R-062, R-067).
+//! The device pool of the loop: rebuilt from the journal, shown as views (R-060, R-062, R-067).
 
 use crate::devcard::cards_from_events;
-use kapel_core::core::{Core, CoreError};
 use kapel_device::fit::Load;
 use kapel_device::{DeviceId, Os, Pool};
 use kapel_journal::Recorded;
 use kapel_runs::device::DeviceView;
 use kapel_runs::run::Os as RunOs;
-use kapel_wire::device::{device_event, rebuild_pool};
-use serde_json::json;
+use kapel_wire::device::rebuild_pool;
 use std::collections::BTreeMap;
 
 pub struct DevicePool {
@@ -22,19 +20,6 @@ impl DevicePool {
         DevicePool {
             pool: rebuild_pool(&cards, events),
         }
-    }
-
-    /// R-062: the local device passed its own check on itself; records the confirmation once.
-    pub fn confirm_local(core: &mut Core) -> Result<bool, CoreError> {
-        let id = DeviceId::new("local").map_err(|e| CoreError::JournalFault(e.to_string()))?;
-        let events = core.events_after(0).iter().map(|r| r.event());
-        let mut ours = events.filter(|e| e.device.as_deref() == Some(id.as_str()));
-        let last = ours.rfind(|e| matches!(e.kind.as_str(), "device_added" | "device_confirmed"));
-        if !last.is_some_and(|e| e.kind == "device_added") {
-            return Ok(false);
-        }
-        core.record(device_event("device_confirmed", &id, json!({})))?;
-        Ok(true)
     }
 
     /// One view per device in the pool; a device without a load is idle.
@@ -67,6 +52,9 @@ impl DevicePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_core::core::Core;
+    use kapel_wire::device::device_event;
+    use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -85,29 +73,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-devpool-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         Ok((Core::open(&dir.join("journal.jsonl"))?, dir))
-    }
-
-    #[test]
-    fn local_enters_after_confirm_once() -> R {
-        let (mut core, dir) = open("local")?;
-        let id = DeviceId::new("local").map_err(|e| e.to_string())?;
-        core.record(device_event("device_added", &id, json!({"os": "linux"})))?;
-        let before = DevicePool::rebuild(core.events_after(0), "p").views(&BTreeMap::new());
-        let calls = [
-            DevicePool::confirm_local(&mut core)?,
-            DevicePool::confirm_local(&mut core)?,
-        ];
-        let after = DevicePool::rebuild(core.events_after(0), "p").views(&BTreeMap::new());
-        let confirmed = core
-            .events_after(0)
-            .iter()
-            .filter(|r| r.event().kind == "device_confirmed");
-        assert_eq!(
-            (before.len(), calls, after.len(), confirmed.count()),
-            (0, [true, false], 1, 1)
-        );
-        std::fs::remove_dir_all(&dir)?;
-        Ok(())
     }
 
     #[test]

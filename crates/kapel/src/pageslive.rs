@@ -2,6 +2,7 @@
 
 use crate::host::Host;
 use crate::ownerstops::OwnerStops;
+use crate::pagesdevices;
 use crate::pagesfolders;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
@@ -9,8 +10,9 @@ use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_device::SshDevice;
-use kapel_link::{Ask, Folders};
+use kapel_device::{DeviceCard, SshDevice};
+use kapel_journal::Recorded;
+use kapel_link::{Ask, Folders, Machine};
 use kapel_pages::live::Live;
 use kapel_plan::PlanFile;
 use kapel_sessions::OwnerReply;
@@ -70,6 +72,10 @@ impl HostLive {
         self
     }
 
+    fn served_name(&self) -> Option<&str> {
+        self.served.as_ref().map(|(name, _)| name.as_str())
+    }
+
     /// The folder of `project`, if it is the served one.
     fn folder(&self, project: &str) -> Option<&Path> {
         let (name, folder) = self.served.as_ref()?;
@@ -93,6 +99,14 @@ impl Live for HostLive {
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {
         self.host.asks(session)
+    }
+
+    fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
+        pagesdevices::machines(events, self.served_name())
+    }
+
+    fn device_cards(&mut self, events: &[Recorded]) -> Vec<DeviceCard> {
+        pagesdevices::cards(events, self.served_name())
     }
 
     fn folders(&mut self, device: &str, path: &str) -> Result<Folders, Refusal> {

@@ -13,6 +13,7 @@ use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
 use kapel_model::UnitStatus;
 use kapel_runs::run::RunId;
+use kapel_wire::device::device_event;
 use kapel_wire::runevents::record_run_queued;
 use std::path::PathBuf;
 use std::process::Command;
@@ -81,7 +82,11 @@ fn serve(core: &mut Core, dir: &Dir) -> R<Driver> {
         config_text: "usage_assumed_percent = 10".into(),
         claude: dir.0.join("claude").to_string_lossy().into_owned(),
     };
-    Ok(build_driver(core, options)?)
+    let driver = build_driver(core, options)?;
+    // The build only adds the local device; the desk confirms nothing, so the test stands in for the check.
+    let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+    core.record(device_event("device_confirmed", &id, serde_json::json!({})))?;
+    Ok(driver)
 }
 
 fn of_kind<'a>(core: &'a Core, kind: &str) -> Vec<&'a Event> {

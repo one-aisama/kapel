@@ -467,7 +467,7 @@
 | `crates/kapel/src/devjournal.rs` | The outcome of the local device check in the journal, with the full card (R-061, R-062, R-099). |
 | `crates/kapel/src/devload.rs` | Load of the devices: measured by the serve program itself on the cadence of the settings (R-067, R-072). |
 | `crates/kapel/src/devloss.rs` | A lost device: the sweep of silent devices, the return of their runs and the release of the pins (R-063, R-137). |
-| `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, confirmed for the local device, shown as views (R-060, R-062, R-067). |
+| `crates/kapel/src/devpool.rs` | The device pool of the loop: rebuilt from the journal, shown as views (R-060, R-062, R-067). |
 | `crates/kapel/src/devprobe.rs` | The probe of this device itself: its system, memory and processor (R-061, R-062). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
@@ -488,6 +488,7 @@
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |
 | `crates/kapel/src/mergejob.rs` | The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077). |
 | `crates/kapel/src/ownerstops.rs` | What an owner action stopped and the run must stop too: sessions and queued units (R-134). |
+| `crates/kapel/src/pagesdevices.rs` | The device cards and machines of the served core, rebuilt from the journal (R-120, R-137). |
 | `crates/kapel/src/pagesfolders.rs` | The folder browser of this device as the pages ask for it: list and create folders (R-142). |
 | `crates/kapel/src/pageslive.rs` | The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139). |
 | `crates/kapel/src/pagessshfolders.rs` | The folder browser of an ssh device as the pages ask for it: list and create folders over ssh (R-142). |

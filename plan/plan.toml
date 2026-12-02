@@ -11277,7 +11277,7 @@ what = """src/pages/card.rs: tabs State, Sessions, Structure, Jobs, Information,
 id = "U-952"
 item = "P-038"
 title = "TUI project card: sessions tab"
-deps = ["U-951"]
+deps = ["U-1376"]
 files = ["crates/kapel-tui/src/pages/card/sessions.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
 size = 80
 check = "cargo test -p kapel-tui"
@@ -15799,3 +15799,35 @@ files = ["crates/kapel/src/placer.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-064, R-115, R-063. In placer.rs add `pub fn avoided(events: &[Recorded], project: &str) -> BTreeMap<String, Vec<String>>`: per unit the devices of the run_returned events of its runs (data.run matched to run_queued of the project), except returns older than a later device_confirmed of that device. One test: returns are avoided per unit, another project's run is not counted, a confirmation lifts the avoidance, a later return restores it. Draft: the dropped unit's code is on branch unit/U-1343 (`git show unit/U-1343:<path>`); take only this part."""
+
+# ---------- cut of U-951 by the center: cut before work, likely over the size limit (SC-73c). U-951 dropped; cut before work.
+
+[[unit]]
+id = "U-1374"
+item = "P-038"
+title = "TUI project card: tabs, crumb, hints and archive"
+deps = ["U-1356"]
+files = ["crates/kapel-tui/src/pages/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """src/pages/card.rs (R-120): tabs State, Sessions, Structure, Jobs, Information, Settings in this order, crumb without the tab on top, hints per tab, 'a' twice archives the project through ProjectsSource and goes back. Tests: tab names and order, switching all tabs keeps the window rectangle, archive needs two presses. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs project card)."""
+
+[[unit]]
+id = "U-1375"
+item = "P-038"
+title = "TUI project card State tab: sessions and tokens"
+deps = ["U-1374"]
+files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/pages/card/state.rs (R-127): session counts by state (approval accented when above zero), central session and its context, token use by model with bars. Tests: counts and bars from the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs state_rows)."""
+
+[[unit]]
+id = "U-1376"
+item = "P-038"
+title = "TUI project card State tab: project block"
+deps = ["U-1375"]
+files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 65
+check = "cargo test -p kapel-tui"
+what = """In src/pages/card/state.rs (R-127): main branch, works of the structure in progress and waiting, job counts active, queued and failed. Test: the numbers follow the sample structure and jobs. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs state_rows)."""
