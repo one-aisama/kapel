@@ -85,14 +85,14 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     let check = check_local_device(claude, &name, &file.env_version, &config_text)?;
     let options = ServeOptions {
         project,
-        config_text,
+        config_text: config_text.clone(),
         claude: claude.to_string(),
     };
     let driver = build_with(core, options, check.claude_version.clone(), None)?;
     record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))?;
     check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
-    with_device_desk(core, driver, &name, Box::new(LocalAlive), Some("local"))
+    with_device_desk(core, driver, &name, &config_text, Box::new(LocalAlive), Some("local"))
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
@@ -105,7 +105,14 @@ pub fn with_ssh_desk(
     device: &str,
 ) -> Result<Driver, String> {
     let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
-    with_device_desk(core, driver, name, Box::new(SshAlive { devices }), Some(device))
+    with_device_desk(
+        core,
+        driver,
+        name,
+        config_text,
+        Box::new(SshAlive { devices }),
+        Some(device),
+    )
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
@@ -115,6 +122,7 @@ fn with_device_desk(
     core: &mut Core,
     driver: Driver,
     name: &str,
+    config_text: &str,
     alive: Box<dyn Alive + Send>,
     sessions: Option<&str>,
 ) -> Result<Driver, String> {
@@ -124,6 +132,7 @@ fn with_device_desk(
         devices: devices.clone(),
         claude: "claude".to_string(),
         project: name.to_owned(),
+        config: config_text.to_owned(),
     };
     let mut desk = desk
         .with_meter(Box::new(Meters { devices }))
