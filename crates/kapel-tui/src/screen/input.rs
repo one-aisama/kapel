@@ -1,6 +1,6 @@
 //! Keys of the screen when no window is open: the home menu and the input line (R-121, R-125).
 
-use super::home;
+use super::{home, slash};
 use crate::app::App;
 use crate::data::Refusal;
 use crate::text::{fill, t};
@@ -12,6 +12,9 @@ const PAGE: usize = 8;
 /// A key with no window open; on the home screen with empty input the menu takes its keys first.
 pub fn key(app: &mut App, key: KeyEvent) {
     if app.home && app.input.is_empty() && menu_key(app, key.code) {
+        return;
+    }
+    if slash::active(app) && slash::key(app, key.code) {
         return;
     }
     match key.code {
