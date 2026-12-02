@@ -1,10 +1,10 @@
 //! A project's switch of system, archive and return, recorded in the journal (R-134, R-135, R-099).
 
 use crate::active::{ActiveKind, record_active_ended};
-use crate::base::draft;
+use crate::base::draft_in;
 use crate::linestart::open_run;
 use crate::runevents::record_run_finished;
-use crate::status::{MoveRecordError, record_move};
+use crate::status::{MoveRecordError, record_move_in};
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded, State, Who};
@@ -81,9 +81,13 @@ pub fn archive_project(
         }
         let left_runs = runs_to_leave(project, core.events_after(0), list.runs());
         for id in &left_runs {
-            let mut event = draft("run_cancelled", Role::Program, None, json!({"run": id.0}));
-            event.project = project.into();
-            core.record(event)?;
+            core.record(draft_in(
+                project,
+                "run_cancelled",
+                Role::Program,
+                None,
+                json!({"run": id.0}),
+            ))?;
         }
         end_working_lines(core, project)?;
         let mut left_queue = Vec::new();
@@ -109,14 +113,12 @@ pub fn archive_project(
 /// Takes the unit out of the merge queue unmerged: records `queue_left` and makes the unit running, so that
 /// it goes through a new run and the gate again (R-134). The caller batches the two writes (R-099).
 pub(crate) fn leave_merge_queue(core: &mut Core, project: &str, unit: &str) -> Result<(), ProjectLifeError> {
-    let mut event = draft("queue_left", Role::Program, Some(unit), json!({}));
-    event.project = project.into();
-    core.record(event)?;
+    core.record(draft_in(project, "queue_left", Role::Program, Some(unit), json!({})))?;
     let proof = MoveProof {
         merged: false,
         full_run_green: false,
     };
-    record_move(core, unit, UnitStatus::Running, Role::Program, &proof)?;
+    record_move_in(core, project, unit, UnitStatus::Running, Role::Program, &proof)?;
     Ok(())
 }
 
@@ -158,7 +160,7 @@ fn end_working_lines(core: &mut Core, project: &str) -> Result<(), ProjectLifeEr
                 merged: false,
                 full_run_green: false,
             };
-            record_move(core, &unit, UnitStatus::Running, Role::Program, &proof)?;
+            record_move_in(core, project, &unit, UnitStatus::Running, Role::Program, &proof)?;
         }
     }
     Ok(())
@@ -195,6 +197,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::start_line;
     use crate::pick::LoopContext;
+    use crate::status::record_move;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;

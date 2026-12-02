@@ -561,7 +561,9 @@ dependencies = [
  "kapel-runs",
  "kapel-sessions",
  "kapel-wire",
+ "kapel-word",
  "serde_json",
+ "sha2",
  "tokio",
  "toml",
 ]

@@ -1,5 +1,7 @@
 //! A git handle on a remote device: the unit folder and the bare repository outside the agent's reach (R-005, R-015).
 
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use kapel_device::sshconfig::SshDevice;
@@ -36,7 +38,6 @@ impl RemoteRepo {
     }
 
     /// Like `git` without env, but a non-zero exit is an error.
-    #[allow(dead_code, reason = "the remote clone unit uses it next")]
     fn checked(&self, args: &[&str], input: &[u8]) -> Result<(), String> {
         let output = self.git(args, &[], input)?;
         if output.code == 0 {
@@ -46,16 +47,59 @@ impl RemoteRepo {
     }
 }
 
-#[allow(dead_code, reason = "the remote clone unit uses it next")]
 fn failure(args: &[&str], code: i32, stderr: &str) -> String {
     format!("git {} failed with exit code {code}: {}", args.join(" "), stderr.trim())
 }
 
 /// A project or unit name that is one plain path part and cannot be taken for an option.
-#[allow(dead_code, reason = "the remote clone unit uses it next")]
 fn plain_name(name: &str) -> bool {
     let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !name.is_empty() && !name.starts_with('-') && name.chars().all(allowed)
+}
+
+/// Runs git on the core in `repo` and gives its stdout.
+fn core_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(repo).args(args);
+    let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let code = output.status.code().unwrap_or(-1);
+    Err(failure(args, code, &stderr))
+}
+
+/// Makes the judge repository and the folder of `unit` on the device, at commit `base` of `repo`.
+/// On an error the caller records no base; nothing on the device is deleted.
+pub fn create(remote: &RemoteRepo, repo: &Path, unit: &str, base: &str) -> Result<(), String> {
+    for name in [remote.project.as_str(), unit] {
+        if !plain_name(name) {
+            return Err(format!("bad project or unit name {name:?}"));
+        }
+    }
+    if ![40, 64].contains(&base.len()) || !base.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("bad base commit id {base:?}"));
+    }
+    let base_ref = format!("refs/kapel/base/{unit}");
+    core_git(repo, &["update-ref", &base_ref, base])?;
+    let bundle = core_git(repo, &["bundle", "create", "-q", "-", &base_ref])?;
+    let (folder, judge) = (remote.folder(unit), remote.judge(unit));
+    let branch = format!("unit/{unit}");
+    remote.checked(&["init", "-q", "--bare", &judge], b"")?;
+    remote.checked(&["-C", &judge, "bundle", "unbundle", "-"], &bundle)?;
+    remote.checked(
+        &["-C", &judge, "update-ref", &format!("refs/heads/{branch}"), base],
+        b"",
+    )?;
+    let mut clone = vec!["clone", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-q"];
+    clone.extend(["--local", "--no-hardlinks", "--branch", &branch, "--", &judge, &folder]);
+    remote.checked(&clone, b"")?;
+    // Git may run in the folder here only because no agent has had it yet (R-077).
+    for (key, value) in [("user.name", "Kapel executor"), ("user.email", "kapel@localhost")] {
+        remote.checked(&["-C", &folder, "config", key, value], b"")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -64,7 +108,6 @@ mod tests {
     use super::*;
     use kapel_device::{DeviceId, Kind, SshTarget};
     use std::path::PathBuf;
-    use std::process::Command;
 
     /// A temp folder with a stand-in ssh.
     struct Fixture(PathBuf);
@@ -73,7 +116,7 @@ mod tests {
         /// `script` is the body of the stand-in ssh.
         fn new(name: &str, script: &str) -> Self {
             let folder = std::env::temp_dir().join(format!("kapel-remoteclone-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::create_dir_all(folder.join("repo")).unwrap();
             // A child sh writes the script, so this process never holds it open for writing.
             let write = r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod +x "$1""#;
             let mut sh = Command::new("sh");
@@ -87,7 +130,7 @@ mod tests {
             let device = SshDevice {
                 id: DeviceId::new("dev-a").unwrap(),
                 target: target.with_program(self.0.join("ssh").to_str().unwrap()),
-                root: "/dev/root".to_string(),
+                root: self.0.join("root").to_str().unwrap().to_string(),
                 projects: vec!["proj-a".into()],
                 env_version: "0.1".into(),
                 kind: Kind::Own,
@@ -99,6 +142,19 @@ mod tests {
                 os: Os::Linux,
                 project: "proj-a".into(),
             }
+        }
+
+        /// A core repository with one commit of a CRLF file; gives the commit id.
+        fn commit(&self) -> String {
+            let repo = self.0.join("repo");
+            std::fs::write(repo.join("crlf.txt"), "one\r\ntwo\r\n").unwrap();
+            core_git(&repo, &["init", "-q"]).unwrap();
+            core_git(&repo, &["-c", "core.autocrlf=false", "add", "crlf.txt"]).unwrap();
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+            let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "one"];
+            core_git(&repo, &[&identity[..], &commit[..]].concat()).unwrap();
+            let id = core_git(&repo, &["rev-parse", "HEAD"]).unwrap();
+            String::from_utf8(id).unwrap().trim().to_string()
         }
     }
 
@@ -112,9 +168,10 @@ mod tests {
 
     #[test]
     fn the_folder_and_the_judge_are_under_the_device_root() {
-        let remote = Fixture::new("names", LOCAL_SH).remote();
-        assert_eq!(remote.folder("U-1"), "/dev/root/proj-a/U-1");
-        assert_eq!(remote.judge("U-1"), "/dev/root/proj-a/U-1.git");
+        let fixture = Fixture::new("paths", LOCAL_SH);
+        let (remote, root) = (fixture.remote(), fixture.0.join("root").display().to_string());
+        assert_eq!(remote.folder("U-1"), format!("{root}/proj-a/U-1"));
+        assert_eq!(remote.judge("U-1"), format!("{root}/proj-a/U-1.git"));
     }
 
     #[test]
@@ -154,5 +211,58 @@ mod tests {
         for bad in ["", "-x", "a/b", "..", "a b", "\u{e9}"] {
             assert!(!plain_name(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_clone_is_on_the_unit_branch_at_base_with_exact_bytes_config_and_identity() {
+        let fixture = Fixture::new("clone", LOCAL_SH);
+        let base = fixture.commit();
+        let remote = fixture.remote();
+        create(&remote, &fixture.0.join("repo"), "U-1", &base).unwrap();
+        let folder = PathBuf::from(remote.folder("U-1"));
+        assert_eq!(remote.judge("U-1"), format!("{}.git", folder.display()));
+        for (args, expected) in [
+            (&["symbolic-ref", "HEAD"][..], "refs/heads/unit/U-1"),
+            (&["rev-parse", "HEAD"], base.as_str()),
+            (&["config", "--local", "core.autocrlf"], "false"),
+            (&["config", "--local", "core.eol"], "lf"),
+            (&["config", "--local", "user.name"], "Kapel executor"),
+            (&["config", "--local", "user.email"], "kapel@localhost"),
+        ] {
+            let printed = core_git(&folder, args).unwrap();
+            assert_eq!(printed, format!("{expected}\n").into_bytes(), "{args:?}");
+        }
+        assert_eq!(std::fs::read(folder.join("crlf.txt")).unwrap(), b"one\r\ntwo\r\n");
+        let again = create(&remote, &fixture.0.join("repo"), "U-1", &base).unwrap_err();
+        assert!(again.starts_with("git clone -c core.autocrlf=false"), "{again}");
+        assert!(again.contains("already exists"), "{again}");
+        assert!(folder.join("crlf.txt").exists());
+    }
+
+    #[test]
+    fn bad_names_and_a_bad_base_are_refused() {
+        let fixture = Fixture::new("names", LOCAL_SH);
+        let base = fixture.commit();
+        let (mut remote, repo) = (fixture.remote(), fixture.0.join("repo"));
+        for bad in ["", "-x", "a/b", "..", "a b", "\u{e9}"] {
+            let error = create(&remote, &repo, bad, &base).unwrap_err();
+            assert!(error.starts_with("bad project or unit name"), "{error}");
+        }
+        for bad in ["", "HEAD", "abc123", &"g".repeat(40)] {
+            let error = create(&remote, &repo, "U-1", bad).unwrap_err();
+            assert!(error.starts_with("bad base commit id"), "{error}");
+        }
+        remote.project = "..".into();
+        let error = create(&remote, &repo, "U-1", &base).unwrap_err();
+        assert!(error.starts_with("bad project or unit name"), "{error}");
+        assert!(!fixture.0.join("root").exists());
+    }
+
+    #[test]
+    fn an_unreachable_device_is_an_error() {
+        let fixture = Fixture::new("unreachable", "echo 'no route' >&2; exit 255");
+        let base = fixture.commit();
+        let result = create(&fixture.remote(), &fixture.0.join("repo"), "U-1", &base);
+        assert_eq!(result, Err("the device is unreachable: no route".to_string()));
     }
 }

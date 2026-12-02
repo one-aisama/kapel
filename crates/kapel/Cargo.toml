@@ -32,5 +32,9 @@ kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-wire = { path = "../kapel-wire" }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "sync", "macros"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
 toml = "0.8"
+
+[dev-dependencies]
+kapel-word = { path = "../kapel-word" }

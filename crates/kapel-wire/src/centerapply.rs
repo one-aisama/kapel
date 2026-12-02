@@ -27,6 +27,15 @@ impl From<CoreError> for ApplyError {
     }
 }
 
+/// The note of the unit's latest decision of the center, if that decision is a rework (R-043, R-091).
+pub fn rework_note(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
+    let mut latest = events.iter().rev().map(Recorded::event);
+    let decision =
+        latest.find(|e| e.kind == "center_decision" && e.project == project && e.unit.as_deref() == Some(unit))?;
+    let data = decision.data.as_ref().filter(|data| data["outcome"] == "rework")?;
+    data["note"].as_str().map(str::to_string)
+}
+
 /// Records the center's rework of the case's unit and carries it out, in one batch (R-043, R-048).
 pub fn apply_rework(
     core: &mut Core,
@@ -215,6 +224,27 @@ mod tests {
         let (unit, cause) = (Some("U-1"), Some(case.seq));
         let want = ("center_gave_up", "web", Role::Program, Some("s-1"), unit, cause, data);
         assert_eq!(events.iter().map(seen).collect::<Vec<_>>(), [want]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_rework_note_is_that_of_the_latest_decision_of_the_unit() -> R {
+        let dir = TestDir::new("centerapply", "note")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        assert_eq!(rework_note(core.events_after(0), "web", "U-1"), None);
+        let rows = [
+            ("web", "U-1", "rework", "first", Some("first")),
+            ("web", "U-1", "rework", "second", Some("second")),
+            ("app", "U-1", "rework", "other project", Some("second")),
+            ("web", "U-2", "cut", "other unit", Some("second")),
+            ("web", "U-1", "cut", "cut finer", None),
+        ];
+        for (project, unit, outcome, note, want) in rows {
+            let data = json!({"outcome": outcome, "note": note});
+            core.record(draft_in(project, "center_decision", Role::Center, Some(unit), data))?;
+            let got = rework_note(core.events_after(0), "web", "U-1");
+            assert_eq!(got.as_deref(), want, "after {note}");
+        }
         Ok(())
     }
 

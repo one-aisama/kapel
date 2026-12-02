@@ -10729,7 +10729,7 @@ what = """R-058, R-077, R-015. New module kapel remotehandin.rs: fetch_remote_ti
 id = "U-899"
 item = "P-036"
 title = "the clean check of a remote unit folder"
-deps = ["U-898"]
+deps = ["U-1170"]
 files = ["crates/kapel/src/remotehandin.rs", "docs/code-map.md"]
 size = 70
 check = "cargo test -p kapel"
@@ -10819,7 +10819,7 @@ what = """R-064, R-067, R-077. New module kapel remoterun.rs: run_step(remote: &
 id = "U-908"
 item = "P-036"
 title = "the gate of a remote device: prepare, steps and Windows"
-deps = ["U-907", "U-896"]
+deps = ["U-1172", "U-896"]
 files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -11097,7 +11097,7 @@ what = """src/data/card.rs (R-127): WorkState {Active, Waiting, Removed, Postpon
 id = "U-934"
 item = "P-038"
 title = "TUI project card data: state, information and settings"
-deps = ["U-933"]
+deps = ["U-1159"]
 files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/sample/cardinfo.rs", "crates/kapel-tui/src/sample/mod.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -11579,7 +11579,7 @@ what = """R-124, R-139: new module crates/kapel-pages/src/notices.rs. `pub fn no
 id = "U-982"
 item = "P-037"
 title = "Pages backend: every page query answered, with a Live hook for what the journal does not hold"
-deps = ["U-977", "U-978", "U-1145", "U-980", "U-981"]
+deps = ["U-1163", "U-978", "U-1145", "U-980", "U-981"]
 files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -11809,7 +11809,7 @@ what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(c
 id = "U-1003"
 item = "P-040"
 title = "kapel-wire: the creation session starts in the primary folder"
-deps = ["U-1002"]
+deps = ["U-1165"]
 files = ["crates/kapel-wire/src/creationstart.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -13224,7 +13224,7 @@ what = """R-054, R-057. codegate::record_weakening_review has no caller, so a ch
 id = "U-1133"
 item = "P-018"
 title = "kapel: a commit that weakens tests waits for its separate review"
-deps = ["U-1132"]
+deps = ["U-1161"]
 files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -13411,7 +13411,7 @@ what = """New file crates/kapel-wire/src/metricsreport.rs (module added to lib.r
 id = "U-1150"
 item = "P-046"
 title = "Metrics report: load, shares, freshness, rules, context and cost metrics"
-deps = ["U-1149"]
+deps = ["U-1167"]
 files = ["crates/kapel-wire/src/metricsreport.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -13492,3 +13492,169 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-109, R-025. In crates/kapel/src/wire_steps.rs add the steps Requirements (form_check is the real kapel_reqs::form::check of the requirements text: exit 0 green, else red, the findings go in the error) and Plan (items = number of plan items of the loaded plan). Tests: both pass on a sample project walked through the earlier steps (the steps between them are journaled by the test with step_event); a requirements document with a finding is refused with the finding in the error; an empty plan is refused. Every .rs file starts with a `//!` purpose line. Keep tests compact: table-driven, shared helpers (150 added lines at most counting tests)."""
+
+# ---------- cut of U-933 by the center: over the size limit: 189 lines. U-933 dropped; its draft is on unit/U-933.
+
+[[unit]]
+id = "U-1158"
+item = "P-038"
+title = "TUI project structure data types and trait"
+deps = ["U-932"]
+files = ["crates/kapel-tui/src/data/card.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """src/data/card.rs (R-127): WorkState {Active, Waiting, Removed, Postponed, New}; Work {id, title, state, note: Option<String>}; Section {title, sections: Vec<Section>, works: Vec<Work>} (parts and sub-parts never change); PartState {Active, Waiting, Empty} derived from the live works of a section and its sub-sections; Structure {parts, done: Vec<(date, name)>}; CardSource: structure(project) -> Structure, set_work_state(project, work id, WorkState), set_owner_word(project, work id, text), add_remark(project, work id, text) (a new work in the same section), each -> Result<(), Refusal> (empty structure and Unavailable by default). Test: derived state ignores removed and postponed works. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Part, Sub, Work; src/pages/projects.rs derived). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+[[unit]]
+id = "U-1159"
+item = "P-038"
+title = "TUI sample project structure and work actions"
+deps = ["U-1158"]
+files = ["crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """src/sample/card.rs: the template's structure trees of shop-bot, crm-sync and kapel in English with the journal of finished works, implementing the structure methods of CardSource, including set_work_state, set_owner_word and add_remark. Tests: a remark lands in the same section; a state change shows in the structure. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/data.rs Part, Sub, Work; src/pages/projects.rs derived). Rules for kapel-tui: port layout, keys and behaviour of the template; every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both; the Russian wording is the template's), code and tests hold no Cyrillic and compare texts through text::t; sample data and device names are English and generic (desk-linux, console-linux, laptop-windows); no unwrap/expect/panic outside tests; items are addressed by string ids or names, not by list indices, where the data can change under the page."""
+
+# ---------- cut of U-1132 by the center: SC-80: over the size limit (186 lines). U-1132 dropped; its draft is on unit/U-1132.
+
+[[unit]]
+id = "U-1160"
+item = "P-018"
+title = "kapel-wire: the executor can start a separate review of weakened tests"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-054, R-057. Add to the Executor trait (kapel-wire/src/linestart.rs) fn weakening_review(&mut self, unit, findings: &[String], events) -> Option<Result<SessionRecord, Rejected>> with default None, and implement it in SessionExecutor (sessionexec.rs) like start_review (fresh reviewer, same checks, same journaled rejection; start_review takes an extra prompt section), with this section appended to the reviewer prompt after the ordinary task: a heading saying this is the separate review of weakened tests, one line per finding, the question whether each weakening is justified by the unit and its parent requirements, and that the first line of the answer is exactly VERDICT: pass or VERDICT: fail. Test: the prompt carries the findings and the VERDICT line. Draft: the dropped unit's code is on branch unit/U-1132 (`git show unit/U-1132:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1161"
+item = "P-018"
+title = "kapel-wire: the loop step that starts the separate review of weakened tests"
+deps = ["U-1160"]
+files = ["crates/kapel-wire/src/weakreview.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-054, R-057. Add Signal::WeakeningReview { unit, commit, findings: Vec<String> } to buildloop.rs; keep the step's code in a new module kapel-wire/src/weakreview.rs: it refuses an archived project, calls the executor's weakening_review, on success records the session as created (as handin.rs does) and then a program event weakening_review_started with unit, commit and data {"session": number, "commit": commit}, outcome ReviewStarted; on a rejection (or None) records the rejection event if any and gives ReviewRejected. Tests: a started review records both events; a rejected one records session_start_rejected. Draft: the dropped unit's code is on branch unit/U-1132 (`git show unit/U-1132:<path>`); take only this part."""
+
+# ---------- cut of U-977 by the center: over the size limit (189 lines, limit 150). U-977 dropped; its draft is on unit/U-977.
+
+[[unit]]
+id = "U-1162"
+item = "P-037"
+title = "TUI project card data: the state tab"
+deps = ["U-976"]
+files = ["crates/kapel-pages/src/card.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-127: new module crates/kapel-pages/src/card.rs (kapel-metrics as dependency). `pub fn project_state(events, project, now_ms) -> kapel_link::ProjectState`: sessions = tree::project_sessions(..).active; tokens = sums of data.tokens of the project's tokens_used events (kapel_metrics::kind::TOKENS_USED) grouped by who.model's value, sorted by model; a model of the project's sessions without any report is listed with tokens None; events without a model value go under "unknown"; keep the token sums in a helper `pub(crate) fn token_sums(events, project) -> Vec<ModelTokens>` for the information tab. units = counts per unit status (serde name) of the distinct units named by the project's run_queued events, statuses sorted by name, units without status left out. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: units and tokens of one project; another project's events do not show."""
+
+[[unit]]
+id = "U-1163"
+item = "P-037"
+title = "TUI project card data: the information tab"
+deps = ["U-1162"]
+files = ["crates/kapel-pages/src/card.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-127: crates/kapel-pages/src/card.rs gains `pub fn project_info(events, project, now_ms) -> kapel_link::ProjectInfo`: folders = distinct (device, folder) of the project's session records in list order; repository None; center_models = distinct models of its Center sessions; tokens = token_sums; limit = the last rate_limit event with who.session among the project's sessions or event.project == project: status = data.status, resets_at = data.resets_at as u64. Clippy: no needless borrows in the tests. Tests use a Core on a temp journal. Other work is changing how unit statuses are keyed by project: use the current API of kapel_journal::State. Test: two sessions, token events and a rate limit give each part. Draft: the dropped unit's code is on branch unit/U-977 (`git show unit/U-977:crates/kapel-pages/src/card.rs`); take only this part."""
+
+# ---------- cut of U-1002 by the center: over the size limit (186 added lines). U-1002 dropped; its draft is on unit/U-1002.
+
+[[unit]]
+id = "U-1164"
+item = "P-040"
+title = "kapel-wire: a finished new-project draft is recorded"
+deps = ["U-999", "U-1038", "U-1054"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-142, R-099. New module newprojectrecord.rs. `pub fn create_project(core: &mut Core, plan: &NewProjectPlan, who: Who, default_package: &Package) -> Result<Registration, CreateError>`: author must be the owner; in one Core::batch: registration (kapel_project::registry::register_next over registry(events) with ProjectKind::New, registration_event), then kapel_project::connections::set_connections with plan.connections and plan.primary, then the system switch (kapel_project::projectsystem::switch_system with the store the journal gives, see crate::systemword::systems_from_journal as crate::projectlife does), then kapel_project::projectfolders::folders_event (primary device and folder, the other devices as others). CreateError wraps the refusals of each step with a plain Display. It records only; making folders on disk is the caller's part (kapel_project::folders). Test: success read back after reopen (registry, project_connections, current_system, project_folders). The draft is on branch unit/U-1002 (`git show unit/U-1002:crates/kapel-wire/src/newprojectrecord.rs`); take the code and the success test only, with shared helpers for the system and connection setup that the next part reuses. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+[[unit]]
+id = "U-1165"
+item = "P-040"
+title = "kapel-wire: a refused new-project draft writes nothing"
+deps = ["U-1164"]
+files = ["crates/kapel-wire/src/newprojectrecord.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-142, R-099. In newprojectrecord.rs add tests only (a small fix of the code if a test shows a fault): an unknown connection, an unknown system and a non-owner author each return their refusal and leave the journal byte-identical (compare the file before and after); a repeated project name is refused and writes nothing. Reuse the helpers of the first part. Every .rs file starts with a `//!` purpose line. Write the tests as tables with small shared helpers; the limit counts tests too (150 added lines at most, blank and comment lines not counted)."""
+
+# ---------- cut of U-1149 by the center: over the size limit (161 lines, limit 150). U-1149 dropped; its draft is on unit/U-1149.
+
+[[unit]]
+id = "U-1166"
+item = "P-046"
+title = "Metrics report: report_core code with the empty and not-checked tests"
+deps = []
+files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """New file crates/kapel-wire/src/metricsreport.rs (module added to lib.rs): `struct MetricRow { id: MetricId, values: BTreeMap<String, MetricValue> }` (key empty string for a single value, otherwise a unit, device, project, check or role name) and `fn report_core(events: &[Recorded], now_ms: u64, short_limit_secs: u64, window: Window) -> Vec<MetricRow>` computing with the existing kapel-metrics functions only: unit waiting, short-run waiting, repeats, rework share, green share of the main branch (with NotChecked), failed release share, mean recovery, plan volatility, plan growth, items without a parent, appeals to the owner, guard triggers. Reads only journal events. Serves R-105. Tests in this part: a journal with an unknown main state shows NotChecked; an empty journal gives NoData rows and no panic. Keep the code compact. The reference-value test for all 12 metrics is the next part, not this one."""
+
+[[unit]]
+id = "U-1167"
+item = "P-046"
+title = "Metrics report: reference values test for the 12 core metrics"
+deps = ["U-1166"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/metricsreport.rs add the test module part with a helper that writes known events through kapel_journal into a temporary journal and a test that report_core gives the reference value for each of the 12 metrics (waiting, short-run waiting, repeats, rework, green share, failed releases, recovery, volatility, growth, items without a parent, owner appeals, guard triggers). Tests only, plus any small fix of report_core the reference values show to be wrong. Serves R-105."""
+
+# ---------- units added by a sub-center for item P-041: SC-76: project keying, readers (metrics)
+
+[[unit]]
+id = "U-1168"
+item = "P-041"
+title = "Per-unit metrics are keyed by project and unit id"
+deps = []
+files = ["crates/kapel-metrics/src/waiting.rs", "crates/kapel-metrics/src/plan.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-metrics"
+what = """R-100, R-105. In kapel-metrics waiting.rs, EventView gains `pub project: String` (From<&Recorded> fills it from the event project). waiting_per_unit and attempts_per_unit return BTreeMap<(String, String), _> keyed by (project, unit id), and rework_share counts rework per (project, unit id), so two projects that both have a U-1 never mix. Update the EventView literals in the tests of kapel-metrics (and any other crate that builds one; grep EventView { first). Test: two projects with the same unit id and different status or run events give separate waiting times, attempts and rework counts. Decision in docs/requirements-decisions.md ('Several projects in one journal'): unit statuses are keyed by project and unit id. Existing checks must not be weakened."""
+
+# ---------- cut of U-898 by the center: over size: 213 lines. U-898 dropped; its draft is on unit/U-898.
+
+[[unit]]
+id = "U-1169"
+item = "P-036"
+title = "the tip of a remote unit folder is read in the judge repository"
+deps = ["U-1142"]
+files = ["crates/kapel/src/remotehandin.rs", "crates/kapel/src/remoteclone.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-058, R-077, R-015. New module kapel remotehandin.rs, from the draft: fetch_judge_tip(remote, unit, base) -> Result<HandInRead, String> as the first half of the draft's fetch_remote_tip: name and base checks (use remoteclone plain_name; make it pub(crate) if needed), every device git with the judge as repository and GIT_NO_LAZY_FETCH=1, ls-remote --symref of the folder HEAD (WrongBranch unless it shows the unit branch), tip equal to base is NoCommit, fetch into the judge, rev-parse equal to the listed tip, merge-base --is-ancestor (1 is WrongBranch, else error), the tip must be a hex commit id before it is used; returns Commit(tip). It does not touch the core. Tests (unix) with the stand-in ssh fixture of remoteclone tests (make the fixture shareable with pub(crate) in a cfg(test) module if needed): no commit; a commit is Commit(tip); another branch is WrongBranch; a history not on base is WrongBranch."""
+
+[[unit]]
+id = "U-1170"
+item = "P-036"
+title = "the hand-in commit of a remote folder reaches the core repository"
+deps = ["U-1169"]
+files = ["crates/kapel/src/remotehandin.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-058, R-077. In remotehandin.rs add, from the draft: fetch_remote_tip(remote, repo, scratch, unit, base): fetch_judge_tip, then for Commit(tip): on the device `git -C <judge> bundle create -q - <base>..refs/heads/unit/<unit>`; write the bytes to a new file in scratch (removed afterwards, also on error); on the core `git -C repo fetch -q --no-tags <file> +refs/heads/unit/<unit>:refs/heads/unit/<unit>`; the core branch must then be exactly the tip, else error. Other answers pass through. Test: a commit made in the remote folder arrives in the core repository at the tip, the scratch file is gone."""
+
+# ---------- cut of U-907 by the center: over size: 162 lines. U-907 dropped; its draft is on unit/U-907.
+
+[[unit]]
+id = "U-1171"
+item = "P-036"
+title = "the sandbox prefix of a remote Linux device"
+deps = ["U-906", "U-1142"]
+files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-077, R-053. New module kapel remoterun.rs, from the draft: sandbox_prefix(remote, folder) -> Option<String>: ask the device its home (printf %s of HOME), make cargo home <root>/<project>.cargo and build <root>/<project>.build with mkdir -p, build sandbox_words, and run `timeout -k 5 30 <wrap> true` through linux_script; unless it exits 0 the answer is None (never unsandboxed); otherwise the quoted wrap words ready to precede a command. Any ssh error is None. Tests (unix) with a stand-in ssh that answers by the content of the command: a good sandbox gives the prefix; a failing probe gives None; a lost connection gives None; the probe is sent before anything else runs."""
+
+[[unit]]
+id = "U-1172"
+item = "P-036"
+title = "a run step on a remote Linux device under its limiter"
+deps = ["U-1171"]
+files = ["crates/kapel/src/remoterun.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-064, R-067. In remoterun.rs add, from the draft, run_step(remote, folder, step) -> Option<i32> with the outcome rules of kapel-runs local.rs exit_of: timeout_secs 0 is None; sandbox_prefix else None; a heavy step gets the device's limiter prefix first: `<limiter...> timeout -k 5 <secs> <wrap> bash -c <run>`, quoted through linux_script, run from the folder; ssh limit is the timeout plus 120 s; None for an ssh error, 124, 129..=192 and the busy code when the limiter was used. Tests with the same kind of stand-in: green and red; 124 and a signal code; busy code; the limiter words come first only for a heavy step; zero timeout sends nothing."""

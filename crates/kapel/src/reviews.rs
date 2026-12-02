@@ -246,6 +246,7 @@ mod tests {
         GateRun {
             gate: green(),
             prepare_output: None,
+            crashed: Vec::new(),
         }
     }
 
@@ -298,6 +299,7 @@ mod tests {
                 std::thread::spawn(|| GateRun {
                     gate: green(),
                     prepare_output,
+                    crashed: Vec::new(),
                 })
             };
             while reviews.pending["U-1"].gate.is_none() {

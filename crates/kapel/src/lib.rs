@@ -1,5 +1,6 @@
 //! Library of the `kapel` program: what the binary drives.
 
+pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
 pub mod detach;
@@ -28,6 +29,9 @@ pub mod stop;
 pub mod turns;
 pub mod unitdirs;
 pub mod usage;
+pub mod wire_basereview;
 pub mod wire_health;
 pub mod wire_register;
 pub mod wire_secrets;
+pub mod wire_skeleton;
+pub mod wire_steps;

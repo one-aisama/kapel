@@ -1,8 +1,9 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
 use crate::cleaning::Cleaner;
+use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
-use kapel_core::server::{serve, serve_ticking};
+use kapel_core::server::serve_ticking;
 use kapel_metrics::settings::Settings;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
@@ -26,10 +27,13 @@ pub fn serve_loop(
     every: Duration,
     driver: Option<Driver>,
 ) -> io::Result<()> {
-    let Some(mut driver) = driver else {
-        return serve(core, socket, stop);
-    };
-    serve_ticking(core, socket, stop, every, move |core| report(&driver.turn(core)))
+    let (mut driver, mut watch) = (driver, HealthWatch::default());
+    serve_ticking(core, socket, stop, every, move |core| {
+        health_tick(core, &mut watch);
+        if let Some(driver) = driver.as_mut() {
+            report(&driver.turn(core));
+        }
+    })
 }
 
 /// Prints to stderr, one line each, what a turn could not do or leaves to the center.

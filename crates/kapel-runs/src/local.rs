@@ -106,6 +106,15 @@ pub struct GateRun {
     pub gate: Gate,
     /// The end of the output of a prepare that failed with an exit code.
     pub prepare_output: Option<String>,
+    /// Steps that were killed by a signal or could not be executed or found.
+    pub crashed: Vec<Crashed>,
+}
+
+/// A step whose process crashed (R-117); the gate result does not change because of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crashed {
+    pub step: String,
+    pub exit: i32,
 }
 
 /// [`run_gate_in`], with the output of a failed prepare. With a project store, failures in a
@@ -116,6 +125,7 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
     let mut run = GateRun {
         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
         prepare_output: None,
+        crashed: Vec::new(),
     };
     if steps.is_empty() {
         return run;
@@ -134,7 +144,7 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
         return run;
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
-        result.exit = exit_of(folder, step, limiter, sandbox);
+        result.exit = exit_of(folder, step, limiter, sandbox, &mut run.crashed);
         if result.exit != Some(0) {
             break;
         }
@@ -193,7 +203,13 @@ fn made_store(folder: &Path, sandbox: &Sandbox) -> Option<InUse> {
 }
 
 /// Exit code of one step; `None` is no result.
-fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> Option<i32> {
+fn exit_of(
+    folder: &Path,
+    step: &Step,
+    limiter: &Limiter,
+    sandbox: &Sandbox,
+    crashed: &mut Vec<Crashed>,
+) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
     }
@@ -216,6 +232,13 @@ fn exit_of(folder: &Path, step: &Step, limiter: &Limiter, sandbox: &Sandbox) -> 
         .args(["bash", "-c", &step.run]);
     let code = status_in(folder, &mut command)?.code()?;
     let busy = !prefix.is_empty() && code == limiter.busy_code;
+    // 126 and 127 are a script that cannot be executed or found; they stay red.
+    if !busy && matches!(code, 126 | 127 | 129..=192) {
+        crashed.push(Crashed {
+            step: step.name.clone(),
+            exit: code,
+        });
+    }
     // 124 is the code of a timeout; 128+N means killed by signal N, also reported by bwrap.
     (!matches!(code, 124 | 129..=192) && !busy).then_some(code)
 }
@@ -471,6 +494,34 @@ mod tests {
         unlimited.timeout_secs = 0;
         assert_eq!(exits(&folder, &[unlimited], &Limiter::default()), [None]);
         assert!(!folder.0.join("ran").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_killed_by_a_signal_is_reported_as_crashed() -> std::io::Result<()> {
+        let folder = Folder::new("crashed")?;
+        let killed = step("kill -9 $$", false);
+        let run = run_gate_report(
+            &folder.0,
+            std::slice::from_ref(&killed),
+            &Limiter::default(),
+            &Sandbox::default(),
+        );
+        assert_eq!(run.gate.steps[0].exit, None);
+        assert_eq!(
+            run.crashed,
+            [Crashed {
+                step: killed.name,
+                exit: 137
+            }]
+        );
+        let mut slow = step("sleep 20", false);
+        slow.timeout_secs = 1;
+        for plain in [step("exit 1", false), slow] {
+            let run = run_gate_report(&folder.0, &[plain], &Limiter::default(), &Sandbox::default());
+            assert!(run.crashed.is_empty());
+        }
         Ok(())
     }
 
