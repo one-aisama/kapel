@@ -29,7 +29,12 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("unused_build_days", 7),
     // Seconds a gate step may run when the project declares no longest time (placeholder, refinable by metrics).
     ("gate_check_timeout_secs", 600),
+    // Seconds a run may wait before it is raised in the order (R-066).
+    ("run_aging_secs", 600),
 ];
+
+/// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
+pub const PROJECT_WEIGHT_PREFIX: &str = "project_weight_";
 
 /// List settings: known names with no built-in default; the project's system sets the value (R-106).
 pub const LIST_SETTINGS: &[&str] = &["required_systems"];
@@ -112,7 +117,8 @@ impl Settings {
 
     /// Current value; `None` for an unknown name.
     pub fn get(&self, name: &str) -> Option<u64> {
-        self.values.get(name).copied()
+        let weight = name.starts_with(PROJECT_WEIGHT_PREFIX).then_some(1);
+        self.values.get(name).copied().or(weight)
     }
 
     /// Built-in default; `None` for an unknown name.
