@@ -32,6 +32,7 @@ pub mod failure;
 pub mod freshtree;
 pub mod fullrun;
 mod gated;
+pub mod gatefp;
 pub mod gatepath;
 pub mod gateresult;
 pub mod giveout;
