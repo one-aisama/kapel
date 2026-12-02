@@ -79,7 +79,10 @@ mod tests {
         let states = [JobState::Active, JobState::Queued, JobState::Done, JobState::Failed];
         let keys = ["active", "queued", "done", "failed"];
         for (state, key) in states.into_iter().zip(keys) {
-            assert_eq!(state.label(), t(&format!("common.job_{key}")));
+            let key = format!("common.job_{key}");
+            assert_eq!(state.label(), t(&key));
+            // `t()` returns the key itself when the locale lacks it.
+            assert_ne!(state.label(), key);
         }
         assert_eq!(states.map(JobState::live), [true, true, false, false]);
         assert!(Empty.machines().is_empty() && Empty.jobs().is_empty());
