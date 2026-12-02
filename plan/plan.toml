@@ -14498,7 +14498,7 @@ what = """R-060..R-068, R-115. New module devdesk.rs: `pub struct DeviceDesk { p
 id = "U-1250"
 item = "P-047"
 title = "the driver asks the desk before it starts a line, the serve loop builds the desk"
-deps = ["U-1249"]
+deps = ["U-1271"]
 files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -14705,3 +14705,25 @@ files = ["crates/kapel/tests/owner_answer.rs"]
 size = 90
 check = "cargo test -p kapel --test owner_answer"
 what = """R-139, R-124: new test file crates/kapel/tests/owner_answer.rs: a served core with a hosted stand-in claude session that asks for a permission; the client link sends Action::Answer for notification session/<number> with Reply::Allow over the socket; the stand-in receives the allow; the journal holds the permission answered event; the same answer sent twice is refused the second time. Use the stand-in claude of the existing end-to-end tests of crates/kapel/tests. No product code change unless the test shows a defect (then report it in the unit summary)."""
+
+# ---------- cut of U-1249 by the center: SC-81: the desk draft is 192 lines, over the limit of 150. U-1249 dropped; its draft is on unit/U-1249.
+
+[[unit]]
+id = "U-1270"
+item = "P-047"
+title = "the device desk: open and the upkeep tick (pool, list, beats, loss)"
+deps = ["U-1238", "U-1239", "U-1240", "U-1241", "U-1242", "U-1243", "U-1244"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-060, R-063, R-115. New module devdesk.rs with `pub enum Verdict { Free, Waits(WaitReason) }`, `pub struct DeviceDesk` (pool, mirror, beater, waits, inbox, alive, project) and `open(core, project, alive)` (confirm_local, DevicePool::rebuild, RunMirror::from_events, Inbox from the journal's waiting items). `tick(core, settings, now) -> Result<Verdict, CoreError>` does ONLY the upkeep in this part: rebuild the pool from the journal and carry last_seen across the rebuild (a rebuild resets it to the journal time, so a live device would be swept as silent), mirror.follow, Beater::tick (setting device_probe_secs, default 30), devloss::sweep (setting device_silent_secs, default 120; zero is an error), then return Verdict::Free; the decision step comes in the next part (leave a clear place for it). Tests: a fresh desk is Free; a silent device is lost after the threshold and its going run is waiting again; a restart (open again on the same journal) gives the same pool and list. Draft: the dropped unit's code is on branch unit/U-1249 (`git show unit/U-1249:crates/kapel/src/devdesk.rs`); take only this part."""
+
+[[unit]]
+id = "U-1271"
+item = "P-047"
+title = "the device desk decides the next line: placement and one wait with its reason"
+deps = ["U-1270"]
+files = ["crates/kapel/src/devdesk.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-067, R-068, R-072. In devdesk.rs add the decision step to tick: the waiting runs of the mirror ordered by runorder (rule from settings), `runplace::first_to_start` over the pool's views; Go -> `waits.cleared`, Free; Wait(reason, need) -> `waits.note(...)` (one run_waits event, an inbox item for NoDevice) and Verdict::Waits(reason); no waiting run at all -> Free (a line start queues its own run; the desk only holds a start back when every device is busy or none fits). The desk starts nothing itself. Test: with the only device busy by load a queued run gives Waits(Busy) on two ticks and exactly one run_waits event. Draft: the dropped unit's code is on branch unit/U-1249 (`git show unit/U-1249:crates/kapel/src/devdesk.rs`, function decide); take only this part."""
