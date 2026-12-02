@@ -1,5 +1,7 @@
 //! `kapel serve`: the build driver of a project folder (R-010, R-106, R-133).
 
+use crate::centerdesk::CenterDesk;
+use crate::centerlaunch::CenterParts;
 use crate::devcheck::check_local_device;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
@@ -89,6 +91,20 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
     let host = Arc::new(Host::new()?);
     let known_requirements = known_requirements(&requirements);
+    let stop = settings.get("usage_stop_percent").unwrap_or(99);
+    let desk = file.roles.center.is_some().then(|| {
+        let parts = CenterParts {
+            repo: repo.clone(),
+            units: units.clone(),
+            project: file.clone(),
+            plan: plan.clone(),
+            requirements: requirements.clone(),
+            claude: claude.clone(),
+            host: host.clone(),
+            pin: pin.clone(),
+        };
+        CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
+    });
     let parts = HarnessParts {
         repo: repo.clone(),
         units: units.clone(),
@@ -102,7 +118,7 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
     let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
     let harness = LocalHarness::new(parts, next);
     let executor = SessionExecutor::new(harness, name.clone(), plan.clone(), rules, None);
-    let feed = LocalFeed::new(FeedParts {
+    let mut feed = LocalFeed::new(FeedParts {
         repo,
         units,
         project: file,
@@ -111,6 +127,9 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         limiter,
         assumed,
     });
+    if let Some(desk) = desk {
+        feed = feed.with_center(desk);
+    }
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,

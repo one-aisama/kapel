@@ -20,6 +20,7 @@ use kapel_wire::systemchecks::system_checks;
 use kapel_wire::unitclone::read_hand_in;
 use serde_json::{Value, json};
 
+use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
@@ -58,6 +59,8 @@ pub struct LocalFeed {
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
     resume: Resume,
+    center: Option<CenterDesk>,
+    reading: Option<UsageReading>,
 }
 
 impl LocalFeed {
@@ -72,7 +75,15 @@ impl LocalFeed {
             merge: None,
             held: HashSet::new(),
             resume: Resume::default(),
+            center: None,
+            reading: None,
         }
+    }
+
+    /// Lets the center desk answer the units that wait for the center.
+    pub fn with_center(mut self, desk: CenterDesk) -> Self {
+        self.center = Some(desk);
+        self
     }
 
     /// Where an owner action writes what this run must stop.
@@ -193,6 +204,7 @@ impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
         self.resume.reading(reading.as_ref());
+        self.reading = reading;
         reading
     }
 
@@ -208,7 +220,17 @@ impl Feed for LocalFeed {
                         event.unit = Some(tag.unit.clone());
                         write(core, event);
                     }
-                    if let Incoming::Result { is_error, text, .. } = &line
+                    if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
+                        && tag.record.role == Role::Center
+                    {
+                        for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
+                            if let Signal::Rework { unit } = &signal {
+                                self.held.remove(unit);
+                            }
+                            signals.push(signal);
+                        }
+                    } else if let Incoming::Result { is_error, text, .. } = &line
+                        && tag.record.role != Role::Center
                         && !self.finished.contains(&tag.record.number)
                         && !self.stopped.contains(&tag.record.number)
                     {
@@ -230,6 +252,11 @@ impl Feed for LocalFeed {
                         self.abandoned(core, &tag, &mut signals);
                     }
                 }
+                Seen::Closed(why) if tag.record.role == Role::Center => {
+                    if let Some(desk) = &mut self.center {
+                        desk.dropped(core, &tag.record.number, why);
+                    }
+                }
                 // The archive already ended the line of a stopped executor; a stopped reviewer is dropped.
                 Seen::Closed(_) if tag.record.role != Role::Reviewer && self.stopped.contains(&tag.record.number) => {
                     self.finished.insert(tag.record.number);
@@ -248,6 +275,9 @@ impl Feed for LocalFeed {
             spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
         }));
         signals.extend(self.merges(core));
+        if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
+            desk.advance(core, reading);
+        }
         signals
     }
 
