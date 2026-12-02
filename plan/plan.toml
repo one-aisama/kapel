@@ -11117,7 +11117,7 @@ what = """src/data/processes.rs: JobState {Active, Queued, Done, Failed} with la
 id = "U-936"
 item = "P-038"
 title = "TUI page registry with one stub per page"
-deps = ["U-935", "U-926"]
+deps = ["U-1234", "U-926"]
 files = ["crates/kapel-tui/src/pages/", "crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -14300,3 +14300,35 @@ files = ["Cargo.lock"]
 size = 5
 check = "cargo test -p kapel-pages"
 what = """U-985 added kapel-device to crates/kapel-pages/Cargo.toml but Cargo.lock was not committed with it, so a cargo run in the main folder rewrites Cargo.lock and the merge program refuses the dirty folder. Run cargo (offline) in the unit worktree so Cargo.lock gets the line "kapel-device" in the dependencies of the kapel-pages package, and commit Cargo.lock only. No code change. Test: cargo test -p kapel-pages passes and git status shows no change to Cargo.lock after it."""
+
+# ---------- cut of U-935 by the center: over the size limit (273 lines, limit 150). U-935 dropped; its draft is on unit/U-935.
+
+[[unit]]
+id = "U-1232"
+item = "P-038"
+title = "TUI processes data types: JobState, Job, Machine and ProcessSource"
+deps = ["U-1221"]
+files = ["crates/kapel-tui/src/data/processes.rs", "crates/kapel-tui/src/data/mod.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """New src/data/processes.rs (module in src/data/mod.rs): JobState {Active, Queued, Done, Failed} with label() (locale key in common ru and en files) and live(); Job {id, project, what, device, state, time text, session: Option<String id>, merge: bool}; Machine {name, busy, slots, mem_used_gb, mem_total_gb, cpu_percent, withdrawn}; trait ProcessSource: machines(), jobs() with empty defaults. Test: JobState live and label. Template: the agreed clickable mock, READ ONLY, folder design/tui-mock two levels above the folder that holds reqs.py (src/data.rs Job, Device). Same kapel-tui rules as the earlier units of P-038 (texts are locale keys in both files, no Cyrillic, no unwrap/expect/panic outside tests, English generic sample names, string ids). Draft: the dropped unit's code is on branch unit/U-935 (`git show unit/U-935:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1233"
+item = "P-038"
+title = "TUI sample machines and jobs"
+deps = ["U-1232"]
+files = ["crates/kapel-tui/src/sample/processes.rs", "crates/kapel-tui/src/sample/mod.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """New src/sample/processes.rs (module in src/sample/mod.rs): the template's three machines and its jobs in English with generic device names (desk-linux, console-linux, laptop-windows); busy counts the active jobs of a machine; implement ProcessSource for the sample source. Test: busy slots follow the active jobs. Draft: the dropped unit's code is on branch unit/U-935 (`git show unit/U-935:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1234"
+item = "P-038"
+title = "TUI sample background count of the work area from the jobs"
+deps = ["U-1233"]
+files = ["crates/kapel-tui/src/sample/work.rs", "crates/kapel-tui/src/sample/processes.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """In src/sample/work.rs the sample background() of the work area counts the sample jobs (merges counted apart from jobs), through a function of src/sample/processes.rs. Test: background counts merges apart from jobs. Draft: the dropped unit's code is on branch unit/U-935 (`git show unit/U-935:<path>`); take only this part."""
