@@ -17,5 +17,6 @@ pub mod record;
 pub mod replay;
 pub mod replayguard;
 pub mod store;
+pub mod switch;
 pub mod system;
 pub mod view;
