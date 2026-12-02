@@ -36,6 +36,8 @@ struct Pending {
     base: String,
     thread: Option<JoinHandle<GateRun>>,
     gate: Option<Gate>,
+    /// The package version of the unit's system when the gate started.
+    version: Option<u32>,
     /// The reviewer's number, whether it passed the commit, and its reasons.
     answer: Option<(String, bool, String)>,
     /// Whether the second reviewer of weakened tests was asked for, and its verdict and reasons.
@@ -56,6 +58,7 @@ impl Reviews {
             base: base.to_owned(),
             thread: None,
             gate: None,
+            version: None,
             answer: None,
             asked: false,
             second: None,
@@ -130,7 +133,10 @@ impl Pending {
         }
         if self.gate.is_none() {
             match self.thread.take() {
-                None => self.thread = Some(spawn(core.events_after(0), unit, &self.commit)),
+                None => {
+                    self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
+                    self.thread = Some(spawn(core.events_after(0), unit, &self.commit));
+                }
                 Some(thread) if thread.is_finished() => {
                     let run = thread.join().map_err(|_| "the gate thread panicked")?;
                     if let Some(output) = run.prepare_output {
@@ -139,6 +145,7 @@ impl Pending {
                         event.commit = Some(self.commit.clone());
                         record(core, event);
                     }
+                    crate::wire_guard::record_crashes(core, ctx.project, unit, self.version, &run.crashed);
                     crate::wire_help::record_triggers(core, ctx.project, &run.gate);
                     self.gate = Some(run.gate);
                 }
@@ -400,6 +407,76 @@ mod tests {
         temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
         let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _, _| std::thread::spawn(green_run));
         assert_eq!(signals, [Signal::NoHandIn { unit: "U-1".into() }]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_crashed_system_check_is_recorded_and_the_unit_is_not_passed() -> R {
+        use kapel_env::change::Actor;
+        use kapel_env::package::{Package, Version};
+        use kapel_runs::local::Crashed;
+        use kapel_system::{edit::Edit, record::Author, system::System};
+        use kapel_wire::systemword::{Asked, change_system, create_system};
+        let (mut temp, mut reviews) = (Temp::new("crash")?, handed_in());
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package,
+        };
+        create_system(&mut temp.1, asked, web).map_err(|e| format!("{e:?}"))?;
+        change_system(&mut temp.1, asked, "web", &Edit::SetLogic("worse".into()), "tweak")
+            .map_err(|e| format!("{e:?}"))?;
+        let given = json!({"seq": 0, "kind": "unit_given_out", "project": "p", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        temp.1.record(serde_json::from_value(given)?)?;
+        temp.hand_in()?;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| {
+            std::thread::spawn(|| GateRun {
+                gate: Gate {
+                    steps: vec![StepResult {
+                        name: "system check style".into(),
+                        exit: Some(-9),
+                    }],
+                },
+                prepare_output: None,
+                crashed: vec![Crashed {
+                    step: "system check style".into(),
+                    exit: -9,
+                }],
+            })
+        };
+        while reviews.pending["U-1"].gate.is_none() {
+            reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        let kinds: Vec<_> = temp.1.events_after(0).iter().map(|r| r.event().kind.clone()).collect();
+        assert!(kinds.contains(&"guard_crashed".to_owned()));
+        assert!(kinds.contains(&"package_restored".to_owned()));
+        assert_ne!(reviews.pending["U-1"].gate, Some(green()));
         Ok(())
     }
 
