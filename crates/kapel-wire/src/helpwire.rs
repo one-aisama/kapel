@@ -1,11 +1,15 @@
 //! Check triggers and "did not help" marks in the journal; no inbox item is made (R-089, R-097).
 
 use crate::base::draft_in;
+use crate::systemword::systems_from_journal;
 use kapel_core::core::{Core, CoreError};
-use kapel_env::helpcount::{CheckStats, MarkError};
-use kapel_journal::Recorded;
+use kapel_env::change::Actor;
+use kapel_env::class::ElementKind;
+use kapel_env::helpcount::{CheckStats, DEFAULT_LIMIT_PERCENT, MarkError, Verdict, evaluate};
+use kapel_journal::{Recorded, Who};
 use kapel_metrics::kind::{CHECK_MARKED, CHECK_TRIGGERED};
 use kapel_model::Role;
+use kapel_system::record::Author;
 use serde_json::json;
 
 /// Why a mark was not recorded.
@@ -13,6 +17,8 @@ use serde_json::json;
 pub enum HelpError {
     Mark(MarkError),
     Journal(CoreError),
+    /// The systems in the journal could not be replayed or the element could not be switched off.
+    Switch(String),
 }
 
 /// Records that the check ran and found something.
@@ -31,19 +37,7 @@ pub fn mark_not_helped(
     role: Role,
     cause: Option<u64>,
 ) -> Result<(), HelpError> {
-    let of_project: Vec<Recorded> = core
-        .events_after(0)
-        .iter()
-        .filter(|r| r.event().project == project)
-        .cloned()
-        .collect();
-    let counts = kapel_metrics::check_counts(&of_project);
-    let count = |names: &[String]| u32::try_from(names.iter().filter(|n| *n == check).count()).unwrap_or(u32::MAX);
-    let mut stats = CheckStats {
-        triggers: count(&counts.triggers),
-        not_helped: count(&counts.marks),
-        marks: vec![],
-    };
+    let mut stats = stats_of(core, project, check);
     stats.mark_not_helped(reason).map_err(HelpError::Mark)?;
     let mut marked = draft_in(
         project,
@@ -53,13 +47,77 @@ pub fn mark_not_helped(
         json!({"check": check, "reason": reason}),
     );
     marked.cause = cause;
-    core.record(marked).map(drop).map_err(HelpError::Journal)
+    core.record(marked).map_err(HelpError::Journal)?;
+    judge(core, project, check, DEFAULT_LIMIT_PERCENT)
+}
+
+/// The triggers and marks of one check in the journal of one project.
+fn stats_of(core: &Core, project: &str, check: &str) -> CheckStats {
+    let of_project: Vec<Recorded> = core
+        .events_after(0)
+        .iter()
+        .filter(|r| r.event().project == project)
+        .cloned()
+        .collect();
+    let counts = kapel_metrics::check_counts(&of_project);
+    let count = |names: &[String]| u32::try_from(names.iter().filter(|n| *n == check).count()).unwrap_or(u32::MAX);
+    CheckStats {
+        triggers: count(&counts.triggers),
+        not_helped: count(&counts.marks),
+        marks: vec![],
+    }
+}
+
+/// After a mark: a quality check above the limit is switched off with a record; a security check and a
+/// check already disabled are left alone for now (R-089).
+pub fn judge(core: &mut Core, project: &str, check: &str, limit_percent: u32) -> Result<(), HelpError> {
+    let stats = stats_of(core, project, check);
+    let mut store = systems_from_journal(core.events_after(0)).map_err(|e| HelpError::Switch(format!("{e:?}")))?;
+    let found = store.names().into_iter().find_map(|name| {
+        let entry = store.get(name)?;
+        let mut elements = entry.system().package.elements.iter();
+        let element = elements.find(|e| e.id == check && e.kind == ElementKind::Check && e.enabled)?;
+        Some((name.to_string(), element.clone()))
+    });
+    let Some((system, element)) = found else {
+        return Ok(());
+    };
+    let record = match evaluate(&element, &stats, limit_percent) {
+        Verdict::Fine => return Ok(()),
+        Verdict::SecurityProtected { .. } => return Ok(()),
+        Verdict::SwitchOff { record } => {
+            let who = Who {
+                role: Role::Center,
+                session: Some(check.to_string()),
+                env: None,
+                model: None,
+            };
+            let author = Author::new(who.clone()).map_err(|e| HelpError::Switch(format!("{e:?}")))?;
+            let changed = store.switch_element(&system, check, false, &Actor::Center, "check did not help", &author);
+            let draft = changed.map_err(|e| HelpError::Switch(format!("{e:?}")))?;
+            let seq = core.next_seq().map_err(HelpError::Journal)?;
+            core.append(draft.into_event(seq, project))
+                .map_err(HelpError::Journal)?;
+            record
+        }
+    };
+    let draft = draft_in(project, &record.kind, Role::Program, None, record.data);
+    core.record(draft).map(drop).map_err(HelpError::Journal)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projectlife::switch_project_system;
+    use crate::systemchecks::system_checks;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_project::systemuse::given_out_event;
+    use kapel_system::system::System;
 
     fn kinds(core: &Core) -> Vec<&str> {
         core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect()
@@ -92,6 +150,90 @@ mod tests {
         let none = mark_not_helped(&mut core, "kapel", "leaks", "noise", Role::Center, None);
         assert!(matches!(none, Err(HelpError::Mark(MarkError::MoreMarksThanTriggers))));
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    /// A journal with system "web" holding one quality check, triggered 100 times and marked `marks` times.
+    fn core_with_check(name: &str, marks: u32) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("helpwire", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let element = Element {
+            id: "style".into(),
+            kind: ElementKind::Check,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "run style".into(),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![element],
+            docs: vec![],
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: package.clone(),
+        };
+        let who = Who {
+            role: Role::Center,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who.clone()).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
+        let reg = register(1, "kapel", ProjectKind::New, &package);
+        let owner = Who {
+            role: Role::Owner,
+            ..who
+        };
+        core.record(registration_event(&reg.map_err(|e| format!("{e:?}"))?, owner.clone())?)?;
+        switch_project_system(&mut core, "kapel", owner, "web").map_err(|e| format!("{e:?}"))?;
+        let given = given_out_event("kapel", "U-1", core.events_after(0)).ok_or("no record")?;
+        core.record(given)?;
+        for _ in 0..100 {
+            record_trigger(&mut core, "kapel", "style")?;
+        }
+        for _ in 0..marks {
+            mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok((dir, core))
+    }
+
+    fn count(core: &Core, kind: &str) -> usize {
+        kinds(core).iter().filter(|k| **k == kind).count()
+    }
+
+    #[test]
+    fn eleven_marks_of_a_hundred_switch_a_quality_check_off_with_a_record() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = core_with_check("eleven", 10)?;
+        mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(count(&core, "check_switched_off"), 1);
+        assert!(system_checks("kapel", "U-1", core.events_after(0))?.is_empty());
+        judge(&mut core, "kapel", "style", DEFAULT_LIMIT_PERCENT).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(count(&core, "check_switched_off"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn ten_marks_of_a_hundred_do_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = core_with_check("ten", 9)?;
+        mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(count(&core, "check_switched_off"), 0);
+        assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
         Ok(())
     }
 }
