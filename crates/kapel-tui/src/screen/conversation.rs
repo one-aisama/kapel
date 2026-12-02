@@ -114,7 +114,7 @@ fn prose(out: &mut Vec<Spans>, mark: &str, text: &str, w: usize, mark_style: Sty
 mod tests {
     use super::*;
     use crate::sample::Sample;
-    use crate::source::{Offline, Source};
+    use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
