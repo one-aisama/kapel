@@ -37,12 +37,12 @@ pub struct DeviceDesk {
     waits: Waits,
     alive: Box<dyn Alive + Send>,
     project: String,
+    sessions: Option<String>,
 }
 
 impl DeviceDesk {
-    /// Confirms the local device, then takes the pool, the run list and the open questions from the journal.
+    /// Takes the pool, the run list and the open questions from the journal.
     pub fn open(core: &mut Core, project: &str, alive: Box<dyn Alive + Send>) -> Result<Self, CoreError> {
-        DevicePool::confirm_local(core)?;
         let events = core.events_after(0);
         let mut inbox = Inbox::default();
         for item in waiting_from_events(events).iter().filter(|w| w.project == project) {
@@ -61,7 +61,14 @@ impl DeviceDesk {
             waits: Waits::default(),
             alive,
             project: project.to_owned(),
+            sessions: None,
         })
+    }
+
+    /// R-062: names the device the sessions run on; while it is not in the pool every tick holds the line.
+    pub fn sessions_on(mut self, device: &str) -> Self {
+        self.sessions = Some(device.to_owned());
+        self
     }
 
     /// One round: the pool from the journal, the run list, the sign of life, the device loss and the next start.
@@ -76,6 +83,10 @@ impl DeviceDesk {
         let probe = settings.get("device_probe_secs").unwrap_or(30);
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
+        let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
+        if self.sessions.as_ref().is_some_and(absent) {
+            return Ok(Verdict::Waits(WaitReason::NoDevice));
+        }
         self.decide(core, settings, now)
     }
 
@@ -177,6 +188,28 @@ mod tests {
         assert_eq!(desk.tick(&mut core, &settings, LATE)?, Verdict::Free);
         assert_eq!(desk.tick(&mut core, &settings, LATE + 10)?, Verdict::Free);
         assert_eq!(vanished(&core), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unconfirmed_session_device_holds_the_line_until_it_is_confirmed() -> R {
+        let mut core = journal("session")?;
+        let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+        let data = json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, data))?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.sessions_on("local");
+        let settings = Settings::default();
+        let before = core.events_after(0).len();
+        let held = desk.tick(&mut core, &settings, 5)?;
+        assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
+        assert_eq!(core.events_after(0).len(), before);
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
         Ok(())
     }
 

@@ -68,7 +68,7 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         let driver = crate::remoteserve::remote_driver(core, project, &device)?;
         let config = local_config_text(&|name| std::env::var(name).ok())?;
         let devices = parse_ssh_devices(&config).map_err(named("the ssh devices of the local config"))?;
-        return with_device_desk(core, driver, &name, Box::new(SshAlive { devices }));
+        return with_device_desk(core, driver, &name, Box::new(SshAlive { devices }), None);
     }
     if cfg!(windows) {
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
@@ -87,7 +87,7 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))?;
     check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
-    with_device_desk(core, driver, &name, Box::new(LocalAlive))
+    with_device_desk(core, driver, &name, Box::new(LocalAlive), Some("local"))
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
@@ -96,8 +96,12 @@ fn with_device_desk(
     driver: Driver,
     name: &str,
     alive: Box<dyn Alive + Send>,
+    sessions: Option<&str>,
 ) -> Result<Driver, String> {
-    let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    let mut desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    if let Some(device) = sessions {
+        desk = desk.sessions_on(device);
+    }
     Ok(driver.with_desk(desk))
 }
 
