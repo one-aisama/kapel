@@ -293,10 +293,25 @@
 | `crates/kapel-tui/src/draw/widgets.rs` | Small drawing helpers shared by the screens: text fitting, clipped writes and key hints (R-121). |
 | `crates/kapel-tui/src/draw/window.rs` | Window rectangle and frame (R-121, R-129). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
+| `crates/kapel-tui/src/pages/device.rs` | Stub of the device page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/device_new.rs` | The state of the new device form. |
 | `crates/kapel-tui/src/pages/folders.rs` | The state of the folder browser state. |
+| `crates/kapel-tui/src/pages/harness.rs` | Stub of the harness page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/harness_new.rs` | Stub of the harness_new page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
 | `crates/kapel-tui/src/pages/newproject.rs` | The state of the new project draft. |
+| `crates/kapel-tui/src/pages/notices.rs` | Stub of the notices page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/pick.rs` | Stub of the link and device pick pages; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/processes.rs` | Stub of the processes page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/projects.rs` | Stub of the projects page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/quit.rs` | Stub of the quit page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/sessions.rs` | Stub of the sessions page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/settings.rs` | Stub of the settings page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/switch.rs` | Stub of the switch page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/system.rs` | Stub of the system page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/system_picker.rs` | Stub of the system_picker page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/systems.rs` | Stub of the systems page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/work.rs` | Stub of the work page; its content comes in a later unit. |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
 | `crates/kapel-tui/src/sample/cardinfo.rs` | Sample information of the project card: folders, tokens, links and systems. |
 | `crates/kapel-tui/src/sample/devices.rs` | Sample data of the devices. |
