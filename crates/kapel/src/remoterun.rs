@@ -67,9 +67,11 @@ pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
 /// fetch of its dependencies. `false` if it cannot be asked or does not succeed.
 fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
     let cargo = format!("{}/{}.cargo", remote.device.root, remote.project);
+    // From `/`, never the project: cargo and rustup read config and toolchain files of the
+    // working directory, which would run the agent's code outside the sandbox.
+    let dir = quote_sh(folder);
     let script = format!(
-        "cd {} && if test -f Cargo.toml; then L=; test -f Cargo.lock && L=--locked; CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch $L; fi",
-        quote_sh(folder),
+        "cd / && D={dir}; if test -f \"$D/Cargo.toml\"; then for n in Cargo.toml Cargo.lock target; do test -L \"$D/$n\" && exit 1; done; L=; test -f \"$D/Cargo.lock\" && L=--locked; CARGO_CACHE_RUSTC_INFO=0 CARGO_HOME={} CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_ALLOW_PROTOCOL=https:ssh timeout -k 5 600 cargo fetch --manifest-path \"$D/Cargo.toml\" $L; fi",
         quote_sh(&cargo)
     );
     let limit = Duration::from_secs(600 + SHORT_SECS);
@@ -339,6 +341,10 @@ mod tests {
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(
             log.contains("cargo fetch") && log.contains("/srv/root/proj-a.cargo"),
+            "{log}"
+        );
+        assert!(
+            log.contains("cd / &&") && log.contains("--manifest-path") && !log.contains("cd '/srv"),
             "{log}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
