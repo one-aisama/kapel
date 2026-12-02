@@ -13,6 +13,7 @@ use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
+use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
 use crate::remoteclone::RemoteRepo;
@@ -54,6 +55,9 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
     if let Some(stops) = driver.stops() {
         live = live.with_stops(stops);
+    }
+    if let Some(parts) = driver.creation() {
+        live = live.with_creation(parts);
     }
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
@@ -171,6 +175,15 @@ pub fn build_with(
         };
         CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
     });
+    // The creation session of a new project is a center; without that role it takes the executor's setting.
+    let setting = file.roles.center.as_ref().unwrap_or(&file.roles.executor);
+    let creation = CreationParts {
+        host: host.clone(),
+        claude: claude.clone(),
+        model: setting.model.clone(),
+        effort: setting.effort,
+        pin: pin.clone(),
+    };
     let parts = HarnessParts {
         repo: repo.clone(),
         units: units.clone(),
@@ -219,7 +232,7 @@ pub fn build_with(
     let stops = feed.stops();
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
-    let driver = driver.with_stops(stops);
+    let driver = driver.with_stops(stops).with_creation(creation);
     let driver = driver.with_env_check(env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }
