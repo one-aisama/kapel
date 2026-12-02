@@ -11137,7 +11137,7 @@ what = """src/app.rs: open, go, go_home, back, win, win_mut, open_session(id) (b
 id = "U-938"
 item = "P-038"
 title = "TUI screen: layout, top line and windows over the work area"
-deps = ["U-937"]
+deps = ["U-1274"]
 files = ["crates/kapel-tui/src/screen/", "crates/kapel-tui/src/mouse.rs", "crates/kapel-tui/src/lib.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -14727,3 +14727,35 @@ files = ["crates/kapel/src/devdesk.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-067, R-068, R-072. In devdesk.rs add the decision step to tick: the waiting runs of the mirror ordered by runorder (rule from settings), `runplace::first_to_start` over the pool's views; Go -> `waits.cleared`, Free; Wait(reason, need) -> `waits.note(...)` (one run_waits event, an inbox item for NoDevice) and Verdict::Waits(reason); no waiting run at all -> Free (a line start queues its own run; the desk only holds a start back when every device is busy or none fits). The desk starts nothing itself. Test: with the only device busy by load a queued run gives Waits(Busy) on two ticks and exactly one run_waits event. Draft: the dropped unit's code is on branch unit/U-1249 (`git show unit/U-1249:crates/kapel/src/devdesk.rs`, function decide); take only this part."""
+
+# ---------- cut of U-937 by the center: over the size limit (237 lines, limit 150). U-937 dropped; its draft is on unit/U-937.
+
+[[unit]]
+id = "U-1272"
+item = "P-038"
+title = "TUI navigation methods of the app"
+deps = ["U-1262"]
+files = ["crates/kapel-tui/src/app.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """In src/app.rs: open, go, go_home, back, win, win_mut, open_session(id) (becomes the work area), cur_session() -> Option<SessionInfo> (no session at all is valid, for the offline source), open_switch, switch_session(+-1), project_page(name, tab), dangerous(locale key of the confirm text) true only on the second press, say(text), title() from the crumbs. Tests with the offline source: open then back goes one level up; dangerous needs two presses. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-937 (`git show unit/U-937:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1273"
+item = "P-038"
+title = "TUI global keys: toast, confirm, help and the global shortcuts"
+deps = ["U-1272"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/lib.rs", "crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/input.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """New src/keys.rs (module in src/lib.rs) with App::handle_key: a key clears the toast and arms or drops the confirm; help closes on any key; Ctrl+C quit, Ctrl+K home, Ctrl+W notifications, Ctrl+S session picker, F1 help, Alt+arrows switch session. With a window open the keys do nothing yet; with no window open they go to a function in new src/screen/input.rs (module src/screen/mod.rs) that is empty in this unit. Test: another key resets an armed dangerous action. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-937 (`git show unit/U-937:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1274"
+item = "P-038"
+title = "TUI window keys: text entry, search, Esc order, selection and tabs"
+deps = ["U-1273"]
+files = ["crates/kapel-tui/src/keys.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """In src/keys.rs: modal_key used by handle_key when a window is open: text entry, form_key of the page, search typing, Esc order query, peek, back; arrows, Home, End, PageUp, PageDown; left, right, Tab, BackTab switch tabs and reset the selection; Enter, '/', '?', other characters go to the page action. Tests with the offline source: open and Esc one level up; tabs wrap round. Template: the agreed clickable mock, a Rust crate outside this repository, READ ONLY (never write there, never copy its Russian texts or machine names into code): folder design/tui-mock two levels above the folder that holds reqs.py, sources in its src/ (src/app.rs). Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. Draft: the dropped unit's code is on branch unit/U-937 (`git show unit/U-937:<path>`); take only this part."""
