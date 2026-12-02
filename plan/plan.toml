@@ -14658,7 +14658,7 @@ what = """R-079, R-041. In crates/kapel/src/fullrunner.rs handle an open red: a 
 id = "U-1265"
 item = "P-008"
 title = "kapel: end-to-end test of a red full run that rolls the guilty unit back"
-deps = ["U-1264"]
+deps = ["U-1283"]
 files = ["crates/kapel/tests/red_full_run.rs"]
 size = 100
 check = "cargo test -p kapel --test red_full_run"
@@ -14833,3 +14833,25 @@ files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessiontask.rs", "crates/
 size = 100
 check = "cargo test -p kapel"
 what = """R-124, R-139: the session host keeps, per live session, the questions of its oldest open request when it is a question (AskUserQuestion), and drops them when the request is answered or the session ends; Host gains `pub fn asks(&self, number: &str) -> Vec<kapel_link::Ask>` (read crates/kapel/src/host.rs, sessiontask.rs, how kapel_sessions holds an open request, and the Ask type of kapel-link); crates/kapel/src/pageslive.rs: HostLive::asks returns them. Test with the stand-in session of the host tests: after the stand-in asks, asks gives the question; after an answer it is empty. Add kapel-link as a normal dependency of crates/kapel if it is only a dev dependency, with Cargo.lock."""
+
+# ---------- cut of U-1264 by the center: SC-80c: the draft is 178 added lines, over the limit of 150. U-1264 dropped; its draft is on unit/U-1264.
+
+[[unit]]
+id = "U-1282"
+item = "P-008"
+title = "kapel: an open red snapshot is bisected and the guilty unit is recorded"
+deps = ["U-1263"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-079, R-041. In crates/kapel/src/fullrunner.rs handle an open red: a restart finds it in the journal and tries it once per process; it runs spawn_bisect and records snapshot_bisected {snapshot, unit, commit, probes}; a failed bisection records snapshot_bisect_failed, prints one stderr line and leaves the red open, so the merge queue stays stopped. A red run itself (snapshot_red) leads to this path in the next turn. No rollback in this part: after snapshot_bisected nothing more happens. One test only, on a journal with a red snapshot: the bisection event is written with the guilty unit, with the draft's test setup. Draft: the dropped unit's code is on branch unit/U-1264 (`git show unit/U-1264:crates/kapel/src/fullrunner.rs`); take only this part, without rolling, roll_back and the second test."""
+
+[[unit]]
+id = "U-1283"
+item = "P-008"
+title = "kapel: the guilty unit of a red snapshot is rolled back"
+deps = ["U-1282"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-079, R-041. In crates/kapel/src/fullrunner.rs, after snapshot_bisected run spawn_rollback and settle_rollback for the guilty unit, checked with the full steps of the other merged units; a failed rollback or a panicked rollback thread leaves rollback_failed in the journal, prints one stderr line and leaves the queue stopped. Tests: the found case now ends with fix_unit_needed and no open red; a failed bisection leaves the queue stopped and is tried once. Draft: the dropped unit's code is on branch unit/U-1264 (`git show unit/U-1264:crates/kapel/src/fullrunner.rs`); take only this part."""
