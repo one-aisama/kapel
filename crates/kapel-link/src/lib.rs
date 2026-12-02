@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod action;
 pub mod health;
+pub mod metrics;
 pub mod newproject;
 pub mod other;
 pub mod page;
@@ -13,6 +14,7 @@ pub mod work;
 
 pub use action::{Action, NewProject, Reply};
 pub use health::Health;
+pub use metrics::{MetricEntry, MetricFigure, MetricLine};
 pub use newproject::{Draft, STEPS, Step};
 pub use other::{
     Ask, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind, ProjectSettings,
