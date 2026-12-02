@@ -11599,7 +11599,7 @@ what = """R-124, R-139: new module crates/kapel-pages/src/answer.rs (kapel-word,
 id = "U-984"
 item = "P-037"
 title = "Owner actions: archive, return and switch the system of a project"
-deps = ["U-983"]
+deps = ["U-1209"]
 files = ["crates/kapel-pages/src/lifecycle.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -14034,3 +14034,25 @@ files = ["crates/kapel-wire/src/newprojectrecord.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-142. In newprojectrecord.rs add the system switch to the same batch: kapel_project::projectsystem::switch_system with the store the journal gives (crate::systemword::systems_from_journal, as crate::projectlife does), using default_package; refusal maps to CreateError::System. Test: current_system reads back after reopen; the full success test over registry, project_connections, current_system, project_folders. Shared fixtures of the test (system, package, plan) stay in one small test helper module. Draft: the dropped unit's code is on branch unit/U-1164 (`git show unit/U-1164:crates/kapel-wire/src/newprojectrecord.rs`); take only this part."""
+
+# ---------- cut of U-983 by the center: over the size limit (188 lines, limit 150). U-983 dropped; its draft is on unit/U-983.
+
+[[unit]]
+id = "U-1208"
+item = "P-037"
+title = "Owner action: answer a session permission notification"
+deps = ["U-1198"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-124, R-139: new module crates/kapel-pages/src/answer.rs (kapel-word, kapel-claude as dependencies if used). live.rs: Live gains `fn answer(&mut self, session: &str, reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal>` (default Unavailable "no live session host"). answer.rs: `pub fn answer(core: &mut Core, live: &mut dyn Live, notification: &str, reply: &kapel_link::Reply, now_ms: u64) -> Result<kapel_link::Done, Refusal>`. Only the "session/<n>" path: the session must be in group NeedsOwner (else Refused); reply Allow, Deny, Text, Answers map to OwnerReply (Yes, No, Choice are Refused); call live.answer first, then kapel_wire::session::record_permission_answered; Done.seq = that event's seq; an "inbox/<id>" notification is Refused for now. Tests use a Core on a temp journal. Test: a session permission reaches a stand-in Live and is journaled; a failing live answer journals nothing."""
+
+[[unit]]
+id = "U-1209"
+item = "P-037"
+title = "Owner action: answer an inbox notification"
+deps = ["U-1208"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-124, R-139: answer.rs: the "inbox/<id>" path: rebuild the kapel_word InboxItem from the item's inbox_item_added data (it must be open per waiting_from_events, else Refused), add it to a fresh Inbox and answer it as the owner through Inbox::answer with a WordRecorder (read kapel-word/src/authority.rs): Yes{text} -> verdict Yes; No{reason} -> verdict No with that reason as text and reason; Text{text} -> no verdict, no choice; Choice{index,text} -> that choice; other replies Refused; any AnswerError is Refused with its Debug text (a plan item change cannot be rebuilt and is Refused with that reason). Record in one core.batch: kapel_wire::word::record_word of the word and kapel_wire::inbox::record_answer. Test: a version release answered Yes gives an owner_word and inbox_item_answered and leaves the list; a second answer is refused."""
