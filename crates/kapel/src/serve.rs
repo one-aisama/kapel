@@ -6,6 +6,7 @@ use crate::devbeat::{Alive, LocalAlive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
 use crate::devjournal::record_local_check;
+use crate::devload::Meters;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
 use crate::harness::{HarnessParts, LocalHarness};
@@ -91,6 +92,7 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
+/// The desk measures the load of this device and of the ssh devices of the local config (R-067).
 fn with_device_desk(
     core: &mut Core,
     driver: Driver,
@@ -98,7 +100,9 @@ fn with_device_desk(
     alive: Box<dyn Alive + Send>,
     sessions: Option<&str>,
 ) -> Result<Driver, String> {
-    let mut desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
+    let devices = driver.ssh_devices().to_vec();
+    let mut desk = desk.with_meter(Box::new(Meters { devices }));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
     }
