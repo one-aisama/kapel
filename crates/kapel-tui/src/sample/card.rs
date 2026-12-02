@@ -1,10 +1,190 @@
 //! Sample data of the project card.
 
+use std::collections::BTreeMap;
+
 use super::Sample;
-use crate::data::card::CardSource;
+use crate::data::Refusal;
+use crate::data::card::{CardSource, Section, Structure, Work, WorkState};
+use crate::text;
 
-/// Sample state of the project card.
-#[derive(Default)]
-pub struct State {}
+/// Sample state of the project card: the structure of every project.
+pub struct State {
+    pub projects: BTreeMap<String, Structure>,
+}
 
-impl CardSource for Sample {}
+type Works<'a> = &'a [(&'a str, WorkState)];
+
+/// A section with works only; a work's id is its title in lower case with dashes.
+fn leaf(title: &str, works: Works) -> Section {
+    let work = |&(t, state): &(&str, WorkState)| Work {
+        id: t.to_lowercase().replace(' ', "-"),
+        title: t.to_owned(),
+        state,
+        note: None,
+    };
+    Section {
+        title: title.to_owned(),
+        works: works.iter().map(work).collect(),
+        ..Section::default()
+    }
+}
+
+/// A section with sub-sections only.
+fn node(title: &str, sections: Vec<Section>) -> Section {
+    Section {
+        sections,
+        ..leaf(title, &[])
+    }
+}
+
+fn done(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter().map(|&(d, n)| (d.to_owned(), n.to_owned())).collect()
+}
+
+impl Default for State {
+    fn default() -> Self {
+        use WorkState::{Active as A, Postponed as P, Waiting as W};
+        let shop = Structure {
+            parts: vec![
+                node(
+                    "Catalog",
+                    vec![leaf("Search", &[("Search by name", P)]), leaf("Product page", &[])],
+                ),
+                node(
+                    "Cart and payment",
+                    vec![
+                        leaf("Cart", &[("Keep items on repeated login", A)]),
+                        leaf("Payment", &[("Confirm a payment", A), ("Promo codes", W)]),
+                    ],
+                ),
+                leaf("Warehouse", &[("Return of goods", A), ("Stock by warehouse", W)]),
+                leaf("Notifications", &[]),
+            ],
+            done: done(&[
+                ("12.11", "Message templates"),
+                ("10.11", "Payment form"),
+                ("08.11", "Stock export"),
+            ]),
+        };
+        let crm = Structure {
+            parts: vec![
+                node(
+                    "Contacts",
+                    vec![leaf("Import", &[]), leaf("Channels", &[("Contact channels", A)])],
+                ),
+                leaf("Reports", &[("Deals report", W)]),
+            ],
+            done: done(&[("09.11", "Import from a table")]),
+        };
+        let kapel = Structure {
+            parts: vec![
+                leaf("Control window", &[("Window pages", A), ("Keys and mouse", W)]),
+                node("Environment connection", vec![leaf("Claude Code", &[])]),
+            ],
+            done: Vec::new(),
+        };
+        let named = [("shop-bot", shop), ("crm-sync", crm), ("kapel", kapel)];
+        Self {
+            projects: named.map(|(n, s)| (n.to_owned(), s)).into(),
+        }
+    }
+}
+
+/// The section that directly holds the work with this id.
+fn holder<'a>(sections: &'a mut [Section], id: &str) -> Option<&'a mut Section> {
+    for s in sections {
+        if s.works.iter().any(|w| w.id == id) {
+            return Some(s);
+        }
+        if let Some(found) = holder(&mut s.sections, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+impl Sample {
+    fn holder_of(&mut self, project: &str, work: &str) -> Result<&mut Section, Refusal> {
+        let s = self.card.projects.get_mut(project).ok_or(Refusal::NotFound)?;
+        holder(&mut s.parts, work).ok_or(Refusal::NotFound)
+    }
+
+    fn work_mut(&mut self, project: &str, work: &str) -> Result<&mut Work, Refusal> {
+        let section = self.holder_of(project, work)?;
+        section.works.iter_mut().find(|w| w.id == work).ok_or(Refusal::NotFound)
+    }
+}
+
+impl CardSource for Sample {
+    fn structure(&self, project: &str) -> Structure {
+        self.card.projects.get(project).cloned().unwrap_or_default()
+    }
+
+    fn set_work_state(&mut self, project: &str, work: &str, state: WorkState) -> Result<(), Refusal> {
+        self.work_mut(project, work)?.state = state;
+        Ok(())
+    }
+
+    fn set_owner_word(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
+        self.work_mut(project, work)?.note = Some(text.to_owned());
+        Ok(())
+    }
+
+    fn add_remark(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
+        let parts = &mut self.card.projects.get_mut(project).ok_or(Refusal::NotFound)?.parts;
+        let id = (1..)
+            .map(|n| format!("remark-{n}"))
+            .find(|id| holder(parts, id).is_none())
+            .ok_or(Refusal::NotFound)?;
+        let section = holder(parts, work).ok_or(Refusal::NotFound)?;
+        section.works.push(Work {
+            id,
+            title: text.to_owned(),
+            state: WorkState::New,
+            note: Some(text::t("card.remark_note")),
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::card::PartState;
+
+    #[test]
+    fn a_remark_lands_in_the_same_section() {
+        let mut sample = Sample::default();
+        let added = sample.add_remark("shop-bot", "confirm-a-payment", "Refund flow");
+        assert_eq!(added, Ok(()));
+        let parts = sample.structure("shop-bot").parts;
+        let payment = &parts[1].sections[1];
+        let titles: Vec<_> = payment.works.iter().map(|w| w.title.as_str()).collect();
+        assert_eq!(titles, ["Confirm a payment", "Promo codes", "Refund flow"]);
+        assert_eq!(payment.works[2].note, Some(text::t("card.remark_note")));
+    }
+
+    #[test]
+    fn a_repeated_remark_gets_its_own_id() {
+        let mut sample = Sample::default();
+        for _ in 0..2 {
+            assert_eq!(sample.add_remark("shop-bot", "promo-codes", "Promo codes"), Ok(()));
+        }
+        let set = sample.set_work_state("shop-bot", "remark-2", WorkState::Removed);
+        assert_eq!(set, Ok(()));
+        let parts = sample.structure("shop-bot").parts;
+        let states: Vec<_> = parts[1].sections[1].works.iter().map(|w| w.state).collect();
+        assert_eq!(states[2], WorkState::New);
+        assert_eq!(states[3], WorkState::Removed);
+    }
+
+    #[test]
+    fn a_state_change_shows_in_the_structure() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.structure("crm-sync").parts[0].state(), PartState::Active);
+        let set = sample.set_work_state("crm-sync", "contact-channels", WorkState::Removed);
+        assert_eq!(set, Ok(()));
+        assert_eq!(sample.structure("crm-sync").parts[0].state(), PartState::Empty);
+        assert_eq!(sample.set_owner_word("crm-sync", "deals-report", "keep"), Ok(()));
+    }
+}
