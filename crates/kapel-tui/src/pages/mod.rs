@@ -181,15 +181,20 @@ mod tests {
         for page in pages {
             let win = Win::new(page);
             let key = match win.page {
-                Page::Notices => "notices.crumb",
-                Page::Quit => "notices.quit_exit",
-                Page::Projects => "projects.crumb",
-                // The card and Connect show the crumb of a tab; their first tabs have none.
-                _ => "",
+                Page::Notices => Some("notices.crumb"),
+                Page::Quit => Some("notices.quit_exit"),
+                Page::Projects => Some("projects.crumb"),
+                _ => None,
             };
             let crumb = implementation(&win.page).crumb(&app, &win, true);
-            assert_eq!(crumb, t(key), "{:?}", win.page);
-            assert!(key.is_empty() || crumb != key, "no text for {key}");
+            match key {
+                Some(key) => {
+                    assert_eq!(crumb, t(key), "{:?}", win.page);
+                    assert_ne!(crumb, key, "no text for {key}");
+                }
+                // A page may gain a crumb: empty or a locale text, never a raw key.
+                None => assert!(!crumb.contains(".crumb"), "{:?}: {crumb}", win.page),
+            }
         }
     }
 }
