@@ -117,7 +117,7 @@ fn pinned_driver(core: &mut Core, options: ServeOptions, probed: Option<String>)
         host: host.clone(),
         pin,
     };
-    let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
+    let rules = crate::wire_rules::load_rules(&repo, &file)?.rules;
     let harness = LocalHarness::new(parts, next);
     let executor = SessionExecutor::new(harness, name.clone(), plan.clone(), rules, None);
     let mut feed = LocalFeed::new(FeedParts {
