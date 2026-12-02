@@ -11447,7 +11447,7 @@ what = """src/pages/folders.rs: shows the folder on the target device, sub-folde
 id = "U-969"
 item = "P-038"
 title = "TUI shot list of every page"
-deps = ["U-949", "U-968"]
+deps = ["U-1385", "U-968"]
 files = ["crates/kapel-tui/src/shot.rs", "crates/kapel-tui/src/shotlist.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -15907,3 +15907,25 @@ files = ["crates/kapel/src/devjournal.rs", "crates/kapel/src/remoteconnect.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """R-061, R-051. Review notes: the block that turns a DeviceCard into the data of device_added is copied in crates/kapel/src/remoteconnect.rs and crates/kapel/src/devjournal.rs. Keep one pub(crate) function (in devjournal.rs) and use it in both; the written data does not change. In the test of devjournal.rs the temp folder is not removed when an assert fails: use a drop guard."""
+
+# ---------- cut of U-949 by the center: cut before work, likely over the size limit (SC-73c). U-949 dropped; cut before work.
+
+[[unit]]
+id = "U-1384"
+item = "P-038"
+title = "TUI Russian keyboard layout mapping"
+deps = ["U-948"]
+files = ["crates/kapel-tui/src/layout.rs", "crates/kapel-tui/src/lib.rs", "locales/tui/keys.ru.toml", "locales/tui/keys.en.toml", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-128: src/layout.rs maps a character of the Russian layout to the Latin character on the same physical key, with the two rows of characters as strings in locales/tui/keys.ru.toml and keys.en.toml (identical in both; no Cyrillic in code: tests read the strings from the locale). Add the module in src/lib.rs. Tests: letters of both rows map, other characters stay. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/app.rs keys)."""
+
+[[unit]]
+id = "U-1385"
+item = "P-038"
+title = "TUI command keys work in the Russian layout"
+deps = ["U-1384"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/slash.rs", "locales/tui/keys.ru.toml", "locales/tui/keys.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-128: command keys (page actions, Ctrl combinations, command names after '/', y and n, digits stay) go through src/layout.rs in src/keys.rs and src/screen/slash.rs; text entry (input line text, search, forms, edits) keeps the typed characters. Tests on 5 pages: the page's letter keys in the Russian layout give the same result as in the Latin one; typed text is not changed. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/app.rs keys)."""
