@@ -21,7 +21,7 @@ ALLOWED_IPS = {"127.0.0.1", "0.0.0.0"}
 LOCALES = "locales/"
 
 
-def sh(cmd, heavy=False, secs=110, tries=15, pause=20):
+def sh(cmd, heavy=False, secs=240, tries=15, pause=20):  # 110 s timed out under load at ~1900 tests (2026-12-02)
     """Run a step. A heavy step with no free slot (the limiter's busy code) is tried again every `pause` seconds,
     `tries` times, so the gate itself waits a few minutes for room instead of giving no_result at once."""
     prefix, lim_env, busy = config.limiter() if heavy else ([], {}, None)
