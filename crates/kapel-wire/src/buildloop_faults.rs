@@ -1,6 +1,6 @@
 //! Tests: a journal write that fails part way through a build loop step leaves only whole batches (R-091, R-099).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use crate::buildloop::tests::StandIn;
 use crate::buildloop::{LoopError, Signal, step};
 use crate::giveout::GiveOutInputs;
@@ -150,7 +150,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
             for signal in script.by_ref().take(at) {
                 step(&mut core, &ctx, &mut executor, reading, signal).map_err(|e| format!("{e:?}"))?;
             }
-            let mut note = draft("note", Role::Program, None, json!({}));
+            let mut note = draft_in("kapel", "note", Role::Program, None, json!({}));
             note.seq = u64::MAX - n;
             core.append(note)?;
             let recorded = core.events_after(0).len();

@@ -48,7 +48,7 @@ pub fn withdraw_device(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::device::rebuild_pool;
     use crate::testdir::TestDir;
     use kapel_device::fit::{Need, fit};
@@ -172,7 +172,7 @@ mod tests {
         for (name, n) in [("fail-retired", 0), ("fail-unpinned", 1)] {
             let mut s = setup(name)?;
             let a = s.cards[0].id.clone();
-            let mut last = draft("note", Role::Program, None, json!({}));
+            let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
             last.seq = u64::MAX - n;
             s.core.append(last)?;
             let waiting = s.list.runs().to_vec();

@@ -43,7 +43,7 @@ pub fn apply_merge_failure(
 ) -> Result<(), MoveRecordError> {
     record_failure_by(core, project, f, starters)?;
     let unit = &f.removed.unit;
-    let current = State::from_events(core.events_after(0)).status(unit);
+    let current = State::from_events(core.events_after(0)).status_in(project, unit);
     if check_move(current, UnitStatus::RolledBack, Role::Program, &PROOF).is_ok() {
         record_move_in(core, project, unit, UnitStatus::RolledBack, Role::Program, &PROOF)?;
     }

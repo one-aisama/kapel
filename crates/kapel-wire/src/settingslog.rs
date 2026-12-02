@@ -106,7 +106,7 @@ pub fn settings_from_events(events: &[Recorded], project: &str) -> Result<Settin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use serde_json::json;
 
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn a_failed_write_leaves_the_settings_as_before() -> R {
         let (_dir, mut core) = open("fail")?;
-        let mut last = draft("note", Role::Program, None, json!({}));
+        let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let mut s = Settings::default();

@@ -62,7 +62,7 @@ pub fn role_models_from_events(events: &[Recorded]) -> RoleModels {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn malformed_event_is_skipped() -> R {
         let (_dir, mut core) = open("bad")?;
-        core.record(draft(KIND, Role::Program, None, json!({"role": "nobody"})))?;
+        core.record(draft_in("kapel", KIND, Role::Program, None, json!({"role": "nobody"})))?;
         let mut models = RoleModels::new();
         models.set(ModelRole::Runner, "haiku", "owner", "x", 3)?;
         record_all(&mut core, &models)?;

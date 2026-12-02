@@ -68,7 +68,7 @@ impl<L: Live> Backend<L> {
             (Query::ProjectStructure { .. }, Some(p)) => {
                 let plan = self.live.plan(p);
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
-                Page::ProjectStructure(structure::structure(&plan, events))
+                Page::ProjectStructure(structure::structure(&plan, p, events))
             }
             (Query::ProjectJobs { .. }, Some(p)) => Page::ProjectJobs(jobs::jobs(events, Some(p))),
             (Query::ProjectInfo { .. }, Some(p)) => Page::ProjectInfo(card::project_info(events, p, now_ms)),

@@ -28,13 +28,17 @@ pub fn project_rows(events: &[Recorded], now_ms: u64) -> Vec<ProjectRow> {
                     needs_owner = own;
                 }
             }
-            // Status events do not all carry the real project yet, so the status is read by unit id.
             let running: BTreeSet<&str> = events
                 .iter()
                 .map(Recorded::event)
                 .filter(|event| event.kind == RUN_QUEUED && event.project == name)
                 .filter_map(|event| event.unit.as_deref())
-                .filter(|unit| matches!(state.status(unit), Some(UnitStatus::Running | UnitStatus::AtGate)))
+                .filter(|unit| {
+                    matches!(
+                        state.status_in(&name, unit),
+                        Some(UnitStatus::Running | UnitStatus::AtGate)
+                    )
+                })
                 .collect();
             ProjectRow {
                 system: projectsystem::current_system(&name, events),
@@ -125,7 +129,7 @@ mod tests {
         }
         for (unit, status) in [("U-1", "running"), ("U-2", "stuck")] {
             let data = json!({"status": status});
-            put(&mut core, "kapel", "status", program, Some(unit), data)?;
+            put(&mut core, "p", "status", program, Some(unit), data)?;
         }
         let row = |name: &str, number, system: Option<&str>, archived, counts: [u32; 3]| ProjectRow {
             name: name.into(),
@@ -143,7 +147,7 @@ mod tests {
         assert_eq!(project_rows(core.events_after(0), 0), expected);
         // A unit at the gate still counts as running.
         let data = json!({"status": "at_gate"});
-        put(&mut core, "kapel", "status", program, Some("U-2"), data)?;
+        put(&mut core, "p", "status", program, Some("U-2"), data)?;
         assert_eq!(project_rows(core.events_after(0), 0)[0].running_units, 2);
         Ok(())
     }

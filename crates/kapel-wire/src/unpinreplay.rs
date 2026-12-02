@@ -21,7 +21,7 @@ pub fn replay_unpinned(list: &mut RunList, events: &[Recorded]) -> Vec<RunId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::devicewithdraw::withdraw_device;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
@@ -81,7 +81,7 @@ mod tests {
             ("run_unpinned", json!({})),
             ("run_finished", json!({"run": 1})),
         ] {
-            core.record(draft(kind, Role::Program, None, data))?;
+            core.record(draft_in("kapel", kind, Role::Program, None, data))?;
         }
         let mut list = waiting();
         assert!(replay_unpinned(&mut list, core.events_after(0)).is_empty());

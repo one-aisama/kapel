@@ -135,7 +135,7 @@ mod tests {
         // The note leaves one free seq: the write of the scope fails, and `session_created` goes with it (R-099).
         let path = dir.join("cut.jsonl");
         let mut cut = Core::open(&path)?;
-        let mut note = crate::base::draft("note", Role::Program, None, json!({}));
+        let mut note = crate::base::draft_in("kapel", "note", Role::Program, None, json!({}));
         note.seq = u64::MAX - 1;
         cut.append(note)?;
         let recorded = cut.events_after(0).to_vec();

@@ -70,7 +70,7 @@ pub fn sweep_and_return(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use kapel_device::{Verdict, parse_devices};
     use kapel_model::Role;
@@ -130,7 +130,7 @@ mod tests {
     fn a_failed_write_leaves_the_list_as_before() -> R {
         for (name, n) in [("fail0", 0), ("fail1", 1), ("fail2", 2)] {
             let (_dir, mut core, mut list) = setup(name)?;
-            let mut last = draft("note", Role::Program, None, json!({}));
+            let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
             last.seq = u64::MAX - n;
             core.append(last)?;
             let result = return_lost_runs(&mut core, &mut list, &[lost("a")]);
@@ -218,7 +218,7 @@ mod tests {
         for (name, n, written) in cases {
             let (_dir, mut core, mut list) = setup(name)?;
             let mut pool = pool_ab()?;
-            let mut last = draft("note", Role::Program, None, json!({}));
+            let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
             last.seq = u64::MAX - n;
             core.append(last)?;
             assert!(sweep_and_return(&mut core, &mut pool, &mut list, 1010, 100).is_err());

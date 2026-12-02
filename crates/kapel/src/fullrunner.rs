@@ -38,7 +38,7 @@ impl FullRunner {
             }
             return self.finish(core, going);
         }
-        let runs = fold(core);
+        let runs = fold(core, &parts.project.name);
         let Some(head) = runs.awaiting.last().map(|merge| merge.1.clone()) else {
             return Vec::new();
         };

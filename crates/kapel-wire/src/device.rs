@@ -125,7 +125,7 @@ pub fn rebuild_pool(cards: &[DeviceCard], events: &[Recorded]) -> Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft;
+    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_device::parse_devices;
@@ -264,7 +264,7 @@ mod tests {
     fn a_failed_write_leaves_the_pool_as_before() -> R {
         let (dir, mut core, mut pool) = live("fail-sweep")?;
         pool.recheck(&id("b")?).map_err(|e| format!("{e:?}"))?;
-        let mut last = draft("note", Role::Program, None, json!({}));
+        let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
         last.seq = u64::MAX - 1;
         core.append(last)?;
         assert!(sweep_and_record(&mut core, &mut pool, 2000, 100).is_err());
@@ -331,7 +331,7 @@ mod tests {
         let a = id("a")?;
         pool.retire(&a).map_err(|e| format!("{e:?}"))?;
         // No seq follows the maximum, so the one record of the reconnection fails.
-        let mut last = draft("note", Role::Program, None, json!({}));
+        let mut last = draft_in("kapel", "note", Role::Program, None, json!({}));
         last.seq = u64::MAX;
         core.append(last)?;
         let before = core.events_after(0).len();

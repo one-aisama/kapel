@@ -12,12 +12,12 @@ fn is_finished(status: UnitStatus) -> bool {
     matches!(status, UnitStatus::Merged | UnitStatus::Done)
 }
 
-/// The parts are the plan items in plan order; `events` are read by unit id, as the plan names units.
-pub fn structure(plan: &PlanFile, events: &[Recorded]) -> Structure {
+/// The parts are the plan items in plan order; unit statuses are read for the project.
+pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structure {
     let state = State::from_events(events);
     let parts = plan.items.iter().map(|item| {
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
-        part(&item.title, own, &state)
+        part(&item.title, own, project, &state)
     });
     Structure {
         parts: parts.collect(),
@@ -25,11 +25,11 @@ pub fn structure(plan: &PlanFile, events: &[Recorded]) -> Structure {
     }
 }
 
-fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, state: &State) -> Part {
+fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
     let mut works = Vec::new();
     let mut in_progress = false;
     for unit in units {
-        let status = state.status(&unit.id);
+        let status = state.status_in(project, &unit.id);
         if status.is_some_and(|status| is_finished(status) || status == UnitStatus::Dropped) {
             continue;
         }
@@ -132,7 +132,7 @@ mod tests {
         let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
         // One line for each part, and the journal.
         let view = |core: &Core| {
-            let page = structure(&plan, core.events_after(0));
+            let page = structure(&plan, "p", core.events_after(0));
             let parts = page.parts.into_iter().map(|part| {
                 let works = part.works.into_iter();
                 let works: Vec<String> = works.map(|w| format!("{} {} {}", w.id, w.title, w.status)).collect();

@@ -566,7 +566,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         ];
         for (project, unit, commit) in hand_ins {
             let data = serde_json::json!({"unit": unit, "commit": commit});
-            let mut event = crate::base::draft("result_handed_in", Role::Executor, Some(unit), data);
+            let mut event = crate::base::draft_in("kapel", "result_handed_in", Role::Executor, Some(unit), data);
             event.project = project.into();
             event.seq = core.next_seq()?;
             core.append(event)?;
@@ -691,7 +691,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let mut append = |kind: &str, role, data| -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
-            let mut event = crate::base::draft(kind, role, Some("U-001"), data);
+            let mut event = crate::base::draft_in("kapel", kind, role, Some("U-001"), data);
             event.project = "p".into();
             event.seq = core.next_seq()?;
             core.append(event)?;
@@ -798,7 +798,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         core.record(registration_event(&card, owner)?)?;
         let switched = |system| {
             let data = json!({"system": system});
-            let mut event = crate::base::draft("project_system_switched", Role::Owner, None, data);
+            let mut event = crate::base::draft_in("kapel", "project_system_switched", Role::Owner, None, data);
             event.project = "p".into();
             event
         };
@@ -813,7 +813,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         for to in [UnitStatus::InList, UnitStatus::Running] {
             record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
-        let mut data = crate::base::draft(
+        let mut data = crate::base::draft_in(
+            "kapel",
             "result_handed_in",
             Role::Executor,
             Some("U-001"),
