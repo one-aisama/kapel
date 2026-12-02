@@ -2,11 +2,15 @@
 
 use kapel::detach::{RELAY, relay, start_core};
 use kapel::drive::{Driver, TURN, serve_loop};
+use kapel::localconfig::local_config_text;
+use kapel::localdevices::{connect_device, list_devices};
+use kapel::projectfiles::load_project;
 use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
 use kapel::wire_projectcli::{register, run, run_step};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
+use kapel_core::failures::core_stopped_cleanly;
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
@@ -16,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -52,6 +56,12 @@ enum Command {
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
     },
+    DeviceList,
+    DeviceConnect {
+        id: String,
+        project: PathBuf,
+        journal: Option<PathBuf>,
+    },
     /// Hidden: how `start` launches the core on Windows.
     Relay,
 }
@@ -60,6 +70,9 @@ enum Command {
 fn parse(args: &[String]) -> Result<Command, &'static str> {
     let mut rest = args.iter().skip(1).map(String::as_str);
     let name = rest.next();
+    if name == Some("device") {
+        return parse_device(rest);
+    }
     let step = if name == Some("step") {
         rest.next().map(String::from)
     } else {
@@ -114,6 +127,69 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     }
 }
 
+/// Parses the arguments after `device`.
+fn parse_device<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Command, &'static str> {
+    match rest.next() {
+        Some("list") if rest.next().is_none() => Ok(Command::DeviceList),
+        Some("connect") => {
+            let id = rest.next().filter(|id| !id.starts_with('-')).ok_or(USAGE)?;
+            let (mut project, mut journal) = (None, None);
+            while let Some(flag) = rest.next() {
+                let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
+                match flag {
+                    "--project" => project = Some(value),
+                    "--journal" => journal = Some(value),
+                    _ => return Err(USAGE),
+                }
+            }
+            Ok(Command::DeviceConnect {
+                id: id.to_string(),
+                project: project.ok_or(USAGE)?,
+                journal,
+            })
+        }
+        _ => Err(USAGE),
+    }
+}
+
+/// Writes the ssh devices of the local config, one per line; exit code 1 when the config cannot be read.
+fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i32 {
+    match local_config_text(env).and_then(|config| list_devices(&config)) {
+        Ok(lines) => {
+            for line in lines {
+                let _ = writeln!(out, "{line}");
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("kapel device list: {e}");
+            1
+        }
+    }
+}
+
+/// Connects the device for the project of `project` on the journal of a stopped core, as `register` does.
+fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
+    let name = load_project(project)?.file.name;
+    let config = local_config_text(&|k| std::env::var(k).ok())?;
+    if UnixStream::connect(socket).is_ok() {
+        return Err(format!(
+            "a core answers on {}: the journal has one writer",
+            socket.display()
+        ));
+    }
+    if let Some(folder) = journal.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    let mut core = Core::open(journal).map_err(|e| format!("{}: {e:?}", journal.display()))?;
+    let result = connect_device(&mut core, &config, id, &name);
+    let stopped = core
+        .record(core_stopped_cleanly())
+        .map(drop)
+        .map_err(|e| format!("{e:?}"));
+    result.and_then(|text| stopped.map(|()| text))
+}
+
 /// Journal and socket paths by the rules of this system; `None` without a home directory.
 fn default_paths(env: &dyn Fn(&str) -> Option<String>) -> Option<(PathBuf, PathBuf)> {
     if cfg!(windows) {
@@ -156,7 +232,7 @@ fn serve_core(
         return Err(format!("a core is already running on {}", socket.display()));
     }
     let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
-    let config = kapel::localconfig::local_config_text(&|name| std::env::var(name).ok())?;
+    let config = local_config_text(&|name| std::env::var(name).ok())?;
     let pairs = kapel::wire_secrets::secrets(env, &config)?;
     let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
     let driver = build.map(|build| build(&mut core)).transpose()?;
@@ -308,6 +384,10 @@ fn main() {
             journal,
             socket,
         } => run("step", paths(journal, socket), |j, s| run_step(j, s, &project, &step)),
+        Command::DeviceList => device_list(&|k| std::env::var(k).ok(), &mut std::io::stdout()),
+        Command::DeviceConnect { id, project, journal } => run("device connect", paths(journal, None), |j, s| {
+            device_connect(j, s, &id, &project)
+        }),
         Command::Relay => relay().map_or(1, |()| 0),
         Command::Stop { socket } => match socket.or(default_socket) {
             Some(socket) => stop(&socket, &mut std::io::stdout()),
@@ -424,6 +504,33 @@ mod tests {
             &["kapel", "start", "--project", "d"],
             &["kapel", "serve", "--device", "x"],
             &["kapel", "register", "--project", "d", "--kind", "new", "--device", "x"],
+        ] {
+            assert_eq!(parse(&args(bad)), Err(USAGE));
+        }
+    }
+
+    #[test]
+    fn parses_the_device_commands_and_rejects_the_rest() {
+        assert_eq!(parse(&args(&["kapel", "device", "list"])), Ok(Command::DeviceList));
+        for (flags, journal) in [(&[][..], None), (&["--journal", "j"][..], Some("j".into()))] {
+            let mut line = args(&["kapel", "device", "connect", "dev-a", "--project", "d"]);
+            line.extend(args(flags));
+            let expected = Command::DeviceConnect {
+                id: "dev-a".into(),
+                project: "d".into(),
+                journal,
+            };
+            assert_eq!(parse(&line), Ok(expected));
+        }
+        for bad in [
+            &["kapel", "device"][..],
+            &["kapel", "device", "nope"],
+            &["kapel", "device", "list", "--journal", "j"],
+            &["kapel", "device", "connect"],
+            &["kapel", "device", "connect", "--project", "d"],
+            &["kapel", "device", "connect", "dev-a"],
+            &["kapel", "device", "connect", "dev-a", "--project"],
+            &["kapel", "device", "connect", "dev-a", "--project", "d", "--kind", "new"],
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE));
         }
@@ -562,6 +669,23 @@ mod tests {
         let seqs: Vec<u64> = core.events_after(0).iter().map(|r| r.event().seq).collect();
         assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
         assert!(seqs.len() >= 3);
+        Ok(())
+    }
+
+    #[test]
+    fn device_list_writes_the_devices_of_the_local_config() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("devices")?;
+        std::fs::create_dir_all(dir.join("kapel"))?;
+        let config = format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'user'\naddress = 'host'\nkey = '{}'\n\
+             root = '/work'\nprojects = ['proj-a']\nenv_version = '0.1'\n",
+            dir.join("test-key").display()
+        );
+        std::fs::write(dir.join("kapel/config.toml"), config)?;
+        let env = |k: &str| (k == "XDG_CONFIG_HOME").then(|| dir.display().to_string());
+        let mut out = Vec::new();
+        let code = device_list(&env, &mut out);
+        assert_eq!((code, String::from_utf8(out)?), (0, "dev-a own proj-a\n".to_string()));
         Ok(())
     }
 
