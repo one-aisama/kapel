@@ -379,7 +379,7 @@ fn merge_failed(core: &mut Core, project: &str, failed: &Failed) -> Result<StepO
     if !is_queued(core.events_after(0), project, &unit) {
         return Err(LoopError::NotQueued(unit));
     }
-    apply_merge_failure(core, project, failed, &starters(core.events_after(0)))?;
+    apply_merge_failure(core, project, failed, &starters(core.events_after(0), project))?;
     if is_queued(core.events_after(0), project, &unit) {
         let proof = MoveProof {
             merged: false,
@@ -402,7 +402,7 @@ fn merge(
     if let Some(entry) = entries.find(|e| state.status_in(project, &e.unit) != Some(UnitStatus::InMergeQueue)) {
         return Err(LoopError::NotQueued(entry.unit.clone()));
     }
-    apply_merge(core, project, admitted, &starters(core.events_after(0)))?;
+    apply_merge(core, project, admitted, &starters(core.events_after(0), project))?;
     for entry in &admitted.merged {
         record_merge_finished(core, project, &entry.unit)?;
     }
@@ -480,10 +480,10 @@ fn full_run(
 }
 
 /// The session that started each unit, from `active_started`; the latest wins.
-fn starters(events: &[Recorded]) -> HashMap<String, String> {
+fn starters(events: &[Recorded], project: &str) -> HashMap<String, String> {
     let started = events.iter().map(Recorded::event);
     started
-        .filter(|e| e.kind == "active_started")
+        .filter(|e| e.kind == "active_started" && e.project == project)
         .filter_map(|e| {
             let by = e.data.as_ref()?.get("started_by")?.as_str()?;
             Some((e.unit.clone()?, by.to_string()))
@@ -510,7 +510,7 @@ pub(crate) mod tests {
     use crate::active::active_now;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
-    use crate::status::record_move_in;
+    use crate::status::status_event_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -1300,6 +1300,29 @@ pub(crate) mod tests {
         for to in [UnitStatus::AtGate, UnitStatus::InMergeQueue, UnitStatus::Merged] {
             record_move_in(core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_id_shared_by_two_projects_is_read_per_project() -> Fallible {
+        let dir = TestDir::new("buildloop", "shared-id")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "a", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let first = status_event_in("b", "U-1", None, UnitStatus::InList, Role::Program, &proof);
+        let first = first.map_err(|e| format!("{e:?}"))?;
+        core.record(first)?;
+        let events = core.events_after(0);
+        assert!(is_running(events, "a", "U-1"));
+        assert!(!is_running(events, "b", "U-1"));
+        assert!(!is_queued(events, "a", "U-1"));
+        let state = State::from_events(events);
+        assert_eq!(state.status_in("b", "U-1"), Some(UnitStatus::InList));
         Ok(())
     }
 
