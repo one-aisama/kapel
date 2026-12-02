@@ -1,0 +1,34 @@
+//! The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127).
+
+use kapel_core::pages::Refusal;
+use kapel_link::{Ask, Folders, Machine};
+use kapel_plan::PlanFile;
+
+/// Live facts of the running core; every default answers "nothing known".
+pub trait Live: Send {
+    fn plan(&mut self, _project: &str) -> Option<PlanFile> {
+        None
+    }
+    fn asks(&mut self, _session: &str) -> Vec<Ask> {
+        Vec::new()
+    }
+    fn machines(&mut self) -> Vec<Machine> {
+        Vec::new()
+    }
+    fn folders(&mut self, _device: &str, _path: &str) -> Result<Folders, Refusal> {
+        Err(Refusal::Unavailable("no folder browser here".to_string()))
+    }
+    fn outside(&mut self, _project: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// Stops the processes of the sessions an archive closed.
+    fn close_sessions(&mut self, _numbers: &[String]) {}
+    fn answer(&mut self, _session: &str, _reply: &kapel_sessions::openrequest::OwnerReply) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
+}
+
+/// A core with no live facts.
+pub struct NoLive;
+
+impl Live for NoLive {}

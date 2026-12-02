@@ -16,6 +16,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::reviewfacts::unit_verdict;
 
 use crate::reviewjournal::accepted_hand_in;
+use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
@@ -35,6 +36,9 @@ struct Pending {
     gate: Option<Gate>,
     /// The reviewer's number, whether it passed the commit, and its reasons.
     answer: Option<(String, bool, String)>,
+    /// Whether the second reviewer of weakened tests was asked for, and its verdict and reasons.
+    asked: bool,
+    second: Option<(bool, String)>,
 }
 
 /// The pending review of each unit.
@@ -51,12 +55,15 @@ impl Reviews {
             thread: None,
             gate: None,
             answer: None,
+            asked: false,
+            second: None,
         };
         self.pending.insert(unit.to_owned(), review);
     }
 
     pub fn waits_for_review(&self, unit: &str) -> bool {
-        self.pending.get(unit).is_some_and(|review| review.answer.is_none())
+        let waits = |review: &Pending| review.answer.is_none() || (review.asked && review.second.is_none());
+        self.pending.get(unit).is_some_and(waits)
     }
 
     /// Stores the verdict of the reviewer. No readable answer is never a pass: the unit goes to the center.
@@ -69,11 +76,20 @@ impl Reviews {
         text: Option<&str>,
     ) -> Option<Signal> {
         let review = self.pending.get_mut(unit)?;
+        let second = second_reviewer(core.events_after(0), ctx.project, unit, &review.commit);
+        let is_second = second.as_deref() == Some(reviewer);
+        if review.answer.is_some() && !is_second {
+            return None;
+        }
         let Some((accepted, reasons)) = text.and_then(parse_verdict) else {
             self.pending.remove(unit);
             return Some(failed(core, ctx, unit, "the reviewer gave no readable verdict"));
         };
-        review.answer = Some((reviewer.to_owned(), accepted, reasons));
+        if is_second {
+            review.second = Some((accepted, reasons));
+        } else {
+            review.answer = Some((reviewer.to_owned(), accepted, reasons));
+        }
         None
     }
 
@@ -82,7 +98,12 @@ impl Reviews {
         let mut signals = Vec::new();
         for (unit, mut review) in take(&mut self.pending) {
             match review.step(core, ctx, &unit, spawn) {
-                Ok(Some(signal)) => signals.push(signal),
+                Ok(Some(signal)) => {
+                    if matches!(signal, Signal::WeakeningReview { .. }) {
+                        self.pending.insert(unit, review);
+                    }
+                    signals.push(signal);
+                }
                 Ok(None) => {
                     self.pending.insert(unit, review);
                 }
@@ -136,6 +157,17 @@ impl Pending {
             reasons,
         )
         .map_err(|error| error.to_string())?;
+        if verdict.accepted() {
+            let unit_commit = (unit, self.commit.as_str(), self.base.as_str());
+            match next(core, ctx, unit_commit, self.asked, self.second.as_ref())? {
+                Next::Gated => {}
+                Next::Wait => return Ok(None),
+                Next::Ask(signal) => {
+                    self.asked = true;
+                    return Ok(Some(*signal));
+                }
+            }
+        }
         Ok(Some(Signal::Gated {
             unit: unit.to_owned(),
             repo: ctx.repo.to_path_buf(),
@@ -359,6 +391,112 @@ mod tests {
         temp.write("session_start_rejected", "reviewer", json!({"unit": "U-1"}))?;
         let signals = reviews.advance(&mut temp.1, &ctx(), &mut |_, _, _| std::thread::spawn(green_run));
         assert_eq!(signals, [Signal::NoHandIn { unit: "U-1".into() }]);
+        Ok(())
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let who = ["-c", "user.name=t", "-c", "user.email=t"];
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(who)
+            .args(args)
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    }
+
+    fn advance(temp: &mut Temp, reviews: &mut Reviews, until_signal: bool) -> Vec<Signal> {
+        let ctx = ReviewCtx { repo: &temp.0, ..ctx() };
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| std::thread::spawn(green_run);
+        loop {
+            let signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
+            if !until_signal || !signals.is_empty() {
+                return signals;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// A unit that deletes its only test, passed by reviewer 2, and the second reviewer 3 started.
+    fn asked(label: &str) -> Result<(Temp, Reviews), Box<dyn Error>> {
+        let mut temp = Temp::new(label)?;
+        let dir = temp.0.clone();
+        git(&dir, &["init", "-q"])?;
+        std::fs::write(dir.join("a.rs"), "#[test]\nfn a() {\n    assert!(x);\n}\n")?;
+        git(&dir, &["add", "-A"])?;
+        git(&dir, &["commit", "-qm", "base"])?;
+        let base = git(&dir, &["rev-parse", "HEAD"])?;
+        std::fs::write(dir.join("a.rs"), "fn b() {}\n")?;
+        git(&dir, &["commit", "-qam", "unit"])?;
+        let commit = git(&dir, &["rev-parse", "HEAD"])?;
+        temp.write(
+            "result_handed_in",
+            "executor",
+            json!({"unit": "U-1", "commit": commit, "session": "1"}),
+        )?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let mut reviews = Reviews::default();
+        reviews.handed_in("U-1", &commit, &base);
+        let answer = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        assert_eq!(answer, None);
+        let signals = advance(&mut temp, &mut reviews, true);
+        assert!(matches!(signals.as_slice(), [Signal::WeakeningReview { .. }]));
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "3", "role": "reviewer"}),
+        )?;
+        let started = json!({"session": "3", "commit": commit});
+        let event = json!({"seq": 0, "kind": "weakening_review_started", "project": "p", "unit": "U-1",
+            "commit": commit, "who": {"role": "program"}, "data": started});
+        temp.1.record(serde_json::from_value(event)?)?;
+        Ok((temp, reviews))
+    }
+
+    fn weakening_reviews(temp: &Temp) -> Vec<Option<bool>> {
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let found = events.filter(|e| e.kind == "weakening_review");
+        found
+            .map(|e| e.data.as_ref().and_then(|d| d["accepted"].as_bool()))
+            .collect()
+    }
+
+    #[test]
+    fn an_accepted_second_answer_records_the_weakening_review_and_gives_gated() -> R {
+        let (mut temp, mut reviews) = asked("second-pass")?;
+        let answer = reviews.answer(&mut temp.1, &ctx(), "U-1", "3", Some("VERDICT: pass\nok"));
+        assert_eq!(answer, None);
+        let signals = advance(&mut temp, &mut reviews, false);
+        assert!(matches!(signals.as_slice(), [Signal::Gated { verdict, .. }] if verdict.accepted()));
+        assert_eq!(weakening_reviews(&temp), [Some(true)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_ordinary_reviewer_cannot_answer_for_the_second_one() -> R {
+        let (mut temp, mut reviews) = asked("second-number")?;
+        let answer = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nagain"));
+        assert_eq!(answer, None);
+        assert_eq!(advance(&mut temp, &mut reviews, false), []);
+        assert_eq!(
+            (reviews.waits_for_review("U-1"), weakening_reviews(&temp)),
+            (true, vec![])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_second_answer_never_opens_the_weakened_tests_step() -> R {
+        let (mut temp, mut reviews) = asked("second-fail")?;
+        let commit = git(&temp.0, &["rev-parse", "HEAD"])?;
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "3", Some("VERDICT: fail\nweak"));
+        advance(&mut temp, &mut reviews, false);
+        let events = temp.1.events_after(0);
+        let reviewed = crate::wire_weakening::already_reviewed(events, "p", "U-1", &commit, "env-1");
+        assert_eq!((weakening_reviews(&temp), reviewed), (vec![Some(false)], false));
         Ok(())
     }
 }

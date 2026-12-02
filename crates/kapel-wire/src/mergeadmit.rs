@@ -20,10 +20,10 @@ pub enum MergeAdmitError {
 }
 
 /// Whether the journal's latest word on the unit and the merge queue is that it left (R-041).
-fn left_queue(events: &[Recorded], unit: &str) -> bool {
+fn left_queue(events: &[Recorded], project: &str, unit: &str) -> bool {
     let entered = json!(UnitStatus::InMergeQueue);
     let of_unit = events.iter().rev().map(Recorded::event);
-    let mut of_unit = of_unit.filter(|e| e.unit.as_deref() == Some(unit));
+    let mut of_unit = of_unit.filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
     let latest = of_unit.find_map(|e| {
         let status = e.data.as_ref().and_then(|data| data.get("status"));
         let enters = e.kind == STATUS_KIND && status == Some(&entered);
@@ -43,7 +43,7 @@ pub fn admit_checked(
     tree: &impl FreshTree,
 ) -> Result<Admitted, MergeAdmitError> {
     let mut stacked = queue.entries.iter().filter(|e| check.stack.contains(&e.change));
-    if let Some(gone) = stacked.find(|e| left_queue(core.events_after(0), &e.unit)) {
+    if let Some(gone) = stacked.find(|e| left_queue(core.events_after(0), project, &e.unit)) {
         return Err(MergeAdmitError::LeftQueue(gone.unit.clone()));
     }
     let refused = match admit_fresh_map(queue, check, green, tree) {
@@ -69,8 +69,9 @@ mod tests {
     use super::*;
     use crate::freshtree::CheckedTree;
     use crate::mergeapply::apply_merge;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
+    use kapel_journal::State;
     use kapel_merge::queue::{AdmitError, Entry};
     use kapel_model::UnitStatus::{AtGate, InList, InMergeQueue, Merged, Running};
     use kapel_plan::MoveProof;
@@ -101,7 +102,8 @@ mod tests {
             full_run_green: false,
         };
         for status in [InList, Running, AtGate, InMergeQueue] {
-            record_move(&mut core, "U-1", status, Role::Program, &proof).map_err(|error| format!("{error:?}"))?;
+            record_move_in(&mut core, "demo", "U-1", status, Role::Program, &proof)
+                .map_err(|error| format!("{error:?}"))?;
         }
         let mut queue = Queue::new("m0");
         let entry = Entry {
@@ -148,9 +150,9 @@ mod tests {
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
         let admitted = admit_checked(&mut core, "demo", &mut queue, &check("m0"), true, &tree)
             .map_err(|error| format!("{error:?}"))?;
-        apply_merge(&mut core, "p", &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
-        let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
-        assert_eq!(statuses, vec![Some(Merged)]);
+        apply_merge(&mut core, "demo", &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("demo", "U-1"), Some(Merged));
         assert_eq!(refusals(&core).len(), 1);
         Ok(())
     }
@@ -183,6 +185,19 @@ mod tests {
             Err(MergeAdmitError::Refused(MapAdmitError::Queue(AdmitError::StaleBase)))
         ));
         assert!(refusals(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_queue_left_of_another_project_with_the_same_unit_id_is_not_mixed_in() -> R {
+        let (dir, mut core, mut queue, _) = setup("twoprojects")?;
+        let data = json!({});
+        core.record(draft_in("other", "queue_left", Role::Program, Some("U-1"), data))?;
+        let tree = CheckedTree::read(&dir, Path::new(MAP))?;
+        let demo = admit_checked(&mut core, "demo", &mut queue, &check("m0"), true, &tree);
+        assert!(matches!(demo, Err(MergeAdmitError::Refused(_))));
+        let other = admit_checked(&mut core, "other", &mut queue, &check("m0"), true, &tree);
+        assert!(matches!(other, Err(MergeAdmitError::LeftQueue(unit)) if unit == "U-1"));
         Ok(())
     }
 }

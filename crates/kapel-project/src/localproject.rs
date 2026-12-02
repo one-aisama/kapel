@@ -16,6 +16,12 @@ pub struct LocalProject {
     pub code_map: Option<String>,
     pub required_systems: Vec<String>,
     pub env_version: String,
+    /// The files of the project's code rules; none when the key is absent.
+    #[serde(default)]
+    pub code_rules: Vec<String>,
+    /// The longest rules core, in lines; the settings default applies when absent.
+    #[serde(default)]
+    pub rules_core_limit: Option<u64>,
     /// The `[[gate]]` steps; none when the key is absent.
     #[serde(default)]
     pub gate: Vec<GateStep>,
@@ -158,6 +164,7 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
             return refuse(field, "is not a relative path inside the project");
         }
     }
+    check_code_rules(project)?;
     if project.on_stable_no.is_some() && project.no_on_stable().is_none() {
         return refuse("on_stable_no", "is not correction_only or rollback");
     }
@@ -165,6 +172,36 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         return refuse("required_systems", "is empty");
     }
     check_steps(&project.gate)
+}
+
+fn check_code_rules(project: &LocalProject) -> Result<(), ProjectFileError> {
+    let refuse = |problem| {
+        Err(ProjectFileError::Value {
+            field: "code_rules",
+            step: None,
+            problem,
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    for path in &project.code_rules {
+        if path.trim().is_empty() {
+            return refuse("is blank");
+        }
+        if !is_inside_project(path) {
+            return refuse("is not a relative path inside the project");
+        }
+        if !seen.insert(path) {
+            return refuse("names the same path twice");
+        }
+    }
+    if project.rules_core_limit == Some(0) {
+        return Err(ProjectFileError::Value {
+            field: "rules_core_limit",
+            step: None,
+            problem: "is 0",
+        });
+    }
+    Ok(())
 }
 
 fn check_steps(steps: &[GateStep]) -> Result<(), ProjectFileError> {
@@ -256,6 +293,8 @@ effort = "high"
             code_map: Some("docs/code-map.md".into()),
             required_systems: vec!["linux".into(), "windows".into()],
             env_version: "3".into(),
+            code_rules: Vec::new(),
+            rules_core_limit: None,
             gate: vec![
                 step("fmt", "cargo fmt --check", false, 60),
                 step("test", "cargo test", true, 600),
@@ -406,6 +445,40 @@ effort = "high"
             ("timeout = 600", "timeout = 0", "gate.timeout (step \"test\")", "is 0"),
         ] {
             refused(from, to, &format!(": {field}: {problem}"));
+        }
+    }
+
+    #[test]
+    fn code_rules_and_core_limit_are_read_and_default_to_none() -> Result<(), ProjectFileError> {
+        let project = parse_project(FULL)?;
+        assert_eq!((project.code_rules, project.rules_core_limit), (Vec::new(), None));
+        let set = FULL.replacen(
+            "env_version = \"3\"",
+            "env_version = \"3\"\ncode_rules = [\"rules/a.md\", \"rules/b.md\"]\nrules_core_limit = 150",
+            1,
+        );
+        let project = parse_project(&set)?;
+        assert_eq!(project.code_rules, ["rules/a.md", "rules/b.md"]);
+        assert_eq!(project.rules_core_limit, Some(150));
+        Ok(())
+    }
+
+    #[test]
+    fn bad_code_rules_and_core_limit_are_refused() {
+        let outside = "is not a relative path inside the project";
+        for (value, field, problem) in [
+            ("code_rules = [\"a.md\", \"  \"]", "code_rules", "is blank"),
+            ("code_rules = ['/a.md']", "code_rules", outside),
+            ("code_rules = ['x/../../a.md']", "code_rules", outside),
+            (
+                "code_rules = [\"a.md\", \"a.md\"]",
+                "code_rules",
+                "names the same path twice",
+            ),
+            ("rules_core_limit = 0", "rules_core_limit", "is 0"),
+        ] {
+            let to = format!("{value}\nenv_version");
+            refused("env_version", &to, &format!(": {field}: {problem}"));
         }
     }
 

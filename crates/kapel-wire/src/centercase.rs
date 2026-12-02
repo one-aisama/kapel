@@ -49,7 +49,7 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         })
     };
     let units = plan.units.iter();
-    let cases = units.filter_map(|u| case_of(events, project, &u.id, state.status(&u.id)?));
+    let cases = units.filter_map(|u| case_of(events, project, &u.id, state.status_in(project, &u.id)?));
     cases.filter(|case| !handled(case)).collect()
 }
 
@@ -76,12 +76,16 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
             return case(CaseKind::Answered, answer);
         }
     }
-    let latest = |kind: &str| last_seq(events, |e| e.kind == kind && e.unit.as_deref() == Some(unit));
+    let latest = |kind: &str| {
+        last_seq(events, |e| {
+            e.kind == kind && e.project == project && e.unit.as_deref() == Some(unit)
+        })
+    };
     let moved = latest(STATUS_KIND)?;
     match status {
         UnitStatus::Stuck => case(CaseKind::Stuck, moved),
         UnitStatus::RolledBack => case(CaseKind::RolledBack, moved),
-        UnitStatus::Running | UnitStatus::AtGate if open_run(events, unit).is_none() => {
+        UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() => {
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
         UnitStatus::InMergeQueue => {
@@ -103,7 +107,7 @@ mod tests {
     use super::*;
     use crate::base::draft;
     use crate::runevents::{record_run_finished, record_run_started};
-    use crate::status::record_move;
+    use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck};
     use kapel_core::core::Core;
@@ -128,7 +132,8 @@ mod tests {
         };
         let mut seq = 0;
         for to in path {
-            let moved = record_move(core, unit, *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            let moved =
+                record_move_in(core, "kapel", unit, *to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             seq = moved.event().seq;
         }
         Ok(seq)
@@ -158,8 +163,26 @@ mod tests {
         let path = [InList, Running, AtGate, InMergeQueue, Merged, RolledBack];
         let back = moves(&mut core, "U-2", &path)?;
         let want = [format!("U-2 rolled_back {back}"), format!("U-1 stuck {stuck}")];
-        // Status events are not filtered by project.
-        assert_eq!(cases(&core, "other")?, want);
+        assert_eq!(cases(&core, "kapel")?, want);
+        Ok(())
+    }
+
+    #[test]
+    fn two_projects_sharing_a_unit_id_do_not_mix_their_cases() -> R {
+        let (_dir, mut core) = journal("two")?;
+        moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        core.record(
+            status_event_in("other", "U-1", None, InList, Role::Program, &proof).map_err(|e| format!("{e:?}"))?,
+        )?;
+        assert_eq!(cases(&core, "other")?, Vec::<String>::new());
+        record_run_started(&mut core, "other", RunId(1), "U-1", "d")?;
+        assert!(open_run(core.events_after(0), "kapel", "U-1").is_none());
+        assert!(open_run(core.events_after(0), "other", "U-1").is_some());
+        assert_eq!(cases(&core, "kapel")?.len(), 1);
         Ok(())
     }
 

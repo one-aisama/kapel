@@ -49,7 +49,7 @@ pub fn settle_unit_gate(
     let required = required_systems(settings)?;
     let change = read_unit_change(input.repo, input.base, input.commit)?;
     let findings = codegate::find_weakenings(&change);
-    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.unit, &tip);
+    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let steps = codegate::code_steps(&findings, reviewed);
     codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
@@ -59,7 +59,7 @@ pub fn settle_unit_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use Os::{Linux, Windows};
@@ -110,7 +110,7 @@ mod tests {
                 full_run_green: false,
             };
             for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::AtGate] {
-                record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
             Ok(Self {
                 repo,
@@ -146,7 +146,7 @@ mod tests {
             };
             let settled = settle_unit_gate(&mut self.core, &input, &store, &settings, &accepted(tip)?)?;
             let events = self.core.events_after(0);
-            let status = State::from_events(events).status("U-1");
+            let status = State::from_events(events).status_in("demo", "U-1");
             let mut events = events.iter().map(|r| r.event());
             let mut checks = events.clone().filter(|e| e.kind == "code_check");
             assert!(checks.all(|e| e.project == "demo"));
@@ -214,7 +214,8 @@ mod tests {
             merged: false,
             full_run_green: false,
         };
-        record_move(&mut unit.core, "U-1", UnitStatus::AtGate, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        record_move_in(&mut unit.core, "demo", "U-1", UnitStatus::AtGate, Role::Program, &proof)
+            .map_err(|e| format!("{e:?}"))?;
         let tip = Fingerprint::of(&unit.tip, "1");
         let verdict = accepted(tip.clone())?;
         assert!(codegate::record_weakening_review(

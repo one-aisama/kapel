@@ -57,7 +57,7 @@ fn merged_full_runs(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<
             .any(|e| e.kind == "result_handed_in" && e.project == project && e.unit.as_deref() == Some(unit))
     };
     (plan.units.iter().map(|u| u.id.as_str()))
-        .filter(|unit| state.status(unit) == Some(UnitStatus::Merged) && handed_in(unit))
+        .filter(|unit| state.status_in(project, unit) == Some(UnitStatus::Merged) && handed_in(unit))
         .map(|unit| Signal::FullRun {
             unit: unit.to_string(),
             green: true,

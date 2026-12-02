@@ -2,8 +2,13 @@
 #![cfg(target_os = "linux")]
 
 use kapel::serve::{ServeOptions, build_driver};
+use kapel::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
+use kapel_project::localproject::parse_project;
+use kapel_wire::versions::channels_from_journal;
+use kapel_wire::word::record_word;
+use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -69,6 +74,11 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>>
     let output = git.args(args).output()?;
     assert!(output.status.success(), "git {args:?}: {output:?}");
     Ok(String::from_utf8(output.stdout)?)
+}
+
+/// How many events of `kind` the journal holds.
+fn of_kind_count(core: &Core, kind: &str) -> usize {
+    core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
 }
 
 #[test]
@@ -142,6 +152,11 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     assert!(subjects.lines().any(|subject| subject == "Merge U-1"), "{subjects}");
     git(&repo, &["cat-file", "-e", "main:b.txt"])?;
 
+    let devices = events
+        .iter()
+        .filter(|e| e.kind == "device_added" && e.device.as_deref() == Some("local"));
+    assert_eq!(devices.count(), 1, "{kinds:#?}");
+
     let head = git(&repo, &["rev-parse", "main"])?;
     let of_kind = |kind: &str| events.iter().filter(|e| e.kind == kind).collect::<Vec<_>>();
     let published = of_kind("version_published");
@@ -154,5 +169,33 @@ fn a_unit_goes_from_give_out_to_done() -> R {
     let items = of_kind("inbox_item_added");
     assert_eq!(items.len(), 1, "{kinds:#?}");
     assert_eq!(items[0].data.clone().unwrap_or_default()["kind"], "version_release");
+
+    let served = parse_project(PROJECT)?;
+    let released = |core: &Core| of_kind_count(core, "version_released");
+    assert!(answer_version(&mut core, &served, "0.1.0").is_err());
+    assert_eq!(released(&core), 0);
+    let subject = Subject {
+        project: "sample".into(),
+        target: "0.1.0".into(),
+    };
+    let word = OwnerWord::new(
+        WordKind::Version,
+        "yes".into(),
+        subject,
+        1,
+        Some(Verdict::Yes),
+        None,
+        None,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    record_word(&mut core, &word)?;
+    let sentence = answer_version(&mut core, &served, "0.1.0")?;
+    assert!(sentence.contains("released"), "{sentence}");
+    assert_eq!(released(&core), 1);
+    let channels = channels_from_journal(core.events_after(0), "sample")?;
+    assert_eq!(
+        channels.stable.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["0.1.0"]
+    );
     Ok(())
 }

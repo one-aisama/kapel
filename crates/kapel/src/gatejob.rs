@@ -11,11 +11,9 @@ use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
-/// Time limit of the unit check when the project declares no gate step.
-const CHECK_TIMEOUT_SECS: u64 = 600;
-
 /// The project's gate steps, then the unit's own check when it is not blank.
-pub fn gate_steps(project: &LocalProject, unit_check: &str) -> Vec<Step> {
+/// The unit check gets the longest declared time, or `default_timeout_secs` when none is declared.
+pub fn gate_steps(project: &LocalProject, unit_check: &str, default_timeout_secs: u64) -> Vec<Step> {
     let mut steps: Vec<Step> = project
         .gate
         .iter()
@@ -32,7 +30,7 @@ pub fn gate_steps(project: &LocalProject, unit_check: &str) -> Vec<Step> {
             name: "unit check".to_owned(),
             run: unit_check.to_owned(),
             heavy: true,
-            timeout_secs: longest.unwrap_or(CHECK_TIMEOUT_SECS),
+            timeout_secs: longest.unwrap_or(default_timeout_secs),
         });
     }
     steps
@@ -44,6 +42,7 @@ pub fn with_system_checks(
     mut steps: Vec<Step>,
     unit_check: &str,
     checks: Result<Vec<SystemCheck>, SystemChecksError>,
+    default_timeout_secs: u64,
 ) -> Vec<Step> {
     let checks = match checks {
         Ok(checks) => checks,
@@ -69,7 +68,7 @@ pub fn with_system_checks(
         name: format!("system check {}", check.id),
         run: check.script,
         heavy: true,
-        timeout_secs: longest.unwrap_or(CHECK_TIMEOUT_SECS),
+        timeout_secs: longest.unwrap_or(default_timeout_secs),
     }));
     steps.extend(own);
     steps
@@ -167,17 +166,28 @@ mod tests {
         ];
         let mut checked = mapped.to_vec();
         checked.push(step("unit check", "make check", true, 900));
-        assert_eq!(gate_steps(&project, "make check"), checked);
+        assert_eq!(gate_steps(&project, "make check", 600), checked);
         for blank in ["", " \n\t"] {
-            assert_eq!(gate_steps(&project, blank), mapped);
+            assert_eq!(gate_steps(&project, blank, 600), mapped);
         }
         Ok(())
     }
 
     #[test]
     fn without_project_steps_the_unit_check_has_its_own_limit() -> Result<(), Box<dyn std::error::Error>> {
-        let got = gate_steps(&project(&[])?, "make check");
+        let got = gate_steps(&project(&[])?, "make check", 600);
         assert_eq!(got, [step("unit check", "make check", true, 600)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_passed_limit_is_used_only_when_no_step_declares_one() -> Result<(), Box<dyn std::error::Error>> {
+        let got = gate_steps(&project(&[])?, "make check", 77);
+        assert_eq!(got, [step("unit check", "make check", true, 77)]);
+        let declared = gate_steps(&project(&[("fmt", false, 60)])?, "make check", 77);
+        assert_eq!(declared[1], step("unit check", "make check", true, 60));
+        let got = with_system_checks(Vec::new(), "", Ok(checks(&["a"])), 55);
+        assert_eq!(got[0].timeout_secs, 55);
         Ok(())
     }
 
@@ -194,15 +204,18 @@ mod tests {
         let two = project(&[("fmt", false, 60), ("test", true, 900)])?;
         let system = |id: &str, timeout| step(&format!("system check {id}"), &format!("script {id}"), true, timeout);
         for unit_check in ["make check", " "] {
-            let before = gate_steps(&two, unit_check);
+            let before = gate_steps(&two, unit_check, 600);
             let mut want = before.clone();
             want.splice(2..2, [system("a", 900), system("b", 900)]);
-            let got = with_system_checks(before.clone(), unit_check, Ok(checks(&["a", "b"])));
+            let got = with_system_checks(before.clone(), unit_check, Ok(checks(&["a", "b"])), 600);
             assert_eq!(got, want);
-            assert_eq!(with_system_checks(before.clone(), unit_check, Ok(Vec::new())), before);
+            assert_eq!(
+                with_system_checks(before.clone(), unit_check, Ok(Vec::new()), 600),
+                before
+            );
         }
-        let none = gate_steps(&project(&[])?, "make check");
-        let got = with_system_checks(none.clone(), "make check", Ok(checks(&["a"])));
+        let none = gate_steps(&project(&[])?, "make check", 600);
+        let got = with_system_checks(none.clone(), "make check", Ok(checks(&["a"])), 600);
         assert_eq!(got, [system("a", 600), none[0].clone()]);
         Ok(())
     }
@@ -213,8 +226,8 @@ mod tests {
 
     #[test]
     fn unknown_system_checks_become_a_first_step_that_is_never_run() -> Result<(), Box<dyn std::error::Error>> {
-        let before = gate_steps(&project(&[("fmt", false, 60)])?, "make check");
-        let got = with_system_checks(before.clone(), "make check", unknown_system());
+        let before = gate_steps(&project(&[("fmt", false, 60)])?, "make check", 600);
+        let got = with_system_checks(before.clone(), "make check", unknown_system(), 600);
         assert_eq!(got[0], step("system checks", "", false, 0));
         assert_eq!(got[1..], before);
         Ok(())
@@ -286,7 +299,7 @@ mod tests {
         let temp = Temp::new("system")?;
         let commit = temp.git(&["rev-parse", "HEAD"])?;
         let steps = vec![step("has a", "test -f a.txt", false, 30)];
-        let steps = with_system_checks(steps, "", unknown_system());
+        let steps = with_system_checks(steps, "", unknown_system(), 600);
         let outcome = temp.gate_of(&commit, steps).map(|gate| gate.outcome());
         assert!(matches!(outcome, Ok(RunOutcome::NoResult)), "{outcome:?}");
         Ok(())

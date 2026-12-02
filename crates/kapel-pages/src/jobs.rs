@@ -2,17 +2,20 @@
 
 use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_link::{FinishedJob, Job, JobKind, JobOutcome, JobState, Jobs};
-use kapel_model::RunOutcome;
+use kapel_model::{RunOutcome, UnitStatus};
+use std::collections::HashMap;
 
 /// The active jobs in start order and the finished runs newest first; `None` takes all projects.
 pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
     let mut active: Vec<Job> = Vec::new();
     let mut journal: Vec<FinishedJob> = Vec::new();
+    let mut run_projects: HashMap<&str, &str> = HashMap::new();
     for rec in events {
         let event = rec.event();
         match event.kind.as_str() {
             "run_queued" => {
                 if let (Some(id), Some(unit)) = (&event.run, &event.unit) {
+                    run_projects.insert(unit, &event.project);
                     active.push(Job {
                         project: event.project.clone(),
                         id: id.clone(),
@@ -53,6 +56,42 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                         active[at].state = JobState::Waiting;
                         active[at].device = None;
                     }
+                }
+            }
+            "status" | "merged" | "merge_failed" | "queue_left" => {
+                let Some(unit) = event.unit.as_deref() else { continue };
+                let id = format!("merge/{unit}");
+                let project = run_projects.get(unit).map_or(event.project.as_str(), |name| *name);
+                let open = active.iter().position(|job| job.id == id);
+                let queued = event.data.as_ref().and_then(|data| data.get("status"))
+                    == Some(&serde_json::json!(UnitStatus::InMergeQueue));
+                if event.kind == "status" && queued {
+                    if open.is_none() {
+                        active.push(Job {
+                            project: project.to_owned(),
+                            id,
+                            unit: Some(unit.to_owned()),
+                            kind: JobKind::Merge,
+                            state: JobState::Waiting,
+                            device: None,
+                            since_ms: rec.at_ms(),
+                        });
+                    }
+                } else if let Some(at) = open {
+                    let job = active.remove(at);
+                    let outcome = match event.kind.as_str() {
+                        "merged" => Some(JobOutcome::Done),
+                        "merge_failed" => Some(JobOutcome::Failed),
+                        _ => None,
+                    };
+                    journal.extend(outcome.map(|outcome| FinishedJob {
+                        project: job.project,
+                        id: job.id,
+                        unit: job.unit,
+                        kind: JobKind::Merge,
+                        outcome,
+                        at_ms: rec.at_ms(),
+                    }));
                 }
             }
             _ => {}
@@ -169,6 +208,47 @@ mod tests {
         assert_eq!(all.active.len(), 1);
         let own = jobs(core.events_after(0), Some("p"));
         assert_eq!(own.journal, [all.journal[0].clone(), all.journal[2].clone()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_opens_on_the_queue_and_closes_as_done_failed_or_gone() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-merge-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let queued = json!({"data": {"status": "in_merge_queue"}});
+        put(&mut core, "p", "run_queued", Some("U-1"), json!({"run": "1"}))?;
+        for unit in ["U-1", "U-2", "U-3", "U-4"] {
+            put(&mut core, "", "status", Some(unit), queued.clone())?;
+        }
+        let open = jobs(core.events_after(0), None);
+        let ids: Vec<_> = open
+            .active
+            .iter()
+            .map(|j| (j.id.as_str(), j.project.as_str()))
+            .collect();
+        assert_eq!(
+            ids[1..],
+            [
+                ("merge/U-1", "p"),
+                ("merge/U-2", ""),
+                ("merge/U-3", ""),
+                ("merge/U-4", "")
+            ]
+        );
+        put(&mut core, "", "merged", Some("U-1"), json!({}))?;
+        put(&mut core, "", "merge_failed", Some("U-2"), json!({}))?;
+        put(&mut core, "", "queue_left", Some("U-3"), json!({}))?;
+        let other = json!({"data": {"status": "running"}});
+        put(&mut core, "", "status", Some("U-4"), other)?;
+        let all = jobs(core.events_after(0), None);
+        assert_eq!(all.active.len(), 1);
+        let done: Vec<_> = all.journal.iter().map(|j| (j.id.as_str(), &j.outcome)).collect();
+        assert_eq!(
+            done,
+            [("merge/U-2", &JobOutcome::Failed), ("merge/U-1", &JobOutcome::Done)]
+        );
+        assert!(all.journal.iter().all(|j| j.kind == JobKind::Merge));
         Ok(())
     }
 }

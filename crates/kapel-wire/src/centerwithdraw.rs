@@ -37,7 +37,7 @@ pub fn apply_center_withdraw(
         )));
     }
     core.batch(|core| {
-        let status = State::from_events(core.events_after(0)).status(unit);
+        let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "withdraw", "reason": reason});
         // Before the move, so a stuck unit still gets its analysis.
         record_decision(core, project, session, case, data)?;
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::centercase::CaseKind;
-    use crate::status::record_move;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::word::word_event;
     use kapel_journal::{Event, KAPEL_WIDE};
@@ -130,7 +130,7 @@ mod tests {
             full_run_green: false,
         };
         for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
-            record_move(&mut core, "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            record_move_in(&mut core, "web", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let text = format!(
             "wave=1\n[[item]]\nid='P'\ntitle='t'\nwave=1\nview={view}\n\
@@ -149,7 +149,7 @@ mod tests {
         let result = apply_center_withdraw(&mut core, "web", "s-1", &plan, &case, "no need");
         let new = core.events_after(0).iter().skip(before);
         let kinds = new.map(|r| r.event().kind.clone()).collect();
-        let status = State::from_events(core.events_after(0)).status("U-1");
+        let status = State::from_events(core.events_after(0)).status_in("web", "U-1");
         Ok((result, kinds, status))
     }
 
