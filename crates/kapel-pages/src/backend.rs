@@ -1,17 +1,29 @@
 //! The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127).
 
 use crate::live::Live;
-use crate::{card, jobs, projects, structure, tree};
+use crate::{card, connect, jobs, notices, projects, structure, tree};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_link::{Page, ProjectSessions, Query};
-use kapel_project::registry::registry;
+use kapel_link::{DeviceRow, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings, Query};
+use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 
 /// Answers the page queries of the client link.
 pub struct Backend<L: Live> {
     pub live: L,
     pub list: RunList,
+}
+
+fn machine(row: DeviceRow) -> Machine {
+    Machine {
+        name: row.id,
+        state: row.state,
+        busy: None,
+        places: None,
+        memory_used_mb: None,
+        memory_total_mb: None,
+        cpu_percent: None,
+    }
 }
 
 impl<L: Live> Backend<L> {
@@ -34,7 +46,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectSessions { project }
             | Query::ProjectStructure { project }
             | Query::ProjectJobs { project }
-            | Query::ProjectInfo { project } => Some(project.as_str()),
+            | Query::ProjectInfo { project }
+            | Query::ProjectSettings { project } => Some(project.as_str()),
             _ => None,
         };
         if let Some(name) = project
@@ -55,10 +68,44 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectJobs { .. }, Some(p)) => Page::ProjectJobs(jobs::jobs(events, Some(p))),
             (Query::ProjectInfo { .. }, Some(p)) => Page::ProjectInfo(card::project_info(events, p, now_ms)),
+            (Query::ProjectSettings { .. }, Some(p)) => {
+                let systems = connect::systems(events).map_err(Refusal::Refused)?;
+                Page::ProjectSettings(ProjectSettings {
+                    archived: archive::archived(p, events),
+                    system: projectsystem::current_system(p, events),
+                    systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
+                    connections: connect::connections(events),
+                })
+            }
             (Query::Sessions, _) => {
                 let all = tree::all_sessions(events, now_ms);
                 Page::Sessions(all.into_iter().map(|s| self.with_outside(s)).collect())
             }
+            (Query::Processes, _) => {
+                let mut machines = self.live.machines();
+                if machines.is_empty() {
+                    machines = connect::devices(events).into_iter().map(machine).collect();
+                }
+                let all = jobs::jobs(events, None);
+                Page::Processes(Processes {
+                    machines,
+                    active: all.active,
+                    journal: all.journal,
+                })
+            }
+            (Query::Devices, _) => Page::Devices(connect::devices(events)),
+            (Query::Connections, _) => Page::Connections(connect::connections(events)),
+            (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
+            (Query::Notifications, _) => {
+                let mut items = notices::notifications(events, now_ms);
+                for item in &mut items {
+                    if let (NotificationKind::Question, Some(session)) = (&item.kind, &item.session) {
+                        item.questions = self.live.asks(session);
+                    }
+                }
+                Page::Notifications(items)
+            }
+            (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
             _ => return Err(Refusal::Unavailable("not served yet".to_string())),
         })
     }
@@ -80,6 +127,13 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
+    }
+
+    fn put(core: &mut Core, kind: &str, device: Option<&str>, data: serde_json::Value) -> R {
+        let who = json!({"role": "program"});
+        let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who, "device": device, "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        Ok(())
     }
 
     #[test]
@@ -107,6 +161,21 @@ mod tests {
             0,
         );
         assert!(matches!(structure, Err(Refusal::Unavailable(_))));
+        put(&mut core, "device_retired", Some("d1"), json!({}))?;
+        let item = json!({"id": "i1", "project": "p", "kind": "version_release", "title": "t", "options": ["a"], "recommended": 0});
+        put(&mut core, "inbox_item_added", None, item)?;
+        let processes = backend.page_at(&core, &Query::Processes, 0);
+        assert!(matches!(processes, Ok(Page::Processes(p)) if p.machines.len() == 1));
+        let settings = backend.page_at(
+            &core,
+            &Query::ProjectSettings {
+                project: "p".to_string(),
+            },
+            0,
+        );
+        assert!(matches!(settings, Ok(Page::ProjectSettings(s)) if !s.archived));
+        let notes = backend.page_at(&core, &Query::Notifications, 0);
+        assert!(matches!(notes, Ok(Page::Notifications(n)) if n.len() == 1));
         Ok(())
     }
 }
