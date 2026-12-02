@@ -1,6 +1,6 @@
 //! Admission to the main branch goes through the fresh map check, and a map refusal is recorded (R-076).
 
-use crate::base::draft;
+use crate::base::draft_in;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, state::STATUS_KIND};
 use kapel_merge::mapcheck::MapVerdict;
@@ -36,6 +36,7 @@ fn left_queue(events: &[Recorded], unit: &str) -> bool {
 /// A stack with a unit that left the queue is refused first, with nothing recorded.
 pub fn admit_checked(
     core: &mut Core,
+    project: &str,
     queue: &mut Queue,
     check: &Check,
     green: bool,
@@ -56,7 +57,7 @@ pub fn admit_checked(
     };
     if let Some((reason, modules)) = found {
         let data = json!({"reason": reason, "modules": modules, "stack": &check.stack});
-        let mut event = draft("map_refused", Role::Program, None, data);
+        let mut event = draft_in(project, "map_refused", Role::Program, None, data);
         event.commit = check.stack.last().cloned();
         core.record(event).map_err(MergeAdmitError::Core)?;
     }
@@ -128,7 +129,7 @@ mod tests {
         let (dir, mut core, mut queue, new) = setup("stale")?;
         let before = queue.clone();
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
-        let refused = admit_checked(&mut core, &mut queue, &check("m0"), true, &tree);
+        let refused = admit_checked(&mut core, "demo", &mut queue, &check("m0"), true, &tree);
         let stale = MapVerdict::Stale {
             modules: vec![MODULE.into()],
         };
@@ -138,14 +139,15 @@ mod tests {
         assert_eq!(events.len(), 1);
         let event = &events[0];
         assert_eq!((event.who.role, &event.unit), (Role::Program, &None));
+        assert_eq!(event.project, "demo");
         assert_eq!(event.commit.as_deref(), Some("c1"));
         let data = json!({"reason": "stale", "modules": [MODULE], "stack": ["c1"]});
         assert_eq!(event.data, Some(data));
 
         fs::write(dir.join(MAP), new)?;
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
-        let admitted =
-            admit_checked(&mut core, &mut queue, &check("m0"), true, &tree).map_err(|error| format!("{error:?}"))?;
+        let admitted = admit_checked(&mut core, "demo", &mut queue, &check("m0"), true, &tree)
+            .map_err(|error| format!("{error:?}"))?;
         apply_merge(&mut core, "p", &admitted, &HashMap::new()).map_err(|error| format!("{error:?}"))?;
         let statuses: Vec<_> = core.units().iter().map(|u| u.status).collect();
         assert_eq!(statuses, vec![Some(Merged)]);
@@ -159,7 +161,7 @@ mod tests {
         fs::write(dir.join(MODULE), "fn demo() {}\n")?;
         let before = queue.clone();
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
-        let refused = admit_checked(&mut core, &mut queue, &check("m0"), true, &tree);
+        let refused = admit_checked(&mut core, "demo", &mut queue, &check("m0"), true, &tree);
         let missing = MapVerdict::MissingHeader(vec![MODULE.into()]);
         assert!(matches!(refused, Err(MergeAdmitError::Refused(MapAdmitError::Map(v))) if v == missing));
         assert_eq!(queue, before);
@@ -175,7 +177,7 @@ mod tests {
         let (dir, mut core, mut queue, new) = setup("base")?;
         fs::write(dir.join(MAP), new)?;
         let tree = CheckedTree::read(&dir, Path::new(MAP))?;
-        let refused = admit_checked(&mut core, &mut queue, &check("other"), true, &tree);
+        let refused = admit_checked(&mut core, "demo", &mut queue, &check("other"), true, &tree);
         assert!(matches!(
             refused,
             Err(MergeAdmitError::Refused(MapAdmitError::Queue(AdmitError::StaleBase)))
