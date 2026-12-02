@@ -1,8 +1,15 @@
-//! What a new project can be created with: connections, devices and systems to choose from (R-142).
+//! The owner's creation of a project step by step, and what it can be created with (R-142).
 
 use crate::connect::{connections, devices, systems};
-use kapel_journal::Recorded;
-use kapel_link::NewProjectChoices;
+use crate::live::Live;
+use kapel_core::core::Core;
+use kapel_core::pages::Refusal;
+use kapel_journal::{Event, Recorded, Who};
+use kapel_link::{Done, NewProject, NewProjectChoices};
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::{register_next, registration_event, registry};
+use kapel_wire::{projectlife::switch_project_system, systemword::systems_from_journal};
+use serde_json::json;
 
 /// Connected connections, devices not withdrawn, systems not archived.
 pub fn choices(events: &[Recorded]) -> NewProjectChoices {
@@ -14,10 +21,48 @@ pub fn choices(events: &[Recorded]) -> NewProjectChoices {
     }
 }
 
+/// Registers the project, sets its system and journals its creation in one batch, then starts the creation session.
+pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<Done, Refusal> {
+    let refused = |why: &str| Refusal::Refused(why.to_string());
+    let steps = [&new.name, &new.connection, &new.device, &new.folder, &new.system];
+    if steps.iter().any(|step| step.trim().is_empty()) {
+        return Err(refused("a step of the new project is blank"));
+    }
+    let events = core.events_after(0);
+    let rows = connections(events);
+    let connected = |name: &String| rows.iter().any(|row| row.connected && row.name == *name);
+    if !connected(&new.connection) || !new.extra_connections.iter().all(connected) {
+        return Err(refused("a connection is not connected"));
+    }
+    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+    let Some(entry) = store.get(&new.system).filter(|entry| !entry.is_archived()) else {
+        return Err(refused("no such system"));
+    };
+    let package = entry.system().package.clone();
+    let existing = registry(events);
+    if existing.iter().any(|reg| reg.card.name == new.name) {
+        return Err(refused("the name is registered"));
+    }
+    let seq = core.batch(|core| -> Result<u64, Box<dyn std::error::Error>> {
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let reg = register_next(&existing, &new.name, ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        let seq = core.record(registration_event(&reg, who.clone())?)?.event().seq;
+        switch_project_system(core, &new.name, who.clone(), &new.system)?;
+        let who = serde_json::to_value(who)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": new.name, "who": who, "data": new});
+        core.record(serde_json::from_value::<Event>(created)?)?;
+        Ok(seq)
+    });
+    let seq = seq.map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    drop(live.start_creation_session(&new.name, new));
+    Ok(Done { seq: Some(seq) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::core::Core;
+    use crate::{backend::Backend, live::NoLive};
+    use kapel_link::{DeviceFolder, Page, Query};
     use kapel_system::envlink::{LinkKind, link_event};
     use serde_json::{Value, json};
 
@@ -71,6 +116,88 @@ mod tests {
             (chosen.connections.len(), chosen.devices.len(), chosen.systems),
             (0, 1, ["web".to_string()].into())
         );
+        Ok(())
+    }
+
+    /// Remembers the creation sessions it was asked to start.
+    struct Spy(Vec<String>);
+
+    impl Live for Spy {
+        fn start_creation_session(&mut self, project: &str, _new: &NewProject) -> Result<(), Refusal> {
+            self.0.push(project.to_string());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_created_project_shows_and_a_bad_step_journals_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-created-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let guard =
+            json!({"id": "a", "kind": "guard", "class": "quality", "topic": "other", "enabled": true, "text": "x"});
+        let package = json!({"version": 1, "elements": [guard], "docs": []});
+        let system = json!({"name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
+            "watchers": [], "counters": [], "plan_template": "t", "package": package});
+        put(
+            &mut core,
+            "system_created",
+            None,
+            json!({"system": "web", "content": system}),
+        )?;
+        let new = NewProject {
+            name: "p".into(),
+            connection: "claude_code".into(),
+            device: "d1".into(),
+            folder: "/work/p".into(),
+            extra_connections: vec![],
+            extra_devices: vec![DeviceFolder {
+                device: "d1".into(),
+                folder: "/work/q".into(),
+            }],
+            system: "web".into(),
+        };
+        let mut spy = Spy(Vec::new());
+        assert!(matches!(create(&mut core, &mut spy, &new), Err(Refusal::Refused(_))));
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let before = core.events_after(0).len();
+        for bad in [
+            NewProject {
+                folder: " ".into(),
+                ..new.clone()
+            },
+            NewProject {
+                extra_connections: vec!["x".into()],
+                ..new.clone()
+            },
+        ] {
+            assert!(matches!(create(&mut core, &mut spy, &bad), Err(Refusal::Refused(_))));
+        }
+        assert_eq!(core.events_after(0).len(), before);
+        assert!(
+            create(&mut core, &mut spy, &new)
+                .map_err(|e| format!("{e:?}"))?
+                .seq
+                .is_some()
+        );
+        assert_eq!(spy.0, ["p"]);
+        let after = core.events_after(0).len();
+        assert!(matches!(create(&mut core, &mut spy, &new), Err(Refusal::Refused(_))));
+        assert_eq!(core.events_after(0).len(), after);
+        let mut backend = Backend::new(NoLive);
+        let Page::Projects(rows) = backend
+            .page_at(&core, &Query::Projects, 0)
+            .map_err(|e| format!("{e:?}"))?
+        else {
+            return Err("no projects page".into());
+        };
+        assert_eq!(rows[0].system.as_deref(), Some("web"));
+        let info = Query::ProjectInfo { project: "p".into() };
+        let Page::ProjectInfo(info) = backend.page_at(&core, &info, 0).map_err(|e| format!("{e:?}"))? else {
+            return Err("no info".into());
+        };
+        let folders: Vec<&str> = info.folders.iter().map(|f| f.folder.as_str()).collect();
+        assert_eq!(folders, ["/work/p", "/work/q"]);
         Ok(())
     }
 }

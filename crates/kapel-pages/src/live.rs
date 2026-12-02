@@ -1,7 +1,7 @@
 //! The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127).
 
 use kapel_core::pages::Refusal;
-use kapel_link::{Ask, Folders, Machine};
+use kapel_link::{Ask, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
 
 /// Live facts of the running core; every default answers "nothing known".
@@ -20,6 +20,9 @@ pub trait Live: Send {
     }
     fn create_folder(&mut self, _device: &str, _path: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no folder browser here".to_string()))
+    }
+    fn start_creation_session(&mut self, _project: &str, _new: &NewProject) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
     }
     fn device_cards(&mut self) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
