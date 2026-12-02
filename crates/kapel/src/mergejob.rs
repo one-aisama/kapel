@@ -92,6 +92,7 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
                         prepare_output: None,
                         crashed: Vec::new(),
+                        limiter_busy: false,
                     },
                 };
                 let GateRun {

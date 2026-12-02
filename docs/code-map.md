@@ -469,6 +469,7 @@
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
+| `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |
 | `crates/kapel/src/localconfig.rs` | The local machine config of `kapel serve`: its text and the Claude Code pin (R-008, R-053, R-106). |
 | `crates/kapel/src/localdevices.rs` | The owner's device commands: connect an ssh device and list the configured ones (R-061, R-073). |
 | `crates/kapel/src/localos.rs` | The operating system of this device (R-007, R-061). |

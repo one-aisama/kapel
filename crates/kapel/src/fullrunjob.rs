@@ -118,6 +118,7 @@ pub fn spawn_full_run(
             gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
             prepare_output: None,
             crashed: Vec::new(),
+            limiter_busy: false,
         };
         if let Err(error) = create_unit_folder(&repo, &folder, "full-run", &head) {
             eprintln!("kapel: no full run for {head:?}: {error}");

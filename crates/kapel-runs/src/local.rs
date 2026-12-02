@@ -108,6 +108,8 @@ pub struct GateRun {
     pub prepare_output: Option<String>,
     /// Steps that were killed by a signal or could not be executed or found.
     pub crashed: Vec<Crashed>,
+    /// The limiter said it was busy, so the step that went through it did not run (R-072).
+    pub limiter_busy: bool,
 }
 
 /// A step whose process crashed (R-117); the gate result does not change because of it.
@@ -126,6 +128,7 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
         prepare_output: None,
         crashed: Vec::new(),
+        limiter_busy: false,
     };
     if steps.is_empty() {
         return run;
@@ -144,7 +147,7 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
         return run;
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
-        result.exit = exit_of(folder, step, limiter, sandbox, &mut run.crashed);
+        result.exit = exit_of(folder, step, limiter, sandbox, &mut run.crashed, &mut run.limiter_busy);
         if result.exit != Some(0) {
             break;
         }
@@ -209,6 +212,7 @@ fn exit_of(
     limiter: &Limiter,
     sandbox: &Sandbox,
     crashed: &mut Vec<Crashed>,
+    limiter_busy: &mut bool,
 ) -> Option<i32> {
     if step.timeout_secs == 0 {
         return None;
@@ -232,6 +236,7 @@ fn exit_of(
         .args(["bash", "-c", &step.run]);
     let code = status_in(folder, &mut command)?.code()?;
     let busy = !prefix.is_empty() && code == limiter.busy_code;
+    *limiter_busy |= busy;
     // 126 and 127 are a script that cannot be executed or found; they stay red.
     if !busy && matches!(code, 126 | 127 | 129..=192) {
         crashed.push(Crashed {
@@ -564,6 +569,9 @@ mod tests {
             ..Limiter::default()
         };
         assert_eq!(exits(&folder, &[step("true", true)], &limiter), [None]);
+        let report = |step| run_gate_report(&folder.0, &[step], &limiter, &Sandbox::default());
+        assert!(report(step("true", true)).limiter_busy);
+        assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
         Ok(())
