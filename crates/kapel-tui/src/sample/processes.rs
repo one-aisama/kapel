@@ -2,7 +2,7 @@
 
 use super::Sample;
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
-use crate::data::work::{Background, WorkSource};
+use crate::data::work::Background;
 
 use JobState::{Active, Done, Failed, Queued};
 
@@ -87,6 +87,7 @@ pub fn background(jobs: &[Job]) -> Background {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::work::WorkSource;
 
     #[test]
     fn busy_counts_the_active_jobs_of_a_machine() {
