@@ -17,6 +17,17 @@ pub struct Offer {
     pub min_free_cpu: u8,
 }
 
+impl Offer {
+    /// R-067: the devices that admit the project and can take a run right now.
+    fn fitting<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a String> {
+        let views = self.views.iter().filter(move |view| {
+            self.cards.get(&view.name).is_some_and(|card| admits(card, project))
+                && fit(&Requirements::default(), view, self.min_free_cpu) == Fit::Fits
+        });
+        views.map(|view| &view.name)
+    }
+}
+
 /// The latest offer, shared between the desk and the harness.
 #[derive(Clone, Default)]
 pub struct Placer(Arc<Mutex<Offer>>);
@@ -35,11 +46,7 @@ impl Placer {
     pub fn pick(&self, project: &str, unit: &str) -> Result<String, String> {
         let mut offer = self.offer();
         let avoid = offer.avoid.get(unit);
-        let fitting = offer.views.iter().filter(|view| {
-            offer.cards.get(&view.name).is_some_and(|card| admits(card, project))
-                && fit(&Requirements::default(), view, offer.min_free_cpu) == Fit::Fits
-        });
-        let best = fitting.map(|view| &view.name).min_by_key(|&name| {
+        let best = offer.fitting(project).min_by_key(|&name| {
             let avoided = avoid.is_some_and(|devices| devices.contains(name));
             (avoided, offer.running.get(name).copied().unwrap_or(0), name)
         });
@@ -48,6 +55,11 @@ impl Placer {
         };
         *offer.running.entry(name.clone()).or_default() += 1;
         Ok(name)
+    }
+
+    /// R-067, R-068: whether some device of the offer would be picked for the project.
+    pub fn can_take(&self, project: &str) -> bool {
+        self.offer().fitting(project).next().is_some()
     }
 }
 
@@ -80,6 +92,40 @@ mod tests {
             });
         }
         Ok(offer)
+    }
+
+    #[test]
+    fn only_an_admitting_device_with_free_processor_takes_a_line() -> R {
+        let placer = Placer::default();
+        assert!(!placer.can_take("p"));
+        let mut busy = offer(&["a", "b"])?;
+        busy.min_free_cpu = 10;
+        busy.views[0].free_cpu_percent = 5;
+        placer.publish(busy);
+        assert_eq!(placer.pick("p", "U-1")?, "b");
+        assert!(placer.can_take("p") && !placer.can_take("other"));
+        let refused = placer.pick("other", "U-1").err().ok_or("picked")?;
+        assert!(refused.contains("no device can take the line"));
+        let mut full = offer(&["a"])?;
+        full.min_free_cpu = 90;
+        placer.publish(full);
+        assert!(!placer.can_take("p") && placer.pick("p", "U-1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_taken_over() -> R {
+        let placer = Placer::default();
+        let other = placer.clone();
+        let broken = std::thread::spawn(move || {
+            let _held = other.offer();
+            std::panic::resume_unwind(Box::new("poison"));
+        });
+        assert!(broken.join().is_err() && placer.0.is_poisoned());
+        placer.publish(offer(&["a"])?);
+        assert!(placer.can_take("p"));
+        assert_eq!(placer.pick("p", "U-1")?, "a");
+        Ok(())
     }
 
     #[test]
