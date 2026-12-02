@@ -111,7 +111,7 @@ fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, M
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
 /// the build folder of the project store, so a cargo project gets one of the merge gate's own,
 /// made here. `None` means that it cannot be made, and then the gate must not run (R-077).
-fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Option<Sandbox> {
+pub(crate) fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Option<Sandbox> {
     let mut sandbox = Sandbox {
         project: Some(project.to_owned()),
         ..base
