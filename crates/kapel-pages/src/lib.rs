@@ -4,6 +4,7 @@ pub mod answer;
 pub mod backend;
 pub mod card;
 pub mod connect;
+pub mod deviceactions;
 pub mod jobs;
 pub mod lifecycle;
 pub mod live;
