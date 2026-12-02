@@ -4,6 +4,7 @@ use crate::cleaning::Cleaner;
 use crate::devdesk::{DeviceDesk, Verdict};
 use crate::host::Host;
 use crate::journalgate::JournalGate;
+use crate::ownerstops::OwnerStops;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
@@ -124,6 +125,8 @@ pub struct Driver {
     env: Option<EnvGate>,
     /// The session host the executor and the feed run on, if they run on one.
     host: Option<Arc<Host>>,
+    /// The owner stops of the feed, if given to [`Driver::with_stops`].
+    stops: Option<OwnerStops>,
     /// The folder of the project, if given to [`Driver::with_folder`].
     folder: Option<PathBuf>,
     /// The ssh devices given to [`Driver::with_ssh_devices`].
@@ -158,6 +161,7 @@ impl Driver {
             cleaner: None,
             env: None,
             host: None,
+            stops: None,
             folder: None,
             ssh_devices: Vec::new(),
             desk: None,
@@ -190,6 +194,17 @@ impl Driver {
     /// The session host given to [`Driver::with_host`].
     pub fn host(&self) -> Option<Arc<Host>> {
         self.host.clone()
+    }
+
+    /// Keeps the owner stops of the feed, for the pages of the served core (R-134).
+    pub fn with_stops(mut self, stops: OwnerStops) -> Self {
+        self.stops = Some(stops);
+        self
+    }
+
+    /// The owner stops given to [`Driver::with_stops`].
+    pub fn stops(&self) -> Option<OwnerStops> {
+        self.stops.clone()
     }
 
     /// Keeps the folder of the project, for the pages of the served core (R-127).

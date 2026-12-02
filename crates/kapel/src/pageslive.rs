@@ -1,6 +1,7 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
 use crate::host::Host;
+use crate::ownerstops::OwnerStops;
 use crate::pagesfolders;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
@@ -32,6 +33,8 @@ pub struct HostLive {
     served: Option<(String, PathBuf)>,
     /// The ssh devices of the local config.
     ssh_devices: Vec<SshDevice>,
+    /// Where the feed of the run reads what to stop; without it the processes are closed at once.
+    stops: Option<OwnerStops>,
 }
 
 impl HostLive {
@@ -40,12 +43,19 @@ impl HostLive {
             host,
             served: None,
             ssh_devices: Vec::new(),
+            stops: None,
         }
     }
 
     /// Names the ssh devices of the local config, whose folders are browsed over ssh (R-142).
     pub fn with_ssh_devices(mut self, devices: Vec<SshDevice>) -> HostLive {
         self.ssh_devices = devices;
+        self
+    }
+
+    /// Hands the sessions and units an archive stops to the feed of the run (R-134).
+    pub fn with_stops(mut self, stops: OwnerStops) -> HostLive {
+        self.stops = Some(stops);
         self
     }
 
@@ -112,8 +122,19 @@ impl Live for HostLive {
     }
 
     fn close_sessions(&mut self, numbers: &[String]) {
+        if let Some(stops) = &self.stops {
+            // The feed closes them, so that it does not take their end for a lost session.
+            stops.close_sessions(numbers);
+            return;
+        }
         for number in numbers {
             self.host.close(number);
+        }
+    }
+
+    fn left_queue(&mut self, units: &[String]) {
+        if let Some(stops) = &self.stops {
+            stops.left_queue(units);
         }
     }
 }
@@ -172,6 +193,16 @@ mod tests {
         );
         live.close_sessions(&["7".into()]);
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn with_stops_an_archive_lands_in_the_stops() -> Result<(), Box<dyn std::error::Error>> {
+        let stops = OwnerStops::default();
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_stops(stops.clone());
+        live.close_sessions(&["7".into()]);
+        live.left_queue(&["U-001".into()]);
+        assert_eq!(stops.take(), (vec!["7".to_string()], vec!["U-001".to_string()]));
         Ok(())
     }
 

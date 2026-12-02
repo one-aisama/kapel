@@ -49,7 +49,10 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
         return Box::new(Backend::new(NoLive));
     };
-    let live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    if let Some(stops) = driver.stops() {
+        live = live.with_stops(stops);
+    }
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
         None => Box::new(Backend::new(live)),
@@ -200,8 +203,10 @@ pub fn build_with(
         env_version_checked: false,
         known_requirements,
     };
+    let stops = feed.stops();
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
+    let driver = driver.with_stops(stops);
     let driver = driver.with_env_check(env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }
