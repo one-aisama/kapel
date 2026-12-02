@@ -15299,3 +15299,265 @@ files = ["crates/kapel/tests/device_confirm.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-062. New test file crates/kapel/tests/device_confirm.rs (cfg(target_os = "linux"), the sample project and stand-in claude as in tests/env_version.rs): build the driver with kapel::serve::build_driver, record with kapel::devjournal::record_local_check a rejected local card (memory overstated), give the driver a desk (DeviceDesk::open with LocalAlive, sessions_on("local")): over several turns no unit is Started, the journal holds device_rejected with the reason memory_overstated. Then record the confirmed outcome for a correct card: the unit is Started. The temp folder is removed by a drop guard. No real agent session and no model call."""
+
+# ---------- units added by a sub-center for item P-047: SC-81b: load measured, lines placed and retried across devices, vanished devices taken back
+
+[[unit]]
+id = "U-1326"
+item = "P-047"
+title = "settings of the device loop: probe, silence, load, free memory floor, retries"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 35
+check = "cargo test -p kapel-metrics"
+what = """R-106, R-063, R-067. DESIGN of this part of the item: the serve loop (a) measures the load of each device itself on a cadence from the settings, (b) takes the device of a new line from the device desk and retries a line lost with its device on another device, (c) checks a vanished device that answers again and takes it back. This unit: add to DEFAULTS of kapel-metrics settings.rs, each with a one-line comment: device_probe_secs 30, device_silent_secs 120 (both already read by the device desk with these fallbacks, but unknown to the settings so the owner cannot change them), device_load_secs 30 (seconds between two load measurements of a device), device_min_free_memory_mb 512 (a measured device with less free memory takes no new run), device_loss_retries 2 (how many times a line lost with its device is retried before the unit goes to the center). Fix any existing test or listing that enumerates the defaults. Test: each of the five has its default and can be changed."""
+
+[[unit]]
+id = "U-1327"
+item = "P-047"
+title = "reading the load of a device from what its system printed"
+deps = []
+files = ["crates/kapel-device/src/loadread.rs", "crates/kapel-device/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-device"
+what = """R-067, R-072. New module kapel-device loadread.rs, pure, no process is started here: `pub fn load_command(os: Os) -> Option<&'static str>`: Linux: a command that prints /proc/meminfo and then /proc/loadavg (`cat /proc/meminfo /proc/loadavg`); Windows: a `powershell -NoProfile -Command` line printing `total_mib=<n>`, `free_mib=<n>` and `cpu_percent=<n>` (Get-CimInstance Win32_OperatingSystem and Win32_Processor LoadPercentage); macOS: None. `pub fn read_load(os: Os, output: &str, cores: u32) -> Option<fit::Load>`: used_memory_mib = total minus available (Linux MemTotal and MemAvailable, in kB; Windows total_mib minus free_mib), busy_cores = the 1-minute load average rounded to the nearest whole number (Linux) or cpu_percent * cores / 100 rounded (Windows), never above cores; sessions 0. None when a needed value is missing or unreadable. Export from lib.rs. Tests: a Linux sample, a Windows sample with CRLF lines, a load average above the cores is capped, a missing MemAvailable gives None."""
+
+[[unit]]
+id = "U-1328"
+item = "P-047"
+title = "the local device card carries its real memory and processors"
+deps = []
+files = ["crates/kapel/src/wire_devices.rs", "crates/kapel/src/devcard.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-061, R-067. Today the local `device_added` event carries only os, and devcard.rs gives the local card a fixed memory of 1 MiB and 1 core, so a measured load cannot be set against it. wire_devices.rs local_device_added: put `memory_mib` (MemTotal of /proc/meminfo; where that file is absent, leave the key out) and `cores` (std::thread::available_parallelism) into the event data; record a new device_added also when the latest one of the local device lacks `memory_mib` while it can be read now (an old journal). devcard.rs: the local card takes memory_mib and cores from the data when present, and keeps 1 and 1 when absent. Tests: two calls still record one event; an old event without memory is followed by one new event on a machine with /proc/meminfo; the card shows the recorded values."""
+
+[[unit]]
+id = "U-1329"
+item = "P-047"
+title = "measuring the load of the devices on the cadence of the settings"
+deps = ["U-1326", "U-1327"]
+files = ["crates/kapel/src/devload.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-067, R-072. DECISION: the serve program measures the load itself, nobody else. New module kapel devload.rs. `pub trait Meter { fn measure(&mut self, card: &DeviceCard) -> Option<Load>; }`. `pub struct Meters { pub devices: Vec<SshDevice> }` implements it: device `local` runs the Linux load command of kapel_device loadread with `sh -c` on this machine (None on other systems); an ssh device of the list runs load_command of the card's os over kapel_device::sshrun (time limit 60 s; Linux through linux_script), exit code 0 needed; the output goes through read_load with the card's cores. Errors never carry the key, user or address. `#[derive(Default)] pub struct LoadBeat` with `pub fn tick(&mut self, pool: &Pool, meter: &mut dyn Meter, loads: &mut BTreeMap<String, Load>, now: u64, interval_secs: u64)`: every in-pool device whose measurement is due (never measured, or interval passed) is measured; a result replaces its entry in loads; a failed measurement puts a FULL load (all the card's memory used, all cores busy), because a device whose free memory and processor are unknown takes no new run (R-067). Between measurements the entry stays. Tests with a stand-in Meter: due and not due, a failed one gives the full load, a later good one replaces it, a device not in the pool is not asked; plus one test of Meters over a stand-in ssh script (see the stand-in of remoteclone tests) answering a Linux sample."""
+
+[[unit]]
+id = "U-1330"
+item = "P-047"
+title = "the device desk measures the load and holds a run from a loaded device"
+deps = ["U-1329", "U-1328"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-067, R-072. devdesk.rs: the desk gets an optional meter set by `pub fn with_meter(mut self, meter: Box<dyn devload::Meter + Send>) -> Self` with a LoadBeat; in tick, after the sign of life and the sweep and before the decision, LoadBeat::tick with setting device_load_secs fills self.loads (without a meter loads stay as the caller set them). In the decision, a view of a device that has a measured entry in loads and less free memory than setting device_min_free_memory_mb counts as busy (set its free_cpu_percent to 0). The settings are read with the defaults of kapel-metrics (drop the local fallbacks for device_probe_secs and device_silent_secs where settings.get now answers). serve.rs with_device_desk: give the desk devload::Meters with the ssh devices of the local config (for the local serve and for --device). Tests in devdesk.rs: with a stand-in meter reporting a full load a queued run waits as busy with one run_waits event; when the meter reports idle after device_load_secs the verdict is free; little free memory below the floor is busy."""
+
+[[unit]]
+id = "U-1331"
+item = "P-047"
+title = "end to end: a line is held while the measured device is loaded"
+deps = ["U-1330"]
+files = ["crates/kapel/tests/device_load.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-067, R-072. New end-to-end test in the style of crates/kapel/tests/device_desk.rs (temp project, stand-in claude, build_driver, DeviceDesk::open, with_desk), but the load comes through the real devload::Meters over a stand-in ssh script: an ssh device is connected into the journal (kapel::localdevices::connect_device with a local config whose [[ssh_device]] table points its `ssh` key at the script), the script answers the probe and the load command from a file the test rewrites. A queued run that requires nothing is held with a run_waits event of reason busy while every device reports a full load (the local device is kept loaded through a wrapping Meter of the test that answers full for `local` and delegates the rest to Meters), and a line starts once the ssh device reports idle. Set device_load_secs to a small value through the journal's settings. No sleep longer than needed, a deadline on every wait. Linux only (cfg as in device_desk.rs)."""
+
+[[unit]]
+id = "U-1332"
+item = "P-047"
+title = "a vanished device that is added again goes to checking in the rebuilt pool"
+deps = []
+files = ["crates/kapel-wire/src/device.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-062, R-063. Today rebuild_pool of kapel-wire device.rs skips a `device_added` event of a device the pool already knows, so a vanished device can never come back: the following `device_confirmed` meets the state Vanished and is skipped, also after `kapel device connect`. Change: a `device_added` of a device in state Vanished is a sign of life (kapel_device::vanish::heartbeat: it goes to Checking), so a following device_confirmed puts it into the pool and a device_rejected leaves it checking. Other states stay as now. Tests: vanished then added is checking and not in the pool; added and confirmed after vanished is in the pool; a retired device is still final."""
+
+[[unit]]
+id = "U-1333"
+item = "P-047"
+title = "a vanished device that answers again is journaled back after its check"
+deps = ["U-1332", "U-1328"]
+files = ["crates/kapel/src/devreturn.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-062, R-063. New module kapel devreturn.rs. `pub trait Recheck { fn recheck(&mut self, card: &DeviceCard) -> Option<Result<serde_json::Value, String>>; }`: None = no answer (nothing is recorded); Ok(data) = the check on the device passed and data is the card data of a device_added event; Err(reason) = the card is not confirmed. `#[derive(Default)] pub struct Returns` with `pub fn bring_back(&mut self, core, pool: &Pool, vanished_before: &[String], check: &mut dyn Recheck) -> Result<Vec<String>, CoreError>`: every device of vanished_before whose pool state is now Checking (it answered the probe) is rechecked; Ok records `device_added` with the data and then `device_confirmed` (kapel_wire::device::device_event, one core.batch); Err records `device_rejected` with data {reason} once per unchanged reason (remembered in Returns, forgotten when the device is taken back). Returns the devices taken back. Tests with a stand-in Recheck: taken back (rebuild_pool shows it in the pool), rejected once for two rounds with the same reason, no answer records nothing, a device that did not answer the probe (still Vanished) is not asked."""
+
+[[unit]]
+id = "U-1334"
+item = "P-047"
+title = "the check a returned device has to pass on itself"
+deps = ["U-1333", "U-1328"]
+files = ["crates/kapel/src/recheck.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062, R-063. New module kapel recheck.rs: `pub struct Rechecker { pub devices: Vec<SshDevice>, pub claude: String, pub project: String }` implements devreturn::Recheck. For an ssh device of the list: kapel_device::probe_over_ssh (a probe that fails is None), card_from_probe; Err when the system differs, the probed memory or cores are below the recorded card's, or missing_for_sessions is not empty; Ok data has the keys remoteconnect.rs writes (os, os_version, memory_mib, cores, cpu_model, programs, env_version, projects, kind) - make that data one pub(crate) fn in remoteconnect.rs and use it from both places (add that file). For `local`: devcheck::check_local_device(claude, project) (its error is the reason) and the data of the local device_added event of wire_devices.rs (a small pub fn there instead of a copy; add that file). Any other name is None. No key, user or address in reasons. Tests over a stand-in ssh script: a device reporting as recorded passes; one reporting less memory than the card is refused."""
+
+[[unit]]
+id = "U-1335"
+item = "P-047"
+title = "the device desk takes a returned device back"
+deps = ["U-1334", "U-1330"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/serve.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-062, R-063. devdesk.rs: `pub fn with_recheck(mut self, check: Box<dyn devreturn::Recheck + Send>) -> Self`; in tick: note which devices are Vanished after the pool is rebuilt and before the sign of life; after the beater, call Returns::bring_back for them (the beater moves an answering vanished device to Checking), then follow the mirror and rebuild the pool so that the round already sees the returned device. A desk without a rechecker behaves as now. serve.rs with_device_desk: give it recheck::Rechecker with the ssh devices of the local config, the claude command and the project name. Tests in devdesk.rs: a vanished device that answers and passes the stand-in check is in the pool after the tick with device_added and device_confirmed journaled once; one that fails the check stays out."""
+
+[[unit]]
+id = "U-1336"
+item = "P-047"
+title = "end to end: a vanished ssh device comes back after a check"
+deps = ["U-1335"]
+files = ["crates/kapel/tests/device_return.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063. New end-to-end test in the style of crates/kapel/tests/device_desk.rs: an ssh device connected over a stand-in ssh script (as in kapel::localdevices::connect_device), a driver with a DeviceDesk using devbeat::SshAlive and recheck::Rechecker over the same config; device_probe_secs and device_silent_secs set small through the journal's settings. The script exits 255 while a marker file exists: the device vanishes (device_vanished); the marker is removed: the device is checked again and is in the pool (the journal shows device_added then device_confirmed after the vanish, and DevicePool::rebuild shows it in the pool). Second case: after the loss the script reports less memory than the card: device_rejected is journaled once and the device stays out. Deadline on every wait. Linux only."""
+
+[[unit]]
+id = "U-1337"
+item = "P-047"
+title = "the run mirror replays a returned run, drops a finished waiting run and lifts the avoidance of a returned device"
+deps = []
+files = ["crates/kapel/src/runmirror.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-065. runmirror.rs apply handles only queued, started and finished, so after a restart a run returned from a lost device shows as still going on it, and a run that is finished while it waits (a returned run closed with no result) stays in the waiting list for ever. Handle: event kind `run_returned` (data.run is the run number, the event's device is the lost one; its project is the Kapel-wide one, so it is matched by run number among the known runs, not by project): if that run is still going, list.device_lost(device) (a no-op when the live sweep already moved it); RUN_FINISHED of a run that is waiting: list.cancel(id) instead of the finish error being ignored; `device_confirmed` of a device: list.device_back(device). Tests: a restart after a return shows the run waiting and avoiding the device; finishing it removes it, live and on replay; a confirmation lifts the avoidance."""
+
+[[unit]]
+id = "U-1338"
+item = "P-047"
+title = "a line lost with its device is closed with no result and orphaned for a retry"
+deps = ["U-1326"]
+files = ["crates/kapel/src/lostline.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. New module kapel lostline.rs. `pub enum LostLine { Retry { unit: String, device: String }, GiveUp { unit: String, device: String } }` and `pub fn settle_lost(core: &mut Core, project: &str, retries: u64) -> Result<Vec<LostLine>, CoreError>`: for every `run_returned` event with data.cause device_lost whose run (data.run) was queued by this project and has no run_finished: the unit is that of its run_queued event. If a result of the unit was handed in (`result_handed_in`) after that run started, nothing is done (its gate runs on the core and closes the run). Else if the number of run_returned events of this unit's runs is above `retries`: GiveUp, nothing is written (the caller answers NoHandIn, which ends the open run and leaves the unit stuck for the center). Else, when the unit is Running, in one core.batch: record_run_finished with NoResult and the lost device, end the active line of the run if active (as recover.rs does), record the program event `unit_orphaned` with data {reason: "device lost"} (recover::program_event, with the reason replaced), and answer Retry: the existing resume of recover.rs gives the unit out again and no red attempt is counted. Tests over a temp journal: retry once with NoResult and an orphan mark that recover::to_give_out lists, a second call does nothing; over the limit gives GiveUp and writes nothing; a handed-in run is left alone."""
+
+[[unit]]
+id = "U-1339"
+item = "P-047"
+title = "a broken connection is journaled as a returned run"
+deps = ["U-1338"]
+files = ["crates/kapel/src/lostline.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-064, R-063. In lostline.rs add `pub fn broken_connection(core, project: &str, unit: &str, device: &str) -> Result<bool, CoreError>`: when the unit's open run (kapel_wire::linestart::open_run) is on that device and the journal holds no run_returned for it, record `run_returned` for it (kapel_wire::device::device_event, data {run, cause: "device_lost"}) and answer true; otherwise false and nothing written. Tests: one return recorded and settle_lost then retries it; a run on another device and a second call write nothing."""
+
+[[unit]]
+id = "U-1340"
+item = "P-047"
+title = "a unit orphaned a second time is given out again"
+deps = []
+files = ["crates/kapel/src/resume.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-063, R-115, R-015. resume.rs remembers a tried unit only with the usage percent, so a unit that loses its device a second time at the same percent is never given out again. Remember also the sequence number of the unit's latest `unit_orphaned` event: a Rework is signalled again when that number or the percent differs. Keep the existing behaviour for a refused Rework (not repeated at the same percent with the same orphan mark). Test: orphan, signal, no repeat, orphan again, signal again."""
+
+[[unit]]
+id = "U-1341"
+item = "P-047"
+title = "the feed closes the sessions of a lost line and has it retried"
+deps = ["U-1338", "U-1340", "U-1337"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. New module kapel lostfeed.rs holding the logic, with a small hook in feed.rs. In LocalFeed::signals, before the resume signals: lostline::settle_lost with setting device_loss_retries (kapel_wire::settingslog::settings_from_events); for each Retry or GiveUp, the host sessions of that unit on that device (from the session events / kapel_sessions::Registry of the project: record.device is the device, the unit matches, state not terminal) are marked finished (so their Closed events raise no NoHandIn and no reviews) and closed with host.close; GiveUp adds Signal::NoHandIn for the unit. A retried unit must be given out by the resume in the same or the next turn (resume::Resume::signals recovers only once; to_give_out is read each turn). Tests with a temp journal."""
+
+[[unit]]
+id = "U-1342"
+item = "P-047"
+title = "a remote session cut off from its device is retried, not counted"
+deps = ["U-1341", "U-1339"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-064, R-063. LocalFeed gets `with_alive(Box<dyn devbeat::Alive + Send>)`. In LocalFeed::dropped (and the Rejected path where an executor session is abandoned): a session of a device other than `local` that ends before its turn did, while the device does not answer the Alive check, is a broken connection: call lostline::broken_connection and, when it answers true, mark the session finished and raise no NoHandIn (the next turn's settle_lost retries the line). A remote session that ends while its device answers, a local one, and a feed without an Alive behave as now. Keep the logic in lostfeed.rs. Tests with a temp journal and a stand-in Alive."""
+
+[[unit]]
+id = "U-1343"
+item = "P-047"
+title = "the choice of the device of a new line"
+deps = []
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-067, R-115. New module kapel placer.rs: the desk offers, the harness picks. `pub struct Offer { pub views: Vec<DeviceView>, pub cards: BTreeMap<String, DeviceCard>, pub running: BTreeMap<String, usize>, pub avoid: BTreeMap<String, Vec<String>>, pub min_free_cpu: u8 }` and `#[derive(Clone, Default)] pub struct Placer` (Arc<Mutex<Offer>> inside; a poisoned lock is taken over) with `publish(offer)`, `pick(&self, project, unit) -> Result<String, String>` and `can_take(&self, project) -> bool`. pick: the views whose card admits the project (kapel_device::fit::admits) and fit default requirements (kapel_runs::device::fit == Fits); devices in avoid[unit] are used only when no other fits; among those the fewest running runs, then the name; the picked device's running count goes up by one in the offer, so two picks of one turn spread. No fitting device: an error saying that no device can take the line. `pub fn avoided(events: &[Recorded], project: &str) -> BTreeMap<String, Vec<String>>`: per unit the devices of the run_returned events of its runs (data.run matched to run_queued of the project), except returns older than a later device_confirmed of that device. Tests for each rule."""
+
+[[unit]]
+id = "U-1344"
+item = "P-047"
+title = "the remote launch is a function and makes the unit folder on a device that lacks it"
+deps = []
+files = ["crates/kapel/src/remoteharness.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-063, R-005. remoteharness.rs: RemoteHarness::launch assumes that a unit with a base file already has its folder on the device; a line retried on another device has the base but no folder there. Move the body of launch into `pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, started: &Started) -> Result<(), String>` (RemoteHarness calls it), and for an executor with a base: when the folder of the unit is not on the device (remote.git(["-C", folder, "rev-parse", "--git-dir"]) with a non-zero exit; an ssh error is an error), create it with the recorded base. The existing tests keep passing; test over the stand-in ssh: a unit with a base file and no folder on the device gets the folder at that base; an existing folder is reused untouched."""
+
+[[unit]]
+id = "U-1345"
+item = "P-047"
+title = "the fleet: the connected ssh devices of a project and their sign of life"
+deps = []
+files = ["crates/kapel/src/fleet.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-060, R-061, R-063. New module kapel fleet.rs. `pub fn fleet(config_text: &str, events: &[Recorded], project: &str) -> Result<BTreeMap<String, Arc<RemoteRepo>>, String>`: every [[ssh_device]] of the local config that admits the project AND is connected by the owner: the journal has a device_added of it with no later device_retired (the system of the device comes from devcard::cards_from_events). Nothing is probed or started. `pub struct FleetAlive { pub ssh: devbeat::SshAlive }` implements devbeat::Alive: `local` through devbeat::LocalAlive, any other through SshAlive. Tests: not connected, not admitted and retired devices are left out; the local sign of life and a stand-in ssh one."""
+
+[[unit]]
+id = "U-1346"
+item = "P-047"
+title = "the fleet harness: an executor goes to the picked device"
+deps = ["U-1343", "U-1344", "U-1345"]
+files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-063, R-064, R-115. New module kapel fleetharness.rs: `pub struct FleetHarness { pub local: LocalHarness, pub fleet: BTreeMap<String, Arc<RemoteRepo>>, pub placer: Placer, .. }` (plus the project data the environment package check needs) implementing kapel_wire::sessionexec::Harness. request(Executor, unit): the local request, then the device = placer.pick(project, unit); for an ssh device of the fleet set session.device and session.folder = remote.folder(unit) and remember number -> device; `local` stays; a name that is neither is an error. launch: an executor on an ssh device first has the environment package ensured there (remoteenv::ensure; its error refuses the start), then remoteharness::launch_remote; on `local` it is LocalHarness::launch. request and launch of other roles, parents, base, unit_system and replan go to the local harness. A small accessor in harness.rs is allowed if needed (add the file). Tests over the stand-in ssh and stand-in claude (see remoteharness.rs tests): a pick of the ssh device gives its folder and launches there; a pick of local launches locally; no pick is an error."""
+
+[[unit]]
+id = "U-1347"
+item = "P-047"
+title = "the reviewer of a line built on an ssh device runs on the core"
+deps = ["U-1346"]
+files = ["crates/kapel/src/fleetharness.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-057, R-058, R-005. DECISION: a reviewer always runs on the core (R-057 names no device). In fleetharness.rs: when the latest executor of the unit ran on an ssh device (known from what the harness remembers, else there is no local unit folder), the reviewer request's folder is <units>/review-<unit>-<session number>, and launch makes it with kapel_wire::unitclone::create_unit_folder at the tip of branch unit/<unit> of the core repository (unitdirs::main_tip with that branch name) and launches the local reviewer in it (reviewer rules, same claude args as LocalHarness; a helper in harness.rs is allowed, add the file). Otherwise LocalHarness as now. Test: a reviewer of a remote unit starts in a core clone holding the handed-in commit."""
+
+[[unit]]
+id = "U-1348"
+item = "P-047"
+title = "the feed reads a hand-in from the device of its session"
+deps = ["U-1345", "U-1341"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/remotefeed.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-005, R-058, R-063. LocalFeed keeps one remote repository (with_remote) for every unit. Add `with_fleet(BTreeMap<String, Arc<RemoteRepo>>)`: the hand-in of an executor session is read from the repository of the fleet named by tag.record.device; a session of `local` from the local unit folder; with_remote stays for the pinned --device serve. A session of a device that is neither is an error text, not a local read. Tests in remotefeed.rs for the choice."""
+
+[[unit]]
+id = "U-1349"
+item = "P-047"
+title = "the device desk offers its devices to the harness and holds a line no device can take"
+deps = ["U-1343", "U-1335"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/drive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-067, R-072. devdesk.rs: `pub fn with_placer(mut self, placer: Placer) -> Self`; each tick, after the loads, publish the Offer: the views (a measured device below the memory floor as busy, as in the decision), the cards, the running counts from the mirror, placer::avoided of the journal, MIN_FREE_CPU. With a placer, when the waiting runs hold nothing back but placer.can_take(project) is false (no device fits a run without requirements), the verdict is Waits(Busy) when some device of the pool admits the project, else Waits(NoDevice), and no event is written (there is no run yet). drive.rs: `Driver::with_placer(placer)` keeps it and with_desk hands it to the desk. Tests: offer published; no fitting device holds the next start; a free device releases it; without a placer nothing changes."""
+
+[[unit]]
+id = "U-1350"
+item = "P-047"
+title = "kapel serve places lines on the connected devices"
+deps = ["U-1347", "U-1348", "U-1349", "U-1342"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/remoteserve.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-060, R-063, R-064, R-115. serve.rs build_with without a pinned remote device: when fleet::fleet(config_text, journal, project) is not empty, the executor is a SessionExecutor over fleetharness::FleetHarness with a new Placer, the feed gets with_fleet and with_alive(fleet::FleetAlive) and the driver gets with_placer; when the fleet is empty everything stays exactly as now. local_driver / with_device_desk: the desk's sign of life is FleetAlive when there is a fleet (local only otherwise, as now); the meter and the rechecker already cover the ssh devices of the config. The pinned `--device` serve keeps its single device, and its feed gets the same with_alive over SshAlive so that a broken connection is retried. Put the wiring helpers in remoteserve.rs to keep serve.rs small. Tests: a project with a connected ssh device in the config gets a fleet driver, without one the local driver as before."""
+
+[[unit]]
+id = "U-1351"
+item = "P-047"
+title = "end to end: a line lost with its device is retried on another device"
+deps = ["U-1350", "U-1336", "U-1331"]
+files = ["crates/kapel/tests/device_retry.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064, R-115. New end-to-end test through build_driver, DeviceDesk and Driver::turn in the style of crates/kapel/tests/device_desk.rs: two ssh devices over a stand-in ssh script (it runs its last argument with sh -c on this machine and exits 255 for a device whose marker file exists), connected with kapel::localdevices::connect_device, with different roots; the stand-in claude reads its input and never answers. A meter of the test answers idle for both ssh devices and full for `local`. device_probe_secs, device_silent_secs and device_load_secs small through the journal's settings; the sign of life is fleet::FleetAlive. Expected: the line starts on one ssh device; its marker is set: device_vanished, run_returned, the run finished with no result, then a new run_started on the OTHER ssh device; the unit is still Running and has no red attempt and no stuck status. Deadline on every wait. Linux only. If the test shows a defect in the wired code, fix it in the smallest way and add that file to the unit. Keep the test compact (about 100 lines): one case."""
