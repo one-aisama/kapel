@@ -13,9 +13,7 @@ pub fn local_device_added(core: &mut Core) -> Result<bool, CoreError> {
     let id = DeviceId::new("local").map_err(|e| CoreError::JournalFault(e.to_string()))?;
     let events = core.events_after(0).iter().map(|r| r.event());
     let ours = events.filter(|e| e.device.as_deref() == Some(id.as_str()));
-    let last = ours
-        .filter(|e| matches!(e.kind.as_str(), "device_added" | "device_retired"))
-        .next_back();
+    let last = ours.rfind(|e| matches!(e.kind.as_str(), "device_added" | "device_retired"));
     if last.is_some_and(|e| e.kind == "device_added") {
         return Ok(false);
     }
