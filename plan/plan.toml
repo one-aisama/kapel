@@ -15038,7 +15038,7 @@ what = """R-142: new file crates/kapel/src/pagescreation.rs (module in lib.rs): 
 id = "U-1301"
 item = "P-037"
 title = "kapel serve: a created project gets its creation session"
-deps = ["U-1300"]
+deps = ["U-1393"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/page_create.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -15995,3 +15995,25 @@ files = ["crates/kapel-tui/src/pages/work.rs", "locales/tui/card.ru.toml", "loca
 size = 75
 check = "cargo test -p kapel-tui"
 what = """In src/pages/work.rs: 'o' enters the owner's word, 'n' enters a remark that becomes a new work in the same section and goes back; through CardSource. Tests: both edits change the structure shown after them. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/projects.rs commit_edit)."""
+
+# ---------- cut of U-1300 by the center: over the size limit (192 lines, limit 150). U-1300 dropped; its draft is on unit/U-1300.
+
+[[unit]]
+id = "U-1392"
+item = "P-037"
+title = "kapel: the creation session of a new project, what is asked for and refused"
+deps = ["U-1299", "U-1298"]
+files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: new file crates/kapel/src/pagescreation.rs (module in lib.rs): from the parts (claude program, model and effort, pin, host) and a kapel_link::NewProject already recorded in the core, build the start of a center session in the chosen folder without launching it: only device `local` (any other is refused with a reason); the folder must exist (kapel_project::folders::ensure_folder without creating); session number `creation-<seq of the project_created event>`; the system with the package version of the registration; kapel_sessions::start_center with an empty unit; the record carries the chosen connection; a short English prompt naming the project, its folder, its system and the additional connections and devices. Short tests: a missing folder and another device are refused; the record, number and prompt of a good project. No process is started in this unit; make the items public so the next unit uses them and no dead-code warning appears. Keep the whole file under 150 added lines."""
+
+[[unit]]
+id = "U-1393"
+item = "P-037"
+title = "kapel: the creation session is launched and recorded"
+deps = ["U-1392"]
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142: in crates/kapel/src/pagescreation.rs a function that launches the built creation session on the host with the center rules (as crates/kapel/src/centerlaunch.rs launches) and records its creation (kapel_wire::session::record_created); if the record fails after the launch the session is closed. One test with a stand-in claude script: it runs in the chosen folder and gets the prompt, and the journal has the session record with the connection."""
