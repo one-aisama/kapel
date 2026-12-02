@@ -80,6 +80,7 @@ pub(crate) fn save(
         system: changed.clone(),
         // `Author::new` guarantees a session.
         session: author.who().session.clone().unwrap_or_default(),
+        restored: false,
     });
     entry.system = changed;
     Ok(event)
@@ -129,6 +130,7 @@ mod tests {
         let revision = |system, session: &str| Revision {
             system,
             session: session.into(),
+            restored: false,
         };
         let history = [revision(system("web"), "s7"), revision(expected, "s9")];
         assert_eq!(entry.history(), history);

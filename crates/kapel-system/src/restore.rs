@@ -6,7 +6,7 @@ use crate::change::{ChangeError, save};
 use crate::hookrules::check_hooks;
 use crate::record::{Author, SystemEvent};
 use crate::replayguard::{Breach, recheck};
-use crate::store::{Revision, SystemStore};
+use crate::store::SystemStore;
 
 /// Why nothing was restored; the store is unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,16 +20,6 @@ pub enum RestoreRefused {
     /// The previous content would weaken, switch off or drop a security element (R-088).
     Refused(Breach),
     Save(ChangeError),
-}
-
-/// Whether the revision at `at` has the content of the one two before it, which is what a restore leaves.
-fn left_by_restore(history: &[Revision], at: usize) -> bool {
-    let Some(source) = at.checked_sub(2).map(|i| &history[i].system) else {
-        return false;
-    };
-    let mut same = source.clone();
-    same.package.version = history[at].system.package.version;
-    same == history[at].system
 }
 
 impl SystemStore {
@@ -56,25 +46,33 @@ impl SystemStore {
         let Some(previous) = current.checked_sub(1) else {
             return Err(RestoreRefused::NoPrevious);
         };
-        if left_by_restore(&entry.history, current) || left_by_restore(&entry.history, previous) {
+        if entry.history[current].restored || entry.history[previous].restored {
             return Err(RestoreRefused::NoPrevious);
         }
         let restored = entry.history[previous].system.clone();
         let breach = recheck(&entry.system.package, &restored.package, &Actor::Center)
             .and_then(|()| check_hooks(&entry.system.hooks, &restored.hooks, &Actor::Center));
         breach.map_err(RestoreRefused::Refused)?;
-        save(entry, restored, why, author).map_err(RestoreRefused::Save)
+        let mut event = save(entry, restored, why, author).map_err(RestoreRefused::Save)?;
+        if let (Some(data), Some(revision)) = (event.data.as_object_mut(), entry.history.last_mut()) {
+            data.insert("restored".into(), true.into());
+            revision.restored = true;
+        }
+        Ok(event)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::{ActionKind, Hook, Moment, Part};
     use crate::edit::{Edit, Section};
     use crate::replay::replay;
     use crate::replayguard::Rule;
+    use crate::store::Revision;
     use crate::store::tests::{author, system};
     use kapel_env::change::ChangeError as ClassError;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::Version;
 
     fn broken(store: &mut SystemStore) -> Vec<SystemEvent> {
@@ -130,12 +128,86 @@ mod tests {
         entry.history.push(Revision {
             system: guarded.clone(),
             session: "s8".into(),
+            restored: false,
         });
         entry.system = guarded;
         let before = store.entries.clone();
         let result = store.restore_previous("web", 2, "why", &author("s9"));
         let refused = Breach {
             element: "secrets".into(),
+            rule: Rule::Refused(ClassError::OwnerWordRequired),
+        };
+        assert_eq!(result, Err(RestoreRefused::Refused(refused)));
+        assert_eq!(store.entries, before);
+    }
+
+    #[test]
+    fn restore_after_a_switch_off_and_on_returns_the_switched_on_version() {
+        let mut web = system("web");
+        web.package.elements.push(Element {
+            id: "style".into(),
+            kind: ElementKind::Check,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "keep style".into(),
+        });
+        let mut store = SystemStore::default();
+        let mut events = vec![store.create(web, &author("s7")).unwrap()];
+        for on in [false, true] {
+            let switched = store.switch_element("web", "style", on, &Actor::Center, "why", &author("s8"));
+            events.push(switched.unwrap());
+        }
+        let good = store.get("web").unwrap().system().clone();
+        let mut part = good.rules[0].clone();
+        part.body = "broken".into();
+        let edit = Edit::PutPart {
+            section: Section::Rules,
+            part,
+        };
+        events.push(
+            store
+                .change("web", &edit, &Actor::Center, "worse", &author("s8"))
+                .unwrap(),
+        );
+        events.push(store.restore_previous("web", 4, "broke", &author("s9")).unwrap());
+        let mut expected = good;
+        expected.package.version = Version(5);
+        assert_eq!(store.get("web").unwrap().system(), &expected);
+        let journal = (1..).zip(events).map(|(seq, event)| event.into_event(seq, "demo"));
+        assert_eq!(replay(&journal.collect::<Vec<_>>()).unwrap(), store);
+    }
+
+    #[test]
+    fn restore_that_drops_a_security_hook_is_refused() {
+        let mut store = SystemStore::default();
+        store.create(system("web"), &author("s7")).unwrap();
+        let mut hooked = system("web");
+        hooked.package.version = Version(2);
+        hooked.hooks.push(Hook {
+            part: Part {
+                id: "scan".into(),
+                description: "Scans changed files".into(),
+                location: "hooks/scan".into(),
+                body: "scan".into(),
+            },
+            moment: Moment::AfterAction,
+            action: ActionKind::ChangeFile,
+            enabled: true,
+            class: Class::Security,
+            topic: Topic::Other,
+        });
+        let entry = store.entries.get_mut("web").unwrap();
+        entry.history.push(Revision {
+            system: hooked.clone(),
+            session: "s8".into(),
+            restored: false,
+        });
+        entry.system = hooked;
+        let before = store.entries.clone();
+        let result = store.restore_previous("web", 2, "why", &author("s9"));
+        let refused = Breach {
+            element: "scan".into(),
             rule: Rule::Refused(ClassError::OwnerWordRequired),
         };
         assert_eq!(result, Err(RestoreRefused::Refused(refused)));
