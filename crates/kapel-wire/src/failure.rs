@@ -24,7 +24,7 @@ pub fn record_counter_action(
         .iter()
         .rev()
         .map(Recorded::event)
-        .find(|e| e.kind == "merge_failed" && e.unit.as_deref() == Some(unit))
+        .find(|e| e.kind == "merge_failed" && e.project == project && e.unit.as_deref() == Some(unit))
         .map(|e| e.seq);
     let event = stuck_analysis(project, unit, &format!("{reason:?}"), cause_seq);
     core.record(event).map(|r| Some(r.clone()))
@@ -60,7 +60,7 @@ mod tests {
         };
         record_failure(
             &mut core,
-            "p",
+            "web",
             &q.fail(&check, "c1").map_err(|_| CoreError::SeqExhausted)?,
         )?;
         Ok((dir, core))
@@ -112,6 +112,14 @@ mod tests {
         assert_eq!(event.unit.as_deref(), Some("U-1"));
         assert_eq!(event.cause, failed_seq);
         assert!(failed_seq.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn the_cause_is_looked_up_in_the_same_project() -> Result<(), CoreError> {
+        let (_dir, mut core) = core_with_failure("other-project")?;
+        let rec = record_counter_action(&mut core, "api", "U-1", stuck(StuckReason::NoMovement))?;
+        assert_eq!(rec.ok_or(CoreError::SeqExhausted)?.event().cause, None);
         Ok(())
     }
 
