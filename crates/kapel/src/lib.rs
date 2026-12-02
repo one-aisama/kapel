@@ -39,6 +39,7 @@ mod reviewjournal;
 pub mod reviews;
 pub mod runmirror;
 pub mod runorder;
+pub mod runplace;
 pub mod serve;
 pub mod sessiontask;
 pub mod stop;
