@@ -316,7 +316,7 @@
 | `crates/kapel-tui/src/pages/harness_new.rs` | Stub of the harness_new page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
 | `crates/kapel-tui/src/pages/newproject.rs` | The state of the new project draft. |
-| `crates/kapel-tui/src/pages/notices.rs` | Stub of the notices page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/notices.rs` | The Notifications window: every item that waits for the owner, answered in place (R-124). |
 | `crates/kapel-tui/src/pages/pick.rs` | Stub of the link and device pick pages; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/processes.rs` | Stub of the processes page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/projects.rs` | The projects page: the list of projects with search and filter (R-120, R-122). |
