@@ -126,7 +126,12 @@ fn a_red_full_run_rolls_the_guilty_unit_back() -> R {
         .collect();
     assert_eq!(status(&core, "U-2"), Some(UnitStatus::RolledBack), "{kinds:#?}");
     assert_eq!(status(&core, "U-1"), Some(UnitStatus::Done), "{kinds:#?}");
-    for kind in ["snapshot_red", "unit_rolled_back", "fix_unit_needed"] {
+    for kind in [
+        "snapshot_red",
+        "snapshot_bisected",
+        "unit_rolled_back",
+        "fix_unit_needed",
+    ] {
         assert_eq!(count(&core, kind), 1, "{kind}: {kinds:#?}");
     }
     let data_of = |kind: &str| {
