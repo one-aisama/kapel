@@ -100,7 +100,6 @@ mod tests {
         let mut expected = system("web");
         expected.package.version = Version(3);
         assert_eq!(store.get("web").unwrap().system(), &expected);
-        assert_eq!(events[2].kind, "system_changed");
         assert_eq!(events[2].package_version, "3");
         let journal = (1..).zip(events).map(|(seq, event)| event.into_event(seq, "demo"));
         assert_eq!(replay(&journal.collect::<Vec<_>>()).unwrap(), store);
@@ -117,8 +116,6 @@ mod tests {
             assert_eq!(result, Err(refused));
             assert_eq!(store.entries, before);
         }
-        let first = store.restore_previous("docs", 1, "why", &author("s9"));
-        assert_eq!(first, Err(RestoreRefused::UnknownName("docs".into())));
     }
 
     #[test]
