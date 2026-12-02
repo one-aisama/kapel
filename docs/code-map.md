@@ -36,6 +36,7 @@
 | `crates/kapel-device/src/confirm.rs` | Confirming a device card against what the device itself reported, with the Claude version pin (R-062). |
 | `crates/kapel-device/src/fit.rs` | Fit of a run to the devices of the pool: admission, OS, programs, free memory and cores (R-060, R-061, R-067). |
 | `crates/kapel-device/src/lib.rs` | Kapel device pool: the device card and the device probe plan. |
+| `crates/kapel-device/src/loadread.rs` | The load of a device read from what its system printed: the command per OS and its parser (R-067, R-072). |
 | `crates/kapel-device/src/pool.rs` | Device pool: states and the in-memory registry of devices (R-060, R-062). |
 | `crates/kapel-device/src/probe.rs` | Device probe plan (commands per OS as data) and parsing of what a device printed (R-062). |
 | `crates/kapel-device/src/probecard.rs` | The device card built from what a probe of the device printed (R-061, R-073). |

@@ -2,6 +2,7 @@
 pub mod card;
 pub mod confirm;
 pub mod fit;
+pub mod loadread;
 pub mod pool;
 pub mod probe;
 pub mod probecard;
@@ -18,6 +19,7 @@ pub mod waitreason;
 pub use card::*;
 pub use confirm::*;
 pub use fit::*;
+pub use loadread::*;
 pub use pool::*;
 pub use probe::*;
 pub use probecard::*;
