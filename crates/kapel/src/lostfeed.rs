@@ -65,16 +65,20 @@ mod tests {
     use super::*;
     use crate::host::Seen;
     use crate::recover::program_event;
+    use crate::resume::Resume;
     use crate::sessiontask::tests::launching;
     use kapel_metrics::kind;
     use kapel_runs::outcome::DEVICE_LOST;
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use kapel_wire::session::record_created_for;
+    use kapel_wire::settingslog::change_setting;
     use serde_json::json;
     use std::time::{Duration, Instant};
 
     type R = Result<(), Box<dyn std::error::Error>>;
+
+    const PLAN: &str = "wave = 1\n[[unit]]\nid='U-001'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
 
     /// A fresh journal and host where session 7 works on run 1 of running unit U-001; the run is not lost yet.
     fn setup(name: &str) -> Result<(Core, Host), Box<dyn std::error::Error>> {
@@ -113,11 +117,36 @@ mod tests {
     }
 
     #[test]
-    fn a_retried_unit_has_its_session_closed_and_marked_finished_and_gives_no_signal() -> R {
+    fn a_retried_unit_has_its_session_closed_and_is_given_out_by_a_recovered_resume() -> R {
         let (mut core, host) = setup("retry")?;
-        let mut finished = HashSet::new();
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let (mut resume, mut finished) = (Resume::default(), HashSet::new());
+        // The resume recovers on an empty journal, so it has recovered before the device is lost.
+        let path = std::env::temp_dir().join(format!("kapel-lostfeed-{}-empty.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        assert!(resume.signals(&mut Core::open(&path)?, "p", &plan).is_empty());
         lose(&mut core)?;
         assert!(signals(&mut core, "p", &host, &mut finished).is_empty());
+        assert_eq!(finished, HashSet::from(["7".to_owned()]));
+        assert!(closed(&host));
+        let rework = Signal::Rework { unit: "U-001".into() };
+        assert_eq!(resume.signals(&mut core, "p", &plan), [rework]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_out_of_retries_has_its_session_closed_and_gives_no_hand_in() -> R {
+        let (mut core, host) = setup("giveup")?;
+        let mut settings = Settings::default();
+        let name = "device_loss_retries";
+        change_setting(&mut core, &mut settings, "p", name, 0, "owner", "none", 1)?;
+        lose(&mut core)?;
+        let mut finished = HashSet::new();
+        let unit = "U-001".to_owned();
+        assert_eq!(
+            signals(&mut core, "p", &host, &mut finished),
+            [Signal::NoHandIn { unit }]
+        );
         assert_eq!(finished, HashSet::from(["7".to_owned()]));
         assert!(closed(&host));
         Ok(())

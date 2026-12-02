@@ -28,6 +28,7 @@ use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
+use crate::lostfeed;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
@@ -244,7 +245,8 @@ impl Feed for LocalFeed {
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let parts = &self.parts;
-        let mut signals = self.resume.signals(core, &parts.project.name, &parts.plan);
+        let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
+        signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
