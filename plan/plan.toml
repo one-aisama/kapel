@@ -17176,7 +17176,7 @@ what = """R-015, R-077, R-063, R-072: new module crates/kapel/src/remover.rs. Re
 id = "U-1502"
 item = "P-047"
 title = "kapel serve removes the folders of merged and dropped units"
-deps = ["U-1501"]
+deps = ["U-1751"]
 files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/unit_cleanup.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -19765,3 +19765,25 @@ files = ["crates/kapel-wire/src/itemstatus.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-040: in itemstatus.rs: record(core, project, plan) writes item_status {item, status} (role program) in one batch, only where the computed status differs from the last recorded one; last(events, project, item) reads it back, a status string outside the list is not read. Tests: second record writes nothing; an unknown status string is rejected. The draft of the dropped unit is on branch unit/U-1638 (`git show unit/U-1638:<path>`); take only this part."""
+
+# ---------- cut of U-1501 by the center: over size: 174 lines, limit 150. U-1501 dropped; its draft is on unit/U-1501.
+
+[[unit]]
+id = "U-1750"
+item = "P-047"
+title = "Unit folder remover for the core: runs removals off the turn, journals them, retries"
+deps = ["U-1500"]
+files = ["crates/kapel/src/remover.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077, R-072: new module crates/kapel/src/remover.rs. Remover holds the units folder and an offturn::Pending. tick(core, project, settings, now_secs): journals unit_folders_removed for each finished job that succeeded and removed something; for each core entry (device 'local') of unitgone::due not running and not waiting for its retry, starts a coreremove job; entries of other devices are left alone in this part. A success that found nothing is remembered in memory and journals nothing. A failure is printed to stderr once per changed reason and tried again after the new setting unit_folder_retry_secs (default 300, add it to crates/kapel-metrics/src/settings.rs with its comment and the settings test list). Never blocks. Test (ticking until the job ends, with a time limit): a merged unit's core folders go and one event is journaled, and nothing is repeated after a restart of the remover. Ssh devices come in the next part."""
+
+[[unit]]
+id = "U-1751"
+item = "P-047"
+title = "Unit folder remover reaches the ssh devices"
+deps = ["U-1750"]
+files = ["crates/kapel/src/remover.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-063, R-015: the Remover of crates/kapel/src/remover.rs also takes the RemoteRepo of each configured ssh device of the project (by device id, new takes it) and starts a remoteremove job for a due entry of such a device; an entry of a device that is not configured is left alone. Test with a stand-in ssh: an unreachable device is retried only after the setting unit_folder_retry_secs and then journaled once."""
