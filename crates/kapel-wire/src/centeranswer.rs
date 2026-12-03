@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Tells the center how to write the final text that [`parse_decision`] reads.
-pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>`, then one JSON object and nothing after it.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP lines may come before it), then one JSON object and nothing after it.
 
 Do the unit again; the note is not blank:
 DECISION: rework
@@ -25,6 +25,9 @@ Ask the owner: 2 or 3 options; recommended is the index of one, from 0. With "wi
 DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
 Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
+
+You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
+GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
 "#;
 
 /// What an ask of the center is about (R-017).
