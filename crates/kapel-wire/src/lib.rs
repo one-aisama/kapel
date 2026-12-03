@@ -78,6 +78,7 @@ pub mod rulereport;
 pub mod rulescheck;
 pub mod run;
 pub mod runevents;
+pub mod scopequeue;
 pub mod session;
 pub mod sessionconn;
 pub mod sessionexec;
