@@ -1,11 +1,11 @@
-//! A served project answers the journal query for a unit with its entries in order (R-098).
+//! The journal page of a served project lists the path of a unit to the merge in order (R-098).
 #![cfg(target_os = "linux")]
 
 use kapel_core::client::CoreLink;
 use kapel_link::{Link, Page, Query};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -28,10 +28,22 @@ item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
 "#;
 
-/// The stand-in harness: it names its version and then holds its session open until its input closes.
+/// The stand-in harness: it names its version, then edits and hands in, or reviews.
 const CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo "1.2.3 (Claude Code)"; exit 0; }
-exec cat >/dev/null
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"1.2.3"}'
+    case "$line" in
+        *VERDICT*) answer='VERDICT: pass\nfine' ;;
+        *)
+            printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Edit","input":{}}]}}'
+            echo b > b.txt && git add -A &&
+                git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || exit 1
+            answer=done ;;
+    esac
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}'
+done
 "#;
 
 /// The served program and its temp folder; both go away also after a failed assert.
@@ -45,6 +57,10 @@ impl Drop for Served {
         }
         drop(std::fs::remove_dir_all(&self.1));
     }
+}
+
+fn now_ms() -> Result<u128, std::time::SystemTimeError> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())
 }
 
 fn git(repo: &Path, args: &[&str]) -> R {
@@ -64,7 +80,7 @@ fn git(repo: &Path, args: &[&str]) -> R {
 }
 
 #[test]
-fn the_journal_page_lists_the_queued_run_before_the_executor_session() -> R {
+fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-page-journal-{}", std::process::id()));
     let mut served = Served(None, dir.clone());
     let repo = dir.join("repo");
@@ -89,6 +105,7 @@ fn the_journal_page_lists_the_queued_run_before_the_executor_session() -> R {
     sh.args(["-c", write, "sh", CLAUDE]).arg(dir.join("bin/claude"));
     assert!(sh.status()?.success());
 
+    let before = now_ms()?;
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let path = std::env::var("PATH")?;
     let log = std::fs::File::create(dir.join("core.log"))?;
@@ -118,12 +135,7 @@ fn the_journal_page_lists_the_queued_run_before_the_executor_session() -> R {
     let started = Instant::now();
     let page = loop {
         match link.page(&query) {
-            Ok(Page::Journal(page))
-                if page
-                    .lines
-                    .iter()
-                    .any(|l| l.kind == "session_created" && l.role == "executor") =>
-            {
+            Ok(Page::Journal(page)) if page.lines.iter().any(|l| l.kind == "merge_finished") => {
                 break page;
             }
             other if started.elapsed() > Duration::from_secs(60) => {
@@ -133,10 +145,45 @@ fn the_journal_page_lists_the_queued_run_before_the_executor_session() -> R {
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     };
+    let after = now_ms()?;
     let lines = &page.lines;
-    let at = |kind: &str, role: &str| lines.iter().position(|l| l.kind == kind && l.role == role);
-    let queued = at("run_queued", "program").ok_or_else(|| format!("no run: {lines:#?}"))?;
-    let created = at("session_created", "executor").ok_or("no session")?;
-    assert!(queued < created && lines.is_sorted_by_key(|l| l.seq), "{lines:#?}");
+    // The path of the unit in page order: run, session, edit, hand-in, review, gate and merge.
+    let next = |from: usize, kind: &str, role: &str| {
+        let found = lines.iter().skip(from).position(|l| l.kind == kind && l.role == role);
+        found
+            .map(|i| from + i + 1)
+            .ok_or_else(|| format!("no {role} {kind} after line {from}: {lines:#?}"))
+    };
+    let mut from = 0;
+    for (kind, role) in [
+        ("run_queued", "program"),
+        ("session_created", "executor"),
+        ("run_started", "program"),
+        ("session_init", "executor"),
+        ("tool_call", "executor"),
+        ("result_handed_in", "executor"),
+    ] {
+        from = next(from, kind, role)?;
+    }
+    // The review and the gate run at the same time: each follows the hand-in, in either order.
+    let review = next(from, "session_init", "reviewer")?;
+    from = next(from, "unit_gate_ran", "program")?.max(review);
+    for (kind, role) in [
+        ("gate_result", "program"),
+        ("review_verdict", "reviewer"),
+        ("merged", "program"),
+        ("merge_finished", "program"),
+    ] {
+        from = next(from, kind, role)?;
+    }
+    assert!(
+        lines.is_sorted_by_key(|l| l.seq) && lines.is_sorted_by_key(|l| l.at_ms),
+        "{lines:#?}"
+    );
+    // The stand-in sends no time: every time falls inside the span of this test.
+    assert!(
+        lines.iter().all(|l| (before..=after).contains(&u128::from(l.at_ms))),
+        "{lines:#?}"
+    );
     Ok(())
 }
