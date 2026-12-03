@@ -21790,3 +21790,65 @@ files = ["crates/kapel-wire/src/silence.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-101. In silence.rs add record_broke_off(core, project, silent entry): writes session_broke_off {session, silent_secs, last_movement_ms} by the program on the unit. Test: recorded once (after it silent() no longer lists the session) and the unit's last movement is not older than the record."""
+
+# ---------- units added by a sub-center for item P-053: SC-91 scope H: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-1941"
+item = "P-053"
+title = "A refused or red unit does not wait for other systems"
+deps = []
+files = ["crates/kapel/src/reviews.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-133, review note on the unit gate: the gates of the other required systems are started, and the owner asked for a device, also when the verdict is a rejection or the local gate is red, so such a unit stays pending. Judge the other systems only when the verdict accepts and the local gate is green; otherwise the unit returns at once. Test: with a second required system and no device a rejected unit is not left pending."""
+
+[[unit]]
+id = "U-1942"
+item = "P-053"
+title = "A waiting run is started only while it is queued"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-068, review note: start_waiting does not check that the run it gets is a queued, not yet started run of that unit, and a rework signal for a unit that waits would queue a second run. Refuse a run that is not queued for the unit, and keep one queued run for a waiting unit. Tests for both."""
+
+[[unit]]
+id = "U-1943"
+item = "P-053"
+title = "A list command is refused where a suite is never split"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs"]
+size = 30
+check = "cargo test -p kapel-project"
+what = """R-071, review note: the key list is accepted on fast-check steps and on steps marked windows, whose runs are never split, so {tests} would stay unfilled; a blank list is accepted too. Refuse each with the step named. Tests of the refusals."""
+
+[[unit]]
+id = "U-1944"
+item = "P-053"
+title = "The times file of tests is replaced whole"
+deps = []
+files = ["crates/kapel/src/suitetimes.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-071, review note: the times file is rewritten in place by a read and a write with no lock, so two gates folding at once, or a crash, lose stored times. Fold under one lock of the process and write through a temporary file and a rename. Test: folds from two threads keep both."""
+
+[[unit]]
+id = "U-1945"
+item = "P-053"
+title = "The unit gate waits out a busy limiter while a suite is listed"
+deps = []
+files = ["crates/kapel/src/suite.rs", "crates/kapel/src/gatejob.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-071, R-072, review note: the unit gate ignores a busy answer of the limiter to the list command (the merge gate and the full run wait it out), so a busy listing is not told apart from a list that failed. Make the unit gate wait or end with no result as it does for a busy step. Test with a busy limiter."""
+
+[[unit]]
+id = "U-1946"
+item = "P-053"
+title = "A lost mark of another system is gated again and tries are counted per environment"
+deps = []
+files = ["crates/kapel/src/othersystems.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-133, R-064, review notes: when recording the mark of another system fails on a journal error the result is lost and the gate is not run again; and the count of retries ignores the environment version, so tries under an older version count against a new one. Keep the finished result until it is recorded, and count tries of the same environment version only. Tests."""
