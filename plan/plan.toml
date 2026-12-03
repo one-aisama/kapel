@@ -17983,7 +17983,7 @@ what = """R-005, R-011, R-006. New module systemgift.rs in kapel-wire: fn system
 id = "U-1578"
 item = "P-052"
 title = "wire: the session executor hands the system to the harness"
-deps = ["U-1577"]
+deps = ["U-1722"]
 files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -19460,3 +19460,25 @@ files = ["crates/kapel-tui/src/sample/cardinfo.rs"]
 size = 45
 check = "cargo test -p kapel-tui"
 what = """R-140: the sample card information uses connection names that differ from the six sample connections of src/sample/harness.rs: use the same harness and account names in src/sample/cardinfo.rs. Test that every connection of a sample card is one of the sample connections. A non-blocking review note; keep the rules for kapel-tui of P-038 (texts are locale keys, no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+# ---------- cut of U-1577 by the center: SC-90: over the size limit (200 added lines, limit 150). U-1577 dropped; its draft is on unit/U-1577.
+
+[[unit]]
+id = "U-1721"
+item = "P-052"
+title = "wire: the system gives a session its rules"
+deps = ["U-1576"]
+files = ["crates/kapel-wire/src/systemgift.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-005, R-011. systemgift.rs in kapel-wire: system_gift(events, system, role) -> Result<SessionGift, String> with the prompt (heading, logic, rules, enabled guards and checks) of the role variant, an empty gift for an unknown system, an error for a broken system event. Hooks and subagent roles stay empty in this part. Draft: branch unit/U-1577 (`git show unit/U-1577:crates/kapel-wire/src/systemgift.rs`); take only this part, with the smallest test fixtures it needs."""
+
+[[unit]]
+id = "U-1722"
+item = "P-052"
+title = "wire: the system gives hooks and subagent roles"
+deps = ["U-1721"]
+files = ["crates/kapel-wire/src/systemgift.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-005, R-002. Complete systemgift.rs: the hooks of the role variant (enabled, non-blank body) mapped to SessionHook (moment -> event, action -> matcher, body -> command) and the subagent roles (utilities whose location starts with agents/) for executor and center sessions only. Add their tests. Draft: branch unit/U-1577 (`git show unit/U-1577:crates/kapel-wire/src/systemgift.rs`); take only what is missing."""
