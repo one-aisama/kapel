@@ -27,6 +27,7 @@ pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatecache;
 pub mod gatejob;
+mod guardseen;
 pub mod harness;
 pub mod host;
 pub mod journalgate;

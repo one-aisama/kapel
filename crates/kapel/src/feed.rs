@@ -355,6 +355,7 @@ impl Feed for LocalFeed {
                         eprintln!("kapel: an event is not recorded: {error:?}");
                     }
                 }
+                Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
                 // An archive that stopped a session of no unit has recorded its end (R-134).
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
