@@ -2,7 +2,7 @@
 
 use crate::base::draft_in;
 use crate::buildloop::Signal;
-use crate::centercase::Case;
+use crate::centercase::{Case, CaseKind};
 use crate::centercutapply::cuts_in_a_row;
 use crate::status::record_move_in;
 use crate::unitcounter::{counter_settings, unit_counter};
@@ -13,6 +13,9 @@ use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
 use serde_json::{Value, json};
+
+/// What an executor is told when the center gave up on its question (R-006).
+pub(crate) const NO_ANSWER: &str = "the center gave no answer; decide within your unit or end the turn";
 
 /// Why a decision of the center was not applied.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,6 +97,32 @@ pub fn apply_rework(
     })
 }
 
+/// Records the center's answer to the question of `case`, with the decision, in one batch (R-006).
+pub(crate) fn apply_answer(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    case: &Case,
+    answer: &str,
+) -> Result<(), ApplyError> {
+    core.batch(|core| {
+        record_answered(core, project, case, answer)?;
+        record_decision(core, project, session, case, json!({"outcome": "answer"}))
+    })
+}
+
+/// Records the answer for the session that asked the question of `case`.
+fn record_answered(core: &mut Core, project: &str, case: &Case, answer: &str) -> Result<(), CoreError> {
+    let mut events = core.events_after(0).iter().map(Recorded::event);
+    let asked = events.find(|e| e.seq == case.seq);
+    let number = asked.and_then(|e| e.data.as_ref()?.get("session")).cloned();
+    let data = json!({"session": number, "answer": answer});
+    let kind = "executor_question_answered";
+    let mut event = draft_in(project, kind, Role::Program, Some(&case.unit), data);
+    event.cause = Some(case.seq);
+    core.record(event).map(|_| ())
+}
+
 /// Records the decision on `case`; a stuck unit also gets the analysis, in the same batch (R-119).
 pub(crate) fn record_decision(
     core: &mut Core,
@@ -128,7 +157,13 @@ pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reaso
     let mut event = draft_in(project, "center_gave_up", Role::Program, Some(&case.unit), data);
     event.who.session = Some(session.to_string());
     event.cause = Some(case.seq);
-    core.record(event).map(|_| ())
+    core.batch(|core| {
+        core.record(event)?;
+        if case.kind == CaseKind::Question {
+            record_answered(core, project, case, NO_ANSWER)?;
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
