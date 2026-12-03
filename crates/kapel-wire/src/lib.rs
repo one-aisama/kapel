@@ -87,6 +87,7 @@ pub mod sizegate;
 pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
+mod subcenterhandoff;
 mod subcenterstart;
 pub mod systemchecks;
 pub mod systemgate;

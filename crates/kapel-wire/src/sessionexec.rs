@@ -5,6 +5,7 @@ use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
 use crate::sessionconn::on_connection;
+use crate::subcenterhandoff::{center_number, handover};
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
@@ -166,7 +167,7 @@ impl<H: Harness> SessionExecutor<H> {
         Ok(started.record)
     }
 
-    /// A sub-center start that passed its checks and was launched; it gets no prompt.
+    /// A sub-center start under the main center that passed its checks and was launched with its hand-over.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn launch_subcenter(
         &mut self,
@@ -174,7 +175,8 @@ impl<H: Harness> SessionExecutor<H> {
         existing: &[Scope],
         events: &[Recorded],
     ) -> Result<(SessionRecord, Scope), Rejected> {
-        let request = self.requested(Role::Center, "")?;
+        let mut request = self.requested(Role::Center, "")?;
+        request.session.started_by = Some(center_number(events, &self.project));
         let scope = Scope {
             owner: request.number.clone(),
             items: ask.items.clone(),
@@ -196,7 +198,7 @@ impl<H: Harness> SessionExecutor<H> {
         })?;
         let mut started = Started {
             record: start.record,
-            prompt: String::new(),
+            prompt: handover(events, &self.project, &self.plan, ask),
             write_roots: start.write_roots,
         };
         on_connection(&mut started.record, &self.project, events);
@@ -1017,7 +1019,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     #[test]
-    fn a_subcenter_launches_once_without_a_prompt_and_an_overlapping_one_is_refused() -> R {
+    fn a_subcenter_launches_once_under_the_center_with_its_hand_over_and_an_overlapping_one_is_refused() -> R {
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let harness = StandIn {
@@ -1039,10 +1041,19 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             .map_err(|refused| refused.reason)?;
         assert_eq!((record.number.as_str(), scope.owner.as_str()), ("S-1", "S-1"));
         assert_eq!((&scope.items, &scope.areas), (&ask.items, &ask.areas));
-        assert_eq!(
-            (&executor.harness.launched, executor.harness.write_roots),
-            (&vec![String::new()], 1)
-        );
+        assert_eq!(record.started_by.as_deref(), Some("main-p"));
+        assert_eq!((executor.harness.launched.len(), executor.harness.write_roots), (1, 1));
+        let prompt = executor.harness.launched.first().ok_or("not launched")?;
+        for part in [
+            "the program carries your decisions out",
+            "the cutting of your item and of over-size units",
+            "Everything else goes to the center",
+            "Item P-001: Item\n- U-001 (no status): One\n",
+            "Cap of line runs: 2.",
+            "writes your final report from the journal",
+        ] {
+            assert!(prompt.contains(part), "{part}: {prompt}");
+        }
         scope.owner = "S-9".into();
         let outcome = executor.subcenter(&ask, &[scope], &[]).ok_or("no sub-centers")?;
         let refused = outcome.err().ok_or("started")?;
