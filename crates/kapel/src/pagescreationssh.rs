@@ -4,12 +4,42 @@ use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
 use crate::pagessshfolders;
-use crate::remotelaunch::linux_launch;
+use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
 use kapel_core::pages::Refusal;
-use kapel_device::{Os, SshDevice};
+use kapel_device::{Os, SshDevice, SshRunError, run};
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
+use kapel_project::folders::FolderError;
 use kapel_sessions::center_rules;
+use std::time::Duration;
+
+/// How long the folder check on a windows device may take.
+const CHECK_LIMIT: Duration = Duration::from_secs(30);
+
+/// Ends with a refusal unless `folder` is an existing folder on the windows device `device`.
+/// No reason holds what ssh or the device printed: that may name the address, the user or the key.
+fn windows_folder(device: &SshDevice, folder: &str) -> Result<(), Refusal> {
+    // cmd reads the first four inside double quotes; PowerShell takes the curly marks for its single quote.
+    if folder.contains(['"', '%', '\r', '\n', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']) {
+        return Err(Refusal::Refused(format!("this folder cannot be quoted: {folder}")));
+    }
+    let folder = folder.replace('\'', "''");
+    let test = format!("if (Test-Path -LiteralPath '{folder}' -PathType Container) {{ exit 0 }} else {{ exit 3 }}");
+    let command = format!("powershell -NoProfile -Command \"{test}\"");
+    let output = run(&device.target, &command, b"", CHECK_LIMIT).map_err(|error| {
+        let why = match error {
+            SshRunError::Unreachable(_) => "it is unreachable".to_string(),
+            other => other.to_string(),
+        };
+        Refusal::Unavailable(format!("no answer from the device {}: {why}", device.id.as_str()))
+    })?;
+    let error = match output.code {
+        0 => return Ok(()),
+        3 => FolderError::Missing,
+        code => FolderError::Io(format!("exit code {code} on the device")),
+    };
+    Err(Refusal::Refused(error.to_string()))
+}
 
 /// Builds, without launching it, the creation session of `new` in its folder on `device`, whose system is `os`.
 pub fn creation_launching_ssh(
@@ -19,21 +49,34 @@ pub fn creation_launching_ssh(
     device: &SshDevice,
     os: Os,
 ) -> Result<Launching, Refusal> {
-    if os == Os::Windows {
-        let why = format!("a creation session does not start on the windows device {}", new.device);
-        return Err(Refusal::Refused(why));
-    }
     // The listing takes an empty path for the root folder of the device.
     if new.folder.is_empty() {
         return Err(Refusal::Refused("no folder is chosen".into()));
     }
-    pagessshfolders::list(device, &new.folder)?;
+    if os == Os::Windows {
+        windows_folder(device, &new.folder)?;
+    } else {
+        pagessshfolders::list(device, &new.folder)?;
+    }
     let started = center_start(parts, events, new).map_err(Refusal::Refused)?;
     let launch = started.launch(os, center_rules());
     let launch = launch.map_err(|e| Refusal::Refused(e.to_string()))?;
     let record = started.record;
     let flags = claude_flags(&record, launch.args);
-    let (program, args) = linux_launch(&device.target, &new.folder, &parts.claude, &flags);
+    let (program, args) = if os == Os::Windows {
+        let text = launcher_text(&new.folder, "claude", &flags).map_err(Refusal::Refused)?;
+        let path = format!("{}/{}.cmd", device.root, record.number);
+        windows_launch(&device.target, &path, &text).map_err(|why| {
+            // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
+            Refusal::Refused(if why.starts_with("the launcher path") {
+                why
+            } else {
+                format!("the upload of the launcher to the device {} failed", new.device)
+            })
+        })?
+    } else {
+        linux_launch(&device.target, &new.folder, &parts.claude, &flags)
+    };
     Ok(Launching {
         tag: Tag {
             record,
@@ -76,12 +119,22 @@ mod tests {
         core.record(serde_json::from_value(created)?)?;
         let ssh = dir.0.join("ssh");
         // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n' > "$1" && chmod +x "$1""#;
+        let stand = r#"#!/bin/sh
+for last; do :; done
+printf '%s\n' "$last" >> "$0.commands"
+case "$last" in
+*absent*) exit 3 ;;
+*WriteAllText*) exec cat > "$0.launcher" ;;
+powershell*) exit 0 ;;
+esac
+exec sh -c "$last"
+"#;
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
         let mut sh = std::process::Command::new("sh");
-        assert!(sh.args(["-c", write, "sh"]).arg(&ssh).status()?.success());
+        assert!(sh.args(["-c", write, "sh", stand]).arg(&ssh).status()?.success());
         let config = format!(
             "[[ssh_device]]\nid = 'far'\nuser = 'someone'\naddress = 'host'\nkey = '/test-key'\n\
-             root = '/work'\nprojects = []\nenv_version = '1'\nssh = '{}'\n",
+             root = 'C:/kapel'\nprojects = []\nenv_version = '1'\nssh = '{}'\n",
             ssh.display()
         );
         let device = parse_ssh_devices(&config)?.remove(0);
@@ -106,9 +159,15 @@ mod tests {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
             ..new.clone()
         };
+        let on_windows = |folder: &str| NewProject {
+            folder: folder.into(),
+            ..new.clone()
+        };
         for (refused, os, reason) in [
             (&missing, Os::Linux, "does not exist"),
-            (&new, Os::Windows, "windows device far"),
+            (&on_windows(r"C:\absent"), Os::Windows, "does not exist"),
+            (&on_windows("C:\\a\"b"), Os::Windows, "cannot be quoted"),
+            (&on_windows("C:\\work\\"), Os::Windows, "cmd cannot take"),
         ] {
             let error = build(refused, os).err();
             assert!(
@@ -120,6 +179,25 @@ mod tests {
         assert_eq!(launching.program, ssh.to_string_lossy());
         let command = launching.args.last().ok_or("no command")?;
         assert!(command.contains(&new.folder), "{command}");
+        std::fs::remove_file(dir.0.join("ssh.commands"))?;
+        let launching = build(&on_windows(r"C:\it's here"), Os::Windows).map_err(|why| format!("{why:?}"))?;
+        let name = format!("{}.cmd", launching.tag.record.number);
+        let run = format!("\"C:\\kapel\\{name}\"");
+        assert_eq!(launching.args.last(), Some(&run));
+        let commands = std::fs::read_to_string(dir.0.join("ssh.commands"))?;
+        let commands: Vec<&str> = commands.lines().collect();
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert!(
+            commands[0].contains(r"Test-Path -LiteralPath 'C:\it''s here'"),
+            "{commands:?}"
+        );
+        assert!(
+            commands[1].contains(&format!("WriteAllText('C:/kapel/{name}'")),
+            "{commands:?}"
+        );
+        let launcher = std::fs::read_to_string(dir.0.join("ssh.launcher"))?;
+        let start = "@echo off\r\ncd /d \"C:\\it's here\" || exit /b 1\r\nclaude \"--output-format\"";
+        assert!(launcher.starts_with(start), "{launcher}");
         Ok(())
     }
 
