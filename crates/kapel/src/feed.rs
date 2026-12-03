@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_claude::Incoming;
@@ -30,7 +30,7 @@ use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::lostfeed;
-use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge_flagged};
 use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
 use crate::remoteclone::RemoteRepo;
@@ -69,6 +69,8 @@ pub struct LocalFeed {
     /// The running merge with its unit, and the units whose merge is blocked.
     merge: Option<(String, JoinHandle<Ran>)>,
     pub(crate) held: HashSet<String>,
+    /// Set by the running merge when the limiter is busy; gone once the wait is journaled.
+    merge_waited: Option<Arc<AtomicBool>>,
     resume: Resume,
     full: FullRunner,
     rollbacks: Rollbacks,
@@ -93,6 +95,7 @@ impl LocalFeed {
             stopped: HashSet::new(),
             merge: None,
             held: HashSet::new(),
+            merge_waited: None,
             resume: Resume::default(),
             full: FullRunner::default(),
             rollbacks: Rollbacks::default(),
@@ -214,7 +217,14 @@ impl LocalFeed {
     /// until the loop has the signals of a settled merge, its unit still looks queued (R-041).
     fn merges(&mut self, core: &mut Core) -> Vec<Signal> {
         if let Some((unit, thread)) = self.merge.take() {
-            if !thread.is_finished() {
+            // Asked before the flag is read: a finished thread has set it, if it ever does.
+            let finished = thread.is_finished();
+            let busy = |waited: &mut Arc<AtomicBool>| waited.load(Ordering::Acquire);
+            if self.merge_waited.take_if(busy).is_some() {
+                let data = json!({"reason": "limiter busy", "gate": "merge"});
+                self.note(core, "run_waits", &unit, data);
+            }
+            if !finished {
                 self.merge = Some((unit, thread));
                 return Vec::new();
             }
@@ -250,7 +260,10 @@ impl LocalFeed {
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
         };
-        let thread = spawn_merge(ask, steps(parts, &unit, core.events_after(0)), parts.limiter.clone());
+        let waited = Arc::new(AtomicBool::new(false));
+        self.merge_waited = Some(Arc::clone(&waited));
+        let steps = steps(parts, &unit, core.events_after(0));
+        let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), waited);
         self.merge = Some((unit, thread));
         Vec::new()
     }
@@ -549,6 +562,65 @@ mod tests {
         let (unit, thread) = feed.merge.take().ok_or("no merge started")?;
         assert_eq!(unit, "U-1");
         thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_and_one_no_result_still_merge_the_unit_with_one_wait() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = crate::mergejob::tests::Temp::forked("feed-retry", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "true", timeout = 60, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        // Busy twice, then it ends like a timeout, which is no result, then it runs the command.
+        let script = r#"echo >> "$0"; n=$(wc -l < "$0"); [ $n -gt 2 ] || exit 78; [ $n -gt 3 ] || exit 124; exec "$@""#;
+        let calls = temp.0.join("calls").to_string_lossy().into_owned();
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: serde_json::from_value(json!({"limiter": ["bash", "-c", script, calls]}))?,
+            assumed: None,
+        });
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let change = temp.git(&["rev-parse", "unit/U-1"])?;
+        write(
+            &mut core,
+            program_event(&feed.parts, "result_handed_in", "U-1", json!({"commit": change})),
+        );
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && std::time::Instant::now() < deadline {
+            signals = feed.merges(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::Merged { .. }]));
+        let of_kind = |kind: &str| {
+            let events = core.events_after(0).iter().map(Recorded::event);
+            let own = events.filter(|e| e.kind == kind && e.unit.as_deref() == Some("U-1"));
+            own.filter_map(|e| e.data.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of_kind("run_waits"),
+            [json!({"reason": "limiter busy", "gate": "merge"})]
+        );
+        assert_eq!(of_kind("merge_retried"), [json!({"try": 1})]);
+        assert!(of_kind("merge_blocked").is_empty() && feed.held.is_empty());
         Ok(())
     }
 
