@@ -157,12 +157,18 @@ impl LocalFeed {
                 let remote = source(self.remote.as_ref(), &self.fleet, &tag.record.device)?;
                 read_unit(remote, &parts.repo, &parts.units, unit, base)
             });
-            match executor_turn(read, self.nudged.contains(number)) {
+            // The text of a turn that ended in an error is not read as unclear.
+            let said = if is_error { "" } else { text };
+            match executor_turn(read, self.nudged.contains(number), said) {
                 TurnEnd::HandIn(commit) => {
                     crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
                     self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
                     let (session, unit) = (number.clone(), unit.clone());
                     signals.push(Signal::HandedIn { session, unit, commit });
+                }
+                TurnEnd::Unclear(question) => {
+                    let unit = unit.clone();
+                    signals.push(Signal::Unclear { unit, question });
                 }
                 TurnEnd::Nudge(message) => {
                     parts.host.send(number, &message);
