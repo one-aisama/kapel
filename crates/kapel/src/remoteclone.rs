@@ -7,6 +7,7 @@ use std::time::Duration;
 use kapel_device::sshconfig::SshDevice;
 use kapel_device::sshrun::{self, SshOutput};
 use kapel_device::{Os, command_line};
+use kapel_wire::unitclone::NO_PUSH;
 
 /// The longest one git command on the device may take.
 const LIMIT: Duration = Duration::from_secs(600);
@@ -96,6 +97,8 @@ pub fn create(remote: &RemoteRepo, repo: &Path, unit: &str, base: &str) -> Resul
         b"",
     )?;
     let mut clone = vec!["clone", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-q"];
+    // A plain push from the folder must not reach its origin (R-077): see `NO_PUSH`.
+    clone.extend(["-c", NO_PUSH]);
     clone.extend(["--local", "--no-hardlinks", "--branch", &branch, "--", &judge, &folder]);
     remote.checked(&clone, b"")?;
     // Git may run in the folder here only because no agent has had it yet (R-077).
@@ -239,6 +242,10 @@ pub(crate) mod tests {
             (&["rev-parse", "HEAD"], base.as_str()),
             (&["config", "--local", "core.autocrlf"], "false"),
             (&["config", "--local", "core.eol"], "lf"),
+            (
+                &["config", "--local", "remote.origin.pushurl"],
+                "kapel-queue-only://push-refused",
+            ),
             (&["config", "--local", "user.name"], "Kapel executor"),
             (&["config", "--local", "user.email"], "kapel@localhost"),
         ] {
@@ -247,7 +254,9 @@ pub(crate) mod tests {
         }
         assert_eq!(std::fs::read(folder.join("crlf.txt")).unwrap(), b"one\r\ntwo\r\n");
         let again = create(&remote, &fixture.0.join("repo"), "U-1", &base).unwrap_err();
-        assert!(again.starts_with("git clone -c core.autocrlf=false"), "{again}");
+        let line = "git clone -c core.autocrlf=false -c core.eol=lf -q \
+                    -c remote.origin.pushurl=kapel-queue-only://push-refused --local ";
+        assert!(again.starts_with(line), "{again}");
         assert!(again.contains("already exists"), "{again}");
         assert!(folder.join("crlf.txt").exists());
     }
