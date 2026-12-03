@@ -4,6 +4,7 @@ use crate::claudeargs::claude_flags;
 use crate::fleetharness::launch_review;
 use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
+use crate::placer::lacks;
 use crate::remoteclone::{RemoteRepo, create};
 use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
 use crate::unitdirs;
@@ -11,6 +12,7 @@ use kapel_device::Os;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
+use kapel_runs::run::Requirements;
 use kapel_sessions::{Started, WorkerRequest, executor_rules};
 use kapel_wire::sessionexec::Harness;
 use std::sync::Arc;
@@ -32,6 +34,13 @@ impl Harness for RemoteHarness {
 
     fn replan(&mut self, plan: &PlanFile) {
         self.local.replan(plan);
+    }
+
+    fn must_wait(&mut self, _unit: &str, needs: &Requirements) -> bool {
+        // The handle knows the system only: the programs and the memory of the device are unknown.
+        let programs = needs.programs.iter().cloned().collect();
+        let name = self.remote.device.id.as_str();
+        lacks(needs, name, self.remote.os, programs, u64::MAX)
     }
 
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
@@ -160,6 +169,22 @@ mod tests {
         let local = harness(&dir, &claude.to_string_lossy())?;
         let remote = Arc::new(fixture.remote());
         Ok((fixture, RemoteHarness { local, remote }))
+    }
+
+    #[test]
+    fn a_run_waits_only_for_another_device_or_system_than_the_pinned_one() -> Outcome {
+        let (_fixture, mut harness) = setup("wait")?;
+        for (needs, waits) in [
+            ("{}", false),
+            (r#"{"os":"linux","device":"dev-a"}"#, false),
+            (r#"{"programs":["unheard-of"],"min_memory_mb":9000000}"#, false),
+            (r#"{"os":"windows"}"#, true),
+            (r#"{"device":"local"}"#, true),
+        ] {
+            let parsed = Requirements::from_json(needs).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(harness.must_wait("U-1", &parsed), waits, "{needs}");
+        }
+        Ok(())
     }
 
     #[test]

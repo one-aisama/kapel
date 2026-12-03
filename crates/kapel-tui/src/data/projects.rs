@@ -33,4 +33,9 @@ pub trait ProjectsSource {
     fn archive_project(&mut self, _name: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
+
+    /// Returns the archived project with this name from the archive.
+    fn return_project(&mut self, _name: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
 }

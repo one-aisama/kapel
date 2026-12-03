@@ -1,23 +1,67 @@
 //! The harness of a local run: workers are sessions of the session host on this device (R-005, R-013).
 
 use crate::claudeargs::claude_args;
+use crate::devcheck::run_within;
+use crate::devprobe::probe_this_device;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::placer::lacks;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
+use kapel_device::{Os, ProbeError, probe_plan};
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
+use kapel_runs::run::Requirements;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{NewSession, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
 use kapel_sessions::{center_rules, executor_rules, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 const ROLES: &str = "the local run starts executors, reviewers and sub-centers only";
+
+/// How long one probe of this device may run.
+const PROBE_LIMIT: Duration = Duration::from_secs(30);
+
+/// What is known of this device: probed once, and each program a run has named asked once.
+struct Facts {
+    os: Os,
+    memory_mb: u64,
+    programs: BTreeMap<String, bool>,
+}
+
+impl Facts {
+    /// A failed probe leaves the memory unknown; the system is then the one this program was built for.
+    fn probe() -> Facts {
+        let probed = probe_this_device(PROBE_LIMIT).ok();
+        Facts {
+            os: probed.as_ref().map_or_else(local_os, |found| found.os),
+            memory_mb: probed.map_or(u64::MAX, |found| found.memory_mib),
+            programs: BTreeMap::new(),
+        }
+    }
+}
+
+/// Whether this device has the program; true also when it cannot be asked (an unknown fact).
+fn has_program(name: &str) -> bool {
+    let steps = match probe_plan(local_os(), &[name.to_string()]) {
+        Ok(steps) => steps,
+        Err(error) => return !matches!(error, ProbeError::BadProgramName(_)),
+    };
+    // The plan has no program step for claude, which runs the sessions.
+    let key = format!("program:{name}");
+    let Some(step) = steps.iter().find(|step| step.key == key) else {
+        return true;
+    };
+    let output = run_within(Command::new("sh").args(["-c", &step.command]), PROBE_LIMIT);
+    output.is_none_or(|[stdout, _]| String::from_utf8_lossy(&stdout).starts_with(&format!("{key}=")))
+}
 
 /// What a local harness works with; `repo` and `units` are absolute.
 pub struct HarnessParts {
@@ -42,6 +86,8 @@ pub struct LocalHarness {
     unit_system: Option<String>,
     /// The system's model for the next worker request; None means the project file's model.
     role_model: Option<String>,
+    /// None until a run with requirements asks.
+    facts: Option<Facts>,
 }
 
 impl LocalHarness {
@@ -52,6 +98,7 @@ impl LocalHarness {
             asked: HashMap::new(),
             unit_system: None,
             role_model: None,
+            facts: None,
         }
     }
 
@@ -123,6 +170,19 @@ impl Harness for LocalHarness {
 
     fn replan(&mut self, plan: &PlanFile) {
         self.parts.plan = plan.clone();
+    }
+
+    fn must_wait(&mut self, _unit: &str, needs: &Requirements) -> bool {
+        if *needs == Requirements::default() {
+            return false;
+        }
+        let facts = self.facts.get_or_insert_with(Facts::probe);
+        let has = |name: &&String| {
+            let known = facts.programs.entry((*name).clone());
+            *known.or_insert_with(|| has_program(name))
+        };
+        let programs = needs.programs.iter().filter(has).cloned().collect();
+        lacks(needs, "local", facts.os, programs, facts.memory_mb)
     }
 
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
@@ -252,6 +312,40 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             pin: None,
         };
         Ok(LocalHarness::new(parts, 7))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_waits_for_what_this_device_lacks() -> Outcome {
+        let dir = temp("wait");
+        let mut harness = harness(&dir, "claude")?;
+        assert!(!harness.must_wait("U-1", &Requirements::default()) && harness.facts.is_none());
+        harness.facts = Some(Facts {
+            os: Os::Linux,
+            memory_mb: 1024,
+            programs: BTreeMap::new(),
+        });
+        for (needs, waits) in [
+            (r#"{"os":"linux","device":"local","min_memory_mb":1024}"#, false),
+            (r#"{"os":"windows"}"#, true),
+            (r#"{"device":"dev-a"}"#, true),
+            (r#"{"min_memory_mb":1025}"#, true),
+            (r#"{"programs":["sh","claude"]}"#, false),
+            (r#"{"programs":["sh","kapel-no-such-program"]}"#, true),
+            (r#"{"programs":["not a name"]}"#, true),
+        ] {
+            let parsed = Requirements::from_json(needs).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(harness.must_wait("U-1", &parsed), waits, "{needs}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_probe_of_this_device_gives_its_system_and_memory() {
+        let facts = Facts::probe();
+        assert_eq!(facts.os, Os::Linux);
+        assert!(facts.memory_mb > 0 && facts.memory_mb < u64::MAX);
     }
 
     #[test]

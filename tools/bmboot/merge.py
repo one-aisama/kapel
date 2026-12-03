@@ -33,9 +33,14 @@ def not_approved(head):
 
 
 def suspects():
-    """Heads that must not ride in another unit's batch again: one bad unit made batch after batch red (2026-12-03).
-    Such a unit still lands by its own merge; a new commit on its branch clears it."""
-    return {h for e in journal.read("merge_suspect") for h in e["heads"]}
+    """Heads that ride in no batch any more: 2 points. The only other unit of a red batch, or a unit red alone, gets 2
+    at once; one of several gets 1, so a second red batch puts it out and the innocent ones keep riding (5 units of one
+    red batch had to land one by one, 2026-12-03). Such a unit still lands by its own merge; a new commit clears it."""
+    points = {}
+    for e in journal.read("merge_suspect"):
+        for h in e["heads"]:
+            points[h] = points.get(h, 0) + e.get("points", 2 if len(e["heads"]) == 1 else 1)
+    return {h for h, n in points.items() if n >= 2}
 
 
 def candidates(unit, n):
@@ -71,10 +76,11 @@ def run(unit, tries=18, batch_size=None):
     if outcome == "batch_red":
         heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
-        # Every other unit of a red batch rides no more (it lands by its own merge); red alone: this unit too. Marking
-        # only the one that was red alone let a second bad unit spoil the next batch (U-1478, 2026-12-03).
         if outcome in ("green", "red"):
-            journal.append("merge_suspect", unit=unit, heads=heads + ([head] if outcome == "red" else []))
+            sure = outcome == "green" and len(heads) == 1  # green alone: the others broke the batch
+            journal.append("merge_suspect", unit=unit, heads=heads, points=2 if sure else 1)
+        if outcome == "red":
+            journal.append("merge_suspect", unit=unit, heads=[head], points=2)
     return outcome, why
 
 
@@ -138,6 +144,12 @@ def merge_one(unit):
                       capture_output=True).returncode and not regenerate_conflicts():
         git("merge", "--abort", check=False)
         return False
+    # Two units that add `mod` lines to one lib.rs merge without a conflict but out of rustfmt's order: a good unit was
+    # red on the format step alone (7 times in a day, 2026-12-03). The merge commit itself carries the formatted text.
+    if os.path.exists("Cargo.toml") and git("rev-parse", "-q", "--verify", "HEAD^2", check=False):
+        subprocess.run(["cargo", "fmt", "--all"], capture_output=True, env=gate.ENV)
+        if git("status", "--porcelain", "--untracked-files=no"):
+            git("commit", "-q", "-a", "--amend", "--no-edit", "--no-verify")
     return True
 
 

@@ -17,6 +17,7 @@ use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
 use kapel_wire::deviceplaces::places_set;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::systemword::systems_from_journal;
 
 /// Answers the page queries of the client link.
@@ -135,7 +136,8 @@ impl<L: Live> Backend<L> {
                 Page::ProjectSessions(self.with_outside(events, tree::project_sessions(events, p, now_ms)))
             }
             (Query::ProjectStructure { .. }, Some(p)) => {
-                let plan = self.live.plan(p);
+                // Without a live plan the journal's own records of it are the plan (R-031).
+                let plan = self.live.plan(p).or_else(|| from_journal(events, p));
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 Page::ProjectStructure(structure::structure(&plan, p, events))
             }

@@ -30,12 +30,10 @@ pub fn answer_version(core: &mut Core, project: &LocalProject, version: &str) ->
             Answered::NoSetting { version } => {
                 format!("Version {version} is stable and the project has no on_stable_no setting; nothing was done.")
             }
-            Answered::RolledBack {
-                bad,
-                restored,
-                release_as,
-            } => {
-                format!("Version {bad} is rolled back: {restored} is released again as {release_as}.")
+            Answered::RollbackAsked { bad, restored } => {
+                format!(
+                    "The rollback of version {bad} to the code of {restored} is started; stable changes after it is merged."
+                )
             }
         },
     )

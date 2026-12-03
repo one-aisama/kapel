@@ -270,6 +270,35 @@ mod tests {
         assert!(beat.is_good("a"));
     }
 
+    /// Its job ends without a load; asked in place it would give a good one.
+    struct JobFails;
+
+    impl Meter for JobFails {
+        fn measure(&mut self, _card: &DeviceCard) -> Option<Load> {
+            Some(load(100, 1))
+        }
+
+        fn job(&mut self, _card: &DeviceCard) -> Option<Measurement> {
+            Some(Box::new(|| None))
+        }
+    }
+
+    #[test]
+    fn a_measurement_that_fails_off_the_turn_is_a_full_load() {
+        let (pool, mut beat, mut loads) = (pool(), LoadBeat::default(), BTreeMap::new());
+        // As left by an earlier good measurement.
+        beat.good.insert("a".to_string());
+        loads.insert("a".to_string(), load(100, 1));
+        beat.tick(&pool, &mut JobFails, &mut loads, 100, 30);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while beat.is_good("a") && Instant::now() < deadline {
+            std::thread::yield_now();
+            beat.tick(&pool, &mut JobFails, &mut loads, 129, 30);
+        }
+        assert_eq!(loads.get("a"), Some(&load(1024, 2)));
+        assert!(!beat.is_good("a"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_ssh_device_is_measured_through_the_stand_in() {

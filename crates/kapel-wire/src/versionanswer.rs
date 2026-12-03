@@ -3,12 +3,14 @@
 use crate::base::draft_in;
 use crate::plan::plan_change_event;
 use crate::release::{ReleaseAnswer, ReleaseError, release_version};
-use crate::versions::{VersionsError, channels_from_journal, restore_version};
+use crate::versions::{ROLLBACK_ASKED, VersionsError, channels_from_journal, pending_rollbacks};
 use kapel_core::core::{Core, CoreError};
-use kapel_merge::ownerno::{NoAction, NoOnStable, on_owner_no};
+use kapel_merge::ownerno::NoOnStable;
 use kapel_merge::version::Version;
 use kapel_metrics::kind::PLAN_CHANGE;
 use kapel_model::Role;
+use kapel_reqs::releaselog::latest_version_word;
+use kapel_word::Verdict;
 use serde_json::json;
 
 /// What the owner's answer did.
@@ -25,11 +27,11 @@ pub enum Answered {
     NoSetting {
         version: Version,
     },
-    /// A no on the latest stable version with the setting rollback: `restored` is back in stable as `release_as`.
-    RolledBack {
+    /// A no on the latest stable version with the setting rollback: the return to the code of `restored` is
+    /// asked; stable changes only after the revert is merged.
+    RollbackAsked {
         bad: Version,
         restored: Version,
-        release_as: Version,
     },
 }
 
@@ -69,8 +71,9 @@ fn free_item(core: &Core, project: &str, version: Version) -> String {
 
 /// Applies the owner's recorded word on `version`: a yes releases it; a no keeps it in fast and adds the
 /// correction item with the version as parent (R-081). A no on a stable version follows `on_no` (R-082):
-/// without a setting only the event `version_no_setting_missing` is recorded; the rollback restores the
-/// previous stable version when `version` is the latest stable one. All records of one answer are one batch.
+/// without a setting only the event `version_no_setting_missing` is recorded; the rollback asks for the
+/// previous stable version when `version` is the latest stable one, and a no while it is pending records
+/// nothing. All records of one answer are one batch.
 /// Without the word nothing changes and nothing is recorded.
 pub fn answer_version(
     core: &mut Core,
@@ -84,7 +87,13 @@ pub fn answer_version(
         [.., previous, last] if *last == version => Some(*previous),
         _ => None,
     };
-    let newest = channels.versions.iter().map(|r| r.version).max().unwrap_or(version);
+    let asked = pending_rollbacks(core.events_after(0), project).find(|(_, bad)| *bad == version);
+    let word = latest_version_word(core.events_after(0), project, version);
+    if let Some((restored, bad)) = asked
+        && word.is_some_and(|w| w.verdict == Some(Verdict::No))
+    {
+        return Ok(Answered::RollbackAsked { bad, restored });
+    }
     let item = free_item(core, project, version);
     core.batch(|core| {
         let answer = release_version(core, project, &mut channels, &version).map_err(AnswerVersionError::Release)?;
@@ -105,16 +114,9 @@ pub fn answer_version(
                 return Ok(Answered::NoSetting { version });
             };
             if let (Some(restored), NoOnStable::Rollback) = (previous, setting) {
-                let action = on_owner_no(setting, restored, version, newest, &reason);
-                if let NoAction::Rollback { restore, release_as } = action {
-                    restore_version(core, project, version, restore, release_as)
-                        .map_err(AnswerVersionError::Versions)?;
-                    return Ok(Answered::RolledBack {
-                        bad: version,
-                        restored: restore,
-                        release_as,
-                    });
-                }
+                let data = json!({"bad": version.to_string(), "of": restored.to_string()});
+                core.record(draft_in(project, ROLLBACK_ASKED, Role::Program, None, data))?;
+                return Ok(Answered::RollbackAsked { bad: version, restored });
             }
         }
         let parent = [version.to_string()];
@@ -129,7 +131,7 @@ mod tests {
     use crate::testdir::TestDir;
     use crate::versions::publish_version;
     use crate::word::record_word;
-    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+    use kapel_word::{OwnerWord, Subject, WordKind};
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -227,21 +229,25 @@ mod tests {
     }
 
     #[test]
-    fn no_on_stable_with_rollback_restores_the_previous_code_under_a_higher_number() -> R {
-        let (core, answer, _dir) = no_on_second("rollback", Some(NoOnStable::Rollback))?;
+    fn no_on_stable_with_rollback_asks_for_it_once_and_leaves_stable() -> R {
+        let (mut core, answer, _dir) = no_on_second("rollback", Some(NoOnStable::Rollback))?;
         let v = |patch| Version {
             major: 0,
             minor: 1,
             patch,
         };
-        let want = Answered::RolledBack {
+        let want = Answered::RollbackAsked {
             bad: v(1),
             restored: v(0),
-            release_as: v(2),
         };
         assert_eq!(answer, want);
+        say(&mut core, v(1), Verdict::No, Some("still bad"))?;
+        let events = core.events_after(0).len();
+        let again = answer_version(&mut core, "p", v(1), Some(NoOnStable::Rollback));
+        assert!(matches!(again, Ok(a) if a == want));
+        assert_eq!(core.events_after(0).len(), events);
         let channels = channels_from_journal(core.events_after(0), "p")?;
-        assert_eq!(channels.stable.last(), Some(&v(2)));
+        assert_eq!(channels.stable, [v(0), v(1)]);
         assert!(plan_events(&core).is_empty());
         Ok(())
     }

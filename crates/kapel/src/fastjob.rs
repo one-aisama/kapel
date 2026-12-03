@@ -1,10 +1,17 @@
-//! What the fast checks of a commit are asked, how they end and which steps they list (R-050, R-052).
+//! The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052).
 
+use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
 
 use kapel_gate::steps::Gate;
 use kapel_project::fastchecks::FastChecks;
 use kapel_runs::local::{Limiter, Step};
+use kapel_runs::sandbox::Sandbox;
+use kapel_wire::unitclone::create_unit_folder;
+
+use crate::stepoutput::run_step;
 
 /// What the fast checks of one commit are run from.
 #[derive(Debug, Clone)]
@@ -33,6 +40,44 @@ pub struct FastRun {
     /// The end of the output of the first red step.
     pub red_output: Option<String>,
     pub limiter_busy: bool,
+}
+
+/// Runs the listed steps on a fresh clone of exactly the commit under `units`, never in the
+/// agent's folder, and removes the clone. They stop after the first step that is not green.
+/// A clone that cannot be made gives no result.
+pub fn spawn_fast(ask: FastAsk) -> JoinHandle<FastRun> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::thread::spawn(move || {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("fast-{}-{}-{number}", ask.unit, std::process::id());
+        let folder = ask.units.join(name);
+        let steps = fast_steps(&ask);
+        let mut run = FastRun {
+            gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+            red_output: None,
+            limiter_busy: false,
+        };
+        if let Err(error) = create_unit_folder(&ask.repo, &folder, &ask.unit, &ask.commit) {
+            eprintln!("kapel: no fast checks for unit {:?}: {error}", ask.unit);
+            return run;
+        }
+        let sandbox = Sandbox {
+            project: Some(ask.project.clone()),
+            ..Sandbox::default()
+        };
+        for (step, result) in steps.into_iter().zip(&mut run.gate.steps) {
+            let ended = run_step(&folder, step, &ask.limiter, &sandbox);
+            result.exit = ended.exit;
+            run.limiter_busy = ended.limiter_busy;
+            if ended.exit != Some(0) {
+                run.red_output = ended.output.filter(|_| ended.exit.is_some());
+                break;
+            }
+        }
+        // A failed removal must not change the result.
+        drop(fs::remove_dir_all(&folder));
+        run
+    })
 }
 
 /// The after-edit steps, the declared fast steps, then the unit check when it is not blank.
@@ -128,5 +173,105 @@ mod tests {
     fn without_declared_steps_the_unit_check_gets_the_default_limit() {
         let ask = ask(vec![], vec![], "check");
         assert_eq!(listed(&ask), [want("unit check", "check", true, 70)]);
+    }
+
+    #[cfg(target_os = "linux")]
+    mod fresh_clone {
+        use super::*;
+        use crate::testdir::TestDir;
+        use kapel_model::RunOutcome;
+        use std::io;
+        use std::path::Path;
+        use std::process::Command;
+
+        fn running(name: &str, run: &str) -> GateStep {
+            GateStep {
+                run: run.to_owned(),
+                ..step(name, 30)
+            }
+        }
+
+        /// A repository of one empty commit with an untracked file, and an ask that is green.
+        fn repo_ask(dir: &Path) -> io::Result<FastAsk> {
+            let repo = dir.join("repo");
+            fs::create_dir_all(&repo)?;
+            let git = |args: &[&str]| {
+                let mut git = Command::new("git");
+                git.arg("-C").arg(&repo);
+                git.args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"]);
+                git.args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]);
+                git.args(args).status().map(|status| assert!(status.success()))
+            };
+            git(&["init", "-q"])?;
+            git(&["commit", "-q", "--allow-empty", "-m", "base"])?;
+            fs::write(repo.join("untracked"), "")?;
+            let lint = running("lint", "true");
+            let build = running("build", "true");
+            Ok(FastAsk {
+                repo,
+                units: dir.join("units"),
+                commit: "HEAD".to_owned(),
+                ..ask(vec![lint], vec![build], "test ! -e untracked && touch made")
+            })
+        }
+
+        fn fast(ask: &FastAsk) -> io::Result<FastRun> {
+            let run = spawn_fast(ask.clone()).join();
+            run.map_err(|_| io::Error::other("panic"))
+        }
+
+        fn exits(run: &FastRun) -> Vec<(&str, Option<i32>)> {
+            let steps = run.gate.steps.iter();
+            steps.map(|step| (step.name.as_str(), step.exit)).collect()
+        }
+
+        #[test]
+        fn all_steps_run_in_order_in_a_clone_that_is_removed() -> io::Result<()> {
+            let dir = TestDir::new("kapel-fastjob", "green")?;
+            let run = fast(&repo_ask(&dir)?)?;
+            let names = ["lint", "build", "unit check"];
+            assert_eq!(exits(&run), names.map(|name| (name, Some(0))));
+            assert_eq!(run.red_output, None);
+            assert_eq!(fs::read_dir(dir.join("units"))?.count(), 0);
+            assert!(!dir.join("repo/made").exists());
+            Ok(())
+        }
+
+        #[test]
+        fn a_red_after_edit_step_stops_the_rest_and_gives_its_output() -> io::Result<()> {
+            let dir = TestDir::new("kapel-fastjob", "lint")?;
+            let mut ask = repo_ask(&dir)?;
+            ask.checks.after_edit = vec![running("lint", "echo broken >&2; exit 2")];
+            let run = fast(&ask)?;
+            let want = [("lint", Some(2)), ("build", None), ("unit check", None)];
+            assert_eq!(exits(&run), want);
+            assert_eq!(run.red_output.as_deref(), Some("broken\n"));
+            Ok(())
+        }
+
+        #[test]
+        fn a_red_unit_check_is_red() -> io::Result<()> {
+            let dir = TestDir::new("kapel-fastjob", "check")?;
+            let mut ask = repo_ask(&dir)?;
+            ask.unit_check = "exit 3".to_owned();
+            let run = fast(&ask)?;
+            assert_eq!(run.gate.outcome(), RunOutcome::Red);
+            assert_eq!(exits(&run)[2], ("unit check", Some(3)));
+            Ok(())
+        }
+
+        #[test]
+        fn a_busy_limiter_or_an_unknown_commit_is_no_result() -> io::Result<()> {
+            let dir = TestDir::new("kapel-fastjob", "none")?;
+            let mut ask = repo_ask(&dir)?;
+            ask.limiter.prefix = ["sh", "-c", "exit 78"].map(str::to_owned).to_vec();
+            for (commit, busy) in [("HEAD", true), ("no-such-commit", false)] {
+                ask.commit = commit.to_owned();
+                let run = fast(&ask)?;
+                assert_eq!(run.gate.outcome(), RunOutcome::NoResult, "{commit}");
+                assert_eq!((run.limiter_busy, run.red_output), (busy, None), "{commit}");
+            }
+            Ok(())
+        }
     }
 }
