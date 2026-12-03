@@ -34,6 +34,7 @@ kapel-reqs = { path = "../kapel-reqs" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-system = { path = "../kapel-system" }
+kapel-tui = { path = "../kapel-tui" }
 kapel-wire = { path = "../kapel-wire" }
 kapel-word = { path = "../kapel-word" }
 serde = { version = "1", features = ["derive"] }
