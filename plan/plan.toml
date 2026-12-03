@@ -16977,3 +16977,105 @@ files = ["crates/kapel/tests/page_ssh.rs"]
 size = 95
 check = "cargo test -p kapel"
 what = """End-to-end test of the ssh device pages through the served program (R-142, R-009), in a new test file crates/kapel/tests/page_ssh.rs, in the way of tests/page_create.rs and tests/page_slow.rs: build_driver with a local config that has one ssh device whose ssh program is a stand-in that runs its last argument in the local sh, a stand-in claude that lists one outside session in the project folder for agents --json and otherwise notes the folder it runs in, a journal with an added connection record, a connected environment and a system; serve through serve_loop with serve::pages. Through CoreLink: create a project whose primary device is the ssh device; the creation session runs in the chosen folder and is journaled with that device; the project sessions page of the new project lists the outside session with the device at the end of its line. If the program does not do this, fix the wiring in the smallest way and say so."""
+
+# ---------- units added by a sub-center for item P-037: SC-81c: connection action, device places, slow owner actions off the core's turn
+
+[[unit]]
+id = "U-1483"
+item = "P-037"
+title = "Owner action that adds a connection record, served by the pages backend"
+deps = []
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/connectionactions.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-140, R-099, R-125: kapel-link gets Action::AddConnection { name, harness, login, device } (all String; login is the owner's account label, never a secret) with a round-trip test line. The pages backend serves it in a new module crates/kapel-pages/src/connectionactions.rs: refuse (Refusal::Refused) a harness that is not one of Harness::CONNECTABLE and a device that connect::devices does not list or lists as retired; otherwise record it through kapel_wire::connectionlife::add_connection (a journal fault is Refusal::Unavailable, every other error Refused) and answer Done with the seq of the connection_added event. A refusal records nothing. Test: through Backend::act the record is journaled by the owner; with its environment connected the NewProjectChoices page offers it; a duplicate name, an unknown harness and an unknown device are refused and write nothing."""
+
+[[unit]]
+id = "U-1484"
+item = "P-037"
+title = "Served program: add a connection over the client link and create a project with it"
+deps = ["U-1483"]
+files = ["crates/kapel/tests/page_connection.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-140, R-142, R-125: integration test through the served core of the real program (the way tests/page_create.rs serves it), starting from a journal that holds no connection record: the owner sends the AddConnection action over the client link (and ConnectEnvironment if the environment is not connected yet), the NewProjectChoices page then offers the record, CreateProject with it succeeds, and the journal holds connection_added by the owner. Product code changes only if the test shows a gap."""
+
+[[unit]]
+id = "U-1485"
+item = "P-037"
+title = "Places of a device: the owner's setting in the journal"
+deps = ["U-1484"]
+files = ["crates/kapel-wire/src/deviceplaces.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-120, R-099: new module crates/kapel-wire/src/deviceplaces.rs. A per-device setting 'places' (how many runs the device is shown to have room for). set_places(core, device, places) records a journal event device_places_set (who: owner, project kapel-wide like other owner events, device set, data {places}); refused, writing nothing: zero places, a device that has no device_added event, a device whose latest add or retire event is device_retired, and the value it already has. places_set(events, device) -> Option<u32> folds the latest owner event. The default when never set is not here: it is the device's processor cores, applied by the reader. Tests for each refusal, the fold and a reopen of the journal."""
+
+[[unit]]
+id = "U-1486"
+item = "P-037"
+title = "Owner action that sets the places of a device"
+deps = ["U-1485"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/deviceactions.rs", "crates/kapel-pages/src/backend.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-120, R-125: kapel-link gets Action::SetDevicePlaces { device: String, places: u32 } with a round-trip test line; the pages backend serves it through kapel_wire::deviceplaces::set_places (journal fault: Unavailable; other refusals: Refused) and answers Done with the seq of the device_places_set event. The backend's fallback machine row (used when the live hook lists no machines) shows places from places_set when the owner set it. Test through Backend: the action is journaled, the Processes page shows the value, a zero is refused and writes nothing."""
+
+[[unit]]
+id = "U-1487"
+item = "P-037"
+title = "Processes page of the served core shows places and busy places"
+deps = ["U-1486"]
+files = ["crates/kapel/src/pagesdevices.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-120: in crates/kapel/src/pagesdevices.rs every machine of the Processes page gets places = the owner's setting (kapel_wire::deviceplaces::places_set), else the processor cores of the device card, else absent when the card has no core count; busy stays the number of running runs on the device, so the page reads busy places out of places. Test: an ssh device card shows its cores as places, shows the owner's value after set_places, and a short local card without cores shows none until set."""
+
+[[unit]]
+id = "U-1488"
+item = "P-037"
+title = "Core serves a slow owner action off its turn"
+deps = ["U-1487"]
+files = ["crates/kapel-core/src/pages.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/src/server.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """R-010, R-125: like Pages::page_later for queries, crates/kapel-core/src/pages.rs gets pub type ActLater = Box<dyn FnOnce() -> Finish + Send> (the slow part, run while neither the core nor the hook is held) and pub type Finish = Box<dyn FnOnce(&mut Core) -> Result<Done, Refusal> + Send> (run with the core locked again), and Pages::act_later(&mut self, core, action) -> Option<ActLater> with default None (None leaves the action to act). handler.rs: answer_line gives a new Answer variant for a greeted Act request that has an ActLater; server.rs runs the slow part with both locks released, then locks the core for the finish and sends Done or the error. Test (the way server.rs tests the slow page): while a stand-in slow action waits, another client is answered and ticks keep running; after release the first client gets the answer built by the finish."""
+
+[[unit]]
+id = "U-1489"
+item = "P-037"
+title = "Pages backend defers folder creation off the core's turn"
+deps = ["U-1488"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-010, R-142: crates/kapel-pages/src/live.rs gets Live::create_folder_job(device, path) -> Option<Job<Result<(), Refusal>>> (default None: create_folder is used). Backend implements Pages::act_later for Action::CreateFolder when the hook gives a job; the finish answers Done with no seq or the refusal. Test with a stand-in hook: the job is not run inside act_later, the finish answers its result, and without a job act_later is None."""
+
+[[unit]]
+id = "U-1490"
+item = "P-037"
+title = "Served program creates a folder on an ssh device off the turn"
+deps = ["U-1489"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_slow_actions.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-142: HostLive in crates/kapel/src/pageslive.rs implements create_folder_job for configured ssh devices (pagessshfolders::create inside the job, owning what it needs); this device keeps the synchronous way. Test through the served program (the way tests/page_slow.rs does it) with a stand-in ssh that blocks until a release file appears: while the CreateFolder action waits, the core answers another client; after release the action answers Done."""
+
+[[unit]]
+id = "U-1491"
+item = "P-037"
+title = "Pages backend defers the slow start of a creation session"
+deps = ["U-1490"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-142, R-010: the creation of a project records its batch under the core as today; only the start of the creation session may be deferred. crates/kapel-pages/src/live.rs gets Live::creation_job(events, new) -> Option<Job<Box<dyn FnOnce(&mut Core) -> Result<(), Refusal> + Send>>> (default None: start_creation_session is used): the job is the slow part, what it returns finishes the start with the core locked. create.rs is split so that both ways share the recording and the journaling of creation_session_failed (the project stays created); Backend::act_later handles Action::CreateProject: when the hook gives a job, the project is recorded at once and the finish answers Done with the creation seq; a refused project is answered as today. Test with a stand-in hook: the project is journaled before the job runs, a failing start journals creation_session_failed, and without a job the behaviour is unchanged. creation_job must be asked after the batch is recorded (its events hold project_created); if the hook gives None then, finish synchronously with start_creation_session."""
+
+[[unit]]
+id = "U-1492"
+item = "P-037"
+title = "Ssh creation session starts off the core's turn"
+deps = ["U-1491"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/tests/page_slow_actions.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142, R-005, R-010: HostLive implements creation_job for an ssh device: the folder check (windows check or linux listing), the building of the launch and the windows launcher upload (pagescreationssh::creation_launching_ssh on a copy of the events) run inside the job; the returned finish only does launch_recorded with the core locked (the launch spawns the local ssh client and does not wait for the device). This device keeps the synchronous way. Test through the served program with a stand-in ssh that blocks until released: while CreateProject for the ssh device waits, the core answers another client; after release the session is recorded; an unreachable device leaves the project created with creation_session_failed. Existing tests of the ssh creation keep passing."""
