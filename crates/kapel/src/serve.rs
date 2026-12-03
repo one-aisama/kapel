@@ -96,8 +96,14 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))?;
     check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
+    with_local_desk(core, driver, &name, &config_text)
+}
+
+/// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
+/// the fleet's when the driver places lines (R-062, R-063, R-067).
+pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text: &str) -> Result<Driver, String> {
     let alive = desk_alive(&driver);
-    with_device_desk(core, driver, &name, &config_text, alive, Some("local"))
+    with_device_desk(core, driver, name, config_text, alive, Some("local"))
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
