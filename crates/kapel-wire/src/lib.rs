@@ -99,6 +99,7 @@ mod subcenterhandoff;
 mod subcenterlines;
 pub mod subcenterreport;
 mod subcenterstart;
+pub mod substop;
 pub mod systemauthored;
 pub mod systemchecks;
 pub mod systemgate;
