@@ -2,7 +2,7 @@
 a passing verdict on that same commit gets in. The merge and the full gate run in a separate merge worktree; main moves
 only by a fast-forward to a merged commit whose full gate is green (done = merged and the full run is green). An
 interrupted merge leaves main untouched.
-Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 4), merges them
+Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 6), merges them
 one after another after X (a unit that conflicts is left out) and runs one full gate on the batch tip. A red batch
 leaves main untouched and X is merged again alone, so X gets its own outcome as before; the others stay running."""
 import os
@@ -11,7 +11,7 @@ import subprocess
 
 from . import codemap, gate, journal, plan, store
 
-BATCH_SIZE = 4
+BATCH_SIZE = 6  # 4 while the queue was about 15 units long (2026-12-03)
 
 
 def git(*a, check=True, cwd=None):
@@ -71,8 +71,10 @@ def run(unit, tries=18, batch_size=None):
     if outcome == "batch_red":
         heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
-        if outcome in ("green", "red"):  # green alone: one of the others broke the batch; red alone: this unit did
-            journal.append("merge_suspect", unit=unit, heads=heads if outcome == "green" else [head])
+        # Every other unit of a red batch rides no more (it lands by its own merge); red alone: this unit too. Marking
+        # only the one that was red alone let a second bad unit spoil the next batch (U-1478, 2026-12-03).
+        if outcome in ("green", "red"):
+            journal.append("merge_suspect", unit=unit, heads=heads + ([head] if outcome == "red" else []))
     return outcome, why
 
 
