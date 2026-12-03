@@ -27,7 +27,7 @@ use crate::centerdesk::CenterDesk;
 use crate::devbeat::Alive;
 use crate::drive::Feed;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
+use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::lostfeed;
@@ -277,6 +277,8 @@ impl LocalFeed {
             unit: unit.clone(),
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+            base: None,
+            prepared: Default::default(),
         };
         let waited = Arc::new(AtomicBool::new(false));
         self.merge_waited = Some(Arc::clone(&waited));
@@ -401,12 +403,13 @@ impl Feed for LocalFeed {
             &ctx,
             &commands,
             &elsewhere,
-            &mut |events, unit, commit, cancel| {
+            &mut |events, unit, commit, cancel, started| {
                 let (repo, units) = (parts.repo.clone(), parts.units.clone());
                 let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
-                spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
+                let started = Some(started);
+                spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, started)
             },
         ));
         signals.extend(self.merges(core));

@@ -184,6 +184,8 @@ mod tests {
             unit: String::new(),
             change: guilty.to_owned(),
             code_map: None,
+            base: None,
+            prepared: Default::default(),
         };
         let step = Step {
             name: "gone".to_owned(),

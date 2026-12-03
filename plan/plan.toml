@@ -18660,7 +18660,7 @@ what = """R-043 (when stuck), R-044: after the center's decision on a case is ap
 id = "U-1643"
 item = "P-055"
 title = "The structure page shows withdrawn and deferred items with their reason"
-deps = ["U-1641", "U-1631", "U-1749"]
+deps = ["U-1882", "U-1631", "U-1749"]
 files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -18680,7 +18680,7 @@ what = """R-043: when a wave ends the center rebuilds the near plan. New module 
 id = "U-1645"
 item = "P-055"
 title = "The answer of a wave review is checked and recorded"
-deps = ["U-1814", "U-1641", "U-1628"]
+deps = ["U-1814", "U-1882", "U-1628"]
 files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -21144,3 +21144,47 @@ files = ["crates/kapel/src/feed.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """Requirements R-050, R-052. Hook FastDesk into LocalFeed in feed.rs: a field; in turn_ended of an executor forget the session's old job first, and when fast.start accepts the read commit, return and keep the session open; call advance in signals() before reviews.advance. Without [fast] nothing changes. Keep the edit small. Draft: the dropped unit's code is on branch unit/U-1566 (`git diff main...unit/U-1566 -- crates/kapel/src/feed.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused mut in a sessions test
+
+[[unit]]
+id = "U-1879"
+item = "P-052"
+title = "kapel-sessions tests: no unused mut on Windows in the code tools path test"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 10
+check = "cargo test -p kapel-sessions"
+what = """R-133. Main does not compile on Windows: in crates/kapel-sessions/src/codetools.rs the test paths_leaving_the_folder_are_refused (brought by U-1801) declares `let mut paths` that is changed only inside a cfg(unix) block, so other systems report an unused mut, an error with warnings denied. Restructure so the variable needs no mut where nothing is added, for example by binding the list without mut and shadowing it with the extended list inside the cfg(unix) part, or use cfg_attr(not(unix), allow(unused_mut, reason = ...)). The test keeps checking the same paths on every system, the symbolic link included on unix. Read the rest of that test module for other code that would warn or not compile on Windows. Nothing else changes."""
+
+# ---------- cut of U-1641 by the center: over size (158 lines, limit 150). U-1641 dropped; its draft is on unit/U-1641.
+
+[[unit]]
+id = "U-1880"
+item = "P-055"
+title = "An overridden item shows its new title in the plan view"
+deps = ["U-1640", "U-1784", "U-1630", "U-1627"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: new module outcomeview.rs with with_outcomes(plan, events, project): an item with an override outcome shows the latest new title (units keep theirs). planview::view applies it after with_cuts. Test: two overrides, the latest title shows; another project is untouched. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1881"
+item = "P-055"
+title = "A withdrawn or deferred item can not be deleted from the plan"
+deps = ["U-1880"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/planview.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-044: in outcomeview::with_outcomes: items that have a withdraw, defer or override outcome and are missing from the plan are restored with their units from planrebuild::last_entry_of (cuts apply to the restored units too, see the draft's planview). Test: a withdrawn item removed from the file is still in the view. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1882"
+item = "P-055"
+title = "Units of deferred and withdrawn items are not given out"
+deps = ["U-1881"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/pick.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: in outcomeview.rs: held(events, project) = items whose latest outcome is defer or withdraw. pick.rs give_out_ready leaves the not yet started units of held items out, so that they neither start nor claim files (waitslot sync too). Test: a deferred item's unit is not given out until a continue outcome, and a unit sharing a file with it is. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""

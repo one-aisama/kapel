@@ -30,6 +30,10 @@ DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
 Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
 
+Only for a case of kind question, which accepts only answer or ask: answer the executor's question; the text is not blank:
+DECISION: answer
+{"text":"keep the old name"}
+
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
 "#;
@@ -88,6 +92,10 @@ pub enum Decision {
         /// The proposed change of the unit's plan item (R-045).
         change: Option<PlanChange>,
     },
+    /// The answer to an executor's question (R-006).
+    Answer {
+        text: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -113,6 +121,12 @@ struct Compose {
 #[serde(deny_unknown_fields)]
 struct Withdraw {
     reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -155,8 +169,14 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             Ok(Decision::Compose { units })
         }
         "DECISION: ask" => ask(object(rest)?),
+        "DECISION: answer" => {
+            let Answer { text } = object(rest)?;
+            Ok(Decision::Answer {
+                text: filled("text", text)?,
+            })
+        }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: compose` or `DECISION: ask`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: compose`, `DECISION: ask` or `DECISION: answer`, got `{other}`"
         )),
     }
 }
@@ -350,7 +370,7 @@ mod tests {
             assert!(got.is_ok(), "{pair:?}: {got:?}");
             read.push(pair[0]);
         }
-        let want = ["rework", "cut", "compose", "withdraw", "ask"].map(|v| format!("DECISION: {v}"));
+        let want = ["rework", "cut", "compose", "withdraw", "ask", "answer"].map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
     }
 
@@ -457,5 +477,6 @@ mod tests {
     fn blank_texts_are_refused() {
         refused(&["DECISION: rework\n{\"note\":\"\"}"], "note is blank");
         refused(&["DECISION: withdraw\n{\"reason\":\" \\n\\t\"}"], "reason is blank");
+        refused(&["DECISION: answer\n{\"text\":\" \"}"], "text is blank");
     }
 }
