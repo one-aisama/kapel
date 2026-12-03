@@ -48,25 +48,42 @@ pub fn launch_center(
     connection: Option<String>,
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
+    let uncomposed = case.kind == CaseKind::Uncomposed;
+    let prompt = |shown: &str| {
+        let parents = if uncomposed {
+            item_parents(parts, events, &case.unit)
+        } else {
+            unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+        };
+        let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, shown);
+        if let Some(extra) = extra {
+            prompt = format!("{prompt}\n{extra}");
+        }
+        prompt
+    };
+    launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
+}
+
+/// Starts a fresh center session whose lines carry `unit` and whose number is built on `seq`, in the folder of
+/// that unit unless `own_folder` or there is none; `prompt` gets the folder.
+pub(crate) fn launch_prompted(
+    parts: &CenterParts,
+    events: &[Recorded],
+    (seq, unit): (u64, &str),
+    own_folder: bool,
+    connection: Option<String>,
+    prompt: impl FnOnce(&str) -> String,
+) -> Result<SessionRecord, String> {
     let project = &parts.project;
     let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
-    let number = next_name(&format!("center-{}", case.seq), events);
-    let mut folder = parts.units.join(&case.unit);
-    let uncomposed = case.kind == CaseKind::Uncomposed;
-    if uncomposed || !folder.is_dir() {
+    let number = next_name(&format!("center-{seq}"), events);
+    let mut folder = parts.units.join(unit);
+    if own_folder || !folder.is_dir() {
         folder = parts.units.join(&number);
         std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
     let shown = folder.to_string_lossy().into_owned();
-    let parents = if uncomposed {
-        item_parents(parts, events, &case.unit)
-    } else {
-        unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
-    };
-    let mut prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
-    if let Some(extra) = extra {
-        prompt = format!("{prompt}\n{extra}");
-    }
+    let prompt = prompt(&shown);
     let request = WorkerRequest {
         session: NewSession {
             device: "local".into(),
@@ -86,7 +103,7 @@ pub fn launch_center(
         items: vec![StartItem::Rules],
     };
     let mut started =
-        start_center(request, &project.name, &case.unit, prompt).map_err(|refused| refused.error.to_string())?;
+        start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
     let (launch, notes) = gifted_launch(&started, events, local_os(), plan, Some(&folder))?;
@@ -94,7 +111,7 @@ pub fn launch_center(
     parts.host.launch(Launching {
         tag: Tag {
             record: record.clone(),
-            unit: case.unit.clone(),
+            unit: unit.into(),
         },
         program: "sh".into(),
         args: claude_args(&record, &parts.claude, &folder, launch.args),
