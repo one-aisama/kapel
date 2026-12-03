@@ -112,6 +112,13 @@ pub enum Action {
         key: String,
         value: String,
     },
+    /// Changes a numeric setting of a project; the change stays in its history (R-106).
+    SetLimit {
+        project: String,
+        name: String,
+        value: u64,
+        why: String,
+    },
     AnswerStep {
         project: String,
         step: String,
@@ -224,6 +231,12 @@ mod tests {
             },
             Action::CreateFolder { device: s(), path: s() },
             Action::SetSetting { key: s(), value: s() },
+            Action::SetLimit {
+                project: s(),
+                name: s(),
+                value: 3,
+                why: s(),
+            },
             Action::AnswerStep {
                 project: s(),
                 step: s(),

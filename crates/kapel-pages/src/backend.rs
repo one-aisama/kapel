@@ -307,7 +307,7 @@ impl<L: Live> Pages for Backend<L> {
                     .map_err(|_| Refusal::Refused(format!("unknown step {step}")))?;
                 stepword::answer_step(core, project, parsed, target, reply, now_ms())
             }
-            Action::NewSession { .. } | Action::ContinueSession { .. } => {
+            Action::NewSession { .. } | Action::ContinueSession { .. } | Action::SetLimit { .. } => {
                 Err(Refusal::Unavailable("not served yet".to_string()))
             }
             Action::GiveWord {
