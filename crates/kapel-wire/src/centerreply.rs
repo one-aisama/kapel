@@ -186,12 +186,18 @@ mod tests {
     }
 
     #[test]
-    fn an_uncomposed_case_refuses_a_rework() -> R {
-        let (_dir, mut core, plan, mut case) = stuck("uncomposed", &[])?;
+    fn an_uncomposed_case_refuses_a_rework_and_takes_a_compose() -> R {
+        let (_dir, mut core, _, mut case) = stuck("uncomposed", &[])?;
+        let plan = parse_plan("wave=1\nitem=[{id='P',title='t',wave=1}]\n").map_err(|e| format!("{e:?}"))?;
+        case.unit = "P".into();
         case.kind = CaseKind::Uncomposed;
         let text = "DECISION: rework\n{\"note\": \"again\"}";
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
         assert!(matches!(&got, Reply::Retry(m) if m.contains("only compose or ask")));
+        let text = r#"DECISION: compose
+{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"c"}]}"#;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(Vec::new()));
         Ok(())
     }
 
