@@ -391,6 +391,7 @@
 | `crates/kapel-tui/src/screen/slash.rs` | The command list above the input: the commands, their matching, keys, run and drawing (R-120, R-121). |
 | `crates/kapel-tui/src/screen/top.rs` | The top line: the place of the session, notifications, context and the menu (R-123). |
 | `crates/kapel-tui/src/shot.rs` | Headless rendering and input helpers for tests and shots (R-121, R-123). |
+| `crates/kapel-tui/src/shotlist.rs` | The shot list of the template: every screen and window, reached over the sample source (R-120, R-121). |
 | `crates/kapel-tui/src/source.rs` | The data source of the pages: all area traits in one, and the offline source (R-125). |
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
@@ -400,6 +401,7 @@
 | `crates/kapel-winsandbox/src/desktop.rs` | The private desktop of a step: a new desktop with its own access list, closed on drop (R-077, R-133). |
 | `crates/kapel-winsandbox/src/job.rs` | The Job Object of a step: closing it kills every process in it, and no process can break away (R-077, R-133). |
 | `crates/kapel-winsandbox/src/lib.rs` | Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133). |
+| `crates/kapel-winsandbox/src/logon.rs` | The start of a runner as another local user without a window, and the handle to wait for it (R-077, R-133). |
 | `crates/kapel-winsandbox/src/secret.rs` | The password of the sandbox account: decrypted by Windows data protection, held only in memory (R-077, R-133). |
 | `crates/kapel-winsandbox/src/sid.rs` | Windows security identifiers: owned, made from text or read from the process token, and written back as text. |
 | `crates/kapel-winsandbox/src/spawn.rs` | The start of a process under a restricted token in a job, and the wait for its end (R-077, R-133). |
