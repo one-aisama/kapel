@@ -17544,7 +17544,7 @@ what = """R-013, R-106: the system sets the model of each role as a recorded cha
 id = "U-1537"
 item = "P-049"
 title = "Owner sets the model of a role of a system and sees it on the system page"
-deps = ["U-1535", "U-1536"]
+deps = ["U-1716", "U-1536"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/systempage.rs"]
 size = 70
 check = "cargo test -p kapel-pages"
@@ -19386,3 +19386,35 @@ files = ["crates/kapel/tests/serve_projects.rs", "crates/kapel/src/pagesdevices.
 size = 100
 check = "cargo test -p kapel"
 what = """R-060: the end-to-end check of the requirement through the real program parts: two project folders served on one journal, the local device and two stand-in ssh devices admitted to both, a stand-in claude that keeps working; after some turns the Processes or Devices page asked from the pages of the served core shows the runs of both projects on the same devices, and no device holds more runs than its places. Fix in pagesdevices.rs only what the test shows to be missing; report anything larger."""
+
+# ---------- cut of U-1535 by the center: SC-88: over the size limit (167 added lines, limit 150). U-1535 dropped; its draft is on unit/U-1535.
+
+[[unit]]
+id = "U-1714"
+item = "P-049"
+title = "kapel-system: the view lists the code map and the role variants of parts"
+deps = ["U-1534", "U-1526", "U-1530"]
+files = ["crates/kapel-system/src/view.rs"]
+size = 50
+check = "cargo test -p kapel-system"
+what = """R-084, R-013. In view.rs add ViewSection::CodeMap (title "Code map", last in ALL): the package docs whose id is code-map; Documentation lists the other docs; a part or hook with role variants gets them appended to its description, for example " [center]". Test: the code map and documentation split; the suffix on a part and on a hook. Draft: the dropped unit's code is on branch unit/U-1535 (`git show unit/U-1535:crates/kapel-system/src/view.rs`); take only this part."""
+
+[[unit]]
+id = "U-1715"
+item = "P-049"
+title = "Pages backend serves the parts of one system"
+deps = ["U-1714"]
+files = ["crates/kapel-pages/src/systempage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-084, R-136. New module kapel-pages systempage.rs: `page(events, name) -> Result<kapel_link::SystemPage, String>` from kapel_wire::systemword::systems_from_journal: name, version, archived, copied_from, projects (as connect::systems does) and every ViewSection of ViewSection::ALL with its label and items; package_history and history stay empty lists here (the next unit fills them). backend.rs answers Query::System with it, an unknown name is Refused. Test: a created system shows its sections over the backend; an unknown name is refused. Draft: branch unit/U-1535 (`git show unit/U-1535:crates/kapel-pages/src/systempage.rs`); take only this part."""
+
+[[unit]]
+id = "U-1716"
+item = "P-049"
+title = "The page of a system lists its package history and its life"
+deps = ["U-1715"]
+files = ["crates/kapel-pages/src/systempage.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-084, R-136. In systempage.rs fill package_history from kapel_system::history::package_history and history from kapel_system::lifehistory::life_history (what in plain words: created, copied from X at version N, changed to version N: why, copied to X, archived). Test: a system with a changed rule, copied and archived shows both versions with their sessions and the history lists change, copy and archive; the copy names its origin. Draft: branch unit/U-1535 (`git show unit/U-1535:crates/kapel-pages/src/systempage.rs`); take only this part."""
