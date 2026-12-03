@@ -1,7 +1,6 @@
 //! The sessions started outside Kapel as the pages show them, read from the harness listing (R-009).
 
 use kapel_device::sshchild::{SshRunError, run_bounded};
-use kapel_journal::Recorded;
 use kapel_sessions::{Registry, SeenSession, outside_sessions, parse_listing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -50,8 +49,8 @@ impl OutsideListing {
         }
     }
 
-    /// One line per open session in `folder` or inside it that is not one of Kapel's in `events`.
-    pub fn lines(&self, folder: &Path, events: &[Recorded]) -> Vec<String> {
+    /// One line per open session in `folder` or inside it that is not one of Kapel's in `registry`.
+    pub fn lines(&self, folder: &Path, registry: &Registry) -> Vec<String> {
         // Held over the run, so that queries at the same time start one process.
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let Kept { listing, said } = &mut *kept;
@@ -67,7 +66,7 @@ impl OutsideListing {
             });
             (Instant::now(), seen)
         });
-        outside_sessions(&Registry::from_events(events), seen)
+        outside_sessions(registry, seen)
             .into_iter()
             .filter(|session| Path::new(&session.folder).starts_with(folder))
             .map(|session| format!("{} in {}", session.name.unwrap_or(session.kind), session.folder))
@@ -78,7 +77,7 @@ impl OutsideListing {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use kapel_journal::Journal;
+    use kapel_journal::{Journal, Recorded};
     use kapel_model::Role;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef, created_event};
     use serde_json::json;
@@ -143,11 +142,11 @@ mod tests {
             {"sessionId":"h-c","cwd":"/work/pq","kind":"interactive","startedAt":4,"pid":13}
         ]"#;
         let (program, runs) = stand_in("listed", &format!("echo '{listing}'"))?;
-        let events = own_events(program.parent().ok_or("no folder")?)?;
+        let own = Registry::from_events(&own_events(program.parent().ok_or("no folder")?)?);
         let outside = OutsideListing::new(program);
         let expected = ["fix in /work/p", "background in /work/p/sub"];
-        assert_eq!(outside.lines(Path::new("/work/p"), &events), expected);
-        assert_eq!(outside.lines(Path::new("/work/p"), &events), expected);
+        assert_eq!(outside.lines(Path::new("/work/p"), &own), expected);
+        assert_eq!(outside.lines(Path::new("/work/p"), &own), expected);
         assert_eq!(fs::read_to_string(runs)?, "agents --json\n");
         Ok(())
     }
@@ -157,7 +156,7 @@ mod tests {
         let body = r#"echo '[{"cwd":"/work/p","kind":"interactive","startedAt":1,"pid":10}]'; exit 1"#;
         let (program, runs) = stand_in("failing", body)?;
         let outside = OutsideListing::new(program);
-        assert!(outside.lines(Path::new("/work/p"), &[]).is_empty());
+        assert!(outside.lines(Path::new("/work/p"), &Registry::default()).is_empty());
         assert_eq!(fs::read_to_string(runs)?, "agents --json\n");
         Ok(())
     }
