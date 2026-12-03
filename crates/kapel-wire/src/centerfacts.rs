@@ -1,7 +1,7 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::Case;
+use crate::centercase::{Case, CaseKind};
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -95,6 +95,13 @@ pub fn case_prompt(
             text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
         }
     }
+    let empty = plan.items.iter().filter(|_| case.kind == CaseKind::Uncomposed);
+    for item in empty.filter(|i| i.id == case.unit) {
+        text += &format!("Plan item {}: {}\n", item.id, item.title);
+        text += &format!("Parent requirements: {}\n", item.parent.join(", "));
+        text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        text += "This item has no units: you must compose its units (DECISION: compose); only ask is also accepted.\n";
+    }
     for parent in parents {
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
     }
@@ -106,7 +113,6 @@ pub fn case_prompt(
 mod tests {
     use super::*;
     use crate::base::draft_in;
-    use crate::centercase::CaseKind;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_model::Role;
@@ -140,6 +146,24 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             rest = after;
         }
         assert_eq!(rest, format!("\n{ANSWER_FORMAT}"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_case_gives_the_item_its_parents_and_the_order_to_compose() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let text =
+            "wave=1\nsettings={cut_target_lines=77}\nitem=[{id='P-2',title='empty',wave=1,parent=['R-1','R-2']}]";
+        let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "P-2".to_string(),
+            kind: CaseKind::Uncomposed,
+            seq: 0,
+        };
+        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
+        let want = "Case: uncomposed\nPlan item P-2: empty\nParent requirements: R-1, R-2\nCut target: 77\n\
+            This item has no units: you must compose its units (DECISION: compose)";
+        assert!(text.contains(want), "{text}");
         Ok(())
     }
 

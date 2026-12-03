@@ -1,5 +1,6 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
+use crate::centerplan::with_cuts;
 use crate::linestart::open_run;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::RUN_FINISHED;
@@ -42,7 +43,8 @@ pub struct Case {
     pub seq: u64,
 }
 
-/// The open cases of the project: at most one per plan unit, in plan order.
+/// The open cases of the project: at most one per plan unit, in plan order,
+/// then one per item of the current wave that has no unit, in item order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -55,7 +57,23 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
     };
     let units = plan.units.iter();
     let cases = units.filter_map(|u| case_of(events, project, &u.id, state.status_in(project, &u.id)?));
-    cases.filter(|case| !handled(case)).collect()
+    let view = with_cuts(plan, events, project);
+    let empty = view
+        .items
+        .iter()
+        .filter(|item| item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id));
+    let uncomposed = empty.map(|item| {
+        let made = last_seq(events, |e| {
+            let id = e.data.as_ref().and_then(|d| d.get("id"));
+            e.kind == "plan_item_added" && e.project == project && id.and_then(Value::as_str) == Some(item.id.as_str())
+        });
+        Case {
+            unit: item.id.clone(),
+            kind: CaseKind::Uncomposed,
+            seq: made.unwrap_or(0),
+        }
+    });
+    cases.chain(uncomposed).filter(|case| !handled(case)).collect()
 }
 
 /// The case of one unit, handled or not.
@@ -178,6 +196,44 @@ mod tests {
         assert_eq!(cases(&core, "kapel")?, want);
         note(&mut core, "fix_unit_needed", "kapel", "U-2", json!({"fix": "U-2-fix"}))?;
         assert_eq!(cases(&core, "kapel")?, want[1..]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_of_the_current_wave_without_units_is_uncomposed_until_decided() -> R {
+        let (_dir, mut core) = journal("uncomposed")?;
+        let text = "wave=2
+item=[{id='A',title='t',wave=2},{id='B',title='t',wave=2,unclear=true},{id='C',title='t',wave=3},\
+{id='D',title='t',wave=2},{id='E',title='t',wave=1}]
+unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
+        let mut plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = |core: &Core, plan: &PlanFile| -> Vec<String> {
+            let cases = open_cases(core.events_after(0), "kapel", plan).into_iter();
+            cases
+                .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
+                .collect()
+        };
+        assert_eq!(found(&core, &plan), ["A uncomposed 0"]);
+        note(&mut core, "wave_started", "kapel", "", json!({"wave": 2}))?;
+        let added = note(
+            &mut core,
+            "plan_item_added",
+            "kapel",
+            "",
+            json!({"id": "G", "title": "gap"}),
+        )?;
+        assert_eq!(found(&core, &plan), ["A uncomposed 0"]);
+        plan.wave = 3;
+        let reached = ["C uncomposed 0".to_string(), format!("G uncomposed {added}")];
+        assert_eq!(found(&core, &plan), reached);
+        let part = json!({"title": "t", "what": "w", "files": ["a.rs"], "size": 1, "check": "c"});
+        let data = json!({"outcome": "compose", "ids": ["G-1"], "parts": [part]});
+        note(&mut core, "center_decision", "kapel", "G", data)?;
+        assert_eq!(found(&core, &plan), reached[..1]);
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("C"), json!({}));
+        gave_up.cause = Some(0);
+        core.record(gave_up)?;
+        assert!(found(&core, &plan).is_empty());
         Ok(())
     }
 
