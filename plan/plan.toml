@@ -17420,3 +17420,142 @@ files = ["crates/kapel-link/src/versions.rs", "crates/kapel-link/src/lib.rs", "c
 size = 100
 check = "cargo test -p kapel-pages -p kapel-link"
 what = """R-080, R-081, R-082: the fast and stable channels of a project are in the journal but no query shows them. Add the query ProjectVersions { project } and its page: per version of the fast channel, newest first: the number, the snapshot number, the commit and whether it is in stable (and, for a restored one, the version whose code it holds), plus the current stable number if any. The page folds channels_from_journal of kapel-wire (versions.rs); wire it into the pages backend like the other project queries, with the match arms any exhaustive match needs (the TUI screen is not part of this unit; where a client must handle the new page add the smallest arm). Tests: two published versions, one released, are returned in order with the right stable marks through the backend's answer to the query."""
+
+# Item added by a sub-center for the center: SC-88: systems wired into the real program (requirements audit, scope F1)
+[[item]]
+id = "P-049"
+title = "Systems in the real program: written by sessions, role variants, role models, system page"
+parent = ["R-011", "R-012", "R-013", "R-084", "R-135", "R-136"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-049: SC-88: systems wired into the real program (requirements audit, scope F1)
+
+[[unit]]
+id = "U-1526"
+item = "P-049"
+title = "kapel-system: parts and hooks name the role variants they belong to"
+deps = []
+files = ["crates/kapel-system/src/content.rs", "crates/kapel-system/src/system.rs", "crates/kapel-system/src/view.rs", "crates/kapel-system/src/edit.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/change.rs", "crates/kapel-system/src/hookrules.rs", "crates/kapel-system/src/feed/mod.rs", "crates/kapel-system/src/feed/claude_code.rs", "crates/kapel-wire/src/lifecycle_system_tests.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-system"
+what = """R-013: a system has role variants. Add to kapel_system::content::Part a field `roles: Vec<kapel_model::Role>` with serde default and skip_serializing_if empty, so systems already in a journal still read and serialize unchanged. Empty means every role. Hooks use the field of their part. System::validate refuses a part naming Role::Program or Role::Owner (only center, executor, reviewer have a variant). Add System::for_role(&self, role) -> System: a copy keeping only the steps, rules, utilities, hooks, watchers and counters whose roles are empty or contain the role. Add `roles: Vec::new()` to existing Part literals. Tests: a rule only in the center variant is in for_role(Center) and not in for_role(Executor), and the text feed of Claude Code built from the executor variant does not hold it; old JSON without the field parses; Program and Owner are refused."""
+
+[[unit]]
+id = "U-1527"
+item = "P-049"
+title = "kapel-system: the steps that turn a stored system into a rewritten one"
+deps = ["U-1526"]
+files = ["crates/kapel-system/src/authored.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-011, R-136: a session changes a system by writing its whole new content. New module authored.rs: `pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError>` with `enum Step { Edit(crate::edit::Edit), Guard { id: String, change: kapel_env::change::Change }, AddGuard(kapel_env::class::Element) }`. Logic, plan template and steps give SetLogic, SetPlanTemplate, SetSteps; rules, utilities, watchers, counters give PutPart (new or different) and RemovePart; hooks give PutHook and RemoveHook; the order of kept parts is not a change. A package element: text differs gives Change::Edit, switched differs gives SwitchOff or SwitchOn, class differs gives SetClass; a new element gives AddGuard. Refused with a DiffError that says why in words (Display): another name, a removed element, a changed topic or kind of an element, changed docs. The package version in `became` is ignored. No difference gives an empty list. Tests: applying the edit steps to `was` with edit::apply yields the rewritten parts; each refusal; element steps."""
+
+[[unit]]
+id = "U-1528"
+item = "P-049"
+title = "kapel-wire: apply a system file written by a session, with the session as author"
+deps = ["U-1527"]
+files = ["crates/kapel-wire/src/systemauthored.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-011, R-012, R-136, R-088, R-099. New module systemauthored.rs. (1) `request_event(seq-less draft)`: journal event kind `system_session_requested`, project kapel_journal::KAPEL_WIDE, who the owner, data {"system": name or null for a new one, "instruction": text}; `session_number(seq) -> String` = "system-<seq>"; `request_of(events, number) -> Option<Request { system: Option<String> }>`. (2) `apply_authored(core, number, name: Option<&str>, text: &str) -> Result<String, String>` returning the system name: parses text as JSON kapel_system::system::System (the error says where it failed). The author is Who{role: Role::Center, session: Some(number)}, actor Actor::Center, event project KAPEL_WIDE. With name None: create_system (crate::systemword). With Some(name): kapel_system::authored::steps from the stored system to the written one, each step applied through change_system, change_system_guard or a new live wrapper of SystemStore::add_guard (use systemword::record_checked), why = "rewritten by session <number>", all inside core.batch so that a refused step records nothing; no step at all is an error saying nothing changed. Tests: create is journaled with the session number as author and is in systems_from_journal; a change leaves a second system unchanged; a security element weakened is refused and nothing is recorded; broken JSON is refused."""
+
+[[unit]]
+id = "U-1529"
+item = "P-049"
+title = "kapel-sessions: the start of a session that writes a system"
+deps = []
+files = ["crates/kapel-sessions/src/startsystem.rs", "crates/kapel-sessions/src/workrules.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-011, R-014, R-006. New module startsystem.rs: `pub fn start_system_author(req: WorkerRequest, project: &str, prompt: String) -> Result<Started, Box<Refused>>`: a session of Role::Center (the orchestrator variant) whose only write root is its own folder (req.session.folder); it passes the same checks as start_center (crate::start::admit, unit empty). In workrules.rs add `pub fn author_rules() -> Vec<PermRule>`: allows Read, Glob, Grep, Write, Edit, MultiEdit; denies the network tools as security; no Bash. Export both. Tests: the write root is the folder; Bash has no allow rule; a wrong role is refused; the launch of the Started with author_rules works on Linux with an absolute folder."""
+
+[[unit]]
+id = "U-1530"
+item = "P-049"
+title = "Owner action that starts a session to create or change a system, served by the pages backend"
+deps = []
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-011, R-136, R-125. Add Action::StartSystemSession { system: Option<String>, instruction: String } to the client link (None creates a new system) and to its round-trip test. Add to the Live trait `fn start_system_session(&mut self, core: &mut Core, system: Option<&str>, instruction: &str) -> Result<u64, Refusal>` (the seq of the request event) with the default Unavailable("no live session host"). The pages backend answers the action: refuses a blank instruction when system is None; with Some(name) refuses a system that is not in the journal's store or is archived (kapel_wire::systemword::systems_from_journal); then calls live and answers Done { seq }. Keep the hook in backend.rs small. Tests with a stand-in Live: the call arrives; the refusals reach no hook."""
+
+[[unit]]
+id = "U-1531"
+item = "P-049"
+title = "kapel: launch the session that writes a system"
+deps = ["U-1528", "U-1529"]
+files = ["crates/kapel/src/systemsession.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-136, R-005. New module systemsession.rs (see pagescreation.rs: CreationParts, launch_recorded, claude_args): `pub fn launch_system_session(parts: &CreationParts, core, workshop: &Path, system: Option<&str>, instruction: &str) -> Result<u64, String>`: records kapel_wire::systemauthored::request_event, takes number = session_number(seq), makes the folder workshop/<number>; for a change writes the stored system as pretty JSON into <folder>/system.json; starts with kapel_sessions::start_system_author (device local, folder, model and effort of parts, system ref: the changed system with its version, or name "new" version "0"; inputs Task, items Rules), launches with author_rules, records the session under project KAPEL_WIDE; returns the request seq. A failed launch records `system_session_failed` {session, reason} and returns the error. The prompt: the instruction; write the whole system as JSON to system.json in the session folder and end the turn; for a change keep the name and edit the existing file; guards and checks cannot be removed and security ones change only by the owner's word; it ends with an example of the JSON shape, produced by serializing a small sample System in code (so it always matches the type) including the part field roles. Test with a stand-in claude script as in pagescreation.rs: the session runs in the folder, its record is journaled, the prompt holds the instruction and the file name; a change writes the current system into the folder."""
+
+[[unit]]
+id = "U-1532"
+item = "P-049"
+title = "kapel serve: the end of a system session saves the written system"
+deps = ["U-1531"]
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-136, R-010. New module systemturn.rs: `pub fn turn_ended(core, host: &Host, tag: &Tag, is_error: bool) -> bool` (true when the session is a system session, found by kapel_wire::systemauthored::request_of on tag.record.number): reads <tag.record.folder>/system.json and calls apply_authored with the requested name; on success records `system_authored` {session, system} and closes the session; on a missing file, a refusal or is_error: the first time records `system_session_nudged` {session, reason} and host.send the reason, asking to fix the file; the second time records `system_session_failed` {session, reason} and closes. Whether it was nudged is read from the journal. In feed.rs add only a small hook in the Seen::Line Result branch: a session with an empty tag.unit that is not finished or stopped goes to systemturn::turn_ended, and when it was closed it is put into self.finished (so Closed is not taken for a drop). Other sessions without a unit (creation sessions) stay as before. Tests of systemturn with a real Host and a stand-in claude: saved system, nudge then failure."""
+
+[[unit]]
+id = "U-1533"
+item = "P-049"
+title = "Served program: a system is written by a session started over the client link"
+deps = ["U-1530", "U-1532"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/system_session.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-012, R-135. HostLive implements Live::start_system_session: without creation parts or a served project Unavailable; the workshop is the units folder of the served project (crate::projectfiles::load_project on the served folder, field units); calls crate::systemsession::launch_system_session. End-to-end test through the built program (see the existing end-to-end tests in crates/kapel/tests for `serve --project` with a stand-in claude and a client of the socket): the owner sends Action::StartSystemSession for a new system; the stand-in writes system.json into its folder (its working directory) with rules and steps and ends its turn; Page Systems then lists the system and the journal's system_created author is the session number system-<seq>; a second session changes a rule and a second saved system stays unchanged. Unix only (cfg), like the other end-to-end tests."""
+
+[[unit]]
+id = "U-1534"
+item = "P-049"
+title = "Client link: the page of one system with its parts and histories"
+deps = []
+files = ["crates/kapel-link/src/system.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-link"
+what = """R-084, R-136. New module system.rs with serde types (deny_unknown_fields, as other.rs): SystemPage { name, version: u32, archived: bool, copied_from: Option<String>, projects: Vec<String>, sections: Vec<SystemSection>, package_history: Vec<SystemVersion>, history: Vec<SystemRecord> }, SystemSection { title, items: Vec<SystemItem { id, description, location }> }, SystemVersion { version: u32, session, location, description }, SystemRecord { seq: u64, session: Option<String>, what: String }. Add Query::System { name } and Page::System(SystemPage) and cover them in the existing round-trip tests. If another crate matches these enums exhaustively, add only the arm needed to compile."""
+
+[[unit]]
+id = "U-1535"
+item = "P-049"
+title = "Pages backend serves the page of one system"
+deps = ["U-1534", "U-1526", "U-1530"]
+files = ["crates/kapel-pages/src/systempage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-system/src/view.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-084, R-136, R-013. In kapel-system view.rs add ViewSection::CodeMap (title "Code map"): the package docs whose id is code-map; Documentation lists the other docs; a part or hook with role variants gets them appended to its description, for example " [center]". New module kapel-pages systempage.rs: `page(events, name) -> Result<kapel_link::SystemPage, String>` from kapel_wire::systemword::systems_from_journal: every ViewSection of ViewSection::ALL with its label and items, kapel_system::history::package_history as package_history, kapel_system::lifehistory::life_history as history (what in plain words: created, copied from X at version N, changed to version N: why, copied to X, archived), projects as connect::systems does. backend.rs answers Query::System with it, an unknown name is Refused. Tests: a system with a changed rule, copied and archived shows the sections, both versions with their sessions, and the history lists change, copy and archive."""
+
+[[unit]]
+id = "U-1536"
+item = "P-049"
+title = "kapel-wire: role models are a setting of a system with its history"
+deps = []
+files = ["crates/kapel-wire/src/rolemodel.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-013, R-106: the system sets the model of each role as a recorded change of the system. In rolemodel.rs add `set_system_role_model(core, system: &str, role: ModelRole, model: &str, who: &str, why: &str, at_ms) -> Result<(), String>`: refuses a system unknown or archived in kapel_wire::systemword::systems_from_journal, a blank model or reason and an unchanged model; records the role_model_changed event with data key "system". `system_role_models(events, system) -> RoleModels` folds only that system's events; role_models_from_events keeps folding only events without a system. Add `role_by_name(&str) -> Option<ModelRole>` and `role_name(ModelRole) -> &str` over the existing table. Tests: two systems keep separate models and histories; the refusals record nothing."""
+
+[[unit]]
+id = "U-1537"
+item = "P-049"
+title = "Owner sets the model of a role of a system and sees it on the system page"
+deps = ["U-1535", "U-1536"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/systempage.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-013, R-106, R-084. Add Action::SetRoleModel { system, role, model, why } to the client link and its round-trip test; role is one of center, sub_center, executor, reviewer, runner. The backend answers it with kapel_wire::rolemodel::set_system_role_model (who "owner", now), an unknown role or a refusal is Refused. The system page gets a section "Role models" with one item per role that has a model (id the role, description the model, location <system>/models/<role>) and its changes appear in the page history (was, became, why). Keep the hook in backend.rs small. Tests: set over the backend, the page shows the model and the change."""
+
+[[unit]]
+id = "U-1538"
+item = "P-049"
+title = "A unit's sessions take the role model of the system it was given out under"
+deps = ["U-1536"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-013, R-135. Add to the Harness trait of kapel-wire sessionexec.rs `fn role_model(&mut self, _model: Option<String>) {}`. Where the executor and the reviewer are asked for (next to unit_system) pass the model that kapel_wire::rolemodel::system_role_models holds for the role in the unit's system, else None. LocalHarness takes it once, as it takes unit_system, and uses it instead of the model of the project file; the fleet and remote harnesses forward it to their local one. Tests: with a system model the executor's request carries it, after a switch of the project's system the next give-out follows the new system's model, and without one the project file's model is used."""
