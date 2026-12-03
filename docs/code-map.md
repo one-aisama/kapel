@@ -539,6 +539,7 @@
 | `crates/kapel/src/remoterun.rs` | The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133). |
 | `crates/kapel/src/remotesandbox.rs` | The sandbox command in front of a step on a remote Linux device (R-077, R-053). |
 | `crates/kapel/src/remoteserve.rs` | The ssh devices of `kapel serve`: the `--device` driver and the wiring of a fleet (R-005, R-060, R-061). |
+| `crates/kapel/src/reportcheck.rs` | Records a commit named in an executor's final text that differs from the one the program read (R-058). |
 | `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |

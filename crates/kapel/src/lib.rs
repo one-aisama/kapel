@@ -61,6 +61,7 @@ pub mod remoteremove;
 pub mod remoterun;
 pub mod remotesandbox;
 pub mod remoteserve;
+mod reportcheck;
 pub mod resume;
 mod reviewjournal;
 pub mod reviews;
