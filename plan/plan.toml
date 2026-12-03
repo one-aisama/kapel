@@ -18590,7 +18590,7 @@ what = """R-032: new module crates/kapel-wire/src/duplicate.rs: mark(core, proje
 id = "U-1636"
 item = "P-055"
 title = "The center can answer that an item is a duplicate"
-deps = ["U-1635", "U-1628"]
+deps = ["U-1784", "U-1628"]
 files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerfacts.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -18640,7 +18640,7 @@ what = """R-043, R-044, R-045: kapel_plan::check_outcome has no caller. New modu
 id = "U-1641"
 item = "P-055"
 title = "Outcomes change what the loop builds"
-deps = ["U-1640", "U-1635", "U-1630", "U-1627"]
+deps = ["U-1640", "U-1784", "U-1630", "U-1627"]
 files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs", "crates/kapel-wire/src/pick.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -20117,3 +20117,25 @@ files = ["crates/kapel-wire/src/systemauthored.rs"]
 size = 85
 check = "cargo test -p kapel-wire"
 what = """R-012, R-136, R-088. In systemauthored.rs apply_authored with Some(name): kapel_system::authored::steps from the stored system to the written one, each step applied through change_system, change_system_guard or a new live wrapper of SystemStore::add_guard (systemword::record_checked), why = "rewritten by session <number>", all inside core.batch so that a refused step records nothing; no step at all is an error saying nothing changed. Test: a change leaves a second system unchanged; a security element switched off is refused and nothing is recorded; an added element and nothing changed. Draft: branch unit/U-1528 (`git show unit/U-1528:crates/kapel-wire/src/systemauthored.rs`); take only this part."""
+
+# ---------- cut of U-1635 by the center: over size (158 lines, limit 150). U-1635 dropped; its draft is on unit/U-1635.
+
+[[unit]]
+id = "U-1783"
+item = "P-055"
+title = "The center marks a plan item as a duplicate"
+deps = ["U-1634"]
+files = ["crates/kapel-wire/src/duplicate.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-032: new module duplicate.rs: mark(core, project, plan, item, of, who, reason) only for Role::Center, both items in the plan and different, `of` not itself marked duplicate, reason not blank; records plan_item_duplicate {item, of, reason}, role center; refusals record nothing. Tests: the mark is recorded, an executor can not mark, the other refusals. The draft of the dropped unit is on branch unit/U-1635 (`git show unit/U-1635:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1784"
+item = "P-055"
+title = "The program merges items by the duplicate mark"
+deps = ["U-1783"]
+files = ["crates/kapel-wire/src/duplicate.rs", "crates/kapel-wire/src/planview.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-032: in duplicate.rs: merged(plan, events, project): for each mark in journal order the units of `item` move to `of`, the parents of `item` are added to `of` (no repeats, never itself), view is the OR, and `item` leaves the plan; children naming it as parent name `of`. planview::view applies merged after with_cuts. Tests: the three records of R-032 (accepted, rejected, merged). The draft of the dropped unit is on branch unit/U-1635 (`git show unit/U-1635:<path>`); take only this part."""
