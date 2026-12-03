@@ -1,6 +1,128 @@
-//! Stub of the device page; its content comes in a later unit.
+//! The device page: the details of a device and the jobs on it (R-120, R-122).
+
+use crate::app::App;
+use crate::data::devices::DeviceInfo;
+use crate::data::processes::{Job, JobState};
+use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, kv, kv_styled, text};
+use crate::draw::view::{View, hints};
+use crate::pages::{Page, PageImpl, Win};
+use crate::text::{fill, t};
+use crate::theme;
+
+/// The state and the properties of the device.
+fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
+    let (state, style) = if device.withdrawn {
+        ("connect.state_withdrawn", theme::dim())
+    } else {
+        ("connect.state_online", theme::bright())
+    };
+    let (used, total) = (device.mem_used_gb.to_string(), device.mem_total_gb.to_string());
+    let memory = fill("connect.memory", &[("used", &used), ("total", &total)]);
+    let mut rows = vec![kv_styled(&t("connect.device_state"), t(state), style)];
+    let values = [
+        ("connect.device_address", device.address.clone()),
+        ("connect.device_user", device.user.clone()),
+        ("connect.device_key", device.key_path.clone()),
+        ("connect.device_os", device.os.clone()),
+        ("connect.device_places", format!("{} / {}", device.busy, device.slots)),
+        ("connect.device_memory", memory),
+        ("connect.device_processor", format!("{}%", device.cpu_percent)),
+        ("connect.device_programs", device.programs.join(", ")),
+        ("connect.device_projects", device.projects.join(", ")),
+    ];
+    rows.extend(values.map(|(key, value)| kv(&t(key), value)));
+    rows
+}
+
+/// The heading and the jobs on the device, or the text that there are none.
+fn job_rows(jobs: &[Job], device: &str) -> Vec<Row> {
+    let table = Table::new(&[], &[(10, Align::Left), (6, Align::Right)], 10);
+    let own = jobs.iter().filter(|j| j.device == device);
+    let mut rows: Vec<Row> = own
+        .map(|job| {
+            let style = match job.state {
+                JobState::Active | JobState::Failed => theme::bright(),
+                JobState::Queued => theme::text(),
+                JobState::Done => theme::dim(),
+            };
+            let state = cs(job.state.label(), style);
+            info(vec![c(&job.what), c(&job.project), c(&job.time), state]).t(&table)
+        })
+        .collect();
+    if rows.is_empty() {
+        rows.push(text(t("connect.no_device_jobs")));
+    }
+    rows.splice(0..0, [blank(), head(t("connect.head_device_jobs"))]);
+    rows
+}
 
 /// The page.
 pub struct Device;
 
-impl crate::pages::PageImpl for Device {}
+impl PageImpl for Device {
+    fn crumb(&self, _app: &App, win: &Win, _top: bool) -> String {
+        match &win.page {
+            Page::Device(name) => name.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn view(&self, app: &App, win: &Win) -> View {
+        let Page::Device(name) = &win.page else {
+            return View::default();
+        };
+        let Some(device) = app.source.devices().into_iter().find(|d| d.name == *name) else {
+            return View::default();
+        };
+        let mut rows = detail_rows(&device);
+        rows.extend(job_rows(&app.source.jobs(), name));
+        View {
+            rows,
+            hints: hints(&[("↑↓", &t("connect.hint_scroll")), ("Esc", &t("connect.hint_back"))]),
+            ..View::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shot::sample_app;
+
+    /// The cells of every row of the page of the device.
+    fn texts(app: &App, name: &str) -> Vec<Vec<String>> {
+        let view = Device.view(app, &Win::new(Page::Device(name.to_owned())));
+        let rows = view.rows.into_iter();
+        rows.map(|r| r.cells.into_iter().map(|c| c.text).collect()).collect()
+    }
+
+    #[test]
+    fn the_page_shows_the_details_and_the_jobs_of_the_device() {
+        let app = sample_app();
+        let rows = texts(&app, "desk-linux");
+        assert_eq!(rows[0], [t("connect.device_state"), t("connect.state_online")]);
+        assert_eq!(rows[1], [t("connect.device_address"), "desk-linux.local".to_owned()]);
+        assert_eq!(rows[5], [t("connect.device_places"), "2 / 16".to_owned()]);
+        assert_eq!(rows[11], [t("connect.head_device_jobs")]);
+        let jobs: Vec<_> = rows[12..].iter().map(|cells| cells[0].as_str()).collect();
+        let expected = [
+            "cart tests",
+            "merge fix-cart into main",
+            "payment check",
+            "build of main",
+        ];
+        assert_eq!(jobs, expected);
+        let active = JobState::Active.label();
+        assert_eq!(rows[12], ["cart tests", "shop-bot", "4 min", &active]);
+    }
+
+    #[test]
+    fn a_device_without_jobs_says_so() {
+        let mut app = sample_app();
+        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(1));
+        let rows = texts(&app, "laptop-windows");
+        assert_eq!(rows[0], [t("connect.device_state"), t("connect.state_withdrawn")]);
+        assert_eq!(rows.last(), Some(&vec![t("connect.no_device_jobs")]));
+        assert!(texts(&app, "unknown").is_empty());
+    }
+}
