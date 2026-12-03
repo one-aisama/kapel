@@ -1,0 +1,177 @@
+//! The live source of the pages: reads and acts over the client link (R-125).
+
+use std::cell::RefCell;
+
+use kapel_link::{Action, Link, LinkError, Page, Query};
+
+use crate::data::Refusal;
+use crate::data::card::CardSource;
+use crate::data::devices::DeviceSource;
+use crate::data::harness::HarnessSource;
+use crate::data::newproject::NewProjectSource;
+use crate::data::notices::NoticeSource;
+use crate::data::processes::ProcessSource;
+use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
+use crate::data::sessions::SessionsSource;
+use crate::data::systems::SystemsSource;
+use crate::data::work::WorkSource;
+
+/// The source while a core is linked.
+pub struct Live {
+    /// In a cell: a page query changes the link, and sources are read through `&self`.
+    link: RefCell<Box<dyn Link>>,
+}
+
+impl Live {
+    /// A source over this link.
+    pub fn new(link: Box<dyn Link>) -> Self {
+        Self {
+            link: RefCell::new(link),
+        }
+    }
+
+    /// The page that answers the query; `None` when the query fails.
+    fn page(&self, query: &Query) -> Option<Page> {
+        self.link.borrow_mut().page(query).ok()
+    }
+
+    /// Sends an owner action.
+    fn act(&mut self, action: &Action) -> Result<(), Refusal> {
+        match self.link.get_mut().act(action) {
+            Ok(_) => Ok(()),
+            Err(LinkError::Refused { .. }) => Err(Refusal::Invalid),
+            Err(LinkError::Unavailable { .. } | LinkError::Transport { .. }) => Err(Refusal::Unavailable),
+        }
+    }
+}
+
+/// A row of the link as a row of the list.
+fn project_row(row: kapel_link::ProjectRow) -> ProjectRow {
+    ProjectRow {
+        name: row.name,
+        system: row.system.unwrap_or_default(),
+        sessions: row.active_sessions as usize,
+        // The link does not carry the main branch: it is never claimed green.
+        main_green: false,
+        state: if row.archived {
+            ProjectState::Archived
+        } else {
+            ProjectState::Active
+        },
+    }
+}
+
+impl ProjectsSource for Live {
+    fn projects(&self) -> Vec<ProjectRow> {
+        match self.page(&Query::Projects) {
+            Some(Page::Projects(rows)) => rows.into_iter().map(project_row).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn archive_project(&mut self, name: &str) -> Result<(), Refusal> {
+        self.act(&Action::ArchiveProject {
+            project: name.to_owned(),
+        })
+    }
+}
+
+impl SessionsSource for Live {}
+impl WorkSource for Live {}
+impl NoticeSource for Live {}
+impl CardSource for Live {}
+impl NewProjectSource for Live {}
+impl ProcessSource for Live {}
+impl DeviceSource for Live {}
+impl HarnessSource for Live {}
+impl SystemsSource for Live {}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use kapel_link::Done;
+
+    use super::*;
+    use crate::source::Source;
+
+    /// A stand-in link: fixed answers, and the actions it was sent.
+    struct StandIn {
+        page: Result<Page, LinkError>,
+        act: Result<Done, LinkError>,
+        sent: Rc<RefCell<Vec<Action>>>,
+    }
+
+    impl Link for StandIn {
+        fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
+            assert_eq!(*q, Query::Projects);
+            self.page.clone()
+        }
+
+        fn act(&mut self, a: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(a.clone());
+            self.act.clone()
+        }
+    }
+
+    fn live(page: Result<Page, LinkError>, act: Result<Done, LinkError>) -> (Live, Rc<RefCell<Vec<Action>>>) {
+        let sent = Rc::default();
+        let link = StandIn {
+            page,
+            act,
+            sent: Rc::clone(&sent),
+        };
+        (Live::new(Box::new(link)), sent)
+    }
+
+    fn linked_row(name: &str, system: Option<&str>, archived: bool) -> kapel_link::ProjectRow {
+        kapel_link::ProjectRow {
+            name: name.to_owned(),
+            number: 1,
+            system: system.map(str::to_owned),
+            archived,
+            active_sessions: 3,
+            needs_owner: 0,
+            running_units: 0,
+        }
+    }
+
+    #[test]
+    fn rows_are_mapped_and_a_done_action_is_sent() {
+        let rows = vec![linked_row("a", Some("s"), false), linked_row("b", None, true)];
+        let (mut source, sent) = live(Ok(Page::Projects(rows)), Ok(Done { seq: None }));
+        let row = |name: &str, system: &str, state| ProjectRow {
+            name: name.to_owned(),
+            system: system.to_owned(),
+            sessions: 3,
+            main_green: false,
+            state,
+        };
+        let expected = [
+            row("a", "s", ProjectState::Active),
+            row("b", "", ProjectState::Archived),
+        ];
+        let as_source: &dyn Source = &source;
+        assert_eq!(as_source.projects(), expected);
+        assert_eq!(source.archive_project("a"), Ok(()));
+        let project = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::ArchiveProject { project }]);
+    }
+
+    #[test]
+    fn a_refused_action_gives_a_refusal() {
+        let reason = "no".to_owned();
+        let (mut source, _) = live(Ok(Page::Projects(Vec::new())), Err(LinkError::Refused { reason }));
+        assert_eq!(source.archive_project("a"), Err(Refusal::Invalid));
+    }
+
+    #[test]
+    fn a_transport_error_gives_no_rows_and_no_action() {
+        let error = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (mut source, _) = live(Err(error.clone()), Err(error));
+        assert!(source.projects().is_empty());
+        assert_eq!(source.archive_project("a"), Err(Refusal::Unavailable));
+    }
+}
