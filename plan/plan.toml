@@ -20841,3 +20841,35 @@ files = ["crates/kapel/src/remoteserve.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-031: the plan has no separate source of state. remoteserve.rs (remote_driver) still calls load_project, so kapel serve with a pinned device fails when the plan file is gone. Use the same fallback to the plan rebuilt from the journal as serve.rs build_with does. Test it without a real device (the existing tests of remoteserve.rs show how)."""
+
+# ---------- cut of U-1610 by the center: over the size limit: the one end-to-end test with its fixtures was about 217 lines. U-1610 dropped; its draft is on unit/U-1610.
+
+[[unit]]
+id = "U-1851"
+item = "P-054"
+title = "Served program: the journal page test rig"
+deps = ["U-1609", "U-1597", "U-1605"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 100
+check = "cargo test -p kapel --test page_journal"
+what = """R-098 through the real program: new test crates/kapel/tests/page_journal.rs: project and plan fixtures, a stand-in claude on PATH, a temp folder with the served `kapel serve --project` stopped on drop, and a first test that Query::Journal for the unit over the socket lists run_queued before the executor's session_created, in seq order. Draft: the dropped unit's whole test is on branch unit/U-1610 (`git show unit/U-1610:crates/kapel/tests/page_journal.rs`); take only the fixtures, the serving and this first assertion; the next two units add the rest to the same file."""
+
+[[unit]]
+id = "U-1852"
+item = "P-054"
+title = "Served program: the journal page shows a unit's path to the merge in order"
+deps = ["U-1851"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 70
+check = "cargo test -p kapel --test page_journal"
+what = """R-098 check: in crates/kapel/tests/page_journal.rs let the stand-in harness edit, hand in and review, wait until the unit is merged and assert that the page lists the run, session, hand-in, review, gate and merge entries in path order with times set by the program. Draft: branch unit/U-1610, same file; take only this part."""
+
+[[unit]]
+id = "U-1853"
+item = "P-054"
+title = "Served program: journal entries carry their fields and no secret"
+deps = ["U-1852"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 80
+check = "cargo test -p kapel --test page_journal"
+what = """R-100, R-102 check: in crates/kapel/tests/page_journal.rs assert that session entries name the harness (with its version after init), model, device and package version, that unit entries from run_queued on carry attempt 1 and run entries the run and outcome, and that a secret of the serving environment is found nowhere in the journal file or the page answers while its reference is in the journal. Draft: branch unit/U-1610, same file; take only this part."""
