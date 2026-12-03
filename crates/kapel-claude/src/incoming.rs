@@ -29,6 +29,12 @@ pub enum Incoming {
         callback_id: String,
         input: Value,
     },
+    /// A JSON-RPC message of the CLI to a tool server that lives inside the program.
+    McpMessage {
+        request_id: String,
+        server_name: String,
+        message: Value,
+    },
     /// Assistant/user message, compaction or limit event.
     Turn(crate::turn::Turn),
     /// Any other valid JSON line, kept as is.
@@ -85,10 +91,34 @@ pub fn parse_line(line: &str) -> Result<Incoming, ParseError> {
                 callback_id: s(&req, "callback_id"),
                 input: j(&req, "input"),
             },
+            ("control_request", _, "mcp_message") => Incoming::McpMessage {
+                request_id: s(&v, "request_id"),
+                server_name: s(&req, "server_name"),
+                message: j(&req, "message"),
+            },
             _ => match crate::turn::parse_turn(&v) {
                 Some(t) => Incoming::Turn(t),
                 None => Incoming::Other(v),
             },
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mcp_message_request() {
+        let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        let line = json!({"type":"control_request","request_id":"q3",
+            "request":{"subtype":"mcp_message","server_name":"kapel","message":message}});
+        let want = Incoming::McpMessage {
+            request_id: "q3".into(),
+            server_name: "kapel".into(),
+            message,
+        };
+        assert_eq!(parse_line(&line.to_string()).ok(), Some(want));
+    }
 }

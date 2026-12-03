@@ -18,3 +18,4 @@ pub mod structure;
 pub mod systemactions;
 pub mod tree;
 pub mod tuisettings;
+pub mod usageaction;

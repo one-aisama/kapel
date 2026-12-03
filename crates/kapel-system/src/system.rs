@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use kapel_env::class::{Class, CreateError, Element, ElementKind, Topic, create_element};
 use kapel_env::package::{Package, PackageError, Version};
+use kapel_model::Role;
 use serde::{Deserialize, Serialize};
 
 use crate::content::{Hook, Part, PartError};
@@ -86,6 +87,26 @@ impl System {
         copy.validate().map_err(SystemError::Package)
     }
 
+    /// The variant of a role: a copy without the parts and hooks that name only other roles (R-013).
+    pub fn for_role(&self, role: Role) -> System {
+        let mut variant = self.clone();
+        let keep = |part: &Part| part.roles.is_empty() || part.roles.contains(&role);
+        let System {
+            steps,
+            rules,
+            utilities,
+            hooks,
+            watchers,
+            counters,
+            ..
+        } = &mut variant;
+        for parts in [steps, rules, utilities, watchers, counters] {
+            parts.retain(keep);
+        }
+        hooks.retain(|hook| keep(&hook.part));
+        variant
+    }
+
     /// The version of the system is the version of its package.
     pub fn version(&self) -> Version {
         self.package.version
@@ -96,6 +117,7 @@ impl System {
 mod tests {
     use super::*;
     use crate::content::{ActionKind, Moment};
+    use crate::feed::{Feed, claude_code::ClaudeCode};
     use crate::store::{SystemStore, tests::author};
     use kapel_env::package::DocEntry;
 
@@ -105,6 +127,7 @@ mod tests {
             description: "d".into(),
             location: "l".into(),
             body: "b".into(),
+            roles: Vec::new(),
         }
     }
 
@@ -152,6 +175,32 @@ mod tests {
         let mut s = system();
         s.name = "  ".into();
         assert_eq!(s.validate(), Err(SystemError::BlankName));
+    }
+
+    #[test]
+    fn role_variant_keeps_only_its_parts_and_shared_ones() {
+        let mut s = system();
+        s.rules.push(part("cut"));
+        s.rules[1].body = "center only".into();
+        s.rules[1].roles = vec![Role::Center];
+        s.hooks[0].part.roles = vec![Role::Executor, Role::Reviewer];
+        let (center, executor) = (s.for_role(Role::Center), s.for_role(Role::Executor));
+        assert_eq!((&center.rules, center.hooks.len()), (&s.rules, 0));
+        assert_eq!((&executor.rules, &executor.hooks), (&vec![part("english")], &s.hooks));
+        assert_eq!(executor.steps, s.steps);
+        let text = |variant: &System| ClaudeCode.feed(variant).map(|fed| fed.text);
+        assert!(text(&center).is_ok_and(|t| t.contains("center only")));
+        assert!(text(&executor).is_ok_and(|t| !t.contains("center only")));
+    }
+
+    #[test]
+    fn roles_without_a_variant_are_refused() {
+        for role in [Role::Program, Role::Owner] {
+            let mut s = system();
+            s.hooks[0].part.roles = vec![Role::Center, role];
+            let field = "roles".into();
+            assert_eq!(s.validate(), Err(SystemError::Part(PartError { field })));
+        }
     }
 
     #[test]

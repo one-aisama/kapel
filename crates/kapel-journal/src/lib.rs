@@ -8,6 +8,7 @@ pub mod chain;
 pub mod event;
 pub mod read;
 pub mod secrets;
+mod stamp;
 pub mod state;
 pub mod write;
 

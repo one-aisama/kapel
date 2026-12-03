@@ -60,7 +60,7 @@ pub(crate) fn gated(
     end_run(core, ctx.project, input.unit, mark.outcome(), UnitStatus::AtGate)?;
     let mut store = system_store(core.events_after(0))?;
     record_system_mark(core, ctx.project, &mut store, input.unit, system, mark)?;
-    let settled = settle_unit_gate(core, input, &store, ctx.settings, verdict)?;
+    let settled = settle_unit_gate(core, input, &store, ctx.settings, &ctx.plan.settings, verdict)?;
     let unit = input.unit.to_string();
     Ok(if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
         StepOutcome::Queued { unit }

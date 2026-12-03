@@ -3,10 +3,14 @@
 use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
+use kapel_model::Role;
 use kapel_sessions::openrequest::OwnerReply;
-use kapel_sessions::{Group, Registry, sessions_by_state};
-use kapel_word::{Inbox, InboxItem, InboxKind, ItemState, Origin, Verdict, WordRecorder};
+use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, sessions_by_state};
+use kapel_word::{
+    Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
+};
 use serde_json::Value;
 
 fn refused(text: impl Into<String>) -> Refusal {
@@ -26,6 +30,58 @@ pub fn answer(
         Some(("inbox", id)) => answer_inbox(core, live, id, reply, now_ms),
         _ => Err(refused(format!("no notification {notification}"))),
     }
+}
+
+fn panel() -> Origin {
+    Origin::OwnerPanel { panel: "tui".into() }
+}
+
+/// The owner's word that this reply to the session's latest request is, if it is one.
+fn session_word(
+    events: &[Recorded],
+    record: &SessionRecord,
+    project: &str,
+    reply: &OwnerReply,
+    now_ms: u64,
+) -> Result<Option<OwnerWord>, Refusal> {
+    let latest = events
+        .iter()
+        .map(Recorded::event)
+        .rfind(|e| e.kind == "permission_request" && e.who.session.as_deref() == Some(record.number.as_str()));
+    let tool = latest
+        .and_then(|e| e.data.as_ref()?.get("tool")?.as_str())
+        .unwrap_or_default();
+    let (kind, text, verdict, reason) = if tool == QUESTION_TOOL {
+        if record.role != Role::Center {
+            return Ok(None);
+        }
+        let text = match reply {
+            OwnerReply::Allow => String::new(),
+            OwnerReply::Deny(text) | OwnerReply::Text(text) => text.clone(),
+            OwnerReply::Answers(answers) => {
+                let lines = answers
+                    .iter()
+                    .map(|(question, values)| format!("{question}: {}", values.join(", ")));
+                lines.collect::<Vec<_>>().join("\n")
+            }
+        };
+        (WordKind::CenterAnswer, text, None, None)
+    } else {
+        let kind = WordKind::PermissionAnswer;
+        match reply {
+            OwnerReply::Allow => (kind, format!("{tool}: allow"), Some(Verdict::Yes), None),
+            OwnerReply::Deny(why) => (kind, why.clone(), Some(Verdict::No), Some(why.clone())),
+            OwnerReply::Text(_) | OwnerReply::Answers(_) => return Ok(None),
+        }
+    };
+    let subject = Subject {
+        project: project.into(),
+        target: format!("session/{}", record.number),
+    };
+    WordRecorder::new()
+        .record(panel(), kind, text, subject, now_ms, verdict, reason, None)
+        .map(Some)
+        .map_err(|e| refused(format!("{e:?}")))
 }
 
 fn answer_session(
@@ -51,8 +107,15 @@ fn answer_session(
         Reply::Answers { answers } => OwnerReply::Answers(answers.clone()),
         _ => return Err(refused("this reply does not fit a session request")),
     };
+    let word = session_word(events, &record, &project, &owner_reply, now_ms)?;
     live.answer(number, &owner_reply)?;
-    let recorded = kapel_wire::session::record_permission_answered(core, &record, &project)
+    let recorded = core
+        .batch(|core| {
+            if let Some(word) = &word {
+                kapel_wire::word::record_word(core, word)?;
+            }
+            kapel_wire::session::record_permission_answered(core, &record, &project)
+        })
         .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     Ok(Done {
         seq: Some(recorded.event().seq),
@@ -76,11 +139,8 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     let data = event.data.clone().unwrap_or_default();
     let text = |key: &str| data.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let kind: InboxKind = serde_json::from_value(Value::String(text("kind"))).map_err(|e| refused(e.to_string()))?;
-    if kind == InboxKind::PlanItemChange {
-        return Err(refused("a plan item change cannot be answered from the notification"));
-    }
     let options = data.get("options").and_then(Value::as_array);
-    let item = InboxItem {
+    let mut item = InboxItem {
         id: text("id"),
         project: text("project"),
         kind,
@@ -100,16 +160,30 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
         plan_change: None,
         state: ItemState::Open,
     };
-    let (choice, words, verdict, reason) = match reply {
+    let mut reply = reply.clone();
+    if kind == InboxKind::PlanItemChange {
+        let change = data.get("plan_change").cloned().unwrap_or_default();
+        let change: PlanChange = serde_json::from_value(change)
+            .map_err(|_| refused(format!("inbox item {id} has no recorded plan change")))?;
+        let rebuilt = InboxItem::plan_item(id, &item.project, &item.title, &item.subject, change);
+        item = InboxItem {
+            waits_unit: item.waits_unit,
+            ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
+        };
+        reply = verdict_reply(reply)?;
+    }
+    let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
+    let (choice, words, verdict, reason) = match &reply {
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
         Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
         Reply::Text { text } => (None, text.clone(), None, None),
+        Reply::Choice { index: 0, text } if seen => (None, text.clone(), None, None),
         Reply::Choice { index, text } => (usize::try_from(*index).ok(), text.clone(), None, None),
         _ => return Err(refused("this reply does not fit an inbox item")),
     };
     let mut inbox = Inbox::default();
     inbox.add(item).map_err(|e| refused(format!("{e:?}")))?;
-    let origin = Origin::OwnerPanel { panel: "tui".into() };
+    let origin = panel();
     let mut recorder = WordRecorder::new();
     let answer = inbox.answer(id, origin, choice, words, now_ms, verdict, reason, &mut recorder);
     let answer = answer.map_err(|e| refused(format!("{e:?}")))?;
@@ -128,6 +202,16 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
     })
+}
+
+/// A reply to a plan item change as a verdict: the first choice is yes, the second is no.
+fn verdict_reply(reply: Reply) -> Result<Reply, Refusal> {
+    match reply {
+        Reply::Yes { .. } | Reply::No { .. } => Ok(reply),
+        Reply::Choice { index: 0, text } => Ok(Reply::Yes { text }),
+        Reply::Choice { index: 1, text } => Ok(Reply::No { reason: text }),
+        _ => Err(refused("this reply does not fit a plan item change")),
+    }
 }
 
 #[cfg(test)]
@@ -200,7 +284,82 @@ mod tests {
         let done = answer(&mut core, &mut host, "session/1", &Reply::Allow, 7).map_err(|e| format!("{e:?}"))?;
         assert_eq!(host.got, [("1".to_string(), OwnerReply::Allow)]);
         assert_eq!(done.seq, core.events_after(0).last().map(|r| r.event().seq));
-        assert_eq!(core.events_after(0).len(), before + 1);
+        assert_eq!(core.events_after(0).len(), before + 2);
+        Ok(())
+    }
+
+    #[test]
+    fn session_answers_are_recorded_as_the_owners_word() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-word-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for (number, role, tool) in [
+            ("1", "executor", "Bash"),
+            ("2", "executor", "Write"),
+            ("3", "center", QUESTION_TOOL),
+            ("4", "executor", QUESTION_TOOL),
+        ] {
+            let own = json!({"role": role});
+            put(&mut core, Some(number), "session_created", own.clone())?;
+            put(&mut core, Some(number), "session_init", own)?;
+            put(&mut core, Some(number), "permission_request", json!({"tool": tool}))?;
+        }
+        let blank = Reply::Deny { reason: " ".into() };
+        assert!(answer(&mut core, &mut host, "session/2", &blank, 4).is_err());
+        assert!(host.got.is_empty());
+        let deny = Reply::Deny {
+            reason: "not here".into(),
+        };
+        let text = Reply::Text { text: " Blue\n".into() };
+        let cases = [
+            (
+                "1",
+                Reply::Allow,
+                "permission_answer",
+                "Bash: allow",
+                json!("yes"),
+                Value::Null,
+            ),
+            (
+                "2",
+                deny,
+                "permission_answer",
+                "not here",
+                json!("no"),
+                json!("not here"),
+            ),
+            ("3", text.clone(), "center_answer", " Blue\n", Value::Null, Value::Null),
+        ];
+        for (at, (number, reply, kind, said, verdict, reason)) in (5_u64..).zip(cases) {
+            let before = core.events_after(0).len();
+            answer(&mut core, &mut host, &format!("session/{number}"), &reply, at).map_err(|e| format!("{e:?}"))?;
+            let added: Vec<_> = core.events_after(0)[before..].iter().map(Recorded::event).collect();
+            let kinds: Vec<&str> = added.iter().map(|e| e.kind.as_str()).collect();
+            assert_eq!(kinds, ["owner_word", "permission_answered"]);
+            let word = added[0].data.clone().ok_or("no owner word")?;
+            assert_eq!(word["text"], said);
+            assert_eq!(
+                word["subject"],
+                json!({"project": "p", "target": format!("session/{number}")})
+            );
+            assert_eq!(word["at_ms"], at);
+            assert_eq!(
+                (&word["kind"], &word["verdict"], &word["reason"]),
+                (&json!(kind), &verdict, &reason)
+            );
+        }
+        // An executor's question goes to the center, so no owner word comes of it.
+        let before = core.events_after(0).len();
+        assert!(answer(&mut core, &mut host, "session/4", &text, 9).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let record = Registry::from_events(core.events_after(0))
+            .get("4")
+            .map(|e| e.record.clone());
+        let record = record.ok_or("no session 4")?;
+        let said = OwnerReply::Text("Blue".into());
+        let word = session_word(core.events_after(0), &record, "p", &said, 9);
+        assert_eq!(word.map_err(|e| format!("{e:?}"))?, None);
         Ok(())
     }
 
@@ -220,6 +379,41 @@ mod tests {
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         assert!(answer(&mut core, &mut host, "inbox/i1", &yes, 10).is_err());
         assert_eq!(core.events_after(0).len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn plan_item_change_is_answered_by_choice_as_yes_or_no() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-plan-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for (index, id, verdict) in [(0, "i1", "yes"), (1, "i2", "no")] {
+            let item = InboxItem::plan_item(id, "p", "Withdraw?", "P-7", PlanChange::Withdraw);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+            let listed = crate::notices::notifications(core.events_after(0), 0);
+            assert_eq!(listed[0].id, format!("inbox/{id}"));
+            assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
+            assert_eq!(listed[0].options, ["Yes", "No"]);
+            let other = Reply::Text { text: "maybe".into() };
+            assert!(answer(&mut core, &mut host, &listed[0].id, &other, 4).is_err());
+            let text = listed[0].options[index as usize].clone();
+            let choice = Reply::Choice { index, text };
+            answer(&mut core, &mut host, &listed[0].id, &choice, 5).map_err(|e| format!("{e:?}"))?;
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            let word = events.rfind(|e| e.kind == "owner_word").and_then(|e| e.data.clone());
+            let word = word.ok_or("no owner word")?;
+            assert_eq!(word["kind"], "plan_item");
+            assert_eq!(word["verdict"], verdict);
+            assert_eq!(word["plan_change"], "withdraw");
+            assert_eq!(word["subject"]["target"], "P-7");
+            assert_eq!(word["reason"], if index == 0 { Value::Null } else { json!("No") });
+            assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        }
+        let bare = json!({"id": "i3", "kind": "plan_item_change", "title": "t", "subject": "P-8"});
+        put(&mut core, None, "inbox_item_added", bare)?;
+        let yes = Reply::Yes { text: "go".into() };
+        assert!(answer(&mut core, &mut host, "inbox/i3", &yes, 6).is_err());
         Ok(())
     }
 
@@ -248,6 +442,67 @@ mod tests {
         };
         assert!(text.contains("recorded") && text.ends_with("no channel"));
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn every_inbox_kind_is_listed_and_answered() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-kinds-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut projects = Vec::new();
+        for (n, kind) in InboxKind::all().into_iter().enumerate() {
+            let (id, project) = (format!("i{n}"), ["p1", "p2"][n % 2]);
+            let item = match kind {
+                InboxKind::ViewQuestion => {
+                    let options = vec!["a".into(), "b".into()];
+                    InboxItem::question(&id, project, "t", "U-1", options, 0, None)
+                }
+                InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", "P-1", PlanChange::Defer),
+                _ => InboxItem::new(&id, project, kind, "t", "s"),
+            };
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+            projects.push(project);
+        }
+        let listed = crate::notices::notifications(core.events_after(0), 0);
+        assert_eq!(listed.iter().map(|n| n.project.as_str()).collect::<Vec<_>>(), projects);
+        assert_eq!(listed.len(), 9);
+        let mut host = Host::default();
+        for (n, item) in listed.iter().enumerate() {
+            let reply = match item.options.first() {
+                Some(text) => Reply::Choice {
+                    index: 0,
+                    text: text.clone(),
+                },
+                None => {
+                    use kapel_link::NotificationKind::{Security, VersionRelease};
+                    assert!(matches!(item.kind, VersionRelease | Security));
+                    // An item that needs a verdict is not closed by a choice.
+                    let seen = Reply::Choice {
+                        index: 0,
+                        text: "Seen".into(),
+                    };
+                    assert!(answer(&mut core, &mut host, &item.id, &seen, 1).is_err());
+                    Reply::Yes { text: "go".into() }
+                }
+            };
+            if item.options == ["Seen"] {
+                assert_eq!(item.kind, kapel_link::NotificationKind::Question);
+                let other = Reply::Choice {
+                    index: 1,
+                    text: "Seen".into(),
+                };
+                assert!(answer(&mut core, &mut host, &item.id, &other, 2).is_err());
+            }
+            answer(&mut core, &mut host, &item.id, &reply, 3).map_err(|e| format!("{e:?}"))?;
+            if item.options == ["Seen"] {
+                let mut events = core.events_after(0).iter().map(|r| r.event());
+                let word = events.rfind(|e| e.kind == "owner_word").and_then(|e| e.data.clone());
+                let word = word.ok_or("no owner word")?;
+                assert_eq!((&word["text"], &word["verdict"]), (&json!("Seen"), &Value::Null));
+            }
+            assert_eq!(crate::notices::notifications(core.events_after(0), 0).len(), 8 - n);
+        }
         Ok(())
     }
 }

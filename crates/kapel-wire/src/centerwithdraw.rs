@@ -46,7 +46,7 @@ pub fn apply_center_withdraw(
             status,
             run_ids: Vec::new(),
             in_merge_queue: status == Some(UnitStatus::InMergeQueue),
-            branch_open: !matches!(status, None | Some(UnitStatus::InList)),
+            branch_open: !matches!(status, None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)),
         };
         let (mut runs, mut queue) = (RunList::default(), Queue::new(""));
         let applied = apply_withdraw(core, project, &mut runs, &mut queue, &facts, Role::Center, reason);
@@ -123,13 +123,19 @@ mod tests {
 
     /// Withdraws the stuck U-1 after the given events; gives the result, the new event kinds and the status after.
     fn run(name: &str, view: bool, before: Vec<Event>) -> R<Ran> {
+        let moves = [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck];
+        run_after(name, view, &moves, before)
+    }
+
+    /// Like `run`, with U-1 taken through the given statuses.
+    fn run_after(name: &str, view: bool, moves: &[UnitStatus], before: Vec<Event>) -> R<Ran> {
         let dir = TestDir::new("centerwithdraw", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
         };
-        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
+        for &to in moves {
             record_move_in(&mut core, "web", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         let text = format!(
@@ -166,6 +172,17 @@ mod tests {
             "plan_change",
         ];
         assert_eq!(kinds, want);
+        assert_eq!(status, Some(UnitStatus::Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn a_waits_slot_unit_is_dropped_with_no_branch_closed() -> R {
+        let moves = [UnitStatus::InList, UnitStatus::WaitsSlot];
+        let (result, kinds, status) = run_after("slot", false, &moves, vec![])?;
+        assert_eq!(result, Ok(()));
+        assert!(kinds.iter().any(|k| k == "unit_withdrawn"));
+        assert!(!kinds.iter().any(|k| k == "branch_closed"));
         assert_eq!(status, Some(UnitStatus::Dropped));
         Ok(())
     }

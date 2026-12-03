@@ -1,9 +1,11 @@
-//! A red full run rolls the guilty unit back on the main branch, with a stand-in claude program (R-078, R-079, R-041).
+//! A red full run rolls the guilty unit back and its fix unit is given out, with a stand-in claude (R-078, R-079, R-041).
 #![cfg(target_os = "linux")]
 
 use kapel::serve::{ServeOptions, build_driver};
 use kapel_core::core::Core;
 use kapel_model::UnitStatus;
+use kapel_plan::parse_plan;
+use kapel_wire::centercase::open_cases;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -113,7 +115,17 @@ fn a_red_full_run_rolls_the_guilty_unit_back() -> R {
     };
     let count = |core: &Core, kind: &str| core.events_after(0).iter().filter(|r| r.event().kind == kind).count();
     let deadline = Instant::now() + Duration::from_secs(120);
-    while (status(&core, "U-2") != Some(UnitStatus::RolledBack) || count(&core, "fix_unit_needed") == 0)
+    // The fix unit is given out once a session has it or has already passed it on.
+    let given_out = |core: &Core| {
+        use UnitStatus::{AtGate, Done, InMergeQueue, Merged, Running};
+        matches!(
+            status(core, "U-2-fix"),
+            Some(Running | AtGate | InMergeQueue | Merged | Done)
+        )
+    };
+    while (status(&core, "U-2") != Some(UnitStatus::RolledBack)
+        || count(&core, "fix_unit_needed") == 0
+        || !given_out(&core))
         && Instant::now() < deadline
     {
         driver.turn(&mut core);
@@ -126,6 +138,7 @@ fn a_red_full_run_rolls_the_guilty_unit_back() -> R {
         .collect();
     assert_eq!(status(&core, "U-2"), Some(UnitStatus::RolledBack), "{kinds:#?}");
     assert_eq!(status(&core, "U-1"), Some(UnitStatus::Done), "{kinds:#?}");
+    assert!(given_out(&core), "{kinds:#?}");
     for kind in [
         "snapshot_red",
         "snapshot_bisected",
@@ -142,6 +155,11 @@ fn a_red_full_run_rolls_the_guilty_unit_back() -> R {
     let (guilty, _) = data_of("snapshot_bisected").ok_or("no snapshot_bisected")?;
     let (_, rolled) = data_of("unit_rolled_back").ok_or("no unit_rolled_back")?;
     assert_eq!(guilty, Some("U-2"));
+    let needed = events.iter().find(|e| e.kind == "fix_unit_needed");
+    let project = &needed.ok_or("no fix_unit_needed")?.project;
+    let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+    let cases = open_cases(core.events_after(0), project, &plan);
+    assert!(cases.iter().all(|case| case.unit != "U-2"), "{cases:?} {kinds:#?}");
     assert!(
         red["number"].is_u64() && rolled["snapshot"] == red["number"],
         "{kinds:#?}"

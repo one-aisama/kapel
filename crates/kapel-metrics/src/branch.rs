@@ -1,10 +1,10 @@
 //! Share of green time of the main branch, with the not-checked state (R-105).
 
-use crate::kind::RELEASE;
+use crate::kind::MAIN_MOVE_STARTED;
 use crate::{EventView, MetricValue};
 use serde::{Deserialize, Serialize};
 
-/// State of the main branch in a `main_state` event; unknown means not checked.
+/// State of the main branch as the journal tells it; unknown means not checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MainState {
@@ -13,7 +13,7 @@ pub enum MainState {
     Unknown,
 }
 
-/// Milliseconds spent in (green, red, unknown), from the first main_state event to `now_ms`.
+/// Milliseconds spent in (green, red, unknown), from the first state event to `now_ms`.
 fn durations(events: &[EventView], now_ms: u64) -> Option<[u64; 3]> {
     let mut total = [0u64; 3];
     let mut open: Option<(MainState, u64)> = None;
@@ -31,9 +31,11 @@ fn durations(events: &[EventView], now_ms: u64) -> Option<[u64; 3]> {
     Some(total)
 }
 
-/// Green share of the whole span; any unknown time makes it `NotChecked`, no events `NoData`.
+/// Green share of the whole span; any unknown time, or merges with no state at all, make it `NotChecked`;
+/// neither states nor merges is `NoData`.
 pub fn green_share(events: &[EventView], now_ms: u64) -> MetricValue {
     match durations(events, now_ms) {
+        None if events.iter().any(|e| e.kind == MAIN_MOVE_STARTED) => MetricValue::NotChecked,
         None => MetricValue::NoData,
         Some([_, _, unknown]) if unknown > 0 => MetricValue::NotChecked,
         Some([green, red, _]) => share(green, red),
@@ -52,18 +54,14 @@ fn share(green: u64, red: u64) -> MetricValue {
     }
 }
 
-/// Share of release events that failed; no releases is `NoData`, an unknown result is skipped.
+/// Share of releases judged bad and rolled back: restored over released, never above the whole; no release is `NoData`.
 pub fn failed_release_share(events: &[EventView]) -> MetricValue {
-    let results: Vec<bool> = events
-        .iter()
-        .filter(|e| e.kind == RELEASE)
-        .filter_map(|e| e.release_failed)
-        .collect();
-    match results.len() {
+    let count = |failed| events.iter().filter(|e| e.release_failed == Some(failed)).count() as u64;
+    match count(false) {
         0 => MetricValue::NoData,
         whole => MetricValue::Share {
-            part: results.iter().filter(|f| **f).count() as u64,
-            whole: whole as u64,
+            part: count(true).min(whole),
+            whole,
         },
     }
 }
@@ -101,7 +99,7 @@ pub fn mean_recovery(events: &[EventView]) -> MetricValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kind::MAIN_STATE;
+    use crate::kind::{MAIN_STATE, VERSION_RELEASED};
     use MainState::{Green, Red, Unknown};
 
     fn ms(state: MainState, at_ms: u64) -> EventView {
@@ -147,19 +145,32 @@ mod tests {
         assert_eq!(green_share_known(&[ms(Green, 5)], 5), MetricValue::NoData);
     }
 
-    fn rel(result: Option<bool>) -> EventView {
+    #[test]
+    fn merges_without_any_state_are_not_checked() {
+        let merge = EventView {
+            kind: MAIN_MOVE_STARTED.to_string(),
+            main_state: None,
+            ..ms(Green, 0)
+        };
+        assert_eq!(green_share(std::slice::from_ref(&merge), 10), MetricValue::NotChecked);
+        assert_eq!(green_share(&[merge, ms(Green, 5)], 10).ratio(), Some(1.0));
+    }
+
+    fn rel(failed: bool) -> EventView {
         EventView {
-            kind: RELEASE.to_string(),
-            release_failed: result,
+            kind: VERSION_RELEASED.to_string(),
+            release_failed: Some(failed),
             ..ms(Green, 0)
         }
     }
 
     #[test]
-    fn failed_release_share_counts_known_results() {
-        let ev = [rel(Some(false)), rel(Some(true)), rel(None)];
+    fn failed_release_share_is_restored_over_released() {
+        let ev = [rel(false), rel(false), rel(true)];
         assert_eq!(failed_release_share(&ev).ratio(), Some(0.5));
-        assert_eq!(failed_release_share(&[rel(None)]), MetricValue::NoData);
+        let more = [rel(false), rel(true), rel(true)];
+        assert_eq!(failed_release_share(&more), MetricValue::Share { part: 1, whole: 1 });
+        assert_eq!(failed_release_share(&[rel(true)]), MetricValue::NoData);
         assert_eq!(failed_release_share(&[]), MetricValue::NoData);
     }
 

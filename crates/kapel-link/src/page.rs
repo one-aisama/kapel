@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ConnectionRow, DeviceRow, Folders, Health, Jobs, MetricLine, NewProjectChoices, Notification, Processes,
-    ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState, SettingRow, Structure, SystemRow,
+    ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState, SettingRow, Structure, SystemPage,
+    SystemRow,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -24,6 +25,7 @@ pub enum Page {
     Devices(Vec<DeviceRow>),
     Connections(Vec<ConnectionRow>),
     Systems(Vec<SystemRow>),
+    System(SystemPage),
     Notifications(Vec<Notification>),
     Settings(Vec<SettingRow>),
     NewProjectChoices(NewProjectChoices),
@@ -34,10 +36,11 @@ pub enum Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Ask, NotificationKind};
+    use crate::{Ask, NotificationKind, SystemItem, SystemRecord, SystemSection, SystemVersion};
 
     #[test]
-    fn notifications_and_project_settings_pages_round_trip_through_one_json_line() -> Result<(), serde_json::Error> {
+    fn notifications_project_settings_and_system_pages_round_trip_through_one_json_line()
+    -> Result<(), serde_json::Error> {
         let notification = Notification {
             id: "i".to_string(),
             project: "p".to_string(),
@@ -63,7 +66,38 @@ mod tests {
                 open_sessions: 1,
             }],
         };
-        for page in [Page::Notifications(vec![notification]), Page::ProjectSettings(settings)] {
+        let system = SystemPage {
+            name: "s".to_string(),
+            version: 2,
+            archived: true,
+            copied_from: Some("o".to_string()),
+            projects: vec!["p".to_string()],
+            sections: vec![SystemSection {
+                title: "t".to_string(),
+                items: vec![SystemItem {
+                    id: "i".to_string(),
+                    description: "a\nb".to_string(),
+                    location: "l".to_string(),
+                }],
+            }],
+            package_history: vec![SystemVersion {
+                version: 1,
+                session: "n".to_string(),
+                location: "l".to_string(),
+                description: "d".to_string(),
+            }],
+            history: vec![SystemRecord {
+                seq: 3,
+                session: None,
+                what: "w".to_string(),
+            }],
+        };
+        let pages = [
+            Page::Notifications(vec![notification]),
+            Page::ProjectSettings(settings),
+            Page::System(system),
+        ];
+        for page in pages {
             let line = serde_json::to_string(&page)?;
             assert!(!line.contains('\n'), "{line}");
             assert_eq!(serde_json::from_str::<Page>(&line)?, page);
