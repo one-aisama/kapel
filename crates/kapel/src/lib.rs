@@ -75,6 +75,7 @@ pub mod stop;
 mod testdir;
 pub mod turns;
 pub mod unitdirs;
+pub mod unitgone;
 pub mod usage;
 pub mod wire_basereview;
 pub mod wire_devices;
