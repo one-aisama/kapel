@@ -1,16 +1,31 @@
 //! The connection a session start runs on: chosen among the project's connections on its device (R-140).
 
+use crate::settingslog::settings_from_events;
+use crate::usageaction::{AtThreshold, usage_action};
+use crate::usagemeter::connection_percent;
 use kapel_journal::Recorded;
 use kapel_project::connections::project_connections;
 use kapel_sessions::SessionRecord;
 use kapel_system::connection::Connections;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The first of the project's connections on `device`: the primary, then the others as listed.
+/// The first of the project's connections on `device`: the primary, then the others as listed. When the
+/// project's system hands over, the first of them that still has usage, if any does (R-039).
 pub fn connection_for(events: &[Recorded], project: &str, device: &str) -> Option<String> {
     let listed = project_connections(project, events)?;
     let added = Connections::from_events(events);
     let on_device = |name: &&str| added.get(name).is_some_and(|c| c.device == device);
-    listed.order().into_iter().find(on_device).map(str::to_string)
+    let mut here = listed.order().into_iter().filter(on_device);
+    let first = here.next()?;
+    if usage_action(events, project) == AtThreshold::Stop {
+        return Some(first.to_string());
+    }
+    let settings = settings_from_events(events, project).unwrap_or_default();
+    let stop = settings.get("usage_stop_percent").unwrap_or(99);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let free = |name: &&str| connection_percent(events, name, now).is_none_or(|used| u64::from(used) < stop);
+    let chosen = std::iter::once(first).chain(here).find(free).unwrap_or(first);
+    Some(chosen.to_string())
 }
 
 /// Gives a record that names no connection the one for its device, if the project has one there.
@@ -31,11 +46,12 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_env::coderules::CodeRules;
     use kapel_env::package::{Package, Version};
-    use kapel_journal::Who;
+    use kapel_journal::{KAPEL_WIDE, Who};
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::{MoveProof, parse_plan};
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::connections::set_connections;
+    use kapel_project::projectsystem::SWITCHED;
     use kapel_project::registry::registration_event;
     use kapel_system::connection::{Connection, added_event};
     use serde_json::json;
@@ -94,6 +110,36 @@ mod tests {
             let chosen = connection_for(core.events_after(0), "p", "dev-a");
             assert_eq!(chosen.as_deref(), expected, "{listing:?}");
             assert_eq!(connection_for(core.events_after(0), "q", "dev-a"), None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hand_over_takes_a_connection_that_still_has_usage() -> R {
+        // The primary's reading as (status, percent, reset), the action, the chosen connection.
+        let table = [
+            (("rejected", 40, u64::MAX), "hand_over", "c"),
+            (("rejected", 40, u64::MAX), "stop", "a"),
+            (("allowed", 99, u64::MAX), "hand_over", "c"),
+            (("allowed", 98, u64::MAX), "hand_over", "a"),
+            (("rejected", 99, 1), "hand_over", "a"),
+        ];
+        for ((status, percent, resets_at), action, expected) in table {
+            let dir = TestDir::new("sessionconn", "usage")?;
+            let mut core = connected(&dir, Some((&["a", "c"], "a")))?;
+            let draft = |project, kind, data| crate::base::draft_in(project, kind, Role::Owner, None, data);
+            core.record(draft("p", SWITCHED, json!({"system": "web"})))?;
+            let set = json!({"system": "web", "action": action});
+            core.record(draft(KAPEL_WIDE, "system_usage_action_set", set))?;
+            let reading = json!({"connection": "a", "kind": "five_hour", "status": status,
+                "resets_at": resets_at, "percent": percent});
+            core.record(draft(KAPEL_WIDE, "rate_limit", reading))?;
+            let chosen = connection_for(core.events_after(0), "p", "dev-a");
+            assert_eq!(
+                chosen.as_deref(),
+                Some(expected),
+                "{status} {percent} {resets_at} {action}"
+            );
         }
         Ok(())
     }

@@ -20,6 +20,8 @@ pub enum PlanRecordError {
     NotCenter(Role),
     /// The change is not added, removed or changed.
     UnknownChange(String),
+    /// The change says no reason (R-031).
+    BlankReason,
     Core(CoreError),
 }
 
@@ -29,7 +31,9 @@ impl From<CoreError> for PlanRecordError {
     }
 }
 
-/// Appends a plan change through the core; any author but the center, or an unknown change, is refused (R-014).
+/// Appends a plan change with its reason and what it affects (R-031) through the core; any author but the
+/// center, an unknown change or a blank reason is refused (R-014).
+#[allow(clippy::too_many_arguments, reason = "each argument is one field of the record")]
 pub fn record_plan_change(
     core: &mut Core,
     project: &str,
@@ -37,6 +41,8 @@ pub fn record_plan_change(
     item: &str,
     parent: &[String],
     who: Role,
+    why: &str,
+    affects: &[String],
 ) -> Result<Recorded, PlanRecordError> {
     if who != Role::Center {
         return Err(PlanRecordError::NotCenter(who));
@@ -44,7 +50,14 @@ pub fn record_plan_change(
     if !["added", "removed", "changed"].contains(&change) {
         return Err(PlanRecordError::UnknownChange(change.to_string()));
     }
-    let event = plan_change_event(project, change, item, parent, who);
+    if why.trim().is_empty() {
+        return Err(PlanRecordError::BlankReason);
+    }
+    let mut event = plan_change_event(project, change, item, parent, who);
+    if let Some(data) = &mut event.data {
+        data["why"] = json!(why);
+        data["affects"] = json!(affects);
+    }
     Ok(core.record(event)?.clone())
 }
 
@@ -65,8 +78,8 @@ mod tests {
     fn added_changes_are_read_back_with_and_without_a_parent() {
         let (_dir, mut core) = temp_core("added");
         let parent = vec!["R-031".to_string()];
-        let with = record_plan_change(&mut core, "p1", "added", "U-1", &parent, Role::Center).unwrap();
-        let without = record_plan_change(&mut core, "p1", "added", "U-2", &[], Role::Center).unwrap();
+        let with = record_plan_change(&mut core, "p1", "added", "U-1", &parent, Role::Center, "new", &[]).unwrap();
+        let without = record_plan_change(&mut core, "p1", "added", "U-2", &[], Role::Center, "new", &[]).unwrap();
         let views: Vec<EventView> = core.events_after(0).iter().map(EventView::from).collect();
         let read = |r: &Recorded| PlanChange::from_data(r.event().data.as_ref().unwrap());
         assert_eq!(read(&with), Some(PlanChange::Added { has_parent: true }));
@@ -78,7 +91,7 @@ mod tests {
     fn the_same_item_id_in_two_projects_keeps_its_own_project() {
         let (_dir, mut core) = temp_core("projects");
         for project in ["p1", "p2"] {
-            record_plan_change(&mut core, project, "added", "U-1", &[], Role::Center).unwrap();
+            record_plan_change(&mut core, project, "added", "U-1", &[], Role::Center, "new", &[]).unwrap();
         }
         let events = core.events_after(0).iter().map(Recorded::event);
         let changes = events.filter(|e| e.kind == PLAN_CHANGE);
@@ -90,9 +103,18 @@ mod tests {
     fn a_change_by_an_executor_is_refused_and_nothing_is_recorded() {
         let (_dir, mut core) = temp_core("refused");
         let before = core.events_after(0).len();
-        let r = record_plan_change(&mut core, "p1", "added", "U-1", &[], Role::Executor);
+        let r = record_plan_change(&mut core, "p1", "added", "U-1", &[], Role::Executor, "new", &[]);
         let after = core.events_after(0).len();
         assert!(matches!(r, Err(PlanRecordError::NotCenter(Role::Executor))));
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_blank_reason_is_refused_and_nothing_is_recorded() {
+        let (_dir, mut core) = temp_core("blank");
+        let before = core.events_after(0).len();
+        let r = record_plan_change(&mut core, "p1", "added", "U-1", &[], Role::Center, " \n", &[]);
+        assert!(matches!(r, Err(PlanRecordError::BlankReason)));
+        assert_eq!(core.events_after(0).len(), before);
     }
 }

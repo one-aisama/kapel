@@ -83,12 +83,17 @@ fn node((entry, row): Pair, active: &[Pair]) -> SessionNode {
 }
 
 fn details(Entry { record, .. }: &Entry) -> SessionDetails {
-    let effort = serde_json::to_value(record.effort).ok();
+    let word = |value: serde_json::Result<serde_json::Value>| {
+        let value = value.ok();
+        value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()
+    };
     SessionDetails {
         device: record.device.clone(),
         folder: record.folder.clone(),
         model: record.model.clone(),
-        effort: effort.as_ref().and_then(|v| v.as_str()).unwrap_or_default().into(),
+        effort: word(serde_json::to_value(record.effort)),
+        role: word(serde_json::to_value(record.role)),
+        permissions: word(serde_json::to_value(record.permissions)),
         parent: record.started_by.clone(),
     }
 }
@@ -114,7 +119,7 @@ mod tests {
     fn put(core: &mut Core, project: &str, number: &str, kind: &str, parent: Option<&str>, role: &str) -> R {
         let data = json!({
             "number": number, "device": "d", "folder": "f", "role": role, "model": "m",
-            "effort": "low", "permissions": "default", "variant": "executor",
+            "effort": "low", "permissions": "accept_edits", "variant": "executor",
             "system": {"name": "web", "package_version": "1"}, "started_by": parent,
         });
         let who = json!({"role": role, "session": number});
@@ -167,6 +172,9 @@ mod tests {
         assert_eq!(asks.notification.as_deref(), Some("session/9"));
         assert_eq!(all[1].active[0].notification, None);
         assert_eq!(asks.details.effort, "low");
+        assert_eq!(asks.details.role, "executor");
+        assert_eq!(asks.details.permissions, "accept_edits");
+        assert_eq!(all[1].active[0].details.role, "center");
         assert_eq!(asks.details.parent.as_deref(), Some("2"));
         Ok(())
     }

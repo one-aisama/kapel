@@ -2,8 +2,8 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, projects,
-    stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
+    answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, ownerword,
+    projects, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -39,7 +39,7 @@ fn machine(row: DeviceRow, events: &[Recorded]) -> Machine {
     }
 }
 
-fn registered(events: &[Recorded], project: &str) -> bool {
+pub(crate) fn registered(events: &[Recorded], project: &str) -> bool {
     registry(events).iter().any(|reg| reg.card.name == project)
 }
 
@@ -306,6 +306,12 @@ impl<L: Live> Pages for Backend<L> {
             Action::NewSession { .. } | Action::ContinueSession { .. } => {
                 Err(Refusal::Unavailable("not served yet".to_string()))
             }
+            Action::GiveWord {
+                project,
+                kind,
+                target,
+                reply,
+            } => ownerword::give(core, project, kind, target, reply, now_ms()),
         }
     }
 }
@@ -317,6 +323,8 @@ mod tests {
     use kapel_journal::KAPEL_WIDE;
     use kapel_link::{Folders, MetricFigure, MetricLine};
     use kapel_metrics::MetricId;
+    use kapel_wire::settingslog::settings_from_events;
+    use kapel_wire::word::words_from_events;
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -359,7 +367,7 @@ mod tests {
         register(&mut core)?;
         for project in ["p", "other", KAPEL_WIDE] {
             let who = json!({"role": "program"});
-            let event = json!({"seq": 0, "kind": "owner_appeal", "project": project, "who": who});
+            let event = json!({"seq": 0, "kind": "inbox_item_added", "project": project, "who": who});
             core.record(serde_json::from_value(event)?)?;
         }
         let query = Query::ProjectMetrics { project: "p".into() };
@@ -726,6 +734,66 @@ mod tests {
             "{refused:?}"
         );
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    fn give_word(core: &mut Core, kind: &str, target: &str, reply: kapel_link::Reply) -> Result<Done, Refusal> {
+        let action = Action::GiveWord {
+            project: "p".into(),
+            kind: kind.into(),
+            target: target.into(),
+            reply,
+        };
+        Backend::new(NoLive).act(core, &action)
+    }
+
+    fn yes() -> kapel_link::Reply {
+        kapel_link::Reply::Yes { text: "yes".into() }
+    }
+
+    #[test]
+    fn each_of_the_four_kinds_is_recorded_and_the_weight_setting_changes() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-word-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        for kind in ownerword::KINDS {
+            give_word(&mut core, kind.machine_name(), "3", yes()).map_err(|e| format!("{e:?}"))?;
+        }
+        drop(core);
+        let core = Core::open(&dir.0.join("j.jsonl"))?;
+        let words = words_from_events(core.events_after(0));
+        assert_eq!(words.iter().map(|w| w.kind).collect::<Vec<_>>(), ownerword::KINDS);
+        for word in words {
+            assert_eq!((word.text.as_str(), word.subject.project.as_str()), ("yes", "p"));
+            assert_eq!(word.subject.target, "3");
+            assert!(word.at_ms > 0);
+        }
+        let settings = settings_from_events(core.events_after(0), "p")?;
+        assert_eq!(settings.get("project_weight_p"), Some(3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_word_and_a_bad_weight_record_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-badword-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let before = core.events_after(0).len();
+        let no = kapel_link::Reply::No { reason: "no".into() };
+        for (kind, target, reply) in [
+            ("version", "v1", yes()),
+            ("project_weight", "0", yes()),
+            ("project_weight", "1.5", yes()),
+            ("project_weight", "3", no),
+            // The weight a project already has: the setting refuses it inside the batch.
+            ("project_weight", "1", yes()),
+        ] {
+            let refused = give_word(&mut core, kind, target, reply);
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 }

@@ -5,6 +5,7 @@ use crate::devload::{LoadBeat, MeasuredLoads, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
+use crate::fleetpackages::FleetPackages;
 use crate::placer::{Offer, Placer, avoided};
 use crate::poolcheck::PoolChecks;
 use crate::runmirror::RunMirror;
@@ -48,6 +49,7 @@ pub struct DeviceDesk {
     project: String,
     sessions: Option<String>,
     placer: Option<Placer>,
+    packages: Option<FleetPackages>,
 }
 
 impl DeviceDesk {
@@ -77,6 +79,7 @@ impl DeviceDesk {
             project: project.to_owned(),
             sessions: None,
             placer: None,
+            packages: None,
         })
     }
 
@@ -116,6 +119,12 @@ impl DeviceDesk {
         self
     }
 
+    /// R-083: every tick checks the due packages of the fleet; the offer names the blocked devices.
+    pub fn with_packages(mut self, packages: FleetPackages) -> Self {
+        self.packages = Some(packages);
+        self
+    }
+
     /// One round: the pool from the journal, the run list, the sign of life, the device loss, the load and the next start.
     pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
         let silent = setting(settings, "device_silent_secs");
@@ -143,6 +152,10 @@ impl DeviceDesk {
             let good = ids.filter(|id| beat.is_good(id));
             let shown = good.filter_map(|id| Some((id.to_owned(), *self.loads.get(id)?)));
             self.measured.publish(shown.collect());
+        }
+        if let Some(packages) = &mut self.packages {
+            let every = setting(settings, "device_check_secs");
+            packages.tick(core, &self.project, now, every);
         }
         self.publish(core, settings);
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
@@ -189,6 +202,7 @@ impl DeviceDesk {
             running,
             avoid: avoided(core.events_after(0), &self.project),
             min_free_cpu: MIN_FREE_CPU,
+            blocked: self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default(),
         });
     }
 

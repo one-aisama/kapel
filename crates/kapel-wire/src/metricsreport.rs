@@ -108,17 +108,18 @@ pub fn report_rest(events: &[Recorded], project: &str, now_ms: u64, all_rules: &
 }
 
 /// The cost row: tokens per merged unit by role and the share of runs without a merge. Merged units are those with a
-/// `merged` status event, sub-centers are the owners of `subcenter_scope` events, a token record is a `tokens_used` event.
+/// `merged` status event, sub-centers are the owners of `subcenter_scope` events, a token record is a `tokens_used`
+/// event; one of a center or sub-center with no unit is overhead of its project.
 fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
     let views: Vec<_> = events.iter().map(Recorded::event).collect();
-    let units_of = |kind: &str, status: Option<&str>| -> Vec<String> {
+    let units_of = |kind: &str, status: Option<&str>| -> Vec<(String, String)> {
         let of_kind = views.iter().filter(|e| e.kind == kind);
         let of_status = of_kind.filter(|e| status.is_none_or(|s| e.data.as_ref().is_some_and(|d| d["status"] == s)));
         of_status
-            .filter_map(|e| Some(format!("{}/{}", e.project, e.unit.as_ref()?)))
+            .filter_map(|e| Some((e.project.clone(), e.unit.clone()?)))
             .collect()
     };
-    let merged: BTreeSet<String> = units_of("status", Some("merged")).into_iter().collect();
+    let merged: BTreeSet<_> = units_of("status", Some("merged")).into_iter().collect();
     let subcenters = views
         .iter()
         .filter(|e| e.kind == "subcenter_scope")
@@ -130,7 +131,8 @@ fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
         .filter_map(|e| {
             let tokens = e.data.as_ref()?.get("tokens")?.as_u64()?;
             Some(TokenRecord {
-                unit: format!("{}/{}", e.project, e.unit.as_ref()?),
+                project: e.project.clone(),
+                unit: e.unit.clone(),
                 role: e.who.role,
                 tokens,
                 session: e.who.session.clone(),
@@ -187,8 +189,11 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::{record_answer, record_item};
     use crate::testdir::TestDir;
+    use kapel_core::core::Core;
     use kapel_journal::{Event, Journal, read_all};
+    use kapel_word::{Inbox, InboxItem, Origin, WordRecorder};
     use serde_json::{Value, json};
     use std::error::Error;
 
@@ -258,7 +263,7 @@ mod tests {
                 plan("added", "R-1"),
                 plan("removed", ""),
                 plan("changed", ""),
-                ev("owner_appeal", json!({})),
+                ev("inbox_item_added", json!({})),
                 ev("guard_trigger", json!({})),
             ],
         )?;
@@ -281,6 +286,25 @@ mod tests {
         assert_eq!(get(MetricId::ItemsWithoutParent), num(1));
         assert_eq!(get(MetricId::OwnerAppeals), num(1));
         assert_eq!(get(MetricId::GuardTriggers), num(1));
+        Ok(())
+    }
+
+    #[test]
+    fn an_inbox_item_is_one_appeal_and_its_answer_is_none() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("metricsreport", "appeal")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let options = vec!["a".to_string(), "b".to_string()];
+        let item = InboxItem::question("q", "p", "Which?", "U-1", options, 0, Some("U-1".into()));
+        let item = item.map_err(|e| format!("{e:?}"))?;
+        record_item(&mut core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut words = WordRecorder::new();
+        let answer = inbox.answer("q", origin, Some(0), "a".into(), 5, None, None, &mut words);
+        record_answer(&mut core, &answer.map_err(|e| format!("{e:?}"))?)?;
+        let rows = report_core(core.events_after(0), u64::MAX, 3600, ALL);
+        assert_eq!(value(&rows, MetricId::OwnerAppeals, ""), Some(MetricValue::Number(1.0)));
         Ok(())
     }
 
@@ -448,6 +472,36 @@ mod tests {
         assert_eq!(value(&rows, MetricId::UnitCost, "other"), num);
         let share = Some(MetricValue::Share { part: 1, whole: 2 });
         assert_eq!(value(&rows, MetricId::UnitCost, "unmerged_runs"), share);
+        Ok(())
+    }
+
+    #[test]
+    fn center_overhead_with_no_unit_counts_in_its_own_project() -> Result<(), Box<dyn Error>> {
+        let tokens = |project: &str, role: &str, n: u64, session: &str| {
+            let who = json!({"role": role, "session": session});
+            ev(
+                "tokens_used",
+                json!({"project": project, "who": who, "data": {"tokens": n}}),
+            )
+        };
+        let merged = |unit: &str| ev("status", json!({"unit": unit, "data": {"status": "merged"}}));
+        let recs = written(
+            "overhead",
+            vec![
+                ev("subcenter_scope", json!({"data": {"owner": "7"}})),
+                tokens("p", "center", 30, "1"),
+                tokens("p", "center", 8, "7"),
+                tokens("p", "executor", 500, "2"),
+                tokens("q", "center", 900, "3"),
+                merged("U-1"),
+                merged("U-2"),
+            ],
+        )?;
+        let rows = report(&recs, "p", 1000, 3600, ALL, &[]);
+        let num = |n: f64| Some(MetricValue::Number(n));
+        assert_eq!(value(&rows, MetricId::UnitCost, "center"), num(15.0));
+        assert_eq!(value(&rows, MetricId::UnitCost, "sub_center"), num(4.0));
+        assert_eq!(value(&rows, MetricId::UnitCost, "executor"), num(0.0));
         Ok(())
     }
 

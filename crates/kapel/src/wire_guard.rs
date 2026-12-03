@@ -4,6 +4,7 @@ use kapel_core::core::Core;
 use kapel_project::systemuse::system_of_unit;
 use kapel_runs::local::Crashed;
 use kapel_wire::guardcrash::{check_crashed, guard_crashed_without_package};
+use kapel_wire::systemchecks::system_checks;
 use kapel_wire::systemword::systems_from_journal;
 
 /// The package version of the unit's system as the journal has it now.
@@ -25,6 +26,23 @@ pub fn record_crashes(core: &mut Core, project: &str, unit: &str, version: Optio
         if let Err(error) = done {
             eprintln!("kapel: the crash of {:?} is not recorded: {error:?}", step.step);
         }
+    }
+}
+
+/// Records every crashed step of a full run once: a system check for the first of `units` whose
+/// system holds it. `seen` is the length of the journal the steps of the run were read from.
+pub fn record_full_crashes(core: &mut Core, project: &str, units: &[String], seen: usize, crashed: &[Crashed]) {
+    for step in crashed {
+        let events = &core.events_after(0)[..seen];
+        let owner = step.step.strip_prefix("system check ").and_then(|id| {
+            units.iter().find(|unit| {
+                system_checks(project, unit, events).is_ok_and(|checks| checks.iter().any(|check| check.id == id))
+            })
+        });
+        // No unit has no system: the crash is then one of a guard without a package.
+        let unit = owner.map_or("", String::as_str);
+        let version = package_version(project, unit, events);
+        record_crashes(core, project, unit, version, std::slice::from_ref(step));
     }
 }
 

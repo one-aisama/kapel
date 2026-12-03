@@ -51,9 +51,11 @@ pub fn apply_cut(
         let moved = record_move_in(core, project, unit, UnitStatus::Dropped, Role::Center, &proof);
         moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         let parent = [old.item.clone()];
-        let added = ids.iter().map(|id| ("added", id.as_str()));
-        for (change, id) in std::iter::once(("removed", unit)).chain(added) {
-            let changed = record_plan_change(core, project, change, id, &parent, Role::Center);
+        let removed = kapel_plan::affects(plan, unit);
+        let from = [old.item.clone(), unit.to_string()];
+        let added = ids.iter().map(|id| ("added", id.as_str(), from.as_slice()));
+        for (change, id, affects) in std::iter::once(("removed", unit, removed.as_slice())).chain(added) {
+            let changed = record_plan_change(core, project, change, id, &parent, Role::Center, reason, affects);
             changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         Ok(())
@@ -141,8 +143,11 @@ mod tests {
         assert_eq!(kinds.len(), 6);
         assert!(new.iter().all(|e| e.who.role == Role::Center));
         let changes: Vec<_> = new[3..].iter().filter_map(|e| e.data.clone()).collect();
-        let want = [("removed", "U-1"), ("added", "U-1-1"), ("added", "U-1-2")]
-            .map(|(change, item)| json!({"change": change, "item": item, "parent": ["P"]}));
+        let old = ("removed", "U-1", json!(["P"]));
+        let part = |id| ("added", id, json!(["P", "U-1"]));
+        let want = [old, part("U-1-1"), part("U-1-2")].map(
+            |(change, item, affects)| json!({"change": change, "item": item, "parent": ["P"], "why": "r", "affects": affects}),
+        );
         assert_eq!(changes, want);
         Ok(())
     }

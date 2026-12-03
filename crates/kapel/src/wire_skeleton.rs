@@ -56,6 +56,7 @@ fn run_part(files: &ProjectFiles, limiter: &Limiter, tip: &str, (name, command):
         vec![step],
         limiter.clone(),
         files.file.name.clone(),
+        Default::default(),
     );
     let exit = thread
         .join()

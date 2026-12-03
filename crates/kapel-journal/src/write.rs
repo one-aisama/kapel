@@ -4,7 +4,7 @@ use crate::chain;
 use crate::event::{Event, Recorded};
 use crate::read::parse_line;
 use crate::secrets::Secrets;
-use crate::stamp::Attempts;
+use crate::stamp::Stamps;
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
@@ -29,7 +29,7 @@ pub struct Journal {
     /// Fingerprint of the last complete line (`GENESIS` for an empty journal).
     prev: String,
     secrets: Secrets,
-    attempts: Attempts,
+    stamps: Stamps,
     /// Encoded events of the open batch, not yet written; `None` when no batch is open.
     staged: Option<Vec<serde_json::Value>>,
     /// A write failed: the file may hold lines that `prev` does not cover; only `open` repairs it.
@@ -106,7 +106,7 @@ impl Journal {
         let data = std::fs::read(path)?;
         let kept = repair_tail(&mut fixer, &data)?;
         let prev = last_fingerprint(kept);
-        let attempts = Attempts::from_journal(kept);
+        let stamps = Stamps::from_journal(kept);
         drop(fixer);
         let file = OpenOptions::new().append(true).open(path)?;
         Ok(Self {
@@ -114,7 +114,7 @@ impl Journal {
             last_ms: 0,
             prev,
             secrets,
-            attempts,
+            stamps,
             staged: None,
             write_failed: false,
         })
@@ -140,15 +140,15 @@ impl Journal {
             self.secrets.scrub(&mut v);
             serde_json::from_value(v)?
         };
-        // After scrubbing: the counts must match what a reopen reads from the file.
-        self.attempts.stamp(&mut event);
+        // After scrubbing: the stamps must match what a reopen reads from the file.
+        self.stamps.stamp(&mut event);
         let recorded = Recorded::stamp(event, at_ms);
         let encoded = serde_json::to_value(&recorded)?;
         match &mut self.staged {
             Some(staged) => staged.push(encoded),
             None => {
                 self.write_lines(vec![encoded])?;
-                self.attempts.keep();
+                self.stamps.keep();
             }
         }
         self.last_ms = at_ms;
@@ -168,14 +168,14 @@ impl Journal {
         if let Some(staged) = staged {
             self.write_lines(staged)?;
         }
-        self.attempts.keep();
+        self.stamps.keep();
         Ok(())
     }
 
     /// Discards the open batch; the file and the chain head stay as they were.
     pub fn rollback_batch(&mut self) {
         self.staged = None;
-        self.attempts.undo();
+        self.stamps.undo();
     }
 
     /// Appends the events as one batch; if any of them cannot be encoded, nothing is written.

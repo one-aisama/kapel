@@ -9,6 +9,7 @@ use crate::centercase::Case;
 use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_gaps};
 use crate::centerwithdraw::apply_center_withdraw;
+use crate::scripting::after_decision;
 use kapel_core::core::Core;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
@@ -79,7 +80,13 @@ pub fn handle_answer(
             Decision::Cut { reason, parts } => none(apply_cut(core, project, session, plan, case, &reason, &parts)),
         });
     match applied {
-        Ok(signals) => Reply::Done(signals),
+        Ok(signals) => {
+            // The decision already stands, so a failure here does not change the reply.
+            if let Err(e) = after_decision(core, project) {
+                eprintln!("kapel: cannot count the decision on {}: {e}", case.unit);
+            }
+            Reply::Done(signals)
+        }
         Err(ApplyError::Refused(reason)) if !nudged => {
             let mut event = draft_in(
                 project,

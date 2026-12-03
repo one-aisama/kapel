@@ -58,6 +58,8 @@ impl LocalProject {
 pub struct GateStep {
     pub name: String,
     pub run: String,
+    /// A command that prints one test name per line; `run` then holds `{tests}` (R-071).
+    pub list: Option<String>,
     #[serde(default)]
     pub heavy: bool,
     /// The step may run on a Windows device, which has no sandbox.
@@ -239,6 +241,11 @@ pub(crate) fn check_steps([name, run, timeout]: [&'static str; 3], steps: &[Gate
         if step.run.trim().is_empty() {
             return refuse(run, named(), "is blank");
         }
+        match (&step.list, step.run.contains("{tests}")) {
+            (Some(_), false) => return refuse(run, named(), "lacks {tests}, which a step with list needs"),
+            (None, true) => return refuse(run, named(), "holds {tests}, which needs a step with list"),
+            _ => {}
+        }
         if !names.insert(&step.name) {
             return refuse(name, named(), "is used by two steps");
         }
@@ -294,6 +301,7 @@ effort = "high"
         let step = |name: &str, run: &str, heavy, timeout| GateStep {
             name: name.into(),
             run: run.into(),
+            list: None,
             heavy,
             windows: false,
             timeout,
@@ -414,6 +422,35 @@ effort = "high"
         assert_eq!(marks(&set)?, [false, true]);
         refused("heavy = true", "windows = \"yes\"", "expected a boolean");
         Ok(())
+    }
+
+    #[test]
+    fn list_is_read_when_the_run_holds_the_placeholder() -> Result<(), ProjectFileError> {
+        let set = FULL.replacen(
+            "run = \"cargo test\"",
+            "run = \"cargo test {tests}\"\nlist = \"list-tests\"",
+            1,
+        );
+        let lists: Vec<_> = parse_project(&set)?.gate.into_iter().map(|step| step.list).collect();
+        assert_eq!(lists, [None, Some("list-tests".to_owned())]);
+        Ok(())
+    }
+
+    #[test]
+    fn list_and_placeholder_without_each_other_are_refused() {
+        for (to, problem) in [
+            (
+                "run = \"cargo test\"\nlist = \"list-tests\"",
+                "lacks {tests}, which a step with list needs",
+            ),
+            (
+                "run = \"cargo test {tests}\"",
+                "holds {tests}, which needs a step with list",
+            ),
+        ] {
+            let message = format!(": gate.run (step \"test\"): {problem}");
+            refused("run = \"cargo test\"", to, &message);
+        }
     }
 
     #[test]

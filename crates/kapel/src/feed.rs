@@ -32,6 +32,7 @@ use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge_flagged};
 use crate::ownerstops::OwnerStops;
+use crate::planguard::refusal;
 use crate::queued::next_queued;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
@@ -165,9 +166,17 @@ impl LocalFeed {
             match executor_turn(read, self.nudged.contains(number), said) {
                 TurnEnd::HandIn(commit) => {
                     crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
-                    self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
-                    let (session, unit) = (number.clone(), unit.clone());
-                    signals.push(Signal::HandedIn { session, unit, commit });
+                    let base = base.unwrap_or_default();
+                    // A remote commit is in the core repository too: the read has fetched it.
+                    if let Some((kind, data)) = refusal(&parts.repo, &base, &commit, &parts.project.plan, unit, number)
+                    {
+                        self.note(core, kind, unit, data);
+                        signals.push(Signal::NoHandIn { unit: unit.clone() });
+                    } else {
+                        self.reviews.handed_in(unit, &commit, &base);
+                        let (session, unit) = (number.clone(), unit.clone());
+                        signals.push(Signal::HandedIn { session, unit, commit });
+                    }
                 }
                 TurnEnd::Unclear(question) => {
                     let unit = unit.clone();
@@ -269,7 +278,8 @@ impl LocalFeed {
         let waited = Arc::new(AtomicBool::new(false));
         self.merge_waited = Some(Arc::clone(&waited));
         let steps = steps(parts, &unit, core.events_after(0));
-        let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), waited);
+        let version = crate::wire_guard::package_version(&parts.project.name, &unit, core.events_after(0));
+        let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, waited);
         self.merge = Some((unit, thread));
         Vec::new()
     }
@@ -367,12 +377,18 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        signals.extend(self.reviews.advance(core, &ctx, &mut |events, unit, commit| {
-            let (repo, units) = (parts.repo.clone(), parts.units.clone());
-            let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
-            let (unit, commit) = (unit.to_owned(), commit.to_owned());
-            spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
-        }));
+        let commands =
+            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        signals.extend(
+            self.reviews
+                .advance_reusing(core, &ctx, &commands, &mut |events, unit, commit, cancel| {
+                    let (repo, units) = (parts.repo.clone(), parts.units.clone());
+                    let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+                    let (unit, commit) = (unit.to_owned(), commit.to_owned());
+                    let project = parts.project.name.clone();
+                    spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
+                }),
+        );
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));

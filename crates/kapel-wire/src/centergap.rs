@@ -64,7 +64,8 @@ pub fn record_gaps(core: &mut Core, project: &str, session: &str, gaps: &[Gap]) 
             let mut event = draft_in(project, ITEM_ADDED, Role::Center, None, data);
             event.who.session = Some(session.to_string());
             core.record(event)?;
-            let changed = record_plan_change(core, project, "added", &id, &parent, Role::Center);
+            let why = format!("rule gap: {title}");
+            let changed = record_plan_change(core, project, "added", &id, &parent, Role::Center, &why, &parent);
             changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         }
         Ok(())
@@ -122,6 +123,11 @@ mod tests {
         let want = json!({"id": id, "title": "a", "parent": ["R-014"], "source": "gap"});
         assert_eq!(events[0].data, Some(want));
         assert_eq!(events[1].unit, Some(id));
+        let data = events[1].data.as_ref().ok_or("no data")?;
+        assert_eq!(
+            (&data["why"], &data["affects"]),
+            (&json!("rule gap: a"), &json!(["R-014"]))
+        );
         Ok(())
     }
 }

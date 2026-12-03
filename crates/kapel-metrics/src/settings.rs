@@ -47,6 +47,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("device_min_free_memory_mb", 512),
     // Retries of a line lost with its device before the unit goes to the center (placeholder, refinable by metrics).
     ("device_loss_retries", 2),
+    // Longest file a session may read whole (placeholder, refinable by metrics).
+    ("read_limit_lines", 400),
     // Seconds between two checks of the card of a device in the pool (R-062).
     ("device_check_secs", 3600),
     // Seconds before a failed removal of the folders of a unit is tried again (placeholder, refinable by metrics).
@@ -305,6 +307,7 @@ mod tests {
             ("owner_appeal_per_day", 20),
             ("unused_build_days", 7),
             ("gate_check_timeout_secs", 600),
+            ("read_limit_lines", 400),
             ("unit_folder_retry_secs", 300),
         ];
         for (name, value) in want {

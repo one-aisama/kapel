@@ -9,6 +9,7 @@ use crate::devjournal::record_local_check;
 use crate::devload::Meters;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
+use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
@@ -100,10 +101,15 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
-/// the fleet's when the driver places lines (R-062, R-063, R-067).
+/// the fleet's when the driver places lines; the packages of a fleet are checked (R-062, R-063, R-067, R-083).
 pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text: &str) -> Result<Driver, String> {
     let alive = desk_alive(&driver);
-    with_device_desk(core, driver, name, config_text, alive, Some("local"))
+    let fleet = crate::fleet::fleet(config_text, core.events_after(0), name)?;
+    let packages = match driver.served() {
+        Some((_, folder)) if !fleet.is_empty() => Some(FleetPackages::new(&fleet, load_project(&folder)?.file)?),
+        _ => None,
+    };
+    with_device_desk(core, driver, name, config_text, alive, (Some("local"), packages))
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
@@ -122,7 +128,7 @@ pub fn with_ssh_desk(
         name,
         config_text,
         Box::new(SshAlive { devices }),
-        Some(device),
+        (Some(device), None),
     )
 }
 
@@ -135,7 +141,7 @@ fn with_device_desk(
     name: &str,
     config_text: &str,
     alive: Box<dyn Alive + Send>,
-    sessions: Option<&str>,
+    (sessions, packages): (Option<&str>, Option<FleetPackages>),
 ) -> Result<Driver, String> {
     let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
     let devices = driver.ssh_devices().to_vec();
@@ -151,6 +157,9 @@ fn with_device_desk(
     desk = desk.with_meter(Box::new(Meters { devices }));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
+    }
+    if let Some(packages) = packages {
+        desk = desk.with_packages(packages);
     }
     Ok(driver.with_desk(desk))
 }

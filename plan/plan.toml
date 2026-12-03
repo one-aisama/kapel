@@ -17484,7 +17484,7 @@ what = """R-011, R-136, R-125. Add Action::StartSystemSession { system: Option<S
 id = "U-1531"
 item = "P-049"
 title = "kapel: launch the session that writes a system"
-deps = ["U-1528", "U-1529"]
+deps = ["U-1782", "U-1529"]
 files = ["crates/kapel/src/systemsession.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -17705,7 +17705,7 @@ what = """R-019, R-022. New integration test (Unix) through the real binary, fol
 id = "U-1552"
 item = "P-050"
 title = "Withdrawing a unit takes its real runs, queue place and branch from the journal"
-deps = ["U-1551"]
+deps = ["U-1780"]
 files = ["crates/kapel-wire/src/withdrawfacts.rs", "crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -17854,7 +17854,7 @@ what = """Requirements R-050, R-052, R-053. New module fastjob.rs: a thread like
 id = "U-1566"
 item = "P-051"
 title = "R-050/R-052: fast checks run at hand-in before the review and go back to the executor"
-deps = ["U-1565"]
+deps = ["U-1788"]
 files = ["crates/kapel/src/fastdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -18221,7 +18221,7 @@ what = """R-105 (cost in tokens), R-126: a result line of the Claude Code stream
 id = "U-1600"
 item = "P-054"
 title = "Turn results give tokens_used and context_use events"
-deps = ["U-1598", "U-1599"]
+deps = ["U-1785", "U-1599"]
 files = ["crates/kapel-sessions/src/stream.rs"]
 size = 70
 check = "cargo test -p kapel-sessions"
@@ -18291,7 +18291,7 @@ what = """R-126: SessionNode.context is always None. In crates/kapel-pages/src/t
 id = "U-1607"
 item = "P-054"
 title = "A refusal by a session's guard is journaled as a guard trigger"
-deps = ["U-1598"]
+deps = ["U-1785"]
 files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/guardseen.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel"
@@ -18590,7 +18590,7 @@ what = """R-032: new module crates/kapel-wire/src/duplicate.rs: mark(core, proje
 id = "U-1636"
 item = "P-055"
 title = "The center can answer that an item is a duplicate"
-deps = ["U-1635", "U-1628"]
+deps = ["U-1784", "U-1628"]
 files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerfacts.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -18640,7 +18640,7 @@ what = """R-043, R-044, R-045: kapel_plan::check_outcome has no caller. New modu
 id = "U-1641"
 item = "P-055"
 title = "Outcomes change what the loop builds"
-deps = ["U-1640", "U-1635", "U-1630", "U-1627"]
+deps = ["U-1640", "U-1784", "U-1630", "U-1627"]
 files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs", "crates/kapel-wire/src/pick.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -20063,3 +20063,145 @@ files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/li
 size = 60
 check = "cargo test -p kapel-sessions"
 what = """R-005. Add fn brief_of(plan: &PlanFile, unit: Option<&str>) -> String to plantools.rs and export it: the wave, for a unit its plan item (id, title, parent requirements) with the units of that item and the unit's area of responsibility (its files), without a unit the list of items. Its test. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
+
+# ---------- cut of U-1551 by the center: the live test of an unclear view is 229 lines against the limit of 150. U-1551 dropped; its draft is on unit/U-1551.
+
+[[unit]]
+id = "U-1778"
+item = "P-050"
+title = "Live unclear view test: the sample project and stand-in agent"
+deps = ["U-1550"]
+files = ["crates/kapel/tests/unclear_view/main.rs", "crates/kapel/tests/unclear_view/project.rs"]
+size = 100
+check = "cargo test -p kapel --test unclear_view"
+what = """R-019, R-022. Part 1 of the live test, an integration test (Unix) in the new folder crates/kapel/tests/unclear_view/ (main.rs plus the module project.rs): project.rs holds the sample project settings with a center role, the plan with two independent units, the stand-in claude script (first executor answers with a first line UNCLEAR: and a question, the second commits once a marker file exists, the center answers DECISION: ask with two options and a recommendation and keeps the task that carries the answer) and a function that writes the git repository and the script into a temporary folder. main.rs has one test that uses it: the project loads and the repository has its first commit."""
+
+[[unit]]
+id = "U-1779"
+item = "P-050"
+title = "Live unclear view test: the question is listed while the unit waits"
+deps = ["U-1778"]
+files = ["crates/kapel/tests/unclear_view/main.rs", "crates/kapel/tests/unclear_view/served.rs"]
+size = 100
+check = "cargo test -p kapel --test unclear_view"
+what = """R-019. Part 2: add the module served.rs to crates/kapel/tests/unclear_view/ (serve the sample project through build_driver and serve_loop on a socket, stop and remove the folder on drop, wait with a time limit, read the notifications and the project state over the client link) and the test: the notifications page lists one question with the two options and the recommendation, one unit waits for answer, and the second unit advances to done while the question stays open."""
+
+[[unit]]
+id = "U-1780"
+item = "P-050"
+title = "Live unclear view test: the answer reaches the center"
+deps = ["U-1779"]
+files = ["crates/kapel/tests/unclear_view/main.rs"]
+size = 70
+check = "cargo test -p kapel --test unclear_view"
+what = """R-019, R-022. Part 3: extend the test of part 2: answer the question with the second option over the socket; the center is called again for the first unit with the case answered and its task holds the answer line with the choice and the text; after the stop the journal holds exactly one owner word, of kind view, with that text. Test only; if the program does not do this, report it and do not weaken the test."""
+
+# ---------- cut of U-1528 by the center: SC-88: over the size limit (161 added lines, limit 150). U-1528 dropped; its draft is on unit/U-1528.
+
+[[unit]]
+id = "U-1781"
+item = "P-049"
+title = "kapel-wire: a requested new system is created from the file a session wrote"
+deps = ["U-1696"]
+files = ["crates/kapel-wire/src/systemauthored.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-011, R-012, R-099. New module systemauthored.rs. The request side: `request_event(system: Option<&str>, instruction)` (event kind system_session_requested, project KAPEL_WIDE, who the owner, data system and instruction, seq 0), `session_number(seq) -> String` = "system-<seq>", `request_of(events, number) -> Option<Request { system: Option<String> }>`. `apply_authored(core, number, name: Option<&str>, text) -> Result<String, String>`: parses text as JSON System (the error says where it failed); author Who{role: Center, session: number}, actor Center, event project KAPEL_WIDE; name None creates the system and returns its name; Some(name) is refused here as not yet supported (the next unit). Tests: request round trip and create with the session as author in systems_from_journal; broken JSON refused with the place and nothing recorded. Draft: the dropped unit's code is on branch unit/U-1528 (`git show unit/U-1528:crates/kapel-wire/src/systemauthored.rs`); take only this part."""
+
+[[unit]]
+id = "U-1782"
+item = "P-049"
+title = "kapel-wire: a stored system is rewritten from the file a session wrote"
+deps = ["U-1781"]
+files = ["crates/kapel-wire/src/systemauthored.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-012, R-136, R-088. In systemauthored.rs apply_authored with Some(name): kapel_system::authored::steps from the stored system to the written one, each step applied through change_system, change_system_guard or a new live wrapper of SystemStore::add_guard (systemword::record_checked), why = "rewritten by session <number>", all inside core.batch so that a refused step records nothing; no step at all is an error saying nothing changed. Test: a change leaves a second system unchanged; a security element switched off is refused and nothing is recorded; an added element and nothing changed. Draft: branch unit/U-1528 (`git show unit/U-1528:crates/kapel-wire/src/systemauthored.rs`); take only this part."""
+
+# ---------- cut of U-1635 by the center: over size (158 lines, limit 150). U-1635 dropped; its draft is on unit/U-1635.
+
+[[unit]]
+id = "U-1783"
+item = "P-055"
+title = "The center marks a plan item as a duplicate"
+deps = ["U-1634"]
+files = ["crates/kapel-wire/src/duplicate.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-032: new module duplicate.rs: mark(core, project, plan, item, of, who, reason) only for Role::Center, both items in the plan and different, `of` not itself marked duplicate, reason not blank; records plan_item_duplicate {item, of, reason}, role center; refusals record nothing. Tests: the mark is recorded, an executor can not mark, the other refusals. The draft of the dropped unit is on branch unit/U-1635 (`git show unit/U-1635:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1784"
+item = "P-055"
+title = "The program merges items by the duplicate mark"
+deps = ["U-1783"]
+files = ["crates/kapel-wire/src/duplicate.rs", "crates/kapel-wire/src/planview.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-032: in duplicate.rs: merged(plan, events, project): for each mark in journal order the units of `item` move to `of`, the parents of `item` are added to `of` (no repeats, never itself), view is the OR, and `item` leaves the plan; children naming it as parent name `of`. planview::view applies merged after with_cuts. Tests: the three records of R-032 (accepted, rejected, merged). The draft of the dropped unit is on branch unit/U-1635 (`git show unit/U-1635:<path>`); take only this part."""
+
+# ---------- cut of U-1598 by the center: the gate is red on a test outside the unit's files that counts the events of an init line. U-1598 dropped; its draft is on unit/U-1598.
+
+[[unit]]
+id = "U-1785"
+item = "P-054"
+title = "A session start says explicitly what the harness cannot give, tests included"
+deps = ["U-1596"]
+files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "crates/kapel-wire/src/session.rs"]
+size = 50
+check = "cargo test -p kapel-sessions && cargo test -p kapel-wire session"
+what = """R-131, R-105: nothing writes `session_started` or `rules_loaded`, so metrics `loaded_rules` and `permanent_context_size` never have a source. In map_incoming (crates/kapel-sessions/src/stream.rs) an init line gives, besides session_init, one `session_started` event with data no_data [context_chars] and one `rules_loaded` event with data no_data [rules]. Use the kind names of kapel_metrics::kind. Test that rules_loaded and context_sizes of kapel-metrics report the session as no data. Adjust the tests that count the events of an init line, the one in crates/kapel-wire/src/session.rs included (3 events for the init item). Draft: the dropped unit's code is on branch unit/U-1598 (`git show unit/U-1598:<path>`); take it and add the missing test change."""
+
+# ---------- cut of U-1565 by the center: over size (266 added lines, limit 150). U-1565 dropped; its draft is on unit/U-1565.
+
+[[unit]]
+id = "U-1786"
+item = "P-051"
+title = "R-052: one fast step in a clone keeps the end of its output"
+deps = ["U-1564"]
+files = ["crates/kapel/src/stepoutput.rs", "crates/kapel/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module stepoutput.rs: run one gate step in a given clone through kapel_runs::local::run_gate_report with the limiter and sandbox, its stdout and stderr sent to a file inside the clone, and give the exit code (none for no result), whether the limiter was busy, and the bounded end of the output (16 KB). A file or link already at the output name is removed first and one that cannot be removed gives no result; only a regular file is read; the file is removed afterwards. Tests with a temp folder. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
+
+[[unit]]
+id = "U-1787"
+item = "P-051"
+title = "R-050: the fast job runs the declared steps and the unit check on a fresh clone"
+deps = ["U-1786"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module fastjob.rs using stepoutput: the types FastAsk and FastRun and spawn_fast, a thread like gatejob::spawn_gate on a fresh clone of exactly the commit under the units folder, never in the agent's folder: the after_edit steps, then the declared fast steps, then the unit's own check from the plan, stopping after the first step that is not green; result: the steps with exit codes (one not run has none), the output of the first red step, a busy limiter or no clone as no result; the clone is removed. FastAsk already holds base and code_map for the next part. Tests with a temp repository: green, a red after-edit step stops the rest, a red unit check is red, an unknown commit is no result. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
+
+[[unit]]
+id = "U-1788"
+item = "P-051"
+title = "R-050/R-053: the fast job runs the selected tests and rebuilds the code reference"
+deps = ["U-1787"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/Cargo.toml"]
+size = 95
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-053. In fastjob.rs add, after the unit check: the test step when the project declares a wider command (fastselect: selection from base..commit, the selected or the wider command; without a select command the wider one) and a step 'code reference' that rebuilds the code map in the clone when the project names code_map (kapel_code::mapfs rebuild_map) and is red when that fails. Tests with a temp repository: an empty selection runs the wider command; a failing rebuild is red. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
+
+# ---------- cut of U-1502 by the center: over size: 161 lines, limit 150. U-1502 dropped; its draft is on unit/U-1502.
+
+[[unit]]
+id = "U-1789"
+item = "P-047"
+title = "kapel serve removes the unit folders of merged and dropped units"
+deps = ["U-1751"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/unit_cleanup.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077: the driver gets with_remover (crates/kapel/src/drive.rs) and ticks it once each turn after the journal is open; serve.rs build_with gives every project driver a Remover over its units folder and the ssh devices of the local config that admit the project (the card in the journal gives the system, as fleet::fleet does; a pinned --device repository included). End-to-end test through serve::build_driver: after units are merged and dropped in the journal, turns remove the unit folder, review clone and base file on the core and journal it. Keep the test small (about 70 lines): the ssh device case is the next part."""
+
+[[unit]]
+id = "U-1790"
+item = "P-047"
+title = "End to end: the served driver removes unit folders on an ssh device and retries"
+deps = ["U-1789"]
+files = ["crates/kapel/tests/unit_cleanup.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-015, R-063: extend crates/kapel/tests/unit_cleanup.rs with the ssh device case through serve::build_driver and a stand-in ssh: while the stand-in blocks, turns go on and the core folders are removed; while the device is unreachable nothing is journaled for it; after it answers and the retry time passed (setting unit_folder_retry_secs set low in the test) the unit folder and its judge repository on the device are removed and journaled. Every wait has a time limit. Product code changes only if the test shows a gap."""

@@ -41,6 +41,8 @@ pub struct SessionDetails {
     pub folder: String,
     pub model: String,
     pub effort: String,
+    pub role: String,
+    pub permissions: String,
     pub parent: Option<String>,
 }
 
@@ -153,6 +155,8 @@ mod tests {
                 folder: "f".to_string(),
                 model: "m".to_string(),
                 effort: "e".to_string(),
+                role: "r".to_string(),
+                permissions: "p".to_string(),
                 parent: None,
             },
         };
