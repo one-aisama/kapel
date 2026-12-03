@@ -79,6 +79,7 @@ pub mod rulescheck;
 pub mod run;
 pub mod runevents;
 pub mod scopequeue;
+pub mod scripting;
 pub mod session;
 pub mod sessionconn;
 pub mod sessionexec;
