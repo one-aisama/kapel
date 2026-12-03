@@ -209,18 +209,18 @@ impl LocalFeed {
         (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
         event.unit = unit_of(unit);
         write(core, event);
-        self.abandoned(core, tag, signals);
+        self.abandoned(core, tag, false, signals);
     }
 
     /// A session that gives no answer any more: the unit goes on without it.
-    fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
+    fn abandoned(&mut self, core: &mut Core, tag: &Tag, rejected: bool, signals: &mut Vec<Signal>) {
         let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
         // A session of no unit ends no line (R-142).
         if unit.is_empty() {
             return;
         }
-        if lostfeed::cut_off(core, &self.parts.project.name, tag, self.alive.as_deref_mut()) {
+        if lostfeed::cut_off(core, &self.parts.project.name, tag, rejected, self.alive.as_deref_mut()) {
             return;
         }
         if tag.record.role != Role::Reviewer {
@@ -358,7 +358,7 @@ impl Feed for LocalFeed {
                     write(core, event);
                     // A stopped executor gives no NoHandIn: its Closed event follows.
                     if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
-                        self.abandoned(core, &tag, &mut signals);
+                        self.abandoned(core, &tag, true, &mut signals);
                     }
                 }
                 Seen::GuardCrashed(why) => {

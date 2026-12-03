@@ -48,12 +48,23 @@ pub fn signals(core: &mut Core, project: &str, host: &Host, finished: &mut HashS
     signals
 }
 
-/// Tells whether a session that ended before its turn did was cut off from its silent remote device, and then returns
-/// its run as a broken connection, for `signals` to retry (R-063, R-064). A reviewer is never cut off: a handed-in run
-/// is not retried, so its review has to be answered.
-pub fn cut_off(core: &mut Core, project: &str, tag: &Tag, alive: Option<&mut (dyn Alive + Send + 'static)>) -> bool {
+/// Tells whether a session that ended before its turn did was cut off from its remote device, and then returns its run
+/// as a broken connection, for `signals` to retry (R-063, R-064). An executor session that dropped is cut off whether or
+/// not its device answers, so it is not probed; one `rejected` by its pin, and one of another role, only when the device
+/// is silent. A reviewer is never cut off: a handed-in run is not retried, so its review has to be answered.
+pub fn cut_off(
+    core: &mut Core,
+    project: &str,
+    tag: &Tag,
+    rejected: bool,
+    alive: Option<&mut (dyn Alive + Send + 'static)>,
+) -> bool {
     let device = tag.record.device.as_str();
-    if tag.record.role == Role::Reviewer || device == "local" || alive.is_none_or(|alive| alive.alive(device)) {
+    if tag.record.role == Role::Reviewer || device == "local" {
+        return false;
+    }
+    let dropped = tag.record.role == Role::Executor && !rejected;
+    if !dropped && alive.is_none_or(|alive| alive.alive(device)) {
         return false;
     }
     broken_connection(core, project, &tag.unit, device).unwrap_or_else(|error| {
@@ -193,22 +204,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_remote_executor_of_a_silent_device_is_cut_off() -> R {
+    fn a_reviewer_a_local_session_and_a_rejected_one_of_an_answering_device_are_not_cut_off() -> R {
         let mut core = running("cutoff")?;
         let mut tag = launching("sh")?.tag;
-        assert!(!cut_off(&mut core, "p", &tag, None));
-        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(true))));
+        assert!(!cut_off(&mut core, "p", &tag, true, None));
+        assert!(!cut_off(&mut core, "p", &tag, true, Some(&mut Answers(true))));
         tag.record.role = Role::Reviewer;
-        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(false))));
+        assert!(!cut_off(&mut core, "p", &tag, false, Some(&mut Answers(false))));
         (tag.record.role, tag.record.device) = (Role::Executor, "local".into());
         record_run_started(&mut core, "p", RunId(1), "U-001", "local")?;
-        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(false))));
+        assert!(!cut_off(&mut core, "p", &tag, false, Some(&mut Answers(false))));
         assert!(!returned(&core));
         Ok(())
     }
 
     #[test]
-    fn a_feed_retries_a_dropped_or_rejected_session_only_when_its_device_is_silent() -> R {
+    fn a_feed_retries_a_dropped_session_and_a_rejected_one_only_when_its_device_is_silent() -> R {
         let project = r#"
             name = "p"
             plan = "plan.toml"
@@ -237,11 +248,15 @@ mod tests {
             // The first call recovers a restart: it comes before the session exists.
             let mut given = feed.signals(&mut core);
             let mut session = launching("sh")?;
-            session.args = vec!["-c".into(), "read -r line".into()];
-            session.pin = rejected.then(|| Pin {
-                version: Some("9.9".into()),
-                required: Vec::new(),
-            });
+            // The pin judges the init line of the usual stand-in; the other one reads both input lines and just ends.
+            if rejected {
+                session.pin = Some(Pin {
+                    version: Some("9.9".into()),
+                    required: Vec::new(),
+                });
+            } else {
+                session.args = vec!["-c".into(), "read -r line; read -r line".into()];
+            }
             record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
             host.launch(session)?;
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -253,12 +268,15 @@ mod tests {
             given.extend(feed.signals(&mut core));
             let no_result = (core.events_after(0).iter().map(Recorded::event))
                 .any(|e| e.kind == kind::RUN_FINISHED && e.outcome == Some(RunOutcome::NoResult));
-            assert_eq!((returned(&core), no_result), (!answers, !answers));
+            let kinds = |kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+            assert_eq!(kinds("session_start_rejected"), rejected);
+            let broken = !rejected || !answers;
+            assert_eq!((returned(&core), no_result), (broken, broken));
             let unit = "U-001".to_owned();
-            let counted = if answers {
-                vec![Signal::NoHandIn { unit }]
-            } else {
+            let counted = if broken {
                 Vec::new()
+            } else {
+                vec![Signal::NoHandIn { unit }]
             };
             assert_eq!(given, counted);
         }
