@@ -14,6 +14,7 @@ pub mod run;
 pub mod sample;
 pub mod screen;
 pub mod shot;
+pub mod shotlist;
 pub mod source;
 pub mod text;
 pub mod theme;
