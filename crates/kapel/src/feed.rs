@@ -23,6 +23,7 @@ use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
+use crate::devbeat::Alive;
 use crate::drive::Feed;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
@@ -77,6 +78,8 @@ pub struct LocalFeed {
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// Tells whether the device of a session that ended early still answers.
+    alive: Option<Box<dyn Alive + Send>>,
 }
 
 impl LocalFeed {
@@ -98,6 +101,7 @@ impl LocalFeed {
             rules: Vec::new(),
             remote: None,
             fleet: BTreeMap::new(),
+            alive: None,
         }
     }
 
@@ -110,6 +114,12 @@ impl LocalFeed {
     /// Reads the hand-in of an executor from the repository of its session's device, by device id.
     pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
         self.fleet = fleet;
+        self
+    }
+
+    /// Lets a remote session cut off from its silent device be retried instead of counted (R-063, R-064).
+    pub fn with_alive(mut self, alive: Box<dyn Alive + Send>) -> Self {
+        self.alive = Some(alive);
         self
     }
 
@@ -186,6 +196,9 @@ impl LocalFeed {
         self.finished.insert(number.clone());
         // A session of no unit ends no line (R-142).
         if unit.is_empty() {
+            return;
+        }
+        if lostfeed::cut_off(core, &self.parts.project.name, tag, self.alive.as_deref_mut()) {
             return;
         }
         if tag.record.role != Role::Reviewer {

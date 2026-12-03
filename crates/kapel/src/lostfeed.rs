@@ -5,12 +5,14 @@ use std::collections::HashSet;
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
+use kapel_model::Role;
 use kapel_sessions::Registry;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::settingslog::settings_from_events;
 
-use crate::host::Host;
-use crate::lostline::{LostLine, settle_lost};
+use crate::devbeat::Alive;
+use crate::host::{Host, Tag};
+use crate::lostline::{LostLine, broken_connection, settle_lost};
 
 /// Settles the lost lines of the project and closes the host sessions of their units on the lost devices; they are
 /// marked finished, so their end gives no signal. A retried unit is given out by the resume; one that used up its
@@ -46,6 +48,20 @@ pub fn signals(core: &mut Core, project: &str, host: &Host, finished: &mut HashS
     signals
 }
 
+/// Tells whether a session that ended before its turn did was cut off from its silent remote device, and then returns
+/// its run as a broken connection, for `signals` to retry (R-063, R-064). A reviewer is never cut off: a handed-in run
+/// is not retried, so its review has to be answered.
+pub fn cut_off(core: &mut Core, project: &str, tag: &Tag, alive: Option<&mut (dyn Alive + Send + 'static)>) -> bool {
+    let device = tag.record.device.as_str();
+    if tag.record.role == Role::Reviewer || device == "local" || alive.is_none_or(|alive| alive.alive(device)) {
+        return false;
+    }
+    broken_connection(core, project, &tag.unit, device).unwrap_or_else(|error| {
+        eprintln!("kapel: the broken connection is not recorded: {error}");
+        false
+    })
+}
+
 /// The numbers of the sessions of the unit on the device that have not ended.
 fn live_sessions(events: &[Recorded], project: &str, unit: &str, device: &str) -> Vec<String> {
     let of_unit = |number: &str| {
@@ -63,17 +79,22 @@ fn live_sessions(events: &[Recorded], project: &str, unit: &str, device: &str) -
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::drive::Feed;
+    use crate::feed::{FeedParts, LocalFeed};
     use crate::host::Seen;
     use crate::recover::program_event;
     use crate::resume::Resume;
+    use crate::sessiontask::Pin;
     use crate::sessiontask::tests::launching;
     use kapel_metrics::kind;
+    use kapel_model::RunOutcome;
     use kapel_runs::outcome::DEVICE_LOST;
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use kapel_wire::session::record_created_for;
     use kapel_wire::settingslog::change_setting;
     use serde_json::json;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -82,6 +103,16 @@ mod tests {
 
     /// A fresh journal and host where session 7 works on run 1 of running unit U-001; the run is not lost yet.
     fn setup(name: &str) -> Result<(Core, Host), Box<dyn std::error::Error>> {
+        let mut core = running(name)?;
+        let session = launching("sh")?;
+        record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
+        let host = Host::new()?;
+        host.launch(session)?;
+        Ok((core, host))
+    }
+
+    /// A fresh journal where run 1 of running unit U-001 is on device-a.
+    fn running(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
         let path = std::env::temp_dir().join(format!("kapel-lostfeed-{}-{name}.jsonl", std::process::id()));
         let _gone = std::fs::remove_file(&path);
         let mut core = Core::open(&path)?;
@@ -90,11 +121,20 @@ mod tests {
         core.record(status)?;
         record_run_queued(&mut core, "p", RunId(1), "U-001")?;
         record_run_started(&mut core, "p", RunId(1), "U-001", "device-a")?;
-        let session = launching("sh")?;
-        record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
-        let host = Host::new()?;
-        host.launch(session)?;
-        Ok((core, host))
+        Ok(core)
+    }
+
+    /// A stand-in sign of life with a fixed answer.
+    struct Answers(bool);
+
+    impl Alive for Answers {
+        fn alive(&mut self, _device: &str) -> bool {
+            self.0
+        }
+    }
+
+    fn returned(core: &Core) -> bool {
+        (core.events_after(0).iter()).any(|r| r.event().kind == kind::RUN_RETURNED)
     }
 
     fn lose(core: &mut Core) -> R {
@@ -149,6 +189,79 @@ mod tests {
         );
         assert_eq!(finished, HashSet::from(["7".to_owned()]));
         assert!(closed(&host));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_remote_executor_of_a_silent_device_is_cut_off() -> R {
+        let mut core = running("cutoff")?;
+        let mut tag = launching("sh")?.tag;
+        assert!(!cut_off(&mut core, "p", &tag, None));
+        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(true))));
+        tag.record.role = Role::Reviewer;
+        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(false))));
+        (tag.record.role, tag.record.device) = (Role::Executor, "local".into());
+        record_run_started(&mut core, "p", RunId(1), "U-001", "local")?;
+        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(false))));
+        assert!(!returned(&core));
+        Ok(())
+    }
+
+    #[test]
+    fn a_feed_retries_a_dropped_or_rejected_session_only_when_its_device_is_silent() -> R {
+        let project = r#"
+            name = "p"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        for (answers, rejected) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut core = running(&format!("feed-{answers}-{rejected}"))?;
+            let host = Arc::new(Host::new()?);
+            let dir = std::env::temp_dir().join(format!("kapel-lostfeed-{}-no-repo", std::process::id()));
+            let mut feed = LocalFeed::new(FeedParts {
+                repo: dir.clone(),
+                units: dir.join("units"),
+                project: kapel_project::localproject::parse_project(project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+                host: host.clone(),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            })
+            .with_alive(Box::new(Answers(answers)));
+            // The first call recovers a restart: it comes before the session exists.
+            let mut given = feed.signals(&mut core);
+            let mut session = launching("sh")?;
+            session.args = vec!["-c".into(), "read -r line".into()];
+            session.pin = rejected.then(|| Pin {
+                version: Some("9.9".into()),
+                required: Vec::new(),
+            });
+            record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
+            host.launch(session)?;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !feed.finished.contains("7") && Instant::now() < deadline {
+                given.extend(feed.signals(&mut core));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(feed.finished.contains("7"));
+            given.extend(feed.signals(&mut core));
+            let no_result = (core.events_after(0).iter().map(Recorded::event))
+                .any(|e| e.kind == kind::RUN_FINISHED && e.outcome == Some(RunOutcome::NoResult));
+            assert_eq!((returned(&core), no_result), (!answers, !answers));
+            let unit = "U-001".to_owned();
+            let counted = if answers {
+                vec![Signal::NoHandIn { unit }]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(given, counted);
+        }
         Ok(())
     }
 }
