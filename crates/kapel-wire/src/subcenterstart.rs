@@ -50,7 +50,7 @@ pub(crate) fn start_subcenter_step(
 }
 
 /// The scopes of the project's sub-centers whose sessions have not ended.
-fn live_scopes(core: &Core, project: &str) -> Vec<Scope> {
+pub(crate) fn live_scopes(core: &Core, project: &str) -> Vec<Scope> {
     let registry = registry_of(core);
     let events = core.events_after(0).iter().map(Recorded::event);
     events

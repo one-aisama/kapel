@@ -1,11 +1,21 @@
 //! A busy run limiter is a wait in the list, not no result (R-072, R-064).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use kapel_runs::local::GateRun;
 use kapel_runs::run::RunId;
 use kapel_runs::slotwait::{DueAction, SlotAnswer, SlotWaits};
 
 /// What is done when a wait for the limiter passes its threshold.
 const AT_THRESHOLD: &str = "retry the gate";
+
+/// The pause after the first busy answer of the limiter; each later one is twice as long.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+/// No pause between two runs of a busy gate is longer than this.
+pub(crate) const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+/// A gate whose limiter is still busy after this long is given up as no result.
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(60 * 60);
 
 /// The runs that wait because the limiter was busy.
 #[derive(Debug)]
@@ -42,6 +52,28 @@ impl SlotDesk {
 /// Whether the report says that the limiter was busy; other no results are not waits.
 pub fn is_busy(report: &GateRun) -> bool {
     report.limiter_busy
+}
+
+/// Runs the gate again while the limiter is busy, pausing in the program in between: a busy
+/// limiter is a wait, not a result (R-072, R-064). The first busy answer sets `waited`. After
+/// [`GIVE_UP`] the busy report is returned.
+pub(crate) fn wait_while_busy(
+    mut run: impl FnMut() -> GateRun,
+    mut sleep: impl FnMut(Duration),
+    waited: &AtomicBool,
+) -> GateRun {
+    let mut report = run();
+    let since = Instant::now();
+    let (mut pause, mut slept) = (FIRST_PAUSE, Duration::ZERO);
+    // The runs count towards the limit too: a limiter may take long to answer that it is busy.
+    while is_busy(&report) && since.elapsed().max(slept) < GIVE_UP {
+        waited.store(true, Ordering::Release);
+        sleep(pause);
+        slept += pause;
+        pause = (pause * 2).min(LONGEST_PAUSE);
+        report = run();
+    }
+    report
 }
 
 #[cfg(test)]

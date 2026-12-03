@@ -3,7 +3,7 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, projects,
-    stepword, structure, systemactions, tree, tuisettings,
+    stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -172,6 +172,7 @@ impl<L: Live> Backend<L> {
             (Query::Devices, _) => Page::Devices(connect::devices(events)),
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
+            (Query::System { name }, _) => Page::System(systempage::page(events, name).map_err(Refusal::Refused)?),
             (Query::NewProjectChoices, _) => Page::NewProjectChoices(create::choices(events)),
             (Query::Notifications, _) => {
                 let mut items = notices::notifications(events, now_ms);
@@ -253,6 +254,13 @@ impl<L: Live> Pages for Backend<L> {
             Action::ArchiveProject { project } => lifecycle::archive(core, &mut self.list, live, project),
             Action::ReturnProject { project } => lifecycle::return_back(core, project),
             Action::SwitchSystem { project, system } => lifecycle::switch(core, project, system),
+            Action::SetUsageAction { system, action } => usageaction::set(core, system, action),
+            Action::SetRoleModel {
+                system,
+                role,
+                model,
+                why,
+            } => systempage::set_role_model(core, system, role, model, why, now_ms()),
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
@@ -294,6 +302,9 @@ impl<L: Live> Pages for Backend<L> {
                 let parsed = serde_json::from_value(serde_json::Value::String(step.clone()))
                     .map_err(|_| Refusal::Refused(format!("unknown step {step}")))?;
                 stepword::answer_step(core, project, parsed, target, reply, now_ms())
+            }
+            Action::NewSession { .. } | Action::ContinueSession { .. } => {
+                Err(Refusal::Unavailable("not served yet".to_string()))
             }
         }
     }
@@ -348,7 +359,7 @@ mod tests {
         register(&mut core)?;
         for project in ["p", "other", KAPEL_WIDE] {
             let who = json!({"role": "program"});
-            let event = json!({"seq": 0, "kind": "owner_appeal", "project": project, "who": who});
+            let event = json!({"seq": 0, "kind": "inbox_item_added", "project": project, "who": who});
             core.record(serde_json::from_value(event)?)?;
         }
         let query = Query::ProjectMetrics { project: "p".into() };

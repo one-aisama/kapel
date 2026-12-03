@@ -5,7 +5,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Requirements, RunId, RunKind};
 use serde_json::{Value, json};
 
 /// A program event of `project` with empty data.
@@ -28,6 +28,37 @@ fn record(core: &mut Core, event: Event) -> Result<(), CoreError> {
 /// Records that a run of the unit was put in the queue.
 pub fn record_run_queued(core: &mut Core, project: &str, run: RunId, unit: &str) -> Result<(), CoreError> {
     record(core, run_event(kind::RUN_QUEUED, project, run, unit))
+}
+
+/// Records that a run of the unit was put in the queue with its kind and requirements (R-065).
+pub fn record_run_queued_with(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    unit: &str,
+    run_kind: RunKind,
+    needs: &Requirements,
+) -> Result<(), CoreError> {
+    let event = Event {
+        data: Some(json!({"kind": run_kind, "needs": needs})),
+        ..run_event(kind::RUN_QUEUED, project, run, unit)
+    };
+    record(core, event)
+}
+
+/// Records that a run of the unit was refused for `reason` and is not queued (R-069).
+pub fn record_run_refused(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    unit: &str,
+    reason: &str,
+) -> Result<(), CoreError> {
+    let event = Event {
+        data: Some(json!({"reason": reason})),
+        ..run_event("run_refused", project, run, unit)
+    };
+    record(core, event)
 }
 
 /// Records that a run started on `device`.

@@ -3,6 +3,7 @@
 use crate::buildloop::SubcenterAsk;
 use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
+use crate::rolemodel::system_role_models;
 use crate::sessionconn::on_connection;
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
@@ -11,6 +12,8 @@ use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::systemuse::system_of_unit;
+use kapel_runs::run::{RequirementError, Requirements, RunKind};
+use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::{
     NewEvent, RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
     start_subcenter,
@@ -23,8 +26,16 @@ pub trait Harness {
     /// The system the unit of the next worker request was given out under, if recorded (R-135).
     fn unit_system(&mut self, _system: Option<String>) {}
 
+    /// The model the unit's system holds for the role of the next worker request, if it holds one (R-013).
+    fn role_model(&mut self, _model: Option<String>) {}
+
     /// The plan was replaced: later requests are about units of this one (R-031).
     fn replan(&mut self, _plan: &PlanFile) {}
+
+    /// Whether no device can take a run of the unit with these needs now (R-067, R-068).
+    fn must_wait(&mut self, _unit: &str, _needs: &Requirements) -> bool {
+        false
+    }
 
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
@@ -72,6 +83,15 @@ impl<H: Harness> SessionExecutor<H> {
         Ok(request)
     }
 
+    /// Tells the harness the unit's system and that system's model of the role, for the next request.
+    fn tell_system(&mut self, role: ModelRole, unit: &str, events: &[Recorded]) {
+        let system = system_of_unit(&self.project, unit, events);
+        let models = system.as_deref().map(|name| system_role_models(events, name));
+        let model = models.and_then(|models| models.get(role).map(str::to_string));
+        self.harness.unit_system(system);
+        self.harness.role_model(model);
+    }
+
     /// Refuses a start under a system other than the one the unit was given out under (R-135).
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn under_unit_system(&self, request: &WorkerRequest, unit: &str, events: &[Recorded]) -> Result<(), Rejected> {
@@ -116,7 +136,7 @@ impl<H: Harness> SessionExecutor<H> {
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn start_review(&mut self, unit: &str, events: &[Recorded], extra: &str) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
-        self.harness.unit_system(system_of_unit(&self.project, unit, events));
+        self.tell_system(ModelRole::Reviewer, unit, events);
         let request = self.requested(Role::Reviewer, unit)?;
         self.under_unit_system(&request, unit, events)?;
         let unrecorded = |reason| Rejected { reason, event: None };
@@ -186,9 +206,32 @@ impl<H: Harness> SessionExecutor<H> {
 }
 
 impl<H: Harness> Executor for SessionExecutor<H> {
+    fn needs(&self, unit: &str) -> Result<(RunKind, Requirements), String> {
+        let planned = self.plan.units.iter().find(|u| u.id == unit);
+        let needs = match planned.and_then(|u| u.needs.as_deref()) {
+            Some(text) => Requirements::from_json(text).map_err(|refused| match refused {
+                RequirementError::Unknown { field } => format!("unknown requirement field `{field}`"),
+                RequirementError::Invalid(why) => format!("bad requirements: {why}"),
+            })?,
+            None => Requirements::default(),
+        };
+        let holds = self
+            .plan
+            .units
+            .iter()
+            .any(|u| u.id != unit && u.deps.iter().any(|d| d == unit));
+        let kind = if holds { RunKind::HoldsOtherWork } else { RunKind::Short };
+        Ok((kind, needs))
+    }
+
+    fn must_wait(&mut self, unit: &str) -> bool {
+        let needs = self.needs(unit);
+        needs.is_ok_and(|(_, needs)| self.harness.must_wait(unit, &needs))
+    }
+
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
-        self.harness.unit_system(system_of_unit(&self.project, unit, events));
+        self.tell_system(ModelRole::Executor, unit, events);
         let request = self.requested(Role::Executor, unit)?;
         self.under_unit_system(&request, unit, events)?;
         let status = State::from_events(events).status_in(&self.project, unit);
@@ -493,6 +536,71 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         Ok(())
     }
 
+    /// Starts the line of U-001 under `plan`; gives the result and the events the start recorded.
+    fn started_under(name: &str, plan: &str) -> Result<(LineStart, Vec<Recorded>), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("sessionexec", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(plan).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        Ok((result, core.events_after(0).iter().skip(before).cloned().collect()))
+    }
+
+    #[test]
+    fn an_unknown_requirement_refuses_the_run_without_queueing_it_or_asking_the_owner() -> R {
+        let plan = PLAN.replace(r#"what = "one""#, r#"what = "one", needs = '{"gpu":"big"}'"#);
+        let (result, events) = started_under("gpu", &plan)?;
+        let reason = "unknown requirement field `gpu`";
+        assert_eq!(result, LineStart::Failed(reason.into()));
+        let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["run_refused", kapel_journal::state::STATUS_KIND]);
+        let refused = events.first().ok_or("no event")?.event();
+        assert_eq!(
+            (
+                refused.project.as_str(),
+                refused.unit.as_deref(),
+                refused.run.as_deref()
+            ),
+            ("p", Some("U-001"), Some("1"))
+        );
+        assert_eq!(refused.data, Some(json!({"reason": reason})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_is_queued_with_its_kind_and_requirements() -> R {
+        let needing = PLAN.replace(r#"what = "one""#, r#"what = "one", needs = '{"os":"windows"}'"#);
+        let held = r#"unit = [{ id = "U-002", item = "P-001", title = "Two", deps = ["U-001"], files = [], size = 10, what = "two" }, "#;
+        let holding = PLAN.replace("unit = [", held);
+        for (name, plan, kind, os) in [
+            ("os", needing, "short", json!("windows")),
+            ("holds", holding, "holds_other_work", json!(null)),
+        ] {
+            let (result, events) = started_under(name, &plan)?;
+            assert_eq!(result, LineStart::Started(RunId(1)));
+            let queued = events.first().ok_or("no event")?.event();
+            assert_eq!(queued.kind, "run_queued");
+            let needs = json!({"os": os, "programs": [], "min_memory_mb": 0, "device": null});
+            assert_eq!(queued.data, Some(json!({"kind": kind, "needs": needs})));
+        }
+        Ok(())
+    }
+
     type HandedIn = (Vec<StepOutcome>, Vec<String>, StandIn, Vec<Recorded>);
 
     /// Starts the executor's line, then hands in its unit with the reviewer asked for in `folder`;
@@ -739,11 +847,15 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     /// A stand-in that asks for the next worker under the system it was told and keeps the plan it was given.
-    struct Following(StandIn, Option<String>, Option<PlanFile>);
+    struct Following(StandIn, Option<String>, Option<PlanFile>, Option<String>);
 
     impl Harness for Following {
         fn unit_system(&mut self, system: Option<String>) {
             self.1 = system;
+        }
+
+        fn role_model(&mut self, model: Option<String>) {
+            self.3 = model;
         }
 
         fn replan(&mut self, plan: &PlanFile) {
@@ -754,6 +866,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let mut request = self.0.request(role, unit)?;
             if let Some(system) = self.1.take() {
                 request.system.name = system;
+            }
+            if let Some(model) = self.3.take() {
+                request.session.model = model;
             }
             Ok(request)
         }
@@ -830,12 +945,42 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             launched: Vec::new(),
             write_roots: 0,
         };
-        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None, None), "p".into(), plan, rules, None);
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
         assert_eq!(executor.start("U-001")?.session.system.name, "old");
         let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
         assert_eq!(reviewed.map_err(|refused| refused.reason)?.system.name, "old");
+        for (system, role, model) in [
+            ("old", "executor", "e-old"),
+            ("new", "executor", "e-new"),
+            ("new", "reviewer", "r-new"),
+        ] {
+            let data = json!({"system": system, "role": role, "became": model, "who": "owner", "why": "w", "at_ms": 1});
+            core.record(crate::base::draft_in(
+                "kapel",
+                "role_model_changed",
+                Role::Program,
+                None,
+                data,
+            ))?;
+        }
+        // Still under "old": its executor model; it has no reviewer model.
+        executor
+            .admit("U-001", core.events_after(0))
+            .map_err(|refused| refused.reason)?;
+        assert_eq!(executor.start("U-001")?.session.model, "e-old");
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        let unset = reviewed.map_err(|refused| refused.reason)?.model;
+        assert!(!["e-old", "e-new", "r-new"].contains(&unset.as_str()), "{unset}");
+        let given = given_out_event("p", "U-001", core.events_after(0)).ok_or("no give-out")?;
+        core.record(given)?;
+        executor
+            .admit("U-001", core.events_after(0))
+            .map_err(|refused| refused.reason)?;
+        assert_eq!(executor.start("U-001")?.session.model, "e-new");
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        assert_eq!(reviewed.map_err(|refused| refused.reason)?.model, "r-new");
         Ok(())
     }
 
@@ -862,7 +1007,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         for to in [UnitStatus::InList, UnitStatus::Running] {
             record_move_in(&mut core, "p", "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
-        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None, None), "p".into(), plan, rules, None);
         assert!(executor.admit("U-002", core.events_after(0)).is_err());
         executor.replan(&next);
         let admitted = executor.admit("U-002", core.events_after(0));

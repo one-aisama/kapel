@@ -1,58 +1,128 @@
-"""Merge of one unit into main: the role of the BM merge queue until BM exists (queue of one). Only a unit whose
-branch head has a green gate and a passing verdict on that same commit gets in. The merge and the full gate run in a
-separate merge worktree; main moves only by a fast-forward to a merged commit whose full gate is green
-(done = merged and the full run is green). An interrupted merge leaves main untouched."""
+"""Merge into main: the role of the BM merge queue until BM exists. Only a unit whose branch head has a green gate and
+a passing verdict on that same commit gets in. The merge and the full gate run in a separate merge worktree; main moves
+only by a fast-forward to a merged commit whose full gate is green (done = merged and the full run is green). An
+interrupted merge leaves main untouched.
+Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 4), merges them
+one after another after X (a unit that conflicts is left out) and runs one full gate on the batch tip. A red batch
+leaves main untouched and X is merged again alone, so X gets its own outcome as before; the others stay running."""
 import os
 import subprocess
 
-from . import codemap, gate, journal, store
+from . import codemap, gate, journal, plan, store
+
+BATCH_SIZE = 4
 
 
 def git(*a, check=True, cwd=None):
     return subprocess.run(["git", *a], capture_output=True, text=True, check=check, cwd=cwd).stdout.strip()
 
 
-def run(unit, tries=18):
-    branch = f"unit/{unit}"
-    head = git("rev-parse", branch)
+def head_of(unit):
+    return git("rev-parse", "--verify", "-q", f"unit/{unit}", check=False)
+
+
+def not_approved(head):
+    """Why the commit may not be merged, or None."""
     g, v = store.read("gates", head), store.read("verdicts", head)
     if not g or g["outcome"] != "green":
-        return "refused", f"no green gate on {head[:10]}"
+        return f"no green gate on {head[:10]}"
     if not v or v["verdict"] != "pass":
-        return "refused", f"no reviewer approval on {head[:10]}"
+        return f"no reviewer approval on {head[:10]}"
+    return None
+
+
+def candidates(unit, n):
+    """Up to n other running units whose branch head is approved and not yet in main."""
+    out = []
+    for u, st in journal.statuses().items():
+        if len(out) >= n:
+            break
+        if u == unit or st != "running":
+            continue
+        head = head_of(u)
+        if head and not not_approved(head) and subprocess.run(
+                ["git", "merge-base", "--is-ancestor", head, "main"], capture_output=True).returncode:
+            out.append(u)
+    return out
+
+
+def run(unit, tries=18, batch_size=None):
+    if journal.unit_status(unit) == "done":
+        return "green", "already done"
+    head = head_of(unit)
+    if not head:
+        return "refused", f"no branch unit/{unit}"
+    why = not_approved(head)
+    if why:
+        return "refused", why
     root = journal.repo_root()
     if git("rev-parse", "--abbrev-ref", "HEAD", cwd=root) != "main" or git("status", "--porcelain", cwd=root):
         return "refused", "the main folder is not on main or has uncommitted changes"
+    n = int(batch_size or plan.settings().get("merge_batch_size", BATCH_SIZE))
+    extra = candidates(unit, n - 1)
+    outcome, why = attempt(unit, extra, root, tries)
+    if outcome == "batch_red":
+        outcome, why = attempt(unit, [], root, tries)
+    return outcome, why
+
+
+def attempt(unit, extra, root, tries):
+    """Merge `unit` and then `extra` in a merge worktree, run the full gate on the tip, fast-forward main if green.
+    Returns "batch_red" when a batch of more than one unit is red (main untouched)."""
     old = git("rev-parse", "main")
     tmp = os.path.join(journal.state_dir("wt"), f"merge-{unit}")
     git("worktree", "remove", "--force", tmp, check=False)
     git("worktree", "add", "--detach", "-q", tmp, old)
     here = os.getcwd()
+    merged = {}
     try:
         os.chdir(tmp)
-        # rerere off: a remembered resolution would hide the conflict from the generated-file check below
-        if subprocess.run(["git", "-c", "rerere.enabled=false", "merge", "--no-ff", "-m", f"Merge {unit}", branch],
-                          capture_output=True).returncode:
-            if not regenerate_conflicts():
-                git("merge", "--abort", check=False)
-                journal.append("merge", unit=unit, outcome="red", cause="conflict with main", commit=head)
+        for u in [unit, *extra]:
+            if merge_one(u):
+                merged[u] = git("rev-parse", "HEAD")
+            elif u == unit:
+                os.chdir(here)
+                git("worktree", "remove", "--force", tmp, check=False)
+                journal.append("merge", unit=unit, outcome="red", cause="conflict with main", commit=head_of(unit))
                 return "red", "conflict with main: for the center"
-        merged = git("rev-parse", "HEAD")
-        outcome, _ = gate.run(unit, who="program", tries=tries)
+        tip = git("rev-parse", "HEAD")
+        if len(merged) == 1:
+            outcome, _ = gate.run(unit, who="program", tries=tries)
+        else:
+            checks = list(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c))
+            outcome, _ = gate.run(unit, who="program", tries=tries, check=" && ".join(checks), size=False)
     finally:
         os.chdir(here)
     if outcome != "green":
         git("worktree", "remove", "--force", tmp, check=False)
-        journal.append("merge", unit=unit, outcome=outcome, commit=merged, cause="full run after the merge")
+        if len(merged) > 1:
+            journal.append("merge_batch", unit=unit, units=list(merged), outcome=outcome, commit=tip)
+            return ("batch_red", "") if outcome == "red" else (outcome, "main untouched; repeat")
+        journal.append("merge", unit=unit, outcome=outcome, commit=tip, cause="full run after the merge")
         return outcome, "main untouched; the unit goes to the center" if outcome == "red" else "main untouched; repeat"
     if git("rev-parse", "main") != old:
         git("worktree", "remove", "--force", tmp, check=False)
         return "no_result", "main moved during the check: repeat"
-    git("merge", "--ff-only", "-q", merged, cwd=root)
+    git("merge", "--ff-only", "-q", tip, cwd=root)
     git("worktree", "remove", "--force", tmp, check=False)
-    journal.append("merge", unit=unit, outcome="green", commit=merged)
-    journal.append("status", unit=unit, status="done", commit=merged, who="program")
-    return "green", f"done: {merged[:10]}"
+    if len(merged) > 1:
+        journal.append("merge_batch", unit=unit, units=list(merged), outcome="green", commit=tip)
+    for u, c in merged.items():
+        journal.append("merge", unit=u, outcome="green", commit=c)
+        journal.append("status", unit=u, status="done", commit=c, who="program")
+    also = f" (batch with {' '.join(u for u in merged if u != unit)})" if len(merged) > 1 else ""
+    return "green", f"done: {tip[:10]}{also}"
+
+
+def merge_one(unit):
+    """Merge the unit's branch into the current worktree as its own commit. False (and nothing merged) on a conflict
+    that is not only in generated files."""
+    # rerere off: a remembered resolution would hide the conflict from the generated-file check below
+    if subprocess.run(["git", "-c", "rerere.enabled=false", "merge", "--no-ff", "-m", f"Merge {unit}", f"unit/{unit}"],
+                      capture_output=True).returncode and not regenerate_conflicts():
+        git("merge", "--abort", check=False)
+        return False
+    return True
 
 
 def _regen_lock():

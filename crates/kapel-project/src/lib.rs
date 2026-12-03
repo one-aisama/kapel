@@ -6,6 +6,7 @@ pub mod card;
 pub mod connections;
 pub mod corecheck;
 pub mod description;
+pub mod fastchecks;
 pub mod folders;
 pub mod localproject;
 pub mod newproject;

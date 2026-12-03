@@ -1,6 +1,9 @@
 //! The steps of a full run after a merge, and the reuse of an input that ran green (R-078, R-055).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
@@ -15,6 +18,7 @@ use kapel_wire::systemchecks::{SystemCheck, system_checks};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::{gate_steps, with_system_checks};
+use crate::limiterwait::wait_while_busy;
 use crate::mergejob::merge_sandbox;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
@@ -103,15 +107,35 @@ pub fn record_merge_checked(core: &mut Core, project: &str, commit: &str, env_ve
     }
 }
 
-/// Runs `steps` on a fresh clone of exactly `head` in `folder`, in the sandbox of the merge gate,
-/// and removes the clone. No clone or no sandbox gives a planned gate, never green.
+/// Takes the changes of the merge commits `reverts` out of the work files of `folder`, without a commit.
+fn revert_in(folder: &Path, reverts: &[String]) -> Result<(), String> {
+    if reverts.is_empty() {
+        return Ok(());
+    }
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(["-c", "core.hooksPath=/dev/null"]);
+    git.args(["-c", "user.name=Kapel", "-c", "user.email=kapel@localhost"]);
+    git.args(["revert", "--no-commit", "-m", "1"]).args(reverts);
+    let output = git.output().map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+}
+
+/// Runs `steps` on a fresh clone of `head` less the merge commits `reverts` in `folder`, in the sandbox of
+/// the merge gate, and removes the clone. No clone, revert or sandbox gives a planned gate, never green.
+/// A busy limiter is waited for, and sets `waited`.
+#[allow(clippy::too_many_arguments, reason = "each is one input of the thread")]
 pub fn spawn_full_run(
     repo: PathBuf,
     folder: PathBuf,
     head: String,
+    reverts: Vec<String>,
     steps: Vec<Step>,
     limiter: Limiter,
     project: String,
+    waited: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         let planned = |steps: &[Step]| GateRun {
@@ -124,9 +148,19 @@ pub fn spawn_full_run(
             eprintln!("kapel: no full run for {head:?}: {error}");
             return planned(&steps);
         }
-        let run = match merge_sandbox(Sandbox::default(), &project, &folder) {
-            Some(sandbox) => run_gate_report(&folder, &steps, &limiter, &sandbox),
-            None => planned(&steps),
+        let run = match revert_in(&folder, &reverts) {
+            Ok(()) => match merge_sandbox(Sandbox::default(), &project, &folder) {
+                Some(sandbox) => wait_while_busy(
+                    || run_gate_report(&folder, &steps, &limiter, &sandbox),
+                    std::thread::sleep,
+                    &waited,
+                ),
+                None => planned(&steps),
+            },
+            Err(error) => {
+                eprintln!("kapel: no full run for {head:?}, its revert failed: {error}");
+                planned(&steps)
+            }
         };
         // A failed removal must not change the result of the run.
         drop(std::fs::remove_dir_all(&folder));
@@ -268,9 +302,11 @@ mod tests {
                 repo.clone(),
                 folder,
                 head.to_owned(),
+                Vec::new(),
                 vec![step],
                 limiter,
                 "demo".to_owned(),
+                Arc::default(),
             );
             thread.join().map(|run| run.gate.outcome())
         };
