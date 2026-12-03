@@ -1,8 +1,12 @@
 //! Working sessions that went silent past the threshold of their project, read from the journal (R-101).
 
+use crate::base::draft_in;
 use crate::settingslog::{SettingsLogError, settings_from_events};
+use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
+use kapel_model::Role;
 use kapel_sessions::{Registry, SessionState};
+use serde_json::json;
 
 const BROKE_OFF: &str = "session_broke_off";
 
@@ -66,18 +70,26 @@ pub fn silent(events: &[Recorded], project: &str, now_ms: u64) -> Result<Vec<Sil
     Ok(found)
 }
 
+/// Records that the silent session broke off; the program writes the event on the unit of the session.
+pub fn record_broke_off(core: &mut Core, project: &str, entry: &Silent) -> Result<Recorded, CoreError> {
+    let data = json!({
+        "session": entry.session,
+        "silent_secs": entry.silent_ms / 1000,
+        "last_movement_ms": entry.last_movement_ms,
+    });
+    let new = draft_in(project, BROKE_OFF, Role::Program, entry.unit.as_deref(), data);
+    core.record(new).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft_in;
     use crate::session::{record_created, record_created_for};
     use crate::settingslog::change_setting;
     use crate::testdir::TestDir;
-    use kapel_core::core::Core;
     use kapel_metrics::settings::Settings;
-    use kapel_model::Role;
     use kapel_sessions::SessionRecord;
-    use serde_json::{from_value, json};
+    use serde_json::from_value;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -132,6 +144,26 @@ mod tests {
         assert_eq!(last_movement(core.events_after(0), "q", "U-1"), None);
         assert_eq!(last_movement(core.events_after(0), "p", "U-2"), None);
         assert_eq!(silent(core.events_after(0), "p", at + 9_000_000)?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_recorded_break_off_is_listed_no_more_and_moves_the_unit() -> R {
+        let (_dir, mut core) = working("record")?;
+        let at = last_at(&core);
+        let later = at + 1_800_001;
+        let found = silent(core.events_after(0), "p", later)?;
+        assert_eq!(found.len(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let recorded = record_broke_off(&mut core, "p", &found[0])?;
+        let event = recorded.event();
+        assert_eq!((event.kind.as_str(), event.project.as_str()), (BROKE_OFF, "p"));
+        assert_eq!((event.who.role, event.unit.as_deref()), (Role::Program, Some("U-1")));
+        let want = json!({"session": "1", "silent_secs": 1800, "last_movement_ms": at});
+        assert_eq!(event.data, Some(want));
+        assert_eq!(silent(core.events_after(0), "p", later + 9_000_000)?, []);
+        let moved = last_movement(core.events_after(0), "p", "U-1");
+        assert!(moved >= Some(recorded.at_ms()) && moved > Some(at));
         Ok(())
     }
 
