@@ -12,6 +12,7 @@ use kapel_runs::local::Limiter;
 use kapel_wire::fullrun::Merge as Journaled;
 
 use crate::fullrunjob::{full_steps, spawn_full_run};
+use crate::suite::Suites;
 
 /// Bisects the merges since the last green snapshot on a thread of its own. The steps of every
 /// prefix are computed here, before the thread starts: it gets no core. A prefix is probed on the
@@ -36,6 +37,7 @@ pub fn spawn_bisect(
     let steps: Vec<_> = (1..=units.len())
         .map(|count| full_steps(project, plan, &units[..count], events))
         .collect();
+    let suites = Suites::of(project, events);
     let reverts: Vec<Vec<String>> = since_green.iter().map(|(_, reverts)| reverts.clone()).collect();
     let (limiter, name) = (limiter.clone(), project.name.clone());
     std::thread::spawn(move || {
@@ -52,6 +54,7 @@ pub fn spawn_bisect(
                 limiter.clone(),
                 name.clone(),
                 Default::default(),
+                suites.clone(),
             );
             match run.join().map(|run| run.gate.outcome()) {
                 Ok(RunOutcome::Green) => Verdict::Green,
