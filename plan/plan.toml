@@ -18620,7 +18620,7 @@ what = """R-040: no plan item status exists on the real path. New module crates/
 id = "U-1639"
 item = "P-055"
 title = "The served loop records item statuses"
-deps = ["U-1638", "U-1634"]
+deps = ["U-1749", "U-1634"]
 files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/item_status.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -18660,7 +18660,7 @@ what = """R-043 (when stuck), R-044: after the center's decision on a case is ap
 id = "U-1643"
 item = "P-055"
 title = "The structure page shows withdrawn and deferred items with their reason"
-deps = ["U-1641", "U-1631", "U-1638"]
+deps = ["U-1641", "U-1631", "U-1749"]
 files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -19733,3 +19733,35 @@ files = ["crates/kapel-wire/src/reportcase.rs", "crates/kapel-wire/src/lib.rs", 
 size = 100
 check = "cargo test -p kapel"
 what = """R-016, R-091: when no unit case is open, the center desk launches a fresh center session for the oldest report not yet read (subcenter_report or research_report), with the report as its task; its final text may carry GAP and RESEARCH lines, which are applied, and center_report_read naming the report is recorded. A failed turn also marks it read with the reason. No call at or above the usage threshold. New wiring module reportcase for the pending report and the record; test through the desk."""
+
+# ---------- cut of U-1638 by the center: over size (about 175 lines, limit 150). U-1638 dropped; its draft is on unit/U-1638.
+
+[[unit]]
+id = "U-1747"
+item = "P-055"
+title = "Statuses of plan items computed from unit statuses"
+deps = []
+files = ["crates/kapel-wire/src/itemstatus.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-040: new module itemstatus.rs: of(plan, events, project) -> Vec<(item id, kapel_model::ItemStatus)> over the plan with the center's cuts applied (centerplan::with_cuts): Done when the item has units, every unit that is not Dropped is Done and at least one is Done; Dropped when all units are Dropped; InProgress when any unit has a status other than InList and WaitsSlot; Detailed when it has units; Coarse otherwise. Only these unit-derived statuses (outcomes and records come in later units). Tests: each of the five; done never while a unit is open. The draft of the dropped unit is on branch unit/U-1638 (`git show unit/U-1638:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1748"
+item = "P-055"
+title = "Withdraw and defer outcomes set the status of a plan item"
+deps = ["U-1747"]
+files = ["crates/kapel-wire/src/itemstatus.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-040: in itemstatus.rs of(): the latest item_outcome event {item, outcome} of the item decides first: withdraw gives Dropped, defer gives Postponed, a later continue or cut_finer lifts it, an override neither sets nor lifts. Tests for these. The draft of the dropped unit is on branch unit/U-1638 (`git show unit/U-1638:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1749"
+item = "P-055"
+title = "Item statuses are recorded on change"
+deps = ["U-1748"]
+files = ["crates/kapel-wire/src/itemstatus.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-040: in itemstatus.rs: record(core, project, plan) writes item_status {item, status} (role program) in one batch, only where the computed status differs from the last recorded one; last(events, project, item) reads it back, a status string outside the list is not read. Tests: second record writes nothing; an unknown status string is rejected. The draft of the dropped unit is on branch unit/U-1638 (`git show unit/U-1638:<path>`); take only this part."""
