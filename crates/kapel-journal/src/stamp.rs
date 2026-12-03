@@ -1,30 +1,61 @@
-//! The attempt number of a unit event: how many times the unit's run was queued so far (R-100).
+//! Fields the journal fills in itself: the attempt number of a unit and the harness version (R-100).
 
 use crate::event::Event;
 use crate::read::parse_line;
+use kapel_model::EnvValue;
 use std::collections::HashMap;
 
 const RUN_QUEUED: &str = "run_queued";
+const SESSION_INIT: &str = "session_init";
 
-/// Counts of `run_queued` events by (project, unit).
+/// What the journal remembers of the events so far.
 #[derive(Debug, Default)]
-pub(crate) struct Attempts {
+pub(crate) struct Stamps {
+    /// Counts of `run_queued` events by (project, unit).
     counts: HashMap<(String, String), u32>,
     /// Keys counted since the last `keep`, taken back by `undo`.
     unkept: Vec<(String, String)>,
+    /// Harness versions by (project, session).
+    versions: HashMap<(String, String), String>,
+    /// Keys given a version since the last `keep`, each with the version it had before.
+    replaced: Vec<((String, String), Option<String>)>,
 }
 
-impl Attempts {
-    /// Rebuilds the counts from the bytes of a journal; unreadable lines count nothing.
+impl Stamps {
+    /// Rebuilds the memory from the bytes of a journal; unreadable lines add nothing.
     pub(crate) fn from_journal(data: &[u8]) -> Self {
-        let mut attempts = Self::default();
+        let mut stamps = Self::default();
         for line in data.split(|b| *b == b'\n') {
             if let Ok((.., recorded)) = parse_line(line) {
-                attempts.count(recorded.event());
+                stamps.count(recorded.event());
+                stamps.learn(recorded.event());
             }
         }
-        attempts.keep();
-        attempts
+        stamps.keep();
+        stamps
+    }
+
+    /// Remembers the harness version a `session_init` event gives for its session.
+    fn learn(&mut self, event: &Event) {
+        if event.kind == SESSION_INIT
+            && let Some(session) = &event.who.session
+            && let Some(version) = event.data.as_ref().and_then(|d| d["version"].as_str())
+        {
+            let key = (event.project.clone(), session.clone());
+            let before = self.versions.insert(key.clone(), version.to_owned());
+            self.replaced.push((key, before));
+        }
+    }
+
+    /// Adds the known version of the session to a harness name that has none yet.
+    fn add_version(&self, event: &mut Event) {
+        if let Some(session) = &event.who.session
+            && let Some(EnvValue::Value(name)) = &mut event.who.env
+            && !name.contains(' ')
+            && let Some(version) = self.versions.get(&(event.project.clone(), session.clone()))
+        {
+            *name = format!("{name} {version}");
+        }
     }
 
     fn count(&mut self, event: &Event) {
@@ -37,8 +68,11 @@ impl Attempts {
         }
     }
 
-    /// Counts the event and sets its attempt, unless the writer already set one.
+    /// Takes the event into memory, then sets its harness version and, unless the writer already
+    /// set one, its attempt.
     pub(crate) fn stamp(&mut self, event: &mut Event) {
+        self.learn(event);
+        self.add_version(event);
         self.count(event);
         if let Some(unit) = &event.unit
             && event.attempt.is_none()
@@ -48,13 +82,21 @@ impl Attempts {
         }
     }
 
-    /// Makes the counts so far permanent.
+    /// Makes the memory so far permanent.
     pub(crate) fn keep(&mut self) {
         self.unkept.clear();
+        self.replaced.clear();
     }
 
-    /// Takes back what was counted since the last `keep`.
+    /// Takes back what was remembered since the last `keep`.
     pub(crate) fn undo(&mut self) {
+        // Newest first: the oldest earlier version is restored last.
+        for (key, before) in self.replaced.drain(..).rev() {
+            match before {
+                Some(version) => self.versions.insert(key, version),
+                None => self.versions.remove(&key),
+            };
+        }
         for key in self.unkept.drain(..) {
             if let Some(count) = self.counts.get_mut(&key) {
                 *count -= 1;
@@ -132,5 +174,77 @@ mod tests {
         j.commit_batch().unwrap();
         j.rollback_batch();
         assert_eq!(put(&mut j, "run_finished", "p", Some("U-1")), Some(2));
+    }
+
+    fn said(kind: &str, project: &str, session: &str, version: Option<&str>) -> Event {
+        let mut event = ev(kind, project, None);
+        event.who.session = Some(session.into());
+        event.who.env = Some(EnvValue::Value("harness".into()));
+        event.data = version.map(|v| serde_json::json!({"version": v}));
+        event
+    }
+
+    fn env_of(j: &mut Journal, event: Event) -> String {
+        match &j.append(event).unwrap().event().who.env {
+            Some(EnvValue::Value(name)) => name.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn later(j: &mut Journal, project: &str, session: &str) -> String {
+        env_of(j, said("k", project, session, None))
+    }
+
+    #[test]
+    fn version_is_added_to_the_session_init_and_later_events_only() {
+        let dir = TestDir::new("stamp", "version");
+        let mut j = Journal::open(&dir.join("j.jsonl")).unwrap();
+        assert_eq!(later(&mut j, "p", "s1"), "harness");
+        assert_eq!(
+            env_of(&mut j, said(SESSION_INIT, "p", "s1", Some("2.1"))),
+            "harness 2.1"
+        );
+        assert_eq!(later(&mut j, "p", "s1"), "harness 2.1");
+        let mut named = said("k", "p", "s1", None);
+        named.who.env = Some(EnvValue::Value("other 9".into()));
+        assert_eq!(env_of(&mut j, named), "other 9");
+        let out = crate::read::read_all(&dir.join("j.jsonl")).unwrap();
+        let first = &out.events[0].event().who.env;
+        assert_eq!(first, &Some(EnvValue::Value("harness".into())));
+    }
+
+    #[test]
+    fn version_survives_a_reopen() {
+        let dir = TestDir::new("stamp", "version-reopen");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        j.append(said(SESSION_INIT, "p", "s1", Some("2.1"))).unwrap();
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        assert_eq!(later(&mut j, "p", "s1"), "harness 2.1");
+    }
+
+    #[test]
+    fn other_sessions_and_projects_keep_the_bare_name() {
+        let dir = TestDir::new("stamp", "version-others");
+        let mut j = Journal::open(&dir.join("j.jsonl")).unwrap();
+        j.append(said(SESSION_INIT, "p", "s1", Some("2.1"))).unwrap();
+        assert_eq!(env_of(&mut j, said(SESSION_INIT, "p", "s2", None)), "harness");
+        assert_eq!(later(&mut j, "p", "s2"), "harness");
+        assert_eq!(later(&mut j, "q", "s1"), "harness");
+    }
+
+    #[test]
+    fn rolled_back_batch_restores_the_versions() {
+        let dir = TestDir::new("stamp", "version-rollback");
+        let mut j = Journal::open(&dir.join("j.jsonl")).unwrap();
+        j.append(said(SESSION_INIT, "p", "s1", Some("1"))).unwrap();
+        j.begin_batch();
+        j.append(said(SESSION_INIT, "p", "s1", Some("2"))).unwrap();
+        j.append(said(SESSION_INIT, "p", "s1", Some("3"))).unwrap();
+        j.append(said(SESSION_INIT, "p", "s2", Some("4"))).unwrap();
+        j.rollback_batch();
+        assert_eq!(later(&mut j, "p", "s1"), "harness 1");
+        assert_eq!(later(&mut j, "p", "s2"), "harness");
     }
 }
