@@ -198,6 +198,8 @@ impl FullRunner {
             unit: unit.clone(),
             change: String::new(),
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+            base: None,
+            prepared: Default::default(),
         };
         let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone());
         self.rolling = Some((unit, thread));

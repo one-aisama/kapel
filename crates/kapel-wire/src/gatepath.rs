@@ -32,13 +32,16 @@ pub enum GatePathError {
     #[error("{0}")]
     Change(#[from] UnitDiffError),
     #[error("{0}")]
+    Signs(#[from] codegate::SignsError),
+    #[error("{0}")]
     Core(#[from] CoreError),
     #[error("cannot record the settle: {0:?}")]
     Move(MoveRecordError),
 }
 
 /// Settles the unit by the mark of its commit over the required systems, made worse by the code
-/// checks of its real diff, size and formatting included; a diff that cannot be read settles nothing.
+/// checks of its real diff, size and formatting included; a diff or type signs that cannot be read
+/// settle nothing.
 pub fn settle_unit_gate(
     core: &mut Core,
     input: &GateInput,
@@ -51,7 +54,8 @@ pub fn settle_unit_gate(
     let required = required_systems(settings)?;
     let change = read_unit_change(input.repo, input.base, input.commit)?;
     let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
-    let findings = codegate::find_weakenings(&change);
+    let signs = codegate::project_signs(input.repo, input.base)?;
+    let findings = codegate::find_weakenings(&change, &signs);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let mut steps = codegate::code_steps(&findings, reviewed);
     steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
@@ -301,6 +305,42 @@ mod tests {
         unit.tip = commit(&unit.repo)?;
         assert_eq!(unit.gate(0)?.2, json!([FORMAT_STEP]));
         assert_eq!(unit.size_records(), ["format_off"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_sign_declared_at_the_base_is_red_even_when_the_unit_removes_it() -> Outcome {
+        let declared = "[[type_signs]]\nextension = \"rs\"\npattern = \"Box<dyn Any>\"\n";
+        for (name, at_base, at_tip) in [
+            ("sign-kept", Some(declared), Some(declared)),
+            ("sign-removed", Some(declared), None),
+            ("sign-none", None, None),
+        ] {
+            let mut unit = Unit::new(name)?;
+            let file = unit.repo.join(".kapel/project.toml");
+            std::fs::create_dir_all(unit.repo.join(".kapel"))?;
+            if let Some(text) = at_base {
+                std::fs::write(&file, text)?;
+                unit.base = commit(&unit.repo)?;
+            }
+            if at_base.is_some() && at_tip.is_none() {
+                std::fs::remove_file(&file)?;
+            }
+            std::fs::write(
+                unit.repo.join("lib.rs"),
+                "//! A unit.\npub fn added(_: Box<dyn Any>) {}\n",
+            )?;
+            unit.tip = commit(&unit.repo)?;
+            let failed = unit.gate(0)?.2;
+            let mut events = unit.core.events_after(0).iter().map(|r| r.event());
+            let types = events.find_map(|e| e.data.as_ref().filter(|d| d["step"] == "weakened types"));
+            let (exit, found, red) = match at_base {
+                Some(_) => (1, json!(["lib.rs:2 Box<dyn Any>"]), json!(["weakened types"])),
+                None => (0, json!([]), json!([])),
+            };
+            let expected = json!({"step": "weakened types", "exit": exit, "findings": found});
+            assert_eq!((types, failed), (Some(&expected), red), "{name}");
+        }
         Ok(())
     }
 

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -63,6 +63,8 @@ enum Command {
         project: PathBuf,
         journal: Option<PathBuf>,
     },
+    /// The terminal interface, with the arguments after `tui` for it to parse.
+    Tui(Vec<String>),
     /// Hidden: how `start` launches the core on Windows.
     Relay,
 }
@@ -73,6 +75,9 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     let name = rest.next();
     if name == Some("device") {
         return parse_device(rest);
+    }
+    if name == Some("tui") {
+        return Ok(Command::Tui(rest.map(String::from).collect()));
     }
     let step = if name == Some("step") {
         rest.next().map(String::from)
@@ -403,6 +408,13 @@ fn main() {
             device_connect(j, s, &id, &project)
         }),
         Command::Relay => relay().map_or(1, |()| 0),
+        Command::Tui(list) => kapel_tui::cli::main(&list).map_or_else(
+            |e| {
+                eprintln!("kapel tui: {e}");
+                1
+            },
+            |()| 0,
+        ),
         Command::Stop { socket } => match socket.or(default_socket) {
             Some(socket) => stop(&socket, &mut std::io::stdout()),
             None => {
@@ -417,7 +429,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::channel::is_socket;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -551,6 +562,13 @@ mod tests {
     }
 
     #[test]
+    fn tui_takes_the_remaining_arguments_as_they_are() {
+        let parsed = parse(&args(&["kapel", "tui", "--shot", "main", "80x24"]));
+        assert_eq!(parsed, Ok(Command::Tui(args(&["--shot", "main", "80x24"]))));
+        assert_eq!(parse(&args(&["kapel", "tui"])), Ok(Command::Tui(Vec::new())));
+    }
+
+    #[test]
     fn unix_paths_follow_the_xdg_variables_then_home() {
         let xdg = |k: &str| {
             (k == "XDG_DATA_HOME")
@@ -631,7 +649,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
-        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+        while UnixStream::connect(&socket).is_err() && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut out = Vec::new();
@@ -650,7 +668,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
-        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+        while UnixStream::connect(&socket).is_err() && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let query = r#"{"type":"page","query":{"query":"projects"}}"#;
@@ -671,7 +689,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
-        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+        while UnixStream::connect(&socket).is_err() && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), None);

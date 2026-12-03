@@ -97,6 +97,7 @@ fn an_archive_over_the_socket_ends_the_session_without_losing_it() -> R {
         rule: Box::new(|_| None),
         prompt: "go".into(),
         pin: None,
+        notes: Default::default(),
     })?;
     let live = pages(Some(&driver));
     let (path, stop, every) = (socket.clone(), served.1.clone(), Duration::from_millis(20));
