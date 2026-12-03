@@ -27,6 +27,11 @@ pub trait Harness {
     /// The plan was replaced: later requests are about units of this one (R-031).
     fn replan(&mut self, _plan: &PlanFile) {}
 
+    /// Whether no device can take a run of the unit with these needs now (R-067, R-068).
+    fn must_wait(&mut self, _unit: &str, _needs: &Requirements) -> bool {
+        false
+    }
+
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
 
@@ -203,6 +208,11 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             .any(|u| u.id != unit && u.deps.iter().any(|d| d == unit));
         let kind = if holds { RunKind::HoldsOtherWork } else { RunKind::Short };
         Ok((kind, needs))
+    }
+
+    fn must_wait(&mut self, unit: &str) -> bool {
+        let needs = self.needs(unit);
+        needs.is_ok_and(|(_, needs)| self.harness.must_wait(unit, &needs))
     }
 
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {

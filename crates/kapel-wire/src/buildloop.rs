@@ -108,6 +108,11 @@ pub enum StepOutcome {
         unit: String,
         reason: String,
     },
+    /// No device can take the unit's run yet: it waits in the run list (R-068).
+    Waiting {
+        unit: String,
+        run: RunId,
+    },
     Refused {
         unit: String,
         refusals: Vec<Refusal>,
@@ -504,6 +509,7 @@ fn start(
     Ok(match start_line(core, project, executor, &unit)? {
         LineStart::Started(run) => StepOutcome::Started { unit, run },
         LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
+        LineStart::Waiting(run) => StepOutcome::Waiting { unit, run },
     })
 }
 
