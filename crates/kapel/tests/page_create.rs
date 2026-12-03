@@ -7,6 +7,9 @@ use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::Event;
 use kapel_link::{Action, Link, NewProject, Query};
+use kapel_project::connections::project_connections;
+use kapel_project::projectfolders::project_folders;
+use kapel_system::connection::{Connection, added_event};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -59,7 +62,7 @@ fn create(name: &str, folder: &Path) -> Action {
     Action::CreateProject {
         project: NewProject {
             name: name.into(),
-            connection: "claude_code".into(),
+            connection: "conn-a".into(),
             device: "local".into(),
             folder: folder.display().to_string(),
             extra_connections: Vec::new(),
@@ -97,6 +100,12 @@ fn a_project_created_through_the_socket_gets_its_creation_session() -> R {
     let system = json!({"seq": 0, "kind": "system_created", "project": "sample", "who": {"role": "center", "session": "s1"},
         "data": {"system": "web", "content": content}});
     core.record(serde_json::from_value::<Event>(system)?)?;
+    core.record(added_event(&Connection {
+        name: "conn-a".into(),
+        harness: "claude_code".into(),
+        login: "work".into(),
+        device: "local".into(),
+    }))?;
     let options = ServeOptions {
         project: repo,
         config_text: "usage_assumed_percent = 10".into(),
@@ -132,6 +141,10 @@ fn a_project_created_through_the_socket_gets_its_creation_session() -> R {
             .filter(|e| e.project == project && e.kind == kind)
             .collect::<Vec<_>>()
     };
+    let listed = project_connections("fresh", core.events_after(0)).ok_or("no connections")?;
+    assert_eq!(listed.order(), ["conn-a"]);
+    let folders = project_folders("fresh", core.events_after(0)).ok_or("no folders")?;
+    assert_eq!(folders.primary.folder, chosen.display().to_string());
     let sessions = of("fresh", "session_created");
     assert_eq!(sessions.len(), 1);
     let data = sessions[0].data.as_ref().ok_or("no session data")?;
