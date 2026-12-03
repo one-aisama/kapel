@@ -327,7 +327,28 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => limits::change(core, project, name, *value, why, now_ms()),
-            Action::NewSession { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
+            Action::NewSession {
+                project,
+                device,
+                folder,
+                role,
+                model,
+                effort,
+                permissions,
+                message,
+            } => {
+                let texts = sessionactions::Texts {
+                    project,
+                    device,
+                    folder,
+                    role,
+                    model,
+                    effort,
+                    permissions,
+                    message,
+                };
+                sessionactions::start(core, live, texts)
+            }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
             Action::GiveWord {
                 project,
