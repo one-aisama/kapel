@@ -62,6 +62,13 @@ pub enum Action {
     DisconnectEnvironment {
         name: String,
     },
+    /// `login` is the owner's account label, never a secret value.
+    AddConnection {
+        name: String,
+        harness: String,
+        login: String,
+        device: String,
+    },
     ArchiveSystem {
         name: String,
     },
@@ -130,6 +137,12 @@ mod tests {
             Action::ReconnectDevice { device: s() },
             Action::ConnectEnvironment { name: s() },
             Action::DisconnectEnvironment { name: s() },
+            Action::AddConnection {
+                name: s(),
+                harness: s(),
+                login: s(),
+                device: s(),
+            },
             Action::ArchiveSystem { name: s() },
             Action::CopySystem {
                 source: s(),

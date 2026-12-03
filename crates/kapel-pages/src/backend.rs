@@ -2,8 +2,8 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, create, deviceactions, jobs, lifecycle, metrics, notices, projects, stepword, structure,
-    systemactions, tree, tuisettings,
+    answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, projects,
+    stepword, structure, systemactions, tree, tuisettings,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{Later, Pages, Refusal};
@@ -14,6 +14,7 @@ use kapel_link::{
 };
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
+use kapel_system::connection::Connection;
 
 /// Answers the page queries of the client link.
 pub struct Backend<L: Live> {
@@ -190,6 +191,21 @@ impl<L: Live> Pages for Backend<L> {
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::ConnectEnvironment { name } => deviceactions::connect_env(core, name),
             Action::DisconnectEnvironment { name } => deviceactions::disconnect_env(core, name),
+            Action::AddConnection {
+                name,
+                harness,
+                login,
+                device,
+            } => {
+                let [name, harness, login, device] = [name, harness, login, device].map(String::clone);
+                let connection = Connection {
+                    name,
+                    harness,
+                    login,
+                    device,
+                };
+                connectionactions::add(core, &connection)
+            }
             Action::ArchiveSystem { name } => systemactions::archive(core, name),
             Action::CopySystem {
                 source,
