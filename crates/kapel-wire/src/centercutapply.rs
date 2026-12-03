@@ -58,7 +58,7 @@ pub fn apply_cut(
 }
 
 /// How many of the project's cuts in a row led to the unit.
-fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
+pub(crate) fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
     let mut count = 0;
     // A cut is older than the cuts of its parts, so one pass from the newest event finds the line.
     let newest_first = events.iter().rev().map(Recorded::event);

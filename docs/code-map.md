@@ -450,6 +450,7 @@
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-wire/src/unitclone.rs` | The unit folder of an agent: a local clone on the unit branch (R-015, R-077). |
+| `crates/kapel-wire/src/unitcounter.rs` | The one failure counter of a unit across all gates, rebuilt from the journal with its settings (R-048, R-059, R-119). |
 | `crates/kapel-wire/src/unitdiff.rs` | The real diff of a unit, read from git (R-052, R-054). |
 | `crates/kapel-wire/src/unpinreplay.rs` | Journaled unpins are replayed onto a run list the caller built (R-137, R-099). |
 | `crates/kapel-wire/src/usageaction.rs` | What a system does at the usage threshold, set by the owner and folded from the journal (R-039). |
