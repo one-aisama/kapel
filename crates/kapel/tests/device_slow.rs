@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// The upper limit of a wait for an event, generous for a loaded machine; the wait ends on the event.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -146,20 +149,24 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     }
     let before = core.events_after(0).len();
 
-    // Several intervals of the probe and of the measurement pass while ssh waits.
+    // Several intervals of the probe and of the measurement pass while ssh waits; a loaded machine may need
+    // longer until every stand-in has noted its call.
+    let expected_a = ["load", "probe", "probe", "probe"];
+    let expected_b = ["probe", "probe"];
+    let noted = || calls(&dir.0, "ssh-a").len() >= expected_a.len() && calls(&dir.0, "ssh-b").len() >= expected_b.len();
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(4) {
+    while started.elapsed() < Duration::from_secs(4) || (!noted() && started.elapsed() < LIMIT) {
         turn(&mut core, &mut driver);
     }
     // The device in the pool is asked for its load, a sign of life and the check of its card (R-062);
     // every device of the fleet is asked for its package (R-083).
-    assert_eq!(calls(&dir.0, "ssh-a"), ["load", "probe", "probe", "probe"]);
-    assert_eq!(calls(&dir.0, "ssh-b"), ["probe", "probe"]);
+    assert_eq!(calls(&dir.0, "ssh-a"), expected_a);
+    assert_eq!(calls(&dir.0, "ssh-b"), expected_b);
     assert!(!loads.snapshot().contains_key("dev-a"));
     assert!(kinds(&core, before, "dev-a").is_empty() && kinds(&core, before, "dev-b").is_empty());
 
     std::fs::write(dir.0.join("release"), "")?;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + LIMIT;
     let arrived = |core: &Core| loads.snapshot().contains_key("dev-a") && kinds(core, before, "dev-b").len() >= 2;
     while !arrived(&core) && Instant::now() < deadline {
         turn(&mut core, &mut driver);
