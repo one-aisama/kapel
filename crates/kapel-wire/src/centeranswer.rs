@@ -25,6 +25,10 @@ Withdraw the unit; the reason is not blank:
 DECISION: withdraw
 {"reason":"another unit already does this"}
 
+The item of this unit duplicates another item of the plan; of is the id of the item to keep; both are not blank:
+DECISION: duplicate
+{"of":"P-2","reason":"both ask for the same parser"}
+
 Ask the owner: 2 or 3 options; recommended is the index of one, from 0. With "withdraw_item":true (the question is whether to withdraw the item) both may be left out:
 DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
@@ -79,6 +83,11 @@ pub enum Decision {
     Withdraw {
         reason: String,
     },
+    /// The item of the unit duplicates item `of` (R-032).
+    Duplicate {
+        of: String,
+        reason: String,
+    },
     /// The units of a plan item that has none (R-014).
     Compose {
         units: Vec<Part>,
@@ -125,6 +134,13 @@ struct Withdraw {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Duplicate {
+    of: String,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Answer {
     text: String,
 }
@@ -160,6 +176,13 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 reason: filled("reason", reason)?,
             })
         }
+        "DECISION: duplicate" => {
+            let Duplicate { of, reason } = object(rest)?;
+            Ok(Decision::Duplicate {
+                of: filled("of", of)?,
+                reason: filled("reason", reason)?,
+            })
+        }
         "DECISION: compose" => {
             let Compose { units } = object(rest)?;
             if units.is_empty() {
@@ -176,7 +199,7 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             })
         }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: compose`, `DECISION: ask` or `DECISION: answer`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask` or `DECISION: answer`, got `{other}`"
         )),
     }
 }
@@ -370,8 +393,18 @@ mod tests {
             assert!(got.is_ok(), "{pair:?}: {got:?}");
             read.push(pair[0]);
         }
-        let want = ["rework", "cut", "compose", "withdraw", "ask", "answer"].map(|v| format!("DECISION: {v}"));
+        let want =
+            ["rework", "cut", "compose", "withdraw", "duplicate", "ask", "answer"].map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn a_duplicate_is_read_and_a_blank_one_refused() {
+        let (of, reason) = ("P-2".to_string(), "same".to_string());
+        let text = "DECISION: duplicate\n{\"of\":\"P-2\",\"reason\":\"same\"}";
+        assert_eq!(parse_decision(text), Ok(Decision::Duplicate { of, reason }));
+        refused(&[&text.replace("P-2", " ")], "of is blank");
+        refused(&[&text.replace("same", "")], "reason is blank");
     }
 
     #[test]

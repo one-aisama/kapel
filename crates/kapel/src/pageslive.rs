@@ -246,7 +246,7 @@ impl Live for HostLive {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         };
         let files = load_project(folder).map_err(Refusal::Refused)?;
-        answer_version(core, &files.file, version).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, &files.plan, version).map_err(Refusal::Refused)?;
         Ok(())
     }
 

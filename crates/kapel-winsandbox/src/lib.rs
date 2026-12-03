@@ -1,5 +1,8 @@
 //! Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133).
 
+pub mod cmdline;
+#[cfg(windows)]
+pub mod job;
 #[cfg(windows)]
 pub mod sid;
 #[cfg(windows)]
