@@ -47,6 +47,14 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("device_loss_retries", 2),
     // Seconds between two checks of the card of a device in the pool (R-062).
     ("device_check_secs", 3600),
+    // Most sub-centers working at once (R-016).
+    ("max_subcenters", 2),
+    // Line runs after which a sub-center ends with its report (R-016).
+    ("subcenter_line_cap", 15),
+    // Seconds the prompt cache of a waiting session lives before it expires (R-091).
+    ("cache_ttl_secs", 3600),
+    // Identical recorded answers of the center to one signal kind that make it a script (R-091).
+    ("script_after_repeats", 3),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
@@ -339,6 +347,21 @@ mod tests {
             assert_eq!(s.get(name), Some(value + 1), "{name}");
         }
         assert_eq!(s.history().len(), want.len());
+    }
+
+    #[test]
+    fn subcenter_wake_and_script_defaults() {
+        let want = [
+            ("max_subcenters", 2),
+            ("subcenter_line_cap", 15),
+            ("cache_ttl_secs", 3600),
+            ("script_after_repeats", 3),
+        ];
+        let s = Settings::default();
+        for (name, value) in want {
+            assert_eq!(Settings::default_of(name), Some(value), "{name}");
+            assert_eq!(s.get(name), Some(value), "{name}");
+        }
     }
 
     #[test]
