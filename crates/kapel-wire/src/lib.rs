@@ -24,6 +24,7 @@ pub mod connlimit;
 pub mod counter;
 pub mod creationstart;
 pub mod device;
+pub mod deviceplaces;
 pub mod devicewithdraw;
 pub mod diffcheck;
 pub mod envjournal;
