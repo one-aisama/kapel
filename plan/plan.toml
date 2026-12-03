@@ -19045,7 +19045,7 @@ what = """R-141 check: with two stand-in connections the first reports its limit
 id = "U-1680"
 item = "P-056"
 title = "kapel-wire: sessions that went silent past a threshold"
-deps = ["U-1679"]
+deps = ["U-1923"]
 files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -21582,3 +21582,25 @@ files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/feed.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-077, R-053, R-005. By reading the code of the live check: serve --device with a required Windows system asks for a device although the pinned one is Windows, because only LocalFeed::with_fleet gives the gates their devices (reviews.set_fleet) and remoteserve::wire uses with_remote alone for a pinned device. Give the gates the pinned device too (the hand-in is still read from the pinned repository). Test that fails today: through wire with a pinned Windows stand-in and a required windows system the system gate finds the device instead of asking for one."""
+
+# ---------- cut of U-1679 by the center: over the size limit. U-1679 dropped; its draft is on unit/U-1679.
+
+[[unit]]
+id = "U-1922"
+item = "P-056"
+title = "The desk hands an open center call over when its connection runs out"
+deps = ["U-1678"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-141. centerdesk.rs advance: while a call is open, if kapel_wire::centerturn::center_turn says Start (the open session's connection is limited) close that host session, forget the call, record session_dropped with reason connection limit and launch the successor for the same case with the hand-over text, linked to the open one; if it says Wait close it and leave the case open without recording a give-up. The late Closed event of the old session must not give up the new call. Take the product code of the draft only; the end-to-end test is the next unit."""
+
+[[unit]]
+id = "U-1923"
+item = "P-056"
+title = "Served program: the central session moves to the next connection when its limit runs out"
+deps = ["U-1922"]
+files = ["crates/kapel/tests/center_rotation.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-141 check: with two stand-in connections the first reports its limit reached; a central session starts on the second, the first is finished and the journal links the two. New test crates/kapel/tests/center_rotation.rs through build_driver with a stand-in claude that keeps the first center turn open after printing a rejected rate_limit_event: the second central session is created on the second connection, the first is dropped, center_handover links them. Keep the file within the limit."""
