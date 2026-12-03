@@ -50,7 +50,7 @@ pub use decision::{
 };
 pub use folderrule::{RootInFolder, check_folder_on};
 pub use guarded::decide_guarded;
-pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
+pub use hardguard::{Launch, SessionExtras, answer_hook, guard_hooks, session_rule, session_rule_with};
 pub use launchargs::launch_args;
 pub use note::{Note, Notes};
 pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, answer_for, answer_open};

@@ -2,15 +2,16 @@
 a passing verdict on that same commit gets in. The merge and the full gate run in a separate merge worktree; main moves
 only by a fast-forward to a merged commit whose full gate is green (done = merged and the full run is green). An
 interrupted merge leaves main untouched.
-Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 4), merges them
+Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 6), merges them
 one after another after X (a unit that conflicts is left out) and runs one full gate on the batch tip. A red batch
 leaves main untouched and X is merged again alone, so X gets its own outcome as before; the others stay running."""
 import os
+import re
 import subprocess
 
 from . import codemap, gate, journal, plan, store
 
-BATCH_SIZE = 4
+BATCH_SIZE = 6  # 4 while the queue was about 15 units long (2026-12-03)
 
 
 def git(*a, check=True, cwd=None):
@@ -70,8 +71,10 @@ def run(unit, tries=18, batch_size=None):
     if outcome == "batch_red":
         heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
-        if outcome in ("green", "red"):  # green alone: one of the others broke the batch; red alone: this unit did
-            journal.append("merge_suspect", unit=unit, heads=heads if outcome == "green" else [head])
+        # Every other unit of a red batch rides no more (it lands by its own merge); red alone: this unit too. Marking
+        # only the one that was red alone let a second bad unit spoil the next batch (U-1478, 2026-12-03).
+        if outcome in ("green", "red"):
+            journal.append("merge_suspect", unit=unit, heads=heads + ([head] if outcome == "red" else []))
     return outcome, why
 
 
@@ -95,11 +98,8 @@ def attempt(unit, extra, root, tries):
                 journal.append("merge", unit=unit, outcome="red", cause="conflict with main", commit=head_of(unit))
                 return "red", "conflict with main: for the center"
         tip = git("rev-parse", "HEAD")
-        if len(merged) == 1:
-            outcome, _ = gate.run(unit, who="program", tries=tries)
-        else:
-            checks = list(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c))
-            outcome, _ = gate.run(unit, who="program", tries=tries, check=" && ".join(checks), size=False)
+        checks = " && ".join(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c and not repeated(c)))
+        outcome, _ = gate.run(unit, who="program", tries=tries, check=checks, size=len(merged) == 1)
     finally:
         os.chdir(here)
     if outcome != "green":
@@ -121,6 +121,13 @@ def attempt(unit, extra, root, tries):
         journal.append("status", unit=u, status="done", commit=c, who="program")
     also = f" (batch with {' '.join(u for u in merged if u != unit)})" if len(merged) > 1 else ""
     return "green", f"done: {tip[:10]}{also}"
+
+
+def repeated(check):
+    """True for a unit check that the full run of the merge runs anyway: `cargo test -p <crate>` with a name filter, one
+    test file (--test) or the library tests (--lib). The unit's own gate ran it on the branch head, so a missing test
+    file is found there. One such check in a batch repeated the tests of all its units (212 s of a 7-minute merge)."""
+    return gate.covered_by_workspace_tests(re.sub(r" --(?:lib|test [A-Za-z0-9_-]+)(?= |$)", "", check))
 
 
 def merge_one(unit):
