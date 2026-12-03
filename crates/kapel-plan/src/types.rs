@@ -73,6 +73,9 @@ pub struct Unit {
     pub contract: Option<String>,
     #[serde(default)]
     pub size_limit: Option<u32>,
+    /// What a run of the unit needs, as a JSON object text; not validated here (R-065).
+    #[serde(default)]
+    pub needs: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -173,6 +176,14 @@ unit = [
             (s.review_fix_tolerance, s.cut_target_lines, s.small_review_lines),
             (5, 80, 25)
         );
+    }
+
+    #[test]
+    fn unit_needs_field() {
+        let text = PLAN.replace("size = 50,", r#"size = 50, needs = '{"os":"windows"}',"#);
+        let p = parse_plan(&text).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.units[0].needs.as_deref(), Some(r#"{"os":"windows"}"#));
+        assert_eq!(p.units[1].needs, None);
     }
 
     #[test]

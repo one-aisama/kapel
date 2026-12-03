@@ -55,6 +55,7 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
         cut: if i == 0 { CutKind::default() } else { CutKind::Chained },
         contract: None,
         size_limit: None,
+        needs: part.needs,
     });
     units.splice(at..at, finer);
 }

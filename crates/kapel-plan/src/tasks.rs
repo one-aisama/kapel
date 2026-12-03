@@ -112,6 +112,7 @@ mod tests {
             cut: CutKind::Vertical,
             contract: None,
             size_limit: None,
+            needs: None,
         }
     }
 

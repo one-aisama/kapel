@@ -12,6 +12,7 @@ DECISION: rework
 {"note":"keep the old function and fix its bounds check"}
 
 Cut the unit finer: 2 or more parts; each has a title, what, one or more files, a check and a size (estimated added lines of code and tests, above 0, not above the cut target):
+A part may also state needs, a string holding a JSON object with the fields os, programs (a list) and min_memory_mb, and device only if a specific one is required, for example "needs":"{\"os\":\"windows\"}".
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
@@ -34,6 +35,9 @@ pub struct Part {
     /// Estimated added lines of code and tests.
     pub size: u32,
     pub check: String,
+    /// What a run of the part needs, as a JSON object text (R-065).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
 }
 
 /// What the center decided about a unit that waits for it.
@@ -228,6 +232,7 @@ mod tests {
             files: vec!["a.rs".to_string()],
             size,
             check: "cargo test".to_string(),
+            needs: None,
         }
     }
 
