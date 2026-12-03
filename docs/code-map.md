@@ -464,7 +464,7 @@
 | `crates/kapel-wire/src/mergewindow.rs` | The size of the merge check window, folded from the journal (R-074, R-106). |
 | `crates/kapel-wire/src/metricsreport.rs` | Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105). |
 | `crates/kapel-wire/src/newprojectrecord.rs` | A finished new-project draft recorded in one batch, for now only its registration by the owner (R-142). |
-| `crates/kapel-wire/src/outcomeview.rs` | The plan with overridden titles and the removed items that have an outcome restored (R-043, R-044). |
+| `crates/kapel-wire/src/outcomeview.rs` | What item outcomes change: titles, restored removed items, and the items held back from give-out (R-043, R-044). |
 | `crates/kapel-wire/src/outlinecheck.rs` | Records whether the plan is detailed for the near wave only and gives the findings as text (R-034). |
 | `crates/kapel-wire/src/owneritems.rs` | Plan items the program adds from the owner's input, recorded as plan changes and read back (R-033, R-081, R-031). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |

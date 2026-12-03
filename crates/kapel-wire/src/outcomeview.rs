@@ -1,26 +1,40 @@
-//! The plan with overridden titles and the removed items that have an outcome restored (R-043, R-044).
+//! What item outcomes change: titles, restored removed items, and the items held back from give-out (R-043, R-044).
 
 use crate::planrebuild::last_entry_of;
 use kapel_journal::Recorded;
 use kapel_plan::{ItemOutcome, PlanFile};
 use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The item, outcome and data of each readable outcome of the project, in journal order.
+fn outcomes<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = (&'a str, ItemOutcome, &'a Value)> {
+    let events = events.iter().map(Recorded::event);
+    let own = events.filter(move |e| e.kind == "item_outcome" && e.project == project);
+    own.filter_map(|e| {
+        let data = e.data.as_ref()?;
+        let outcome = ItemOutcome::deserialize(&data["outcome"]).ok()?;
+        Some((data["item"].as_str()?, outcome, data))
+    })
+}
+
+/// The items of the project whose latest outcome is defer or withdraw (R-043, R-044).
+pub fn held(events: &[Recorded], project: &str) -> BTreeSet<String> {
+    let latest: BTreeMap<&str, ItemOutcome> = outcomes(events, project).map(|(id, o, _)| (id, o)).collect();
+    let stopped = latest
+        .into_iter()
+        .filter(|(_, o)| matches!(o, ItemOutcome::Defer | ItemOutcome::Withdraw));
+    stopped.map(|(id, _)| id.to_string()).collect()
+}
 
 /// The plan with each overridden item of the project under its latest new title (units keep theirs), and
 /// with every withdrawn, deferred or overridden item that it lacks restored with its units from the journal.
 pub fn with_outcomes(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     let mut view = plan.clone();
-    let own = events.iter().map(Recorded::event);
-    for event in own.filter(|e| e.kind == "item_outcome" && e.project == project) {
-        let Some(data) = event.data.as_ref() else {
+    for (id, outcome, data) in outcomes(events, project) {
+        if matches!(outcome, ItemOutcome::Continue | ItemOutcome::CutFiner) {
             continue;
-        };
-        let outcome = ItemOutcome::deserialize(&data["outcome"]);
-        let Ok(outcome @ (ItemOutcome::Withdraw | ItemOutcome::Defer | ItemOutcome::Override)) = outcome else {
-            continue;
-        };
-        let Some(id) = data["item"].as_str() else {
-            continue;
-        };
+        }
         if !view.items.iter().any(|i| i.id == id)
             && let Some((item, mut units)) = last_entry_of(events, project, id)
         {
@@ -43,13 +57,17 @@ pub fn with_outcomes(plan: &PlanFile, events: &[Recorded], project: &str) -> Pla
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::giveout::GiveOutInputs;
     use crate::itemoutcome::{OutcomeAsk, record};
+    use crate::pick::{LoopContext, give_out_ready, statuses};
     use crate::planjournal::record_plan_file;
     use crate::planview::view;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_model::Role;
-    use kapel_plan::parse_plan;
+    use kapel_metrics::settings::Settings;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::{MoveProof, UsageReading, parse_plan};
     use serde_json::json;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -59,6 +77,60 @@ wave = 1
 item = [{ id = "P-1", title = "First", parent = ["R-1"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "One", files = ["a.rs"], size = 50, check = "c", what = "w" }]
 "#;
+
+    #[test]
+    fn a_deferred_item_is_not_given_out_until_it_continues() -> R {
+        let dir = TestDir::new("outcomeview", "defer")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        // U-2 belongs to another item and shares a file with the earlier U-1.
+        let text = PLAN
+            .replace("wave = 1 }]", "wave = 1 }, { id = \"P-2\", title = \"t\", parent = [\"R-1\"], wave = 1 }]")
+            .replace(
+                "what = \"w\" }]",
+                "what = \"w\" }, { id = \"U-2\", item = \"P-2\", title = \"Two\", files = [\"a.rs\"], size = 50, check = \"c\", what = \"w\" }]",
+            );
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "p",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let outcome = |core: &mut Core, outcome| {
+            let ask = OutcomeAsk {
+                item: "P-1",
+                outcome,
+                reason: "why",
+                new_title: None,
+            };
+            record(core, "p", &plan, &ask, Role::Center, "s-1").map_err(|e| format!("{e:?}"))
+        };
+        let give_out = |core: &mut Core| {
+            let picked = give_out_ready(core, &ctx, UsageReading { percent: 10 });
+            picked.map(|p| p.unit).map_err(|e| format!("{e:?}"))
+        };
+        outcome(&mut core, ItemOutcome::Defer)?;
+        assert_eq!(give_out(&mut core)?.as_deref(), Some("U-2"));
+        assert_eq!(statuses(&core, "p")["U-1"], UnitStatus::InList);
+        let proof = MoveProof {
+            merged: true,
+            full_run_green: true,
+        };
+        use UnitStatus::{AtGate, Done, InMergeQueue, Merged};
+        for to in [AtGate, InMergeQueue, Merged, Done] {
+            record_move_in(&mut core, "p", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        assert_eq!(give_out(&mut core)?, None);
+        outcome(&mut core, ItemOutcome::Continue)?;
+        assert_eq!(give_out(&mut core)?.as_deref(), Some("U-1"));
+        Ok(())
+    }
 
     #[test]
     fn an_override_shows_the_latest_title_and_another_project_is_untouched() -> R {
