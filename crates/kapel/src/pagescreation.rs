@@ -3,6 +3,7 @@
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
@@ -57,7 +58,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
             name: new.system.clone(),
             package_version: registration.package.version.0.to_string(),
         },
-        number: format!("creation-{seq}"),
+        number: next_name(&format!("creation-{seq}"), events),
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
     };
@@ -241,7 +242,9 @@ cat > /dev/null
         assert!(!dir.0.join("none").exists());
         let started = creation_start(&parts, core.events_after(0), &new)?;
         let record = &started.record;
-        assert_eq!(record.number, format!("creation-{seq}"));
+        assert!(record.number.starts_with(&format!("creation-{seq}")));
+        let again = creation_start(&parts, core.events_after(0), &new)?;
+        assert_ne!(again.record.number, record.number);
         assert_eq!(record.role, Role::Center);
         assert_eq!(record.folder, new.folder);
         assert_eq!(record.model, "model-c");
