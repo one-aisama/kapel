@@ -1,4 +1,86 @@
 //! Data and actions of the devices (R-125).
 
+use crate::data::Refusal;
+
+/// A connected device.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub os: String,
+    pub address: String,
+    pub user: String,
+    pub key_path: String,
+    /// Slots taken by active jobs.
+    pub busy: usize,
+    pub slots: usize,
+    pub mem_used_gb: u32,
+    pub mem_total_gb: u32,
+    pub cpu_percent: u32,
+    /// The programs found on the device.
+    pub programs: Vec<String>,
+    /// The names of the projects that use the device.
+    pub projects: Vec<String>,
+    pub withdrawn: bool,
+}
+
+/// What is entered to connect a device.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct DeviceDraft {
+    pub name: String,
+    pub address: String,
+    pub user: String,
+    /// Path of the key file, never the key itself.
+    pub key: String,
+    pub work_folder: String,
+}
+
+/// What a check of a draft found on the device.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DeviceCheck {
+    pub os: String,
+    pub memory: String,
+    pub processor: String,
+    /// Each needed program by name, and whether it was found.
+    pub programs: Vec<(String, bool)>,
+}
+
 /// What the devices reads and does.
-pub trait DeviceSource {}
+pub trait DeviceSource {
+    /// All devices the source knows.
+    fn devices(&self) -> Vec<DeviceInfo> {
+        Vec::new()
+    }
+
+    /// Withdraws the device with this name; gives the number of jobs moved off it.
+    fn withdraw_device(&mut self, _name: &str) -> Result<usize, Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Looks at the device a draft describes without connecting it.
+    fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Connects the device a draft describes.
+    fn connect_device(&mut self, _draft: &DeviceDraft) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Empty;
+    impl DeviceSource for Empty {}
+
+    #[test]
+    fn a_source_without_devices_lists_none_and_refuses_actions() {
+        let mut source = Empty;
+        let draft = DeviceDraft::default();
+        assert!(source.devices().is_empty());
+        assert_eq!(source.withdraw_device("builder"), Err(Refusal::Unavailable));
+        assert_eq!(source.check_device(&draft), Err(Refusal::Unavailable));
+        assert_eq!(source.connect_device(&draft), Err(Refusal::Unavailable));
+    }
+}
