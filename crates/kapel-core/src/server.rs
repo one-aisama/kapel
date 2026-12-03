@@ -4,7 +4,7 @@ use crate::channel::{self, UnixListener, UnixStream};
 use crate::codec::encode_line;
 use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
-use crate::handler::{Session, pending_events, respond_line_with};
+use crate::handler::{Answer, Session, answer_line, later_lines, pending_events};
 use crate::pages::{NoPages, Pages};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
@@ -69,22 +69,25 @@ fn serve_client(
             Err(e) if timed_out(&e) => (false, true),
             Err(e) => return Err(e),
         };
-        let mut lines = Vec::new();
-        {
+        let mut answer = Answer::Now(Vec::new());
+        if complete {
+            let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
+            // Lock order: always the core first, then the hook.
             let mut core = core.lock().map_err(busy)?;
-            if complete {
-                let text = std::str::from_utf8(&line).unwrap_or("invalid utf-8\n");
-                // Lock order: always the core first, then the hook.
-                let mut pages = pages.lock().map_err(busy)?;
-                lines = respond_line_with(&mut core, &mut session, text, pages.as_mut());
-                line.clear();
-            }
-            lines.extend(
-                pending_events(&core, &mut session)
-                    .iter()
-                    .filter_map(|r| encode_line(r).ok()),
-            );
+            let mut pages = pages.lock().map_err(busy)?;
+            answer = answer_line(&mut core, &mut session, text, pages.as_mut());
+            line.clear();
         }
+        // A slow page runs here, with both locks released.
+        let mut lines = match answer {
+            Answer::Now(lines) => lines,
+            Answer::Later(later) => later_lines(later),
+        };
+        lines.extend(
+            pending_events(&*core.lock().map_err(busy)?, &mut session)
+                .iter()
+                .filter_map(|r| encode_line(r).ok()),
+        );
         let sent = send(&mut out, &lines);
         // Also after a failed write: the command is already recorded.
         if session.stop_requested {
@@ -208,7 +211,10 @@ mod tests {
     use super::*;
     use crate::core::TmpDir;
     use crate::failures::guard_crashed;
-    use std::sync::mpsc::{Receiver, channel as queue};
+    use crate::pages::{Later, Refusal};
+    use crate::protocol::Request;
+    use kapel_link::{Action, Done, Page, Query};
+    use std::sync::mpsc::{Receiver, Sender, channel as queue};
     use std::thread::JoinHandle;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -490,6 +496,60 @@ mod tests {
         for client in clients {
             assert_eq!(client.join().map_err(|_| "client panicked")??.len(), 2);
         }
+        finish(live)
+    }
+
+    /// Its projects page is slow: it reports that it runs and waits for the release. Other pages are answered at once.
+    struct Slow(Sender<()>, Option<Receiver<()>>);
+
+    impl Pages for Slow {
+        fn page(&mut self, _core: &mut Core, _query: &Query) -> Result<Page, Refusal> {
+            Ok(Page::Sessions(Vec::new()))
+        }
+
+        fn act(&mut self, _core: &mut Core, _action: &Action) -> Result<Done, Refusal> {
+            Err(Refusal::Refused("no".to_string()))
+        }
+
+        fn page_later(&mut self, _core: &mut Core, query: &Query) -> Option<Later> {
+            if *query != Query::Projects {
+                return None;
+            }
+            let (running, release) = (self.0.clone(), self.1.take()?);
+            Some(Box::new(move || {
+                let failed = |e: &dyn std::fmt::Display| Refusal::Refused(e.to_string());
+                running.send(()).map_err(|e| failed(&e))?;
+                release.recv_timeout(WAIT).map_err(|e| failed(&e))?;
+                Ok(Page::Projects(Vec::new()))
+            }))
+        }
+    }
+
+    #[test]
+    fn a_slow_page_holds_neither_the_ticks_nor_other_clients() -> R {
+        let ((running, runs), (release, released)) = (queue(), queue());
+        let (sent, ticks) = queue();
+        let tick = move |_: &mut Core| {
+            // The test may have stopped listening.
+            sent.send(()).ok();
+        };
+        let pages = Box::new(Slow(running, Some(released)));
+        let every = Duration::from_millis(30);
+        let live = start_with("slow", move |c, s, t| serve_pages(c, s, t, every, tick, pages))?;
+        let projects = serde_json::to_string(&Request::Page { query: Query::Projects })?;
+        let other = serde_json::to_string(&Request::Page { query: Query::Sessions })?;
+        let socket = live.1.clone();
+        let slow = std::thread::spawn(move || request(&socket, &projects, WAIT));
+        runs.recv_timeout(WAIT)?;
+        while ticks.try_recv().is_ok() {}
+        ticks.recv_timeout(WAIT)?;
+        ticks.recv_timeout(WAIT)?;
+        assert!(request(&live.1, STATE, WAIT)?[1].contains("U-1"));
+        assert!(request(&live.1, &other, WAIT)?[1].contains("\"sessions\""));
+        assert!(!slow.is_finished());
+        release.send(())?;
+        let lines = slow.join().map_err(|_| "client panicked")??;
+        assert!(lines.len() == 2 && lines[1].contains("\"projects\""), "{lines:?}");
         finish(live)
     }
 }
