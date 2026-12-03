@@ -1,5 +1,6 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
+use crate::counter::record_counter;
 use crate::counteract::counteract;
 use crate::gated::{end_run, gated, no_hand_in};
 use crate::gatepath::{GateInput, GatePathError};
@@ -311,7 +312,7 @@ pub fn step(
             admitted,
             codemap_built,
         } => outcomes.extend(core.batch(|core| merge(core, ctx.project, &admitted, codemap_built))?),
-        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, ctx.project, &failed))?),
+        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, ctx, &failed))?),
         Signal::FullRun { unit, green } => {
             outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
         }
@@ -384,12 +385,14 @@ fn keep_out_of_queue(core: &mut Core, project: &str, settled: StepOutcome) -> Re
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
-fn merge_failed(core: &mut Core, project: &str, failed: &Failed) -> Result<StepOutcome, LoopError> {
+fn merge_failed(core: &mut Core, ctx: &LoopContext, failed: &Failed) -> Result<StepOutcome, LoopError> {
+    let project = ctx.project;
     let unit = failed.removed.unit.clone();
     if !is_queued(core.events_after(0), project, &unit) {
         return Err(LoopError::NotQueued(unit));
     }
     apply_merge_failure(core, project, failed, &starters(core.events_after(0), project))?;
+    record_counter(core, project, &unit, ctx.settings)?;
     if is_queued(core.events_after(0), project, &unit) {
         let proof = MoveProof {
             merged: false,
@@ -519,6 +522,8 @@ fn start(
 pub(crate) mod tests {
     use super::*;
     use crate::active::active_now;
+    use crate::centercase::{Case, CaseKind};
+    use crate::centerfacts::case_prompt;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
     use crate::settingslog::change_setting;
@@ -542,6 +547,7 @@ pub(crate) mod tests {
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use kapel_system::system::System;
+    use serde_json::json;
 
     pub(crate) const PLAN: &str = r#"
         wave = 1
@@ -934,12 +940,12 @@ pub(crate) mod tests {
             verdict: verdict.map_err(|e| format!("{e:?}"))?,
             tip,
         };
-        send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+        send(&mut core, worked.clone()).map_err(|e| format!("{e:?}"))?;
         let recorded = core.events_after(0).len();
         let early = send(&mut core, Signal::Rework { unit: "U-1".into() });
         assert!(matches!(early, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(core.events_after(0).len(), recorded);
-        let done = send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
+        let done = send(&mut core, failed.clone()).map_err(|e| format!("{e:?}"))?;
         assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
         let events = core.events_after(0);
         assert_eq!(
@@ -954,6 +960,23 @@ pub(crate) mod tests {
         let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
         let unit = "U-1".to_string();
         assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);
+        send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+        send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0);
+        let counted = events.iter().map(Recorded::event).filter(|e| e.kind == "unit_counter");
+        let counted: Vec<_> = counted.map(|e| (e.unit.as_deref(), e.data.clone())).collect();
+        let [first, second] = [1, 2].map(|n| json!({"failures": n, "action": "continue"}));
+        assert_eq!(
+            counted,
+            [(Some("U-1"), Some(first)), (Some("U-1"), Some(second.clone()))]
+        );
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::RolledBack,
+            seq: 1,
+        };
+        let facts = case_prompt(events, "demo", &plan, &case, &[], "/code");
+        assert!(facts.contains(&format!("unit_counter {second}\n")));
         Ok(())
     }
 

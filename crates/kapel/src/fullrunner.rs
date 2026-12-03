@@ -9,7 +9,9 @@ use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_model::RunOutcome;
 use kapel_runs::local::GateRun;
 use kapel_wire::buildloop::Signal;
-use kapel_wire::fullrun::{FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken};
+use kapel_wire::fullrun::{
+    FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
+};
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
@@ -85,7 +87,8 @@ impl FullRunner {
     }
 
     /// Takes the open red one step further: bisection, then the rollback of the guilty unit. A failed
-    /// step is journaled and printed, and the red stays open, so the merge queue stays stopped.
+    /// step is journaled and printed, and the red stays open, so the merge queue stays stopped. A red
+    /// that does not reproduce is resolved instead, once per head.
     fn red(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns) {
         let data = runs.open_red.as_ref().and_then(|red| red.data.as_ref());
         let number = data.and_then(|data| data["number"].as_u64()).unwrap_or_default();
@@ -114,6 +117,13 @@ impl FullRunner {
                 return;
             }
             let found = thread.join().map_err(|_| "the bisect thread panicked".to_owned());
+            let head = data.and_then(|data| data["head"].as_str()).unwrap_or_default();
+            if matches!(found, Ok(Err(BisectError::NotReproducible))) && !runs.unreproduced.iter().any(|h| h == head) {
+                if let Err(error) = snapshot_unreproduced(core, &parts.project.name, number, head) {
+                    eprintln!("kapel: an event is not recorded: {error}");
+                }
+                return;
+            }
             match found.and_then(|found| found.map_err(|error| format!("{error:?}"))) {
                 Ok(guilty) => self.roll_back(core, parts, runs, number, guilty),
                 Err(why) => {
@@ -306,14 +316,46 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_bisection_leaves_the_queue_stopped_and_is_tried_once() -> Outcome {
-        let (_temp, parts, mut core, mut runner) = red("fullred-failed", "true", false, "snapshot_bisect_failed")?;
+    fn a_red_that_does_not_reproduce_is_resolved_and_the_next_full_run_marks_the_units() -> Outcome {
+        let (temp, parts, mut core, mut runner) = red("fullred-flaky", "true", false, "snapshot_unreproduced")?;
+        assert!(fold(&core, &parts.project.name).open_red.is_none());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        let head = temp.git(&["rev-parse", "main"])?;
+        assert_eq!(fold(&core, &parts.project.name).last_green_head, Some(head));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_red_of_the_same_head_that_does_not_reproduce_keeps_the_queue_stopped() -> Outcome {
+        let (temp, parts, mut core, mut runner) = red("fullred-twice", "true", false, "snapshot_unreproduced")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_red(&mut core, &parts.project.name, 2, &head, &["U-1".to_owned()])?;
+        let failed = |core: &Core| {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            events.find(|e| e.kind == "snapshot_bisect_failed").cloned()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while failed(&core).is_none() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let data = failed(&core)
+            .and_then(|event| event.data)
+            .ok_or("no snapshot_bisect_failed")?;
+        assert_eq!(
+            (&data["snapshot"], &data["reason"]),
+            (&json!(2), &json!("NotReproducible"))
+        );
         let written = core.events_after(0).len();
         assert!(runner.advance(&mut core, &parts).is_empty());
-        assert!(runner.bisecting.is_none() && runner.rolling.is_none());
+        assert!(runner.going.is_none() && runner.bisecting.is_none());
         assert_eq!(core.events_after(0).len(), written);
-        let last = core.events_after(0).last().map(|r| r.event().kind.as_str());
-        assert_eq!(last, Some("snapshot_bisect_failed"));
         assert!(fold(&core, &parts.project.name).open_red.is_some());
         Ok(())
     }
