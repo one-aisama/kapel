@@ -121,7 +121,7 @@ fn a_device_of_the_processes_page_is_withdrawn_and_reconnected_through_the_socke
         name: "far".into(),
         state: "in_pool".into(),
         busy: Some(1),
-        places: None,
+        places: Some(8),
         memory_used_mb: None,
         memory_total_mb: Some(4096),
         cpu_percent: None,
