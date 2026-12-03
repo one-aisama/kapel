@@ -16714,7 +16714,7 @@ what = """R-120: new src/live/devices.rs: ProcessSource of Live from Query::Proc
 id = "U-1458"
 item = "P-038"
 title = "TUI live connections and systems"
-deps = ["U-1457", "U-1412", "U-1418"]
+deps = ["U-1932", "U-1412", "U-1418"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -18804,7 +18804,7 @@ what = """R-047, R-021. The owner has no action to withdraw a unit. Add Action::
 id = "U-1657"
 item = "P-050"
 title = "kapel serve closes the git branch and the sessions of a withdrawn unit"
-deps = ["U-1656"]
+deps = ["U-1929"]
 files = ["crates/kapel/src/dropped.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -18824,7 +18824,7 @@ what = """R-047. New integration test (Unix) through the real binary, following 
 id = "U-1659"
 item = "P-050"
 title = "Owner action: a remark about the product becomes a plan item"
-deps = ["U-1656"]
+deps = ["U-1929"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -19045,7 +19045,7 @@ what = """R-141 check: with two stand-in connections the first reports its limit
 id = "U-1680"
 item = "P-056"
 title = "kapel-wire: sessions that went silent past a threshold"
-deps = ["U-1679"]
+deps = ["U-1923"]
 files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -19055,7 +19055,7 @@ what = """R-101: whatever starts has an end, including broke off; a unit has a t
 id = "U-1681"
 item = "P-056"
 title = "kapel serve breaks off a silent session"
-deps = ["U-1680"]
+deps = ["U-1940"]
 files = ["crates/kapel/src/silent.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/silent_session.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -19608,7 +19608,7 @@ what = """R-016: new module subcentercase. An open case of a unit whose item bel
 id = "U-1734"
 item = "P-057"
 title = "serve sends a sub-center its cases"
-deps = ["U-1733", "U-1742"]
+deps = ["U-1925", "U-1742"]
 files = ["crates/kapel/src/subdesk.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/feed.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -20954,7 +20954,7 @@ what = """R-125: DeviceSource gains reconnect_device (the default refuses as una
 id = "U-1861"
 item = "P-038"
 title = "TUI live reconnect of a device"
-deps = ["U-1860", "U-1457"]
+deps = ["U-1860", "U-1932"]
 files = ["crates/kapel-tui/src/live/devices.rs"]
 size = 40
 check = "cargo test -p kapel-tui"
@@ -21582,3 +21582,211 @@ files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/feed.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-077, R-053, R-005. By reading the code of the live check: serve --device with a required Windows system asks for a device although the pinned one is Windows, because only LocalFeed::with_fleet gives the gates their devices (reviews.set_fleet) and remoteserve::wire uses with_remote alone for a pinned device. Give the gates the pinned device too (the hand-in is still read from the pinned repository). Test that fails today: through wire with a pinned Windows stand-in and a required windows system the system gate finds the device instead of asking for one."""
+
+# ---------- cut of U-1679 by the center: over the size limit. U-1679 dropped; its draft is on unit/U-1679.
+
+[[unit]]
+id = "U-1922"
+item = "P-056"
+title = "The desk hands an open center call over when its connection runs out"
+deps = ["U-1678"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-141. centerdesk.rs advance: while a call is open, if kapel_wire::centerturn::center_turn says Start (the open session's connection is limited) close that host session, forget the call, record session_dropped with reason connection limit and launch the successor for the same case with the hand-over text, linked to the open one; if it says Wait close it and leave the case open without recording a give-up. The late Closed event of the old session must not give up the new call. Take the product code of the draft only; the end-to-end test is the next unit."""
+
+[[unit]]
+id = "U-1923"
+item = "P-056"
+title = "Served program: the central session moves to the next connection when its limit runs out"
+deps = ["U-1922"]
+files = ["crates/kapel/tests/center_rotation.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-141 check: with two stand-in connections the first reports its limit reached; a central session starts on the second, the first is finished and the journal links the two. New test crates/kapel/tests/center_rotation.rs through build_driver with a stand-in claude that keeps the first center turn open after printing a rejected rate_limit_event: the second central session is created on the second connection, the first is dropped, center_handover links them. Keep the file within the limit."""
+
+# ---------- cut of U-1733 by the center: over the size limit (about 162 added lines, limit 150). U-1733 dropped; its draft is on unit/U-1733.
+
+[[unit]]
+id = "U-1924"
+item = "P-057"
+title = "the owner of a case among sub-centers"
+deps = ["U-1732", "U-1741"]
+files = ["crates/kapel-wire/src/subcentercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-016: new module subcentercase: an open case of a unit whose item belongs to a live sub-center has that sub-center as owner, unless it was escalated (journal kind subcenter_escalation with the unit and cause = case seq) or it is an owner's answer; the center's task text shows the text of an escalation of its case. Compact tests with hand-written journal events. Draft: the dropped unit's code is on branch unit/U-1733 (`git show unit/U-1733:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+[[unit]]
+id = "U-1925"
+item = "P-057"
+title = "handling a sub-center's answer to a case"
+deps = ["U-1924"]
+files = ["crates/kapel-wire/src/subcentercase.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: the answer of a sub-center is read with the center's answer parsing: rework and cut are applied with the sub-center's number as the session; withdraw, ask and any other variant, a refused or a failed answer are not applied: record subcenter_escalation (unit, cause = case seq, the sub-center's text) so that the case goes to the center. Tests. Draft: the dropped unit's code is on branch unit/U-1733 (`git show unit/U-1733:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: the Windows build of the kapel-claude tests is broken
+
+[[unit]]
+id = "U-1926"
+item = "P-017"
+title = "kapel-claude tests: the process helper compiles on Windows"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs"]
+size = 15
+check = "cargo test -p kapel-claude"
+what = """R-133. The Windows build of the kapel-claude tests fails: in crates/kapel-claude/tests/common/mod.rs the Windows alive(pid) uses sysinfo 0.40, where System::new() returns a Result (compile errors E0599 on refresh_processes_specifics and process). Handle the Result: a system object that cannot be made fails the test loudly, never reads as 'not alive'. No other change. The Linux gate does not compile this code, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-claude'; both must pass (exit 78 means busy: try again)."""
+
+# ---------- cut of U-1656 by the center: over the size limit (about 180 added lines). U-1656 dropped; its draft is on unit/U-1656.
+
+[[unit]]
+id = "U-1927"
+item = "P-050"
+title = "The pages withdraw a unit on the owner's word in one journal batch"
+deps = ["U-1547", "U-1554"]
+files = ["crates/kapel-pages/src/withdrawunit.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-047, R-021. New pages module withdrawunit.rs with a public function that takes the core, the effective plan of the project (the caller applies centerplan::with_cuts), the project, the unit and the reason: refuse a blank reason, an unregistered project and a unit the plan does not have or that is merged, done or already dropped. In one journal batch: apply the withdrawal with kapel_wire::withdrawfacts::withdraw_from_journal as the owner (it cancels the real runs, leaves the queue, records the branch close and the move to dropped) and record the plan change removed for the unit with the author owner (plan_change_event, with data why and affects = kapel_plan::affects). Return Done with the sequence number. A refusal records nothing. Tests: a running unit with two open runs that stands in the queue gets run_cancelled twice, queue_left, branch_closed, unit_withdrawn, status dropped and plan_change; a merged unit, a blank reason and an unknown unit are refused and record nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+[[unit]]
+id = "U-1928"
+item = "P-050"
+title = "Owner action WithdrawUnit reaches the pages"
+deps = ["U-1927"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/withdrawunit.rs"]
+size = 80
+check = "cargo test -p kapel-pages -p kapel-link"
+what = """R-047, R-021. Add Action::WithdrawUnit { project, unit, reason } to the link (with the round-trip entry of the test) and handle it in backend.rs act: the plan of the project from live.plan with centerplan::with_cuts applied (no plan: unavailable), then the function of withdrawunit.rs; after it succeeds call live.left_queue with the unit. Test with a recording Live through Backend::act: the action withdraws a queued unit and the unit left the queue; a refused action calls nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+[[unit]]
+id = "U-1929"
+item = "P-050"
+title = "Withdrawing a unit closes its open sessions"
+deps = ["U-1928"]
+files = ["crates/kapel-pages/src/withdrawunit.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-047. After the owner's withdrawal call live.close_sessions with the numbers of the sessions of this unit that are still open (session registry, kapel_sessions::Registry, and the session_created events of this project and unit). Test: the open session of the withdrawn unit is closed, the session of another unit is not, a refused action closes nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+# ---------- cut of U-1457 by the center: over the size limit (about 191 lines, limit 150). U-1457 dropped; its draft is on unit/U-1457.
+
+[[unit]]
+id = "U-1930"
+item = "P-038"
+title = "TUI live machines of the processes page"
+deps = ["U-1868", "U-1403"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-120: new src/live/devices.rs with the ProcessSource of Live (move the empty impl out of src/live.rs): only the machines from Query::Processes; one test of the mapping and of a failed query with a stand-in Link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1931"
+item = "P-038"
+title = "TUI live jobs and their journal"
+deps = ["U-1930"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/live/devices.rs: the jobs of ProcessSource: running and waiting jobs and the journal of finished ones from Query::Processes, with one compact test and the failed query. Keep the added lines under 140. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1932"
+item = "P-038"
+title = "TUI live devices"
+deps = ["U-1931"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/live/devices.rs: the DeviceSource of Live (move the empty impl out of src/live.rs): devices from Query::Devices and withdraw_device sending Action::WithdrawDevice; tests of both and of a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1517 by the center: over size (215 added lines, limit 150). U-1517 dropped; its draft is on unit/U-1517.
+
+[[unit]]
+id = "U-1933"
+item = "P-048"
+title = "The running merges of a project move into a merge stack"
+deps = ["U-1516"]
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Requirement R-074, R-041. New module crates/kapel/src/mergestack.rs with Running and MergeStack (a queue of running merges, the first one next to move the main branch) as in the draft: step settles the first finished merge, journals run_waits, holds or retries, and clears the stack when the first one does not move main; fill starts one queued unit only while the stack is empty (the check window comes in the next part, so no window_size and no base here, base stays None). crates/kapel/src/feed.rs uses it in merges() and drops the fields and code that moved, as in the draft. Adapt the existing feed.rs tests that read the old fields; keep them as strict. Not in this part: the window and the new stack test."""
+
+[[unit]]
+id = "U-1934"
+item = "P-048"
+title = "The merge queue checks a window of changes together"
+deps = ["U-1933"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Requirements R-074, R-075, R-041. In crates/kapel/src/mergestack.rs fill starts queued units while fewer than window_size(...) (kapel_wire::mergewindow; free capacity = the available parallelism of the machine) run and a further queued unit is not held and not running; the next one starts on top of the prepared commit of the previous one (MergeAsk base and prepared), only after that commit is set. They settle strictly in order; when one does not move main, every merge on top of it is dropped without any record and those units are merged again without it. A red open snapshot starts nothing. Test in mergestack.rs on a real repository, as in the draft: three queued units whose second is red: the first and third merge, only the second gets merge_failed; with a slow step two merges are seen running at once."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused import in the harness tests
+
+[[unit]]
+id = "U-1935"
+item = "P-052"
+title = "kapel tests: the session hook import of the local harness compiles on Windows"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 8
+check = "cargo test -p kapel"
+what = """R-005. The Windows lint of main is red: in crates/kapel/src/harness.rs, mod tests, `use kapel_sessions::{Effort, SessionHook};` gives `error: unused import: SessionHook` on Windows, because SessionHook (brought by U-1752) is used only inside a #[cfg(unix)] test. Fix it so the import exists only where it is used: import SessionHook inside that unix test (or with its own #[cfg(unix)] use line); keep Effort imported for all systems. Do not add allow attributes and do not switch any test off. Also check the rest of this test module for any other import, helper or constant that only #[cfg(unix)] or linux-only tests use and gate it the same way. No behaviour change."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: found by running the program against a live core
+
+[[unit]]
+id = "U-1936"
+item = "P-038"
+title = "TUI run loop handles every waiting event before it draws"
+deps = []
+files = ["crates/kapel-tui/src/run.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-129: found by running the program against a served core: every frame asks the core and the loop in src/run.rs takes one event per frame, so typed text trails far behind. After the poll, handle all events that are already waiting, then draw once; stop reading when the app wants to quit. Test the draining part without a terminal (events from a stand-in reader). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1937"
+item = "P-038"
+title = "TUI live link keeps answers for a moment"
+deps = []
+files = ["crates/kapel-tui/src/linkcache.rs", "crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-129: found by running the program against a served core: one frame sends the same queries many times, each waiting for a turn of the core, and typing 30 characters takes about ten seconds. New src/linkcache.rs: a Link wrapper that keeps the answer of each query (errors too) for 500 ms and forgets all of them after any action; the clock is injectable for tests. src/cli.rs wraps the link of the Live source in it. Tests with a stand-in Link: a repeated query is sent once, again after the time has passed and after an action. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1938"
+item = "P-038"
+title = "TUI card information does not show figures the link lacks"
+deps = []
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/pages/card/info.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/cardinfo.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-127: found by running the program against a served core: the information tab shows a connection limit of 0 percent and zero sessions and jobs of all time, while the link carries neither. Make the limit of a connection and the two totals optional in src/data/card.rs; the page shows a dash and no bar for an absent figure; the live source gives them absent, the sample source as before. Tests. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1680 by the center: over the size limit. U-1680 dropped; its draft is on unit/U-1680.
+
+[[unit]]
+id = "U-1939"
+item = "P-056"
+title = "kapel-wire: the sessions that went silent past a threshold"
+deps = ["U-1923"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-101: whatever starts has an end. Add the setting session_silent_secs (default 1800; 0 switches the check off) to kapel-metrics settings.rs. New module crates/kapel-wire/src/silence.rs: last_movement(events, project, unit) -> the journal time of the latest event of the unit; silent(events, project, now_ms) -> for every session of the project in state working (not waiting for an answer or a permission, not terminal) whose latest event with that session is older than the setting of the project and has no session_broke_off yet: {session, unit, silent_ms, last_movement_ms}. Tests with a real journal and a passed now: below and above the threshold, a waiting session is never silent, 0 switches off."""
+
+[[unit]]
+id = "U-1940"
+item = "P-056"
+title = "kapel-wire: a session that went silent is recorded as broken off"
+deps = ["U-1939"]
+files = ["crates/kapel-wire/src/silence.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-101. In silence.rs add record_broke_off(core, project, silent entry): writes session_broke_off {session, silent_secs, last_movement_ms} by the program on the unit. Test: recorded once (after it silent() no longer lists the session) and the unit's last movement is not older than the record."""

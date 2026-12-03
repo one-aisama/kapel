@@ -3,16 +3,20 @@
 use crate::centerlaunch::{CenterParts, launch_center};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
-use kapel_journal::Event;
+use kapel_journal::{Event, Recorded};
 use kapel_plan::{PlanFile, UsageReading};
+use kapel_sessions::{SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::give_up;
 use kapel_wire::centercase::{Case, open_cases};
+use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::start_next_center;
 use kapel_wire::centerreply::{Reply, handle_answer};
-use kapel_wire::centerturn::{CenterTurn, center_turn};
+use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
+use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
-use kapel_wire::session::record_created;
+use kapel_wire::session::{record_created, registry_of};
+use kapel_wire::subcentercase::case_owner;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -38,28 +42,73 @@ impl CenterDesk {
         self.parts.plan = plan.clone();
     }
 
-    /// Calls the center for the first open case, unless it is busy or absent, or it is not its turn: with listed
-    /// connections one of them has to be free, without them the usage has to be low enough.
+    /// The project and the plan the desk reads its cases from.
+    pub(crate) fn scope(&self) -> (&str, &PlanFile) {
+        (&self.parts.project.name, &self.parts.plan)
+    }
+
+    /// The task text of the case of a unit, as a center session gets it.
+    pub(crate) fn case_text(&self, events: &[Recorded], case: &Case) -> String {
+        let parts = &self.parts;
+        let mut folder = parts.units.join(&case.unit);
+        if !folder.is_dir() {
+            folder = parts.repo.clone();
+        }
+        let parents = crate::unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+        let folder = folder.to_string_lossy();
+        case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &folder)
+    }
+
+    /// Calls the center for the first open case that is not a sub-center's, unless it is busy or absent, or it is not its turn: with listed
+    /// connections one of them has to be free, without them the usage has to be low enough. A busy center whose
+    /// connection is limited is ended: its case goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
         let project = self.parts.project.name.clone();
-        if self.parts.project.roles.center.is_none() || self.open.is_some() {
+        if self.parts.project.roles.center.is_none() {
             return;
         }
         let events = core.events_after(0).to_vec();
         let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let next = match center_turn(&events, &project, now_secs) {
+        let turn = center_turn(&events, &project, now_secs);
+        if let Some((number, ..)) = &self.open {
+            let Some(old) = limited_session(core, &events, number, now_secs) else {
+                return;
+            };
+            let next = match turn {
+                CenterTurn::Start { connection, .. } => Some(connection),
+                CenterTurn::Wait { .. } => None,
+                CenterTurn::NoConnection | CenterTurn::Keep(_) => return,
+            };
+            if let Some((number, case, _)) = self.open.take() {
+                self.parts.host.close(&number);
+                record_limit_end(core, &project, &number);
+                if let Some(connection) = next {
+                    self.call(core, &events, case, Some((connection, Some(old))));
+                }
+            }
+            return;
+        }
+        let next = match turn {
             CenterTurn::NoConnection if reading.percent < self.stop_percent => None,
             CenterTurn::Start { connection, after } => Some((connection, after)),
             CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
         };
-        let Some(case) = open_cases(&events, &project, &self.parts.plan).into_iter().next() else {
+        let mut cases = open_cases(&events, &project, &self.parts.plan).into_iter();
+        // A case of a live sub-center is the sub-center's until it escalates it (R-016).
+        let Some(case) = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none()) else {
             return;
         };
+        self.call(core, &events, case, next);
+    }
+
+    /// Launches a center session for `case`; `next` is its connection and the session it follows.
+    fn call(&mut self, core: &mut Core, events: &[Recorded], case: Case, next: Option<(String, Option<CenterRef>)>) {
+        let project = self.parts.project.name.clone();
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
         let after = next.as_ref().and_then(|(_, after)| after.as_ref());
         let moved = after.filter(|a| a.connection.is_some() && a.connection != connection);
-        let text = moved.and_then(|a| handover_text(&events, &project, &a.number));
-        let started = launch_center(&self.parts, &events, &case, connection, text.as_deref()).and_then(|record| {
+        let text = moved.and_then(|a| handover_text(events, &project, &a.number));
+        let started = launch_center(&self.parts, events, &case, connection, text.as_deref()).and_then(|record| {
             let recorded = if next.is_some() {
                 let previous = after.map(|a| a.number.as_str());
                 start_next_center(core, &project, &record, previous).map_err(|e| e.to_string())
@@ -128,6 +177,33 @@ impl CenterDesk {
         if let Err(e) = give_up(core, &self.parts.project.name, number, case, reason) {
             eprintln!("kapel: cannot record the give-up of {}: {e}", case.unit);
         }
+    }
+}
+
+/// The session `number`, if it has started and its connection is out of its limit at `now_secs`.
+fn limited_session(core: &Core, events: &[Recorded], number: &str, now_secs: u64) -> Option<CenterRef> {
+    let registry = registry_of(core);
+    let entry = registry.get(number).filter(|entry| entry.state.is_some())?;
+    let connection = entry.record.connection.clone()?;
+    let limited = limited_connections(events, now_secs).contains_key(&connection);
+    limited.then(|| CenterRef {
+        number: number.into(),
+        connection: Some(connection),
+    })
+}
+
+/// Records the end of a center session closed for its connection's limit, unless its turn has already ended it.
+fn record_limit_end(core: &mut Core, project: &str, number: &str) {
+    let registry = registry_of(core);
+    let open = |state: Option<SessionState>| state.is_none_or(|s| !s.is_terminal());
+    let Some(entry) = registry.get(number).filter(|entry| open(entry.state)) else {
+        return;
+    };
+    let mut end = created_event(&entry.record, project);
+    end.kind = "session_dropped".into();
+    end.data = json!({"session": number, "connection": entry.record.connection, "reason": "connection limit"});
+    if let Err(e) = core.record(end.into_event(0)) {
+        eprintln!("kapel: cannot record the end of the center session {number}: {e}");
     }
 }
 

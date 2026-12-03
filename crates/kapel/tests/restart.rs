@@ -10,8 +10,12 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// The longest wait for a state of the journal: generous, as a loaded machine is slow; a pass never waits it out.
+const WAIT: Duration = Duration::from_secs(180);
+
 /// The gate gives no result (a step over its limit) until `ok.txt` is on main; the merge folder is the only
-/// one that its sandbox shares, so a marker file cannot hold it.
+/// one that its sandbox shares, so a marker file cannot hold it. The step limit is far above what a green
+/// step needs on a loaded machine; only the held merge, which sleeps much longer, runs into it.
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -20,7 +24,7 @@ main_branch = "main"
 units_folder = "../units"
 required_systems = ["linux"]
 env_version = "1"
-gate = [{ name = "a", run = "case $PWD in */merge-*) test -f ok.txt || sleep 30;; esac; test -f a.txt", timeout = 3 }]
+gate = [{ name = "a", run = "case $PWD in */merge-*) test -f ok.txt || sleep 600;; esac; test -f a.txt", timeout = 15 }]
 roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
@@ -117,13 +121,14 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     let (kind, role, marker) = restart_at;
     let mut core = Core::open(&journal)?;
     let mut driver = build_driver(&mut core, options())?;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + WAIT;
     let reached = |core: &Core| seen(core, kind, role) && dir.0.join(marker).exists();
     while !reached(&core) && Instant::now() < deadline {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(reached(&core), "no {kind} {role} before the restart");
+    let events = core.events_after(0);
+    assert!(reached(&core), "no {kind} {role} before the restart: {events:#?}");
     // The host kills its sessions when the driver is dropped.
     drop((driver, core));
     if held {
@@ -138,7 +143,7 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
         let mut units = core.units().into_iter();
         units.any(|unit| unit.id == "U-1" && unit.status == Some(UnitStatus::Done))
     };
-    let deadline = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + WAIT;
     while !done(&core) && Instant::now() < deadline {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));
@@ -149,9 +154,8 @@ fn killed_run(name: &str, markers: &[&str], restart_at: (&str, &str, &str), exec
     let sessions = (core.events_after(0).iter().map(|r| r.event()))
         .filter(|e| e.kind == "session_created" && e.data.as_ref().is_some_and(|d| d["role"] == "executor"));
     assert_eq!(sessions.count(), executors, "{kinds:#?}");
-    for kind in ["session_dropped", "unit_orphaned"] {
-        assert_eq!(count(kind) > 0, executors > 1, "{kind}: {kinds:#?}");
-    }
+    // A sub-center is dropped by any restart, so only the orphaned unit tells that a worker was lost.
+    assert_eq!(count("unit_orphaned") > 0, executors > 1, "{kinds:#?}");
     assert_eq!(count("merged"), 1, "{kinds:#?}");
     let subjects = git(&repo, &["log", "--format=%s", "main"])?;
     assert_eq!(subjects.lines().filter(|s| *s == "Merge U-1").count(), 1, "{subjects}");

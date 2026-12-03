@@ -133,7 +133,7 @@ fn a_rejected_ssh_device_gets_no_unit_until_its_check_is_confirmed() -> R {
     let mut driver = with_ssh_desk(&mut core, driver, "sample", &devices, "dev-a")?;
     for _ in 0..4 {
         let turn = format!("{:?}", driver.turn(&mut core));
-        assert!(!turn.contains("Start"), "{turn}");
+        assert!(!turn.contains("Started { unit"), "{turn}");
     }
     let events = core.events_after(0).iter().map(|r| r.event());
     let rejected: Vec<_> = events.filter(|e| e.kind == "device_rejected").collect();
