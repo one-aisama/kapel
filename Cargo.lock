@@ -767,6 +767,7 @@ dependencies = [
  "kapel-env",
  "kapel-gate",
  "kapel-journal",
+ "kapel-metrics",
  "kapel-model",
  "kapel-plan",
  "serde",
