@@ -254,7 +254,9 @@ impl Feed for LocalFeed {
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {
-                    let subcenter = tag.record.role == Role::Center && tag.record.started_by.is_some();
+                    // An owner session is one turn, also one that continues a sub-center (R-004).
+                    let owner = tag.unit.is_empty() && tag.record.number.starts_with("owner-");
+                    let subcenter = !owner && tag.record.role == Role::Center && tag.record.started_by.is_some();
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
                         event.unit = unit_of(&tag.unit);
@@ -264,7 +266,10 @@ impl Feed for LocalFeed {
                         }
                         write(core, event);
                     }
-                    if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
+                    if owner && matches!(line, Incoming::Result { .. }) {
+                        self.parts.host.close(&tag.record.number);
+                        self.finished.insert(tag.record.number.clone());
+                    } else if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
                         && tag.record.role == Role::Center
                     {
                         let number = &tag.record.number;
@@ -722,6 +727,8 @@ mod tests {
             (Role::Center, None, "session_dropped"),
             (Role::Executor, Some("9.9"), "session_start_rejected"),
             (Role::Center, Some("9.9"), "session_start_rejected"),
+            // An owner session: the feed itself closes it at its result (R-004).
+            (Role::Center, None, "session_result"),
         ];
         for (index, (role, version, end)) in cases.into_iter().enumerate() {
             let mut feed = LocalFeed::new(FeedParts {
@@ -738,6 +745,12 @@ mod tests {
             feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching("sh")?;
             (launching.tag.unit, launching.tag.record.role) = (String::new(), role);
+            let owner = end == "session_result";
+            if owner {
+                // A continued sub-center keeps who started it.
+                launching.tag.record.number = "owner-3".into();
+                launching.tag.record.started_by = Some("1".into());
+            }
             launching.pin = version.map(|version| crate::sessiontask::Pin {
                 version: Some(version.into()),
                 required: Vec::new(),
@@ -758,7 +771,11 @@ mod tests {
             signals.extend(feed.signals(&mut core));
             assert!(signals.is_empty(), "{signals:?}");
             assert!(seen(&core, "session_init") && seen(&core, end));
-            assert_eq!(seen(&core, "session_dropped"), version.is_none());
+            assert_eq!(seen(&core, "session_dropped"), version.is_none() && !owner);
+            if owner {
+                let answered = feed.parts.host.answer("owner-3", kapel_sessions::OwnerReply::Allow);
+                assert!(answered.is_err_and(|why| why.starts_with("there is no live session")));
+            }
             assert!(!seen(&core, "executor_nudged"));
             let mut events = core.events_after(0).iter();
             assert!(events.all(|recorded| recorded.event().unit.is_none()));
