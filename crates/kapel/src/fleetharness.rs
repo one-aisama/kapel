@@ -1,16 +1,19 @@
-//! The harness of a fleet: each executor is asked for on the device the placer picks (R-005, R-063, R-064, R-115).
+//! The harness of a fleet: executors go where the placer picks, reviewers stay on the core (R-005, R-057, R-058).
 
 use crate::harness::LocalHarness;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteenv;
 use crate::remoteharness::launch_remote;
+use crate::unitdirs;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
-use kapel_sessions::{Started, WorkerRequest};
+use kapel_sessions::{Started, WorkerRequest, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
+use kapel_wire::unitclone::create_unit_folder;
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Asks for the sessions of a run over this device and the ssh devices of the fleet.
@@ -18,8 +21,12 @@ pub struct FleetHarness {
     pub local: LocalHarness,
     pub fleet: BTreeMap<String, Arc<RemoteRepo>>,
     pub placer: Placer,
-    /// Session number -> the ssh device its executor was placed on.
-    placed: HashMap<String, Arc<RemoteRepo>>,
+    /// Executor's session number -> its unit and the ssh device it was placed on; None is this device.
+    placed: HashMap<String, (String, Option<Arc<RemoteRepo>>)>,
+    /// Unit -> whether its latest launched executor ran on an ssh device.
+    on_ssh: HashMap<String, bool>,
+    /// Reviewer's session number -> its unit, for a reviewer that needs a clone on the core.
+    reviews: HashMap<String, String>,
 }
 
 impl FleetHarness {
@@ -29,6 +36,8 @@ impl FleetHarness {
             fleet,
             placer,
             placed: HashMap::new(),
+            on_ssh: HashMap::new(),
+            reviews: HashMap::new(),
         }
     }
 
@@ -36,14 +45,52 @@ impl FleetHarness {
     fn place(&mut self, request: &mut WorkerRequest, unit: &str) -> Result<(), String> {
         let device = self.placer.pick(&self.local.parts().project.name, unit)?;
         if device == "local" {
+            self.placed.insert(request.number.clone(), (unit.into(), None));
             return Ok(());
         }
         let unknown = || format!("the picked device {device} is not in the fleet");
         let remote = self.fleet.get(&device).ok_or_else(unknown)?.clone();
         request.session.folder = remote.folder(unit);
         request.session.device = device;
-        self.placed.insert(request.number.clone(), remote);
+        self.placed.insert(request.number.clone(), (unit.into(), Some(remote)));
         Ok(())
+    }
+
+    /// A reviewer always runs on the core (R-057): after an executor on an ssh device, in its own clone.
+    /// Without a memory of the executor, a missing local unit folder says it ran elsewhere.
+    fn review_in_clone(&mut self, request: &mut WorkerRequest, unit: &str) {
+        let units = &self.local.parts().units;
+        let remembered = self.on_ssh.get(unit).copied();
+        if remembered.unwrap_or_else(|| !units.join(unit).is_dir()) {
+            let folder = units.join(format!("review-{unit}-{}", request.number));
+            request.session.folder = folder.to_string_lossy().into_owned();
+            self.reviews.insert(request.number.clone(), unit.into());
+        }
+    }
+
+    /// Makes the reviewer's clone at the tip of the unit branch of the core repository and starts it there.
+    fn launch_review(&mut self, started: &Started, unit: String) -> Result<(), String> {
+        // A number is launched once, also when the launch fails.
+        drop(self.local.take_asked(&started.record.number));
+        let repo = &self.local.parts().repo;
+        let branch = format!("unit/{unit}");
+        let tip = unitdirs::main_tip(repo, &branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
+        let folder = Path::new(&started.record.folder);
+        create_unit_folder(repo, folder, &unit, &tip).map_err(|error| error.to_string())?;
+        self.local.start_in(started, unit, folder, reviewer_rules())
+    }
+
+    /// Starts an executor on the ssh device it was placed on, or on this one.
+    fn launch_placed(&mut self, started: &Started, remote: Option<&RemoteRepo>) -> Result<(), String> {
+        let Some(remote) = remote else {
+            return self.local.launch(started);
+        };
+        if let Err(error) = remoteenv::ensure(remote, &self.local.parts().project) {
+            // A number is launched once, also when the launch fails.
+            drop(self.local.take_asked(&started.record.number));
+            return Err(error);
+        }
+        launch_remote(&mut self.local, remote, started)
     }
 }
 
@@ -65,6 +112,9 @@ impl Harness for FleetHarness {
             drop(self.local.take_asked(&request.number));
             return Err(error);
         }
+        if role == Role::Reviewer {
+            self.review_in_clone(&mut request, unit);
+        }
         Ok(request)
     }
 
@@ -78,15 +128,15 @@ impl Harness for FleetHarness {
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
         let number = &started.record.number;
-        let Some(remote) = self.placed.remove(number) else {
+        if let Some(unit) = self.reviews.remove(number) {
+            return self.launch_review(started, unit);
+        }
+        let Some((unit, remote)) = self.placed.remove(number) else {
             return self.local.launch(started);
         };
-        if let Err(error) = remoteenv::ensure(&remote, &self.local.parts().project) {
-            // A number is launched once, also when the launch fails.
-            drop(self.local.take_asked(number));
-            return Err(error);
-        }
-        launch_remote(&mut self.local, &remote, started)
+        self.launch_placed(started, remote.as_deref())?;
+        self.on_ssh.insert(unit, remote.is_some());
+        Ok(())
     }
 }
 
@@ -98,8 +148,10 @@ mod tests {
     use crate::placer::Offer;
     use crate::remoteclone::core_git;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use crate::remotehandin::read_remote_hand_in;
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::Os;
+    use kapel_wire::unitclone::HandInRead;
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -154,13 +206,18 @@ mod tests {
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
+        assert_eq!(seen(fixture)?, folder);
+        Ok(())
+    }
+
+    /// The folder the stand-in claude ran in, once it has written it.
+    fn seen(fixture: &Fixture) -> Result<String, std::io::Error> {
         let seen_file = fixture.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(std::fs::read_to_string(&seen_file)?.trim(), folder);
-        Ok(())
+        Ok(std::fs::read_to_string(seen_file)?.trim().to_string())
     }
 
     #[test]
@@ -178,6 +235,50 @@ mod tests {
         let folder = fixture.0.join("units").join("U-1");
         runs_on(&fixture, &mut harness, "local", &folder.to_string_lossy())?;
         assert_eq!(remoteenv::installed(&fixture.remote())?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reviewer_of_a_remote_unit_starts_in_a_core_clone_holding_the_handed_in_commit() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-review", Some("dev-a"))?;
+        let remote = fixture.remote();
+        runs_on(&fixture, &mut harness, "dev-a", &remote.folder("U-1"))?;
+        let folder = std::path::PathBuf::from(remote.folder("U-1"));
+        let commit = [
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "work",
+        ];
+        core_git(&folder, &commit)?;
+        let base = harness.base("U-1").ok_or("no base")?;
+        let repo = fixture.0.join("repo");
+        let handed = read_remote_hand_in(&remote, &repo, &fixture.0, "U-1", &base)?;
+        let HandInRead::Commit(tip) = handed else {
+            return Err(format!("not handed in: {handed:?}").into());
+        };
+        std::fs::remove_file(fixture.0.join("claude.seen"))?;
+        let request = harness.request(Role::Reviewer, "U-1")?;
+        let clone = fixture.0.join("units").join(format!("review-U-1-{}", request.number));
+        let session = &request.session;
+        assert_eq!(
+            (session.device.as_str(), Path::new(&session.folder)),
+            ("local", clone.as_path())
+        );
+        let (plan, parents) = (harness.local.parts().plan.clone(), harness.parents("U-1"));
+        let started = kapel_sessions::start_reviewer(request, "demo", "U-1", &plan, &parents, &base, &tip)
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        assert_eq!(seen(&fixture)?, clone.to_string_lossy());
+        let head = core_git(&clone, &["rev-parse", "HEAD"])?;
+        assert_eq!(String::from_utf8(head)?.trim(), tip);
+        // A harness that remembers nothing finds no local unit folder, so it asks for a clone too.
+        harness.on_ssh.clear();
+        let again = harness.request(Role::Reviewer, "U-1")?;
+        assert!(again.session.folder.ends_with(&format!("review-U-1-{}", again.number)));
         Ok(())
     }
 
