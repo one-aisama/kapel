@@ -60,6 +60,7 @@ pub mod metricsreport;
 pub mod newprojectrecord;
 pub mod pick;
 pub mod plan;
+pub mod planintake;
 pub mod planjournal;
 pub mod projectlife;
 pub mod reconcile;
