@@ -5,7 +5,8 @@ use crate::buildloop::Signal;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
 use crate::centerapply::{ApplyError, apply_rework, give_up};
 use crate::centerask::apply_ask;
-use crate::centercase::Case;
+use crate::centercase::{Case, CaseKind};
+use crate::centercompose::apply_compose;
 use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_gaps};
 use crate::centerwithdraw::apply_center_withdraw;
@@ -57,6 +58,13 @@ pub fn handle_answer(
         .map_err(ApplyError::Refused)
         .and_then(|(gaps, decision)| record_gaps(core, project, session, &gaps).map(|()| decision))
         .and_then(|decision| match decision {
+            Decision::Rework { .. } | Decision::Cut { .. } | Decision::Withdraw { .. }
+                if case.kind == CaseKind::Uncomposed =>
+            {
+                let reason = "an uncomposed case accepts only compose or ask";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Compose { units } => none(apply_compose(core, project, session, plan, case, &units)),
             Decision::Rework { note } => apply_rework(core, project, session, case, &note),
             Decision::Withdraw { reason } => none(apply_center_withdraw(core, project, session, plan, case, &reason)),
             Decision::Ask {
@@ -112,7 +120,7 @@ pub fn handle_answer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::centercase::{CaseKind, open_cases};
+    use crate::centercase::open_cases;
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_model::UnitStatus::{self, InList, Running, Stuck};
@@ -174,6 +182,22 @@ mod tests {
         assert!(matches!(got, Reply::Done(_)));
         let mut events = core.events_after(0).iter();
         assert!(events.any(|r| r.event().kind == "plan_item_added"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_case_refuses_a_rework_and_takes_a_compose() -> R {
+        let (_dir, mut core, _, mut case) = stuck("uncomposed", &[])?;
+        let plan = parse_plan("wave=1\nitem=[{id='P',title='t',wave=1}]\n").map_err(|e| format!("{e:?}"))?;
+        case.unit = "P".into();
+        case.kind = CaseKind::Uncomposed;
+        let text = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only compose or ask")));
+        let text = r#"DECISION: compose
+{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"c"}]}"#;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(Vec::new()));
         Ok(())
     }
 
