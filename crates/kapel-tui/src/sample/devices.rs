@@ -187,7 +187,7 @@ mod tests {
         let on_desk: Vec<_> = jobs.iter().filter(|j| j.device == "desk-linux").collect();
         assert!(!on_desk.is_empty() && on_desk.iter().all(|j| !j.state.live()));
         let busy: Vec<_> = sample.machines().iter().map(|m| (m.busy, m.withdrawn)).collect();
-        assert_eq!(busy, [(0, true), (4, false), (0, false)]);
+        assert_eq!(busy, [(Some(0), true), (Some(4), false), (Some(0), false)]);
     }
 
     #[test]
