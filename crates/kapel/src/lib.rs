@@ -76,6 +76,8 @@ pub mod serve;
 pub mod sessiontask;
 pub mod stop;
 pub mod systemsgate;
+#[cfg_attr(not(test), expect(dead_code, reason = "the hand-in that calls it is a later unit"))]
+mod systemwait;
 #[cfg(test)]
 mod testdir;
 pub mod turns;
