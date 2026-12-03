@@ -19234,3 +19234,155 @@ files = ["crates/kapel-sessions/src/toolserver.rs"]
 size = 60
 check = "cargo test -p kapel-sessions"
 what = """R-015. Add to toolserver.rs the remaining tests of the draft: an Err of a tool is isError, an unknown tool is isError, a notification without id, an unknown method gives error -32601. Draft: branch unit/U-1572 (`git show unit/U-1572:crates/kapel-sessions/src/toolserver.rs`); take only these tests."""
+
+# ---------- units added by a sub-center for item P-053: SC-91 scope H, second wave: waiting runs, second system gate, several projects
+
+[[unit]]
+id = "U-1699"
+item = "P-053"
+title = "The run list of the desk keeps the kind and requirements of each run"
+deps = ["U-1592"]
+files = ["crates/kapel/src/runmirror.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-065, R-068: run_queued now carries data {kind, needs}, but RunMirror lists every run as short with no requirements. Read data.kind (the closed list, runneeds::kind_of; absent or unknown stays short) and data.needs (Requirements::from_json of the object; absent is none) when a run is enqueued. Tests on a real journal: three queued runs of a project keep their kind and requirements, also after a rebuild; a queued run that requires windows on a desk whose pool has only linux devices gives, at the first tick, one inbox item that names the needed device (DeviceDesk, as the tests of devdesk.rs set it up)."""
+
+[[unit]]
+id = "U-1700"
+item = "P-053"
+title = "A line goes only to a device that has what its run needs"
+deps = ["U-1699", "U-1590"]
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/fleetharness.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-067: Offer.fitting judges every device against no requirements. Placer::pick and Placer::can_take take the requirements of the unit's run (kapel_runs Requirements: os, programs, memory, device) and use kapel_runs::device::fit with them; FleetHarness::place reads them from the unit's needs in its plan (Requirements::from_json, none when absent; a bad text refuses the placement with the reason). Callers that ask for any line pass the default. Tests: a unit that requires windows is picked only for a windows device and refused when the pool has only linux ones; a named device is honoured; blocked devices stay excluded."""
+
+[[unit]]
+id = "U-1701"
+item = "P-053"
+title = "A line whose run no device can take waits in the run list"
+deps = ["U-1592"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-068, R-067: a line that cannot be placed ends its run with no result and leaves the unit stuck; the requirement says the run waits in the list, not as a process. The Executor trait gets must_wait(unit) -> bool (default false; SessionExecutor asks its Harness, whose method must_wait(unit, needs) defaults to false). start_line asks it after the needs are read and before admit: when true it records run_queued only (with kind and needs), leaves the unit running and gives the new LineStart variant Waiting(run); nothing is admitted or launched. New pub fn start_waiting(core, project, executor, unit, run) launches such a queued run later: admit, start and the same records as a normal start (share the code), a refusal or failure ending the run with no result and the unit stuck as today. The build loop reports a waiting start as its own StepOutcome, not as a failure. Tests on a real journal with a stand-in executor: waiting records one run_queued and no run_started; start_waiting then records the started run under the same number."""
+
+[[unit]]
+id = "U-1702"
+item = "P-053"
+title = "The harnesses of kapel serve say which lines must wait for a device"
+deps = ["U-1700", "U-1701"]
+files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/placer.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-067, R-068: implement Harness::must_wait. A fleet harness: true when the unit's run has requirements and the latest offer of the placer holds no device that fits them (also when only a busy one fits). A local harness and a pinned remote harness have one device each: true when the requirements name another device, or an operating system or a program that this device lacks, or more memory than it has; take the facts of the local device from a probe made once (devprobe) and of the pinned device from its repository handle (os; programs and memory only if known, an unknown fact never makes a run wait). A run without requirements never waits here. Tests for each harness."""
+
+[[unit]]
+id = "U-1703"
+item = "P-053"
+title = "The device desk starts waiting runs in the order of the run list"
+deps = ["U-1699", "U-1702"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-066, R-067, R-068: the desk computes the first waiting run that fits but nothing starts it, and a waiting run holds back every other new line. The desk gives startable(core, settings, now): the waiting runs of this project that have a unit, in the order of next_waiting, that some device offered now fits; a waiting run that no device fits is journaled and the owner asked as today but no longer makes the verdict Waits (the verdict keeps holding for the session device and for the placer having no device at all). Driver::turn, after the signals, calls kapel_wire::linestart::start_waiting for the first startable run whose unit is still running, at most one per turn; the inbox item of a run that started is withdrawn. Keep the hook in drive.rs small. Test at driver or desk level on a real journal."""
+
+[[unit]]
+id = "U-1704"
+item = "P-053"
+title = "A unit that needs another system waits and starts when such a device is connected"
+deps = ["U-1703"]
+files = ["crates/kapel/tests/run_needs.rs", "crates/kapel/src/devdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-065, R-067, R-068, R-069: an end-to-end test of the served driver (build_driver and with_local_desk, a stand-in ssh and a stand-in claude, as tests/serve_fleet.rs): the plan has a unit with needs windows, one with no needs and one with an unknown requirement. The first waits in the list with one inbox item naming the needed device and no session, the second starts at once, the third is refused with a journal reason and no inbox item; after a windows stand-in device is connected and the driver rebuilt, the waiting unit starts on it. Fix in devdesk.rs only what this test shows to be missing; report anything larger."""
+
+[[unit]]
+id = "U-1705"
+item = "P-053"
+title = "The gate results of the other required systems are collected for a handed-in commit"
+deps = ["U-1593"]
+files = ["crates/kapel/src/othersystems.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-133, R-068: new module othersystems.rs on top of systemsgate. OtherSystems holds the fleet and the running gates per (unit, commit); ready(core, ctx, unit, commit, required systems, local system, steps) -> bool: for each required system other than the local one that has no mark yet for this commit and environment key: with a fleet device of that system it spawns systemsgate::spawn_system_gate and, when it has ended, records the mark (kapel_wire::systemgate record_system_mark, Fingerprint of commit and environment version); without such a device it journals one run_waits (reason no device) and records one inbox item of kind DeviceNeeded naming the system, and keeps returning false, so the gate waits as a record and not as a process. True once every other system has its mark. A gate that ends with no result is run again at most device_loss_retries times, then recorded as it is. Tests with the stand-in ssh: green and red marks are recorded; with no windows device there is one item and no mark."""
+
+[[unit]]
+id = "U-1706"
+item = "P-053"
+title = "The unit gate settles on every required system"
+deps = ["U-1705"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/remoteserve.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-133: hook othersystems::OtherSystems in: Reviews holds one, given the fleet by the feed (with_fleet) ; a pending review gives its Gated signal only when the local gate and the verdict are there and OtherSystems::ready says so for the required systems of the project's settings (kapel_wire::systemgate::required_systems). With only the local system required nothing changes. Keep the hooks small. Test in reviews.rs or a new test module: with a second required system and no device the unit stays pending."""
+
+[[unit]]
+id = "U-1707"
+item = "P-053"
+title = "A project that requires a second system reaches the merge through its device"
+deps = ["U-1706"]
+files = ["crates/kapel/tests/serve_systems.rs", "crates/kapel/src/othersystems.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-133: end-to-end test through build_driver and with_local_desk with required_systems linux and windows, a stand-in ssh answering like a windows device (connected before) that runs the marked step, and a stand-in claude: a green windows step lets the unit be merged; a red one gives a red gate and no merge. Gate steps of the project file that can run on windows are marked windows = true. Fix in othersystems.rs only what the test shows to be missing; report anything larger."""
+
+[[unit]]
+id = "U-1708"
+item = "P-053"
+title = "The unit gate is an entry of the common run list"
+deps = ["U-1706"]
+files = ["crates/kapel/src/gaterun.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-065: the gate of a handed-in commit is a run but is not in the run list. New module gaterun.rs: begin(core, project, unit) records run_queued (kind short, no requirements) and run_started on device local with a fresh run number, with NO unit in the envelope (data.unit names it), because the open run of a unit is its line; end(core, project, run, outcome) records run_finished. Reviews calls begin when it spawns a gate and end when the gate has ended (a busy limiter ends it with no result). A restart must not leave such a run open: end the ones left open at the first turn after a start. Metrics and page folds that count by unit must not break. Tests: the mirror of the run list saw the gate run start and leave."""
+
+[[unit]]
+id = "U-1709"
+item = "P-053"
+title = "The device pool counts the runs of all projects"
+deps = ["U-1703"]
+files = ["crates/kapel/src/devcard.rs", "crates/kapel/src/devdesk.rs", "crates/kapel/src/pagesdevices.rs", "crates/kapel/src/runmirror.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-060, R-066: the devices are common to all projects, but a desk counts only its own project's runs on a device, orders only its own waiting runs, and the Devices page shows only the served project's busy places. RunMirror can mirror all projects; the desk publishes to the placer the running counts over all projects and orders the waiting runs of all projects with the weights of its settings, starting only its own and only when its run is the first of that order that fits. The card of the local device admits every project that asks for it (the latest device check of another project must not remove it). pagesdevices::machines counts the runs of all projects. Tests on a journal with two projects."""
+
+[[unit]]
+id = "U-1710"
+item = "P-053"
+title = "Session numbers stay unique when one process serves several projects"
+deps = ["U-1702"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/sessionnumbers.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-060: every harness takes the next session number from the journal once and counts by itself, so two drivers in one process would give the same number to two sessions. New module sessionnumbers.rs: one allocator shared by the process (it never gives a number twice and never one below what the journal has used); every place of kapel serve that numbers a new session takes its number from it. Tests: two harnesses over one journal give distinct numbers."""
+
+[[unit]]
+id = "U-1711"
+item = "P-053"
+title = "kapel serve builds several projects on one journal"
+deps = ["U-1709", "U-1710"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-060: kapel serve takes one --project. Let --project repeat (with --device only when there is exactly one; two folders of the same project name are refused): the command builds one driver per project on the one core and the serve loop turns each in the order given, each with its own desk; all projects share one set of owner stops so that an archive reaches the right feed. The pages keep serving with the first driver for the live facts. Update the usage text. Tests: argument parsing, and two drivers turned by one loop on one journal each give out a unit of their own project."""
+
+[[unit]]
+id = "U-1712"
+item = "P-053"
+title = "The pages see the live sessions of every served project"
+deps = ["U-1711"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-060, R-125: with several projects the live hook of the pages knows only the first project's session host, folder and plan. serve::pages takes all drivers: the folder, plan and rules of a project come from its own driver, and the asks, answers and closes of a session reach the host that holds it. Tests: an ask of a session of the second project is listed and answered."""
+
+[[unit]]
+id = "U-1713"
+item = "P-053"
+title = "Two projects on three devices show their runs on the same Devices page"
+deps = ["U-1712"]
+files = ["crates/kapel/tests/serve_projects.rs", "crates/kapel/src/pagesdevices.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-060: the end-to-end check of the requirement through the real program parts: two project folders served on one journal, the local device and two stand-in ssh devices admitted to both, a stand-in claude that keeps working; after some turns the Processes or Devices page asked from the pages of the served core shows the runs of both projects on the same devices, and no device holds more runs than its places. Fix in pagesdevices.rs only what the test shows to be missing; report anything larger."""
