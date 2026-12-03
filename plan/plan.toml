@@ -19879,3 +19879,35 @@ files = ["crates/kapel/tests/session_gift.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-005, R-006, R-015. A new integration test crates/kapel/tests/session_gift.rs running kapel serve --project with a stand-in claude (like the other tests there): the executor stand-in (1) calls the mcp tool task for a unit that is not its own: the answer is an error and the journal has task_refused; (2) asks can_use_tool for a tool with no rule: it is denied and the journal has permission_no_rule; (3) asks can_use_tool WebFetch: no answer is sent and the notifications page of the served core shows a permission item for the session; after the owner's allow through the client link the stand-in gets the allow. Keep it one test file; share helpers of tests that exist where possible."""
+
+# ---------- cut of U-1632 by the center: over size (177 lines, limit 150). U-1632 dropped; its draft is on unit/U-1632.
+
+[[unit]]
+id = "U-1761"
+item = "P-055"
+title = "Whether a commit range changes the plan file"
+deps = []
+files = ["crates/kapel/src/planguard.rs", "crates/kapel/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-031: new module planguard.rs: given the repository, base, commit and the project's plan path relative to the repository, tells whether the commit range changes that file (git diff --name-only --no-renames; deletion and rename count). Tests on a real repository: changed, deleted, untouched. The draft of the dropped unit is on branch unit/U-1632 (`git show unit/U-1632:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1762"
+item = "P-055"
+title = "The served feed refuses a hand-in that changes the plan file"
+deps = ["U-1761"]
+files = ["crates/kapel/src/planguard.rs", "crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-031 Check: a change of the plan with the executor role is refused. In feed.rs, where a hand-in read gives a commit (read_unit), run planguard on it in the core repository (a remote commit after it was fetched): a commit that changes project.plan records result_refused {unit, session, reason: "only the center changes the plan"} and gives NoHandIn instead of HandedIn; if the git check itself fails, record executor_gave_up and give NoHandIn. Keep the feed.rs edit small and put the logic into planguard.rs with a unit test of it. The draft of the dropped unit is on branch unit/U-1632 (`git show unit/U-1632:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1763"
+item = "P-055"
+title = "A served run never merges a unit that edits the plan"
+deps = ["U-1762"]
+files = ["crates/kapel/tests/plan_guard.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-031: end-to-end test through serve::build_driver with a stand-in claude (see tests/local_center.rs) where the executor commits a change of the plan file: the journal holds result_refused with the reason, no merge of the unit happens. Keep the test compact: at most 100 added lines. The draft of the dropped unit is on branch unit/U-1632 (`git show unit/U-1632:<path>`); take only this part."""
