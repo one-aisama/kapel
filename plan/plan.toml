@@ -17725,7 +17725,7 @@ what = """R-033, R-081, R-031. New module owneritems.rs: (1) a function that rec
 id = "U-1554"
 item = "P-050"
 title = "A declined version adds a correction item that is really in the plan"
-deps = ["U-1553"]
+deps = ["U-1857"]
 files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -20895,3 +20895,25 @@ files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/li
 size = 80
 check = "cargo test -p kapel-sessions"
 what = """Requirement R-077. In crates/kapel-sessions/src/pushguard.rs add pub fn guard_main(main_branch: String, rule: kapel_claude::session::Rule) -> Rule over push_refusal, exported from lib.rs: a permission request of the tool Bash with a refused command is answered Deny, a PreToolUse hook callback of Bash is answered HookDeny, every other message goes to the wrapped rule unchanged. Tests as in the draft: other tools, other events and allowed commands reach the wrapped rule; a refused permission request and a refused hook callback are denied with the refusal text."""
+
+# ---------- cut of U-1553 by the center: over the size limit (about 169 added lines). U-1553 dropped; its draft is on unit/U-1553.
+
+[[unit]]
+id = "U-1856"
+item = "P-050"
+title = "Plan items recorded as plan changes appear in the effective plan"
+deps = ["U-1552"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part. R-033, R-081, R-031. New module owneritems.rs, reading side only: a function with_items(plan, events, project) that returns the plan with the journalled owner items appended: only plan_change events of this project that carry a title (data: item, parent, title, wave, view), added and not later removed, never an id the plan file already has, applying twice changes nothing. centerplan::with_cuts applies it too, so every user of the effective plan sees the items. Tests record events with plan_change_event (plan.rs) plus the title, wave and view fields: an added item shows up in with_cuts with its title, wave and view; a removed one does not; a change without a title and another project's item do not appear."""
+
+[[unit]]
+id = "U-1857"
+item = "P-050"
+title = "A plan item from the owner's input is built, checked and recorded"
+deps = ["U-1856"]
+files = ["crates/kapel-wire/src/owneritems.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-033, R-081. In owneritems.rs add the recording side: record_owner_item(core, plan, project, OwnerItem {base id, title, view flag, parent, remarks}, who) builds and checks the item with kapel_reqs::remark::place_item (as the center) in the wave of the plan, with the published versions from the journal (versions::channels_from_journal), and records one plan_change event (change added) whose data also holds title, wave and view, authored by the given role; the id is the first free one of base, base-2, ... that neither the plan file nor an earlier added plan change of the project has. A refusal records nothing. Tests: a recorded item with parent version:0.1.0 shows up in the effective plan; the id gets a suffix when taken; another project's changes do not take an id; a missing parent version is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part."""
