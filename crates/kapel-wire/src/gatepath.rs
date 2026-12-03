@@ -1,4 +1,4 @@
-//! The gate path of a unit: it settles on the systems mark and the code checks of its real diff (R-050, R-052, R-054, R-133).
+//! The gate path of a unit: it settles on the systems mark and the code, size and format checks of its real diff (R-035, R-050, R-052, R-054, R-133).
 
 use std::path::Path;
 
@@ -9,9 +9,10 @@ use kapel_gate::systemstore::OsResultStore;
 use kapel_metrics::settings::Settings;
 
 use crate::codegate;
+use crate::sizegate;
 use crate::status::MoveRecordError;
 use crate::systemgate::{CommitSettled, RequiredSettingError, required_systems, settle_commit};
-use crate::unitdiff::{UnitDiffError, read_unit_change};
+use crate::unitdiff::{UnitDiffError, read_unit_change, read_unit_raw_diff};
 
 /// The commit of a unit at the gate and where its change is read from.
 pub struct GateInput<'a> {
@@ -37,20 +38,23 @@ pub enum GatePathError {
 }
 
 /// Settles the unit by the mark of its commit over the required systems, made worse by the code
-/// checks of its real diff; a diff that cannot be read settles nothing.
+/// checks of its real diff, size and formatting included; a diff that cannot be read settles nothing.
 pub fn settle_unit_gate(
     core: &mut Core,
     input: &GateInput,
     store: &OsResultStore,
     settings: &Settings,
+    limits: &kapel_plan::Settings,
     verdict: &Verdict,
 ) -> Result<CommitSettled, GatePathError> {
     let tip = Fingerprint::of(input.commit, input.env_version);
     let required = required_systems(settings)?;
     let change = read_unit_change(input.repo, input.base, input.commit)?;
+    let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
     let findings = codegate::find_weakenings(&change);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
-    let steps = codegate::code_steps(&findings, reviewed);
+    let mut steps = codegate::code_steps(&findings, reviewed);
+    steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
     codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
     settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
@@ -59,6 +63,7 @@ pub fn settle_unit_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sizegate::{FORMAT_STEP, SIZE_STEP};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
@@ -77,6 +82,10 @@ mod tests {
     type Outcome = Result<(), Box<dyn Error>>;
 
     fn accepted(tip: Fingerprint) -> Result<Verdict, Box<dyn Error>> {
+        reviewed(tip, true)
+    }
+
+    fn reviewed(tip: Fingerprint, accept: bool) -> Result<Verdict, Box<dyn Error>> {
         let facts = ReviewerFacts {
             reviewer_session: "r".into(),
             executor_session: "e".into(),
@@ -84,7 +93,7 @@ mod tests {
             commit_at: 1,
             history_items: 0,
         };
-        Ok(Verdict::record(&facts, tip, true, "text").map_err(|e| format!("{e:?}"))?)
+        Ok(Verdict::record(&facts, tip, accept, "text").map_err(|e| format!("{e:?}"))?)
     }
 
     /// U-1 at the gate on a real journal, its clean change committed in a real repository.
@@ -94,6 +103,8 @@ mod tests {
         core: Core,
         base: String,
         tip: String,
+        limits: kapel_plan::Settings,
+        accept: bool,
     }
 
     impl Unit {
@@ -118,7 +129,25 @@ mod tests {
                 core,
                 base,
                 tip,
+                limits: Default::default(),
+                accept: true,
             })
+        }
+
+        fn back_to_gate(&mut self) -> Outcome {
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move_in(&mut self.core, "demo", "U-1", UnitStatus::AtGate, Role::Program, &proof)
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(())
+        }
+
+        /// The size and format facts in the journal.
+        fn size_records(&self) -> Vec<&str> {
+            let kinds = self.core.events_after(0).iter().map(|r| r.event().kind.as_str());
+            kinds.filter(|k| k.starts_with("size_") || *k == "format_off").collect()
         }
 
         /// Runs the gate path with a green Linux and this Windows exit code; gives the answer,
@@ -144,7 +173,14 @@ mod tests {
                 commit: &self.tip,
                 env_version: "1",
             };
-            let settled = settle_unit_gate(&mut self.core, &input, &store, &settings, &accepted(tip)?)?;
+            let settled = settle_unit_gate(
+                &mut self.core,
+                &input,
+                &store,
+                &settings,
+                &self.limits,
+                &reviewed(tip, self.accept)?,
+            )?;
             let events = self.core.events_after(0);
             let status = State::from_events(events).status_in("demo", "U-1");
             let mut events = events.iter().map(|r| r.event());
@@ -178,7 +214,7 @@ mod tests {
         };
         let before = core.events_after(0).len();
         let store = OsResultStore::default();
-        let settled = settle_unit_gate(&mut core, &input, &store, settings, &verdict);
+        let settled = settle_unit_gate(&mut core, &input, &store, settings, &Default::default(), &verdict);
         Ok((settled, core.events_after(0).len() - before))
     }
 
@@ -210,12 +246,7 @@ mod tests {
         assert_eq!(settled, CommitSettled::Settled(UnitStatus::Running));
         assert_eq!(status, Some(UnitStatus::Running));
         assert_eq!(failed, json!(["weakened tests"]));
-        let proof = MoveProof {
-            merged: false,
-            full_run_green: false,
-        };
-        record_move_in(&mut unit.core, "demo", "U-1", UnitStatus::AtGate, Role::Program, &proof)
-            .map_err(|e| format!("{e:?}"))?;
+        unit.back_to_gate()?;
         let tip = Fingerprint::of(&unit.tip, "1");
         let verdict = accepted(tip.clone())?;
         assert!(codegate::record_weakening_review(
@@ -228,6 +259,48 @@ mod tests {
         let (settled, status, _) = unit.gate(0)?;
         assert_eq!(settled, CommitSettled::Settled(UnitStatus::InMergeQueue));
         assert_eq!(status, Some(UnitStatus::InMergeQueue));
+        Ok(())
+    }
+
+    #[test]
+    fn above_the_limit_is_red_and_recorded_once_for_a_commit_settled_twice() -> Outcome {
+        let mut unit = Unit::new("excess")?;
+        (unit.limits.unit_size_limit, unit.accept) = (0, false);
+        assert_eq!(unit.gate(0)?.2, json!([SIZE_STEP]));
+        unit.back_to_gate()?;
+        // The rejected review of the first settle does not turn the same commit into a fix round.
+        unit.accept = true;
+        assert_eq!(unit.gate(0)?.2, json!([SIZE_STEP]));
+        assert_eq!(unit.size_records(), ["size_excess"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_fix_round_within_tolerance_passes_and_is_recorded_once() -> Outcome {
+        let mut unit = Unit::new("tolerance")?;
+        (unit.limits.unit_size_limit, unit.limits.review_fix_tolerance) = (0, 1);
+        unit.accept = false;
+        unit.gate(0)?;
+        std::fs::write(unit.repo.join("lib.rs"), "//! A unit.\npub fn fixed() {}\n")?;
+        unit.tip = commit(&unit.repo)?;
+        for accept in [false, true] {
+            unit.back_to_gate()?;
+            unit.accept = accept;
+            assert_eq!(unit.gate(0)?.2, json!([]));
+        }
+        assert_eq!(unit.size_records(), ["size_excess", "size_tolerance"]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_that_turns_formatting_off_is_red() -> Outcome {
+        let mut unit = Unit::new("format-off")?;
+        // Joined at run time so this file's own diff does not contain the marker.
+        let text = format!("//! A unit.\n#[{}::skip]\npub fn added() {{}}\n", "rustfmt");
+        std::fs::write(unit.repo.join("lib.rs"), text)?;
+        unit.tip = commit(&unit.repo)?;
+        assert_eq!(unit.gate(0)?.2, json!([FORMAT_STEP]));
+        assert_eq!(unit.size_records(), ["format_off"]);
         Ok(())
     }
 
