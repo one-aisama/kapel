@@ -1,6 +1,7 @@
 //! The live source of the pages: reads and acts over the client link (R-125).
 
 mod notices;
+mod sessions;
 
 use std::cell::RefCell;
 
@@ -13,7 +14,6 @@ use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
 use crate::data::processes::ProcessSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
-use crate::data::sessions::SessionsSource;
 use crate::data::systems::SystemsSource;
 use crate::data::work::WorkSource;
 
@@ -77,7 +77,6 @@ impl ProjectsSource for Live {
     }
 }
 
-impl SessionsSource for Live {}
 impl WorkSource for Live {
     fn journal_fault(&self) -> Option<String> {
         match self.page(&Query::Health) {
