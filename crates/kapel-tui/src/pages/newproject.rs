@@ -9,12 +9,17 @@ use crate::pages::{PageImpl, Win};
 use crate::source::Source;
 use crate::text::t;
 use crate::theme;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 /// The folder the folders of new projects are proposed in.
 const WORK_FOLDER: &str = "~/work";
 /// The positions of the typed steps, which show a cursor when selected.
 const NAME: usize = 0;
 const FOLDER: usize = 3;
+/// The positions of the steps changed with the left and right arrows; the system is the last step.
+const PRIMARY: usize = 1;
+const DEVICE: usize = 2;
+const SYSTEM: usize = 6;
 
 /// The draft of a new project while its steps are filled in; `None` stands for the default.
 #[derive(Default)]
@@ -136,6 +141,57 @@ fn form_rows(app: &App, selected: usize) -> Vec<Row> {
     rows
 }
 
+/// The one after `current` among `all`, or before it, round the ends; none of an empty list.
+fn neighbour(mut all: Vec<String>, current: &str, forward: bool) -> Option<String> {
+    if !forward {
+        all.reverse();
+    }
+    let next = all.iter().position(|one| one == current).map_or(0, |at| at + 1);
+    all.iter().cycle().nth(next).cloned()
+}
+
+/// Changes the choice of the primary connection, the device or the system step.
+fn change(app: &mut App, step: usize, forward: bool) {
+    let (draft, source) = (&mut app.pages.new_project, app.source.as_ref());
+    let (all, current, chosen): (Vec<String>, String, _) = match step {
+        PRIMARY => {
+            let links = source.links().into_iter();
+            let connected = links.filter(|link| link.state == LinkState::Connected);
+            let current = draft.primary_link(source).map(|link| link.id);
+            let ids = connected.map(|link| link.id).collect();
+            (ids, current.unwrap_or_default(), &mut draft.primary)
+        }
+        DEVICE => {
+            let devices = source.devices().into_iter();
+            let names = devices.filter(|d| !d.withdrawn).map(|d| d.name).collect();
+            (names, draft.device_name(source), &mut draft.device)
+        }
+        _ => {
+            let systems = source.systems_to_choose().into_iter();
+            let names = systems.map(|(name, _)| name).collect();
+            (names, draft.system_name(source), &mut draft.system)
+        }
+    };
+    if let Some(next) = neighbour(all, &current, forward) {
+        *chosen = Some(next);
+    }
+}
+
+/// The keys of the selected step.
+fn step_hints(selected: usize) -> Vec<(String, String)> {
+    let (step, back) = (t("newproject.hint_step"), t("newproject.hint_back"));
+    let (choose, next) = (t("newproject.hint_choose"), t("newproject.hint_next"));
+    let mut pairs = vec![("↑↓", &*step)];
+    if matches!(selected, PRIMARY | DEVICE | SYSTEM) {
+        pairs.push(("←→", &*choose));
+    }
+    if selected <= SYSTEM {
+        pairs.push(("Enter", &*next));
+    }
+    pairs.push(("Esc", &*back));
+    hints(&pairs)
+}
+
 /// The page.
 pub struct Newproject;
 
@@ -145,15 +201,29 @@ impl PageImpl for Newproject {
     }
 
     fn view(&self, app: &App, win: &Win) -> View {
-        let pairs = [
-            ("↑↓", &*t("newproject.hint_step")),
-            ("Esc", &*t("newproject.hint_back")),
-        ];
         View {
             rows: form_rows(app, win.sel),
-            hints: hints(&pairs),
+            hints: step_hints(win.sel),
             ..View::default()
         }
+    }
+
+    fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
+        match (win.sel, key.code) {
+            (NAME, KeyCode::Char(ch)) => app.pages.new_project.name.push(ch),
+            (NAME, KeyCode::Backspace) => {
+                app.pages.new_project.name.pop();
+            }
+            (PRIMARY | DEVICE | SYSTEM, KeyCode::Left) => change(app, win.sel, false),
+            (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => change(app, win.sel, true),
+            (NAME..=SYSTEM, KeyCode::Enter) => {
+                if let Some(w) = app.win_mut() {
+                    w.sel = win.sel + 1;
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -162,7 +232,7 @@ mod tests {
     use super::*;
     use crate::draw::rows::row_text;
     use crate::pages::Page;
-    use crate::shot::sample_app;
+    use crate::shot::{press, sample_app, typed};
 
     #[test]
     fn the_steps_come_in_order_with_their_defaults() {
@@ -188,5 +258,33 @@ mod tests {
         ];
         assert_eq!(lines, expected);
         assert_eq!(view.selectable(), 8);
+    }
+
+    #[test]
+    fn a_changed_primary_changes_the_device_until_it_is_chosen_by_hand() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        let chosen = |app: &App| {
+            let (draft, source) = (&app.pages.new_project, app.source.as_ref());
+            let primary = draft.primary_link(source).map(|link| link.id);
+            (primary.unwrap_or_default(), draft.device_name(source))
+        };
+        let expect = |primary: &str, device: &str| (primary.to_owned(), device.to_owned());
+        typed(&mut app, "sample-apps");
+        press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
+        assert_eq!(app.pages.new_project.name, "sample-app");
+        assert_eq!(chosen(&app), expect("claude-3", "desk-linux"));
+        press(&mut app, &[KeyCode::Right]);
+        assert_eq!(chosen(&app), expect("codex-1", "console-linux"));
+        press(&mut app, &[KeyCode::Enter, KeyCode::Right]);
+        assert_eq!(chosen(&app), expect("codex-1", "laptop-windows"));
+        press(&mut app, &[KeyCode::Up, KeyCode::Right]);
+        assert_eq!(chosen(&app), expect("grok-1", "laptop-windows"));
+        press(&mut app, &[KeyCode::Right]);
+        assert_eq!(chosen(&app), expect("claude-3", "laptop-windows"));
+        press(&mut app, &[KeyCode::Left]);
+        assert_eq!(chosen(&app), expect("grok-1", "laptop-windows"));
+        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Left]);
+        assert_eq!(app.pages.new_project.system.as_deref(), Some("Light build"));
     }
 }
