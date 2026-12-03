@@ -19943,3 +19943,45 @@ files = ["crates/kapel/src/othersystems.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-133, R-064: in othersystems.rs a gate that ends with no result is not recorded at once: it is run again up to the setting device_loss_retries times for the same unit, commit and system, each retry journaled (unit, system, try), and after that the mark is recorded as it is. Tests with the stand-in ssh: a red step gives a red mark at once; a stand-in that gives no result once and then green ends green; a permanent no result is recorded after the limit. Draft: the dropped unit's code is on branch unit/U-1705 (`git show unit/U-1705:crates/kapel/src/othersystems.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-053: SC-91 scope H, third wave: long suites in parts
+
+[[unit]]
+id = "U-1767"
+item = "P-053"
+title = "A gate step may name how its tests are listed"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel/src/gatejob.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """R-071: Kapel cannot split a long suite because a gate step is one command. A [[gate]] step of the project file gets an optional key list: a command that prints one test name per line. A step with list must hold the placeholder {tests} in run, a step without list must not; both mistakes are refused with the step named. Add the field to the struct literals that need it (gatejob.rs tests). Nothing runs differently yet. Tests of the parsing and the refusals."""
+
+[[unit]]
+id = "U-1768"
+item = "P-053"
+title = "A listed suite is split into parts within the limit of the settings"
+deps = ["U-1767"]
+files = ["crates/kapel/src/suite.rs", "crates/kapel/src/runparts.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-071: new module suite.rs on top of runparts: for a gate step with a list command it runs that command as one gate step in the sandbox through the limiter (run_gate_report, its output redirected to a file in the gate folder), reads the test names (a name with a character other than letters, digits, and . _ : / - is refused), estimates each from a times file kept in the units folder (a test never timed counts as 10 seconds), splits them with runparts::parts_of and gives one Step per part named '<step> part <i>/<n>' whose run is the step's run with {tests} replaced by the names; each part records its duration into a file in the gate folder, and a function folds those durations into the times file (a part's time shared equally by its tests). A list that fails or gives no name leaves one never-run step so the gate is not green. The setting run_part_secs (default 120) becomes a built-in setting. Tests: a stand-in suite longer than the limit gives parts that each fit it; after the times are folded the next split follows them."""
+
+[[unit]]
+id = "U-1769"
+item = "P-053"
+title = "The unit gate runs a listed suite in its parts"
+deps = ["U-1768"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/suite.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-071: hook suite.rs into the gate of a handed-in commit: spawn_gate gets the suites of the project (step name, list, run) and the part limit of the settings, expands them inside its thread on the fresh clone before run_gate_report, and folds the part durations into the times file before the clone is removed. Each part is its own heavy step, so it takes the limiter by itself and a going part is never interrupted. Keep the hook in feed.rs small. Test with a real project folder and a stand-in limiter that logs its calls: a suite longer than the limit runs as more than one limiter call and the gate is green; a failing test makes it red."""
+
+[[unit]]
+id = "U-1770"
+item = "P-053"
+title = "The merge gate and the full run run a listed suite in its parts"
+deps = ["U-1769"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/suite.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-071: the merge gate (and the rollback gate through it) and the full run expand the suites of the project the same way as the unit gate, with one shared function of suite.rs, and fold the durations back. The reuse of an input that ran green (fullrunjob::reused) still compares the unexpanded step commands. Tests: a merge check of a project with a listed suite is green over its parts and red when one part fails."""
