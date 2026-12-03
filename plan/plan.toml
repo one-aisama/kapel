@@ -19588,7 +19588,7 @@ what = """R-016: new module subcenterreport. Decide from the plan and journal wh
 id = "U-1732"
 item = "P-057"
 title = "serve stops ended sub-centers and all of them at the threshold"
-deps = ["U-1731"]
+deps = ["U-1829"]
 files = ["crates/kapel/src/subdesk.rs", "crates/kapel/src/feed.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -19728,7 +19728,7 @@ what = """R-016 check: new kapel module researchdesk, one call per feed turn: fo
 id = "U-1746"
 item = "P-057"
 title = "the center is woken by a report"
-deps = ["U-1745", "U-1731"]
+deps = ["U-1745", "U-1829"]
 files = ["crates/kapel-wire/src/reportcase.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -20601,3 +20601,25 @@ files = ["crates/kapel-claude/tests/common/mod.rs", "crates/kapel-claude/tests/p
 size = 30
 check = "cargo test -p kapel-claude"
 what = """R-133. In the Windows gate sandbox the test helper alive(pid) in crates/kapel-claude/tests/common/mod.rs fails: tasklist.exe goes through the management service and is refused under a restricted token. On Windows use the process API through the crate sysinfo instead (safe Rust; the workspace forbids unsafe code): a dev-dependency only under [target.'cfg(windows)'.dev-dependencies] with default features off and only the system feature; refresh just the asked process id and report whether it exists. The helper for other systems stays unchanged. Commit the updated Cargo.lock. No product code changes, no test removed or weakened. Tests: the existing process tests; add one on all systems showing that alive is true for the test's own process id and false for a child that was started and has been waited for."""
+
+# ---------- cut of U-1731 by the center: over the size limit (about 208 added lines, limit 150). U-1731 dropped; its draft is on unit/U-1731.
+
+[[unit]]
+id = "U-1828"
+item = "P-057"
+title = "whether a sub-center has ended"
+deps = ["U-1730"]
+files = ["crates/kapel-wire/src/subcenterreport.rs", "crates/kapel-wire/src/scopequeue.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: new module subcenterreport. From the plan and journal give the live sub-centers without a report that ended: scope done (every unit of its items done, merged or dropped) or line cap reached with no line of it active; the end reason (scope_done, line_cap, usage_stop). The sessions that already have a subcenter_report event are excluded, and the scope queue offers an item again only while it has units not done: a done item is not offered. Compact tests with hand-written journal events. Draft: the dropped unit's code is on branch unit/U-1731 (`git show unit/U-1731:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1829"
+item = "P-057"
+title = "recording a sub-center's report"
+deps = ["U-1828"]
+files = ["crates/kapel-wire/src/subcenterreport.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: record in one batch, as the program, subcenter_report (session, items, reason, lines started, units done, units stuck or waiting) for each named live sub-center that has none; expose the project's reports that no later center_report_read names by its seq. Test: a report is recorded once, the capped item is offered again, a read report is no longer unread. Draft: the dropped unit's code is on branch unit/U-1731 (`git show unit/U-1731:<path>`); take only this part."""
