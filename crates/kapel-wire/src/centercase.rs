@@ -8,9 +8,14 @@ use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
 
+/// The event kinds after which a session asks nothing any more.
+const SESSION_ENDS: [&str; 3] = ["session_result", "session_dropped", "session_start_rejected"];
+
 /// Why a unit waits for the center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseKind {
+    /// An executor's question that waits for the center's answer (R-006).
+    Question,
     Stuck,
     RunFailed,
     RolledBack,
@@ -24,6 +29,7 @@ pub enum CaseKind {
 impl CaseKind {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Question => "question",
             Self::Stuck => "stuck",
             Self::RunFailed => "run_failed",
             Self::RolledBack => "rolled_back",
@@ -56,7 +62,13 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         })
     };
     let units = plan.units.iter();
-    let cases = units.filter_map(|u| case_of(events, project, &u.id, state.status_in(project, &u.id)?));
+    let cases = units.filter_map(|u| {
+        let question = questions(events, project, &u.id).find(|case| !handled(case));
+        question.or_else(|| {
+            let status = state.status_in(project, &u.id)?;
+            case_of(events, project, &u.id, status).filter(|case| !handled(case))
+        })
+    });
     let view = with_cuts(plan, events, project);
     let empty = view
         .items
@@ -73,7 +85,30 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: made.unwrap_or(0),
         }
     });
-    cases.chain(uncomposed).filter(|case| !handled(case)).collect()
+    cases.chain(uncomposed.filter(|case| !handled(case))).collect()
+}
+
+/// The questions of the unit's executors whose session has not ended, handled or not, oldest first.
+fn questions<'a>(events: &'a [Recorded], project: &'a str, unit: &'a str) -> impl Iterator<Item = Case> + 'a {
+    let asked = events
+        .iter()
+        .map(Recorded::event)
+        .filter(move |e| e.kind == "executor_question" && e.project == project && e.unit.as_deref() == Some(unit));
+    let waiting = asked.filter(move |asked| {
+        let session = asked.data.as_ref().and_then(|d| d.get("session"));
+        let session = session.and_then(Value::as_str);
+        !events.iter().map(Recorded::event).any(|e| {
+            e.seq > asked.seq
+                && e.project == project
+                && SESSION_ENDS.contains(&e.kind.as_str())
+                && e.who.session.as_deref() == session
+        })
+    });
+    waiting.map(move |e| Case {
+        unit: unit.to_string(),
+        kind: CaseKind::Question,
+        seq: e.seq,
+    })
 }
 
 /// The case of one unit, handled or not.
@@ -295,6 +330,50 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
                 let want: &[String] = if handles { &[] } else { &open };
                 assert_eq!(cases(&core, "kapel")?, want, "{event_kind} {project} {unit} {cause:?}");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_comes_before_the_status_case_until_handled_or_its_session_ends() -> R {
+        let (_dir, mut core) = journal("question")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let stuck = [format!("U-1 stuck {stuck}")];
+        let ask = |core: &mut Core, session: &str| {
+            let data = json!({"session": session, "questions": []});
+            note(core, "executor_question", "kapel", "U-1", data)
+        };
+        note(&mut core, "executor_question", "other", "U-1", json!({"session": "1"}))?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        let first = ask(&mut core, "1")?;
+        let second = ask(&mut core, "2")?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 question {first}")]);
+        for (kind, project, session) in [
+            ("session_result", "other", "1"),
+            ("session_result", "kapel", "3"),
+            ("session_init", "kapel", "1"),
+        ] {
+            let mut event = draft_in("kapel", kind, Role::Executor, Some("U-1"), json!({}));
+            (event.project, event.who.session) = (project.to_string(), Some(session.to_string()));
+            core.record(event)?;
+            assert_eq!(cases(&core, "kapel")?, [format!("U-1 question {first}")]);
+        }
+        for kind in SESSION_ENDS {
+            let asked = ask(&mut core, kind)?;
+            let mut end = draft_in("kapel", kind, Role::Program, Some("U-1"), json!({}));
+            end.who.session = Some(kind.to_string());
+            assert!(questions(core.events_after(0), "kapel", "U-1").any(|c| c.seq == asked));
+            core.record(end)?;
+            assert!(!questions(core.events_after(0), "kapel", "U-1").any(|c| c.seq == asked));
+        }
+        for (kind, seq, next) in [
+            ("center_decision", first, vec![format!("U-1 question {second}")]),
+            ("center_gave_up", second, stuck.to_vec()),
+        ] {
+            let mut event = draft_in("kapel", kind, Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(seq);
+            core.record(event)?;
+            assert_eq!(cases(&core, "kapel")?, next);
         }
         Ok(())
     }

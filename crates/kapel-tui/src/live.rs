@@ -1,5 +1,6 @@
 //! The live source of the pages: reads and acts over the client link (R-125).
 
+mod card;
 mod notices;
 mod sessions;
 
@@ -8,7 +9,6 @@ use std::cell::RefCell;
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::card::CardSource;
 use crate::data::devices::DeviceSource;
 use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
@@ -85,7 +85,6 @@ impl WorkSource for Live {
         }
     }
 }
-impl CardSource for Live {}
 impl NewProjectSource for Live {}
 impl ProcessSource for Live {}
 impl DeviceSource for Live {}

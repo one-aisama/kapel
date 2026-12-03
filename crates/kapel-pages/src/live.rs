@@ -5,6 +5,7 @@ use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
+use kapel_sessions::SessionRecord;
 
 /// Slow work of a hook: it owns all it needs, so it runs while neither the core nor the hook is held.
 pub type Job<T> = Box<dyn FnOnce() -> T + Send>;
@@ -51,6 +52,16 @@ pub trait Live: Send {
         _core: &mut Core,
         _system: Option<&str>,
         _instruction: &str,
+    ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
+    /// Continues the closed session of the project; answers the seq of the new `session_created` record.
+    fn continue_session(
+        &mut self,
+        _core: &mut Core,
+        _project: &str,
+        _closed: SessionRecord,
+        _message: &str,
     ) -> Result<u64, Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }

@@ -64,6 +64,7 @@ pub fn launch_system_session(
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes: Default::default(),
     };
     launch_recorded(parts, core, KAPEL_WIDE, launching)?;
     Ok(seq)

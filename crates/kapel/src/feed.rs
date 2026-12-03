@@ -367,6 +367,7 @@ impl Feed for LocalFeed {
                     }
                 }
                 Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
+                Seen::Note(note) => crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note),
                 // An archive that stopped a session of no unit has recorded its end (R-134).
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
@@ -418,6 +419,11 @@ impl Feed for LocalFeed {
             desk.advance(core, reading);
         }
         if let Some(reading) = self.reading {
+            let (parts, finished) = (&self.parts, &mut self.finished);
+            let (name, host) = (&parts.project.name, &parts.host);
+            if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
+                eprintln!("kapel: the ended sub-centers are not stopped: {e}");
+            }
             signals.extend(crate::subdesk::next_start(
                 core,
                 &self.parts.project,

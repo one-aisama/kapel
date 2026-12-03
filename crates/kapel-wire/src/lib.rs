@@ -65,6 +65,7 @@ pub mod mergeapply;
 pub mod mergerun;
 #[cfg(test)]
 pub mod mergetestmap;
+pub mod mergewindow;
 pub mod metricsreport;
 pub mod newprojectrecord;
 pub mod owneritems;
@@ -99,6 +100,7 @@ mod subcenterhandoff;
 mod subcenterlines;
 pub mod subcenterreport;
 mod subcenterstart;
+pub mod substop;
 pub mod systemauthored;
 pub mod systemchecks;
 pub mod systemgate;

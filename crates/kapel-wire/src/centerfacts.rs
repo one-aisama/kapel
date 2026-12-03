@@ -19,7 +19,9 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 18] = [
+    "executor_question",
+    "executor_question_answered",
     "gate_result",
     "system_gate_result",
     "review_verdict",
@@ -76,6 +78,17 @@ fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
     lines.concat()
 }
 
+/// The questions of the event that made a question case, and how to answer them (R-006).
+fn question_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::Question {
+        return String::new();
+    }
+    let asked = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let questions = asked.and_then(|e| e.data.as_ref()?.get("questions"));
+    let questions = questions.unwrap_or(&Value::Null);
+    format!("The executor asks: {questions}\nAnswer it with DECISION: answer, then {{\"text\":\"your answer\"}}.\n")
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -108,6 +121,7 @@ pub fn case_prompt(
     for parent in parents {
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
     }
+    text += &question_part(events, case);
     let journal = journal_lines(events, project, &case.unit);
     text + &format!("Code: {folder}\n\n## What the journal says\n{journal}\n## Answer\n{ANSWER_FORMAT}")
 }
@@ -178,6 +192,40 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
                 This item has no units: you must compose its units (DECISION: compose)"
             );
             assert!(text.contains(&want), "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_case_shows_its_questions_and_asks_for_an_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "question")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"session": "1", "questions": [{"question": "which?"}]});
+        let asked = core.record(draft_in("mine", "executor_question", Role::Executor, Some("U-1"), data))?;
+        let seq = asked.event().seq;
+        let answered = json!({"answer": "that"});
+        core.record(draft_in(
+            "mine",
+            "executor_question_answered",
+            Role::Program,
+            Some("U-1"),
+            answered,
+        ))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Question,
+            seq,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: question\n",
+            "The executor asks: [{\"question\":\"which?\"}]\n",
+            "DECISION: answer",
+            "\nexecutor_question {",
+            "\nexecutor_question_answered {\"answer\":\"that\"}\n",
+        ] {
+            assert!(text.contains(part), "{part}");
         }
         Ok(())
     }
