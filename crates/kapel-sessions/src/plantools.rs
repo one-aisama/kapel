@@ -1,5 +1,6 @@
 //! Kapel's plan, task and result tools of a session: it reads its plan and task and claims a result (R-005, R-015).
 
+use kapel_plan::PlanFile;
 use serde_json::{Value, json};
 
 use crate::note::Notes;
@@ -12,6 +13,29 @@ pub struct SessionBrief {
     pub plan: String,
     pub task: String,
     pub notes: Notes,
+}
+
+/// The plan text of a session: the wave, then the unit's item and area, or without a unit all items.
+pub fn brief_of(plan: &PlanFile, unit: Option<&str>) -> String {
+    let mut lines = vec![format!("wave {}", plan.wave)];
+    let Some(id) = unit else {
+        lines.push("items:".into());
+        lines.extend(plan.items.iter().map(|i| format!("- {}: {}", i.id, i.title)));
+        return lines.join("\n");
+    };
+    let Some(unit) = plan.units.iter().find(|u| u.id == id) else {
+        lines.push(format!("unit {id} is not in the plan"));
+        return lines.join("\n");
+    };
+    if let Some(item) = plan.items.iter().find(|i| i.id == unit.item) {
+        lines.push(format!("item {}: {}", item.id, item.title));
+        lines.push(format!("requirements: {}", item.parent.join(", ")));
+    }
+    lines.push("units of the item:".into());
+    let siblings = plan.units.iter().filter(|u| u.item == unit.item);
+    lines.extend(siblings.map(|u| format!("- {}: {}", u.id, u.title)));
+    lines.push(format!("area of responsibility of {id}: {}", unit.files.join(", ")));
+    lines.join("\n")
 }
 
 /// The tools `plan`, `task` and `result` over the brief of one session.
@@ -86,8 +110,19 @@ impl ToolSet for PlanTools {
 
 #[cfg(test)]
 mod tests {
+    use kapel_plan::{PlanError, parse_plan};
+
     use super::*;
     use crate::toolserver::respond;
+
+    const PLAN: &str = r#"
+wave = 3
+item = [{ id = "P-001", title = "First", parent = ["R-005", "R-015"], wave = 3 }]
+unit = [
+  { id = "U-001", item = "P-001", title = "One", files = ["a.rs", "b.rs"], size = 10, what = "one" },
+  { id = "U-002", item = "P-001", title = "Two", files = ["c.rs"], size = 10, what = "two" },
+]
+"#;
 
     /// Calls one tool of a session with this unit: the text, whether it is an error, and the notes.
     fn ask(unit: Option<&str>, name: &str, arguments: Value) -> (String, bool, Vec<(String, Value)>) {
@@ -105,6 +140,16 @@ mod tests {
         let text = result["content"][0]["text"].as_str().unwrap_or_default().to_string();
         let notes = notes.take().into_iter().map(|n| (n.kind, n.data)).collect();
         (text, result["isError"] == true, notes)
+    }
+
+    #[test]
+    fn brief_of_a_unit_and_of_a_center() -> Result<(), PlanError> {
+        let plan = parse_plan(PLAN)?;
+        let unit = "wave 3\nitem P-001: First\nrequirements: R-005, R-015\nunits of the item:\n\
+            - U-001: One\n- U-002: Two\narea of responsibility of U-001: a.rs, b.rs";
+        assert_eq!(brief_of(&plan, Some("U-001")), unit);
+        assert_eq!(brief_of(&plan, None), "wave 3\nitems:\n- P-001: First");
+        Ok(())
     }
 
     #[test]

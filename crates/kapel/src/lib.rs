@@ -18,6 +18,7 @@ pub mod devprobe;
 pub mod devreturn;
 pub mod drive;
 pub mod envcheck;
+pub mod fastjob;
 pub mod fastselect;
 pub mod feed;
 pub mod fleet;
@@ -85,6 +86,7 @@ pub mod stepoutput;
 pub mod stop;
 mod subdesk;
 pub mod systemprompt;
+pub mod systemsession;
 pub mod systemsgate;
 mod systemwait;
 #[cfg(test)]

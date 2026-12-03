@@ -7,14 +7,17 @@ use kapel_claude::outgoing::{HookSpec, is_pre_tool_use};
 use kapel_claude::session::{Answer, Rule};
 use kapel_device::card::Os;
 use kapel_model::Role;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::decision::{Asker, PermRequest, PermRule, to_answer};
+use crate::decision::{Asker, Decision, PermRequest, PermRule, to_answer};
 use crate::folderrule::RootInFolder;
 use crate::guarded::{decide_guarded, objection};
 use crate::launchargs::launch_args;
+use crate::note::Notes;
 use crate::start::Started;
 use crate::startsub::SubcenterStart;
+use crate::stategroup::QUESTION_TOOL;
+use crate::toolserver::{TOOL_SERVER, ToolSet, respond};
 
 /// The hooks a session with write roots registers: one `PreToolUse` entry for the guarded tools.
 pub fn guard_hooks() -> Vec<HookSpec> {
@@ -42,23 +45,63 @@ pub fn answer_hook(input: &Value, roots: &[PathBuf], os: Os) -> Answer {
     }
 }
 
+/// What a session rule serves besides the permission decision.
+#[derive(Default)]
+pub struct SessionExtras {
+    /// The tool sets of Kapel's tool server.
+    pub tools: Vec<Box<dyn ToolSet + Send>>,
+    /// Where the rule tells the program what to journal.
+    pub notes: Notes,
+}
+
 /// The rule of a session: permission requests go through the guarded decision, hook callbacks
 /// through the guard. `write_roots` is `None` for an unrestricted session.
 pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<PathBuf>>, os: Os) -> Rule {
+    session_rule_with(rules, asker, write_roots, os, SessionExtras::default())
+}
+
+/// [`session_rule`] that also serves Kapel's tool server, notes a request under no rule and
+/// leaves a question open for its answer, noting an executor's one (R-005, R-006, R-015).
+pub fn session_rule_with(
+    rules: Vec<PermRule>,
+    asker: Asker,
+    write_roots: Option<Vec<PathBuf>>,
+    os: Os,
+    extras: SessionExtras,
+) -> Rule {
+    let SessionExtras { mut tools, notes } = extras;
     Box::new(move |incoming| match incoming {
+        Incoming::CanUseTool { tool_name, input, .. } if tool_name == QUESTION_TOOL => {
+            if asker != Asker::Center {
+                let data = json!({ "tool": tool_name, "questions": input["questions"] });
+                notes.add("executor_question", data);
+            }
+            None
+        }
         Incoming::CanUseTool { tool_name, input, .. } => {
             let req = PermRequest {
                 tool_name: tool_name.clone(),
                 input: input.clone(),
                 asker,
             };
-            let roots = write_roots.as_deref();
-            to_answer(&decide_guarded(&rules, &req, roots, os))
+            let decision = decide_guarded(&rules, &req, write_roots.as_deref(), os);
+            if let Decision::DenyNoRule { tool } = &decision {
+                notes.add("permission_no_rule", json!({ "tool": tool }));
+            }
+            to_answer(&decision)
         }
         Incoming::HookCallback { input, .. } => Some(match &write_roots {
             Some(roots) => answer_hook(input, roots, os),
             None => Answer::Continue,
         }),
+        Incoming::McpMessage {
+            server_name, message, ..
+        } => Some(Answer::Mcp(if server_name == TOOL_SERVER {
+            respond(&mut tools, message)
+        } else {
+            let error = json!({ "code": -32601, "message": format!("unknown server: {server_name}") });
+            json!({ "jsonrpc": "2.0", "id": message["id"], "error": error })
+        })),
         _ => None,
     })
 }
@@ -81,11 +124,12 @@ fn restricted_launch(
     asker: Asker,
     folder: &str,
     write_roots: &[PathBuf],
+    extras: SessionExtras,
 ) -> Result<Launch, RootInFolder> {
     Ok(Launch {
         args: launch_args(os, Path::new(folder), Some(write_roots))?,
         hooks: guard_hooks(),
-        rule: session_rule(rules, asker, Some(write_roots.to_vec()), os),
+        rule: session_rule_with(rules, asker, Some(write_roots.to_vec()), os, extras),
     })
 }
 
@@ -93,11 +137,16 @@ fn restricted_launch(
 impl Started {
     /// The launch of the session on a device of this OS; the record's role decides who asks (R-006).
     pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, RootInFolder> {
+        self.launch_with(os, rules, SessionExtras::default())
+    }
+
+    /// [`Started::launch`] whose rule also gets these extras.
+    pub fn launch_with(&self, os: Os, rules: Vec<PermRule>, extras: SessionExtras) -> Result<Launch, RootInFolder> {
         let asker = match self.record.role {
             Role::Center => Asker::Center,
             Role::Executor | Role::Reviewer | Role::Program | Role::Owner => Asker::Executor,
         };
-        restricted_launch(os, rules, asker, &self.record.folder, &self.write_roots)
+        restricted_launch(os, rules, asker, &self.record.folder, &self.write_roots, extras)
     }
 }
 
@@ -105,7 +154,8 @@ impl Started {
 impl SubcenterStart {
     /// The launch of the session on a device of this OS.
     pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, RootInFolder> {
-        restricted_launch(os, rules, Asker::Center, &self.record.folder, &self.write_roots)
+        let extras = SessionExtras::default();
+        restricted_launch(os, rules, Asker::Center, &self.record.folder, &self.write_roots, extras)
     }
 }
 
@@ -275,6 +325,90 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         assert_eq!(owner(&call(hook(tool, &inside))), Some(Answer::Continue));
     }
 
+    fn can_use(tool: &str, input: Value) -> Incoming {
+        Incoming::CanUseTool {
+            request_id: "q".into(),
+            tool_name: tool.into(),
+            input,
+        }
+    }
+
+    /// A rule with no permission rules and no tool sets, and the notes it writes.
+    fn noting(asker: Asker) -> (Rule, Notes) {
+        let extras = SessionExtras::default();
+        let notes = extras.notes.clone();
+        (session_rule_with(Vec::new(), asker, None, Os::Linux, extras), notes)
+    }
+
+    fn noted(notes: &Notes) -> Vec<(String, Value)> {
+        notes.take().into_iter().map(|n| (n.kind, n.data)).collect()
+    }
+
+    #[test]
+    fn the_rule_serves_the_tool_server_only() {
+        let (mut rule, _) = noting(Asker::Executor);
+        let message = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" });
+        let mut ask = |server: &str| {
+            rule(&Incoming::McpMessage {
+                request_id: "q".into(),
+                server_name: server.into(),
+                message: message.clone(),
+            })
+        };
+        assert_eq!(ask(TOOL_SERVER), Some(Answer::Mcp(respond(&mut [], &message))));
+        let answer = ask("other");
+        assert!(
+            matches!(&answer, Some(Answer::Mcp(v)) if v["id"] == 3 && v["error"]["code"] == -32601),
+            "{answer:?}"
+        );
+    }
+
+    #[test]
+    fn a_question_stays_open_and_only_an_executors_is_noted() {
+        let questions = json!([{ "question": "which?" }]);
+        for asker in [Asker::Executor, Asker::Center] {
+            let (mut rule, notes) = noting(asker);
+            let ask = can_use(QUESTION_TOOL, json!({ "questions": questions }));
+            assert_eq!(rule(&ask), None);
+            let data = json!({ "tool": QUESTION_TOOL, "questions": questions });
+            let expected = match asker {
+                Asker::Executor => vec![("executor_question".to_string(), data)],
+                Asker::Center => Vec::new(),
+            };
+            assert_eq!(noted(&notes), expected);
+        }
+    }
+
+    #[test]
+    fn a_request_under_no_rule_is_denied_and_noted() {
+        let (mut rule, notes) = noting(Asker::Executor);
+        let answer = rule(&can_use("Read", Value::Null));
+        assert!(matches!(&answer, Some(Answer::Deny(_))), "{answer:?}");
+        let expected = ("permission_no_rule".to_string(), json!({ "tool": "Read" }));
+        assert_eq!(noted(&notes), [expected]);
+    }
+
+    #[test]
+    fn a_launch_without_extras_answers_an_ordinary_tool_the_same() {
+        let mut req = request();
+        req.session.role = Role::Reviewer;
+        let parents = [ParentText {
+            id: "R-1".into(),
+            text: "text".into(),
+        }];
+        let got = start_reviewer(req, "p", "U-001", &plan(), &parents, "b0", "c1").expect("started");
+        let ask = can_use("Read", Value::Null);
+        for rules in [allow_all(), Vec::new()] {
+            let extras = SessionExtras::default();
+            let notes = extras.notes.clone();
+            let no_rule = rules.is_empty();
+            let mut plain = got.launch(HOST, rules.clone()).expect("launch").rule;
+            let mut with = got.launch_with(HOST, rules, extras).expect("launch").rule;
+            assert_eq!(plain(&ask), with(&ask));
+            assert_eq!(noted(&notes).len(), usize::from(no_rule));
+        }
+    }
+
     #[test]
     fn another_letter_case_is_inside_only_on_a_windows_device() {
         let cases = [
@@ -284,7 +418,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         ];
         for (os, root, path, inside) in cases {
             let roots = [PathBuf::from(root)];
-            let launch = restricted_launch(os, allow_all(), Asker::Executor, root, &roots).expect("launch");
+            let extras = SessionExtras::default();
+            let launch = restricted_launch(os, allow_all(), Asker::Executor, root, &roots, extras).expect("launch");
             let mut rule = launch.rule;
             let [(tool, input), ..] = uses(Path::new(path));
             let answer = rule(&callback(hook(tool, &input)));

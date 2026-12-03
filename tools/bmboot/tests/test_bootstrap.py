@@ -192,6 +192,13 @@ class Repo(unittest.TestCase):
         self.assertEqual(journal.unit_status("U-003"), "done")
         self.assertEqual(open("a.txt").read(), "a")
 
+    def test_merge_leaves_out_only_checks_the_full_run_repeats(self):
+        for c in ("cargo test -p a", "cargo test -p a -p b name", "cargo test -p a --test view", "cargo test -p a --lib stop"):
+            self.assertTrue(merge.repeated(c), c)
+        for c in ("cargo build -p a --examples", "cargo test -p a -- --ignored", "cargo test -p a --features x", "python3 x.py",
+                  "cargo test -p a --test view && python3 x.py"):
+            self.assertFalse(merge.repeated(c), c)
+
     def test_red_batch_falls_back_to_the_unit_alone(self):
         self.approved("U-001", "a.txt", "a")
         self.approved("U-002", "b.txt", "b")
