@@ -19085,7 +19085,7 @@ what = """R-004 check: the Session page shows the given parameters. Add to the l
 id = "U-1684"
 item = "P-056"
 title = "Pages backend validates a new or continued session and hands it to the live host"
-deps = ["U-1683"]
+deps = ["U-1772"]
 files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -19985,3 +19985,25 @@ files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs", "crat
 size = 80
 check = "cargo test -p kapel"
 what = """R-071: the merge gate (and the rollback gate through it) and the full run expand the suites of the project the same way as the unit gate, with one shared function of suite.rs, and fold the durations back. The reuse of an input that ran green (fullrunjob::reused) still compares the unexpanded step commands. Tests: a merge check of a project with a listed suite is green over its parts and red when one part fails."""
+
+# ---------- cut of U-1683 by the center: the new session details fields break a test literal in kapel-tui outside the unit's files. U-1683 dropped; its draft is on unit/U-1683.
+
+[[unit]]
+id = "U-1771"
+item = "P-056"
+title = "Client link: the actions new session and continue session"
+deps = ["U-1682"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 30
+check = "cargo test -p kapel-pages"
+what = """R-004. Add to the link Action::NewSession { project, device, folder, role, model, effort, permissions, message } and Action::ContinueSession { number, message } (role, effort and permissions are the serde names as text) with the round-trip test. Backend::act answers the two new actions with Refusal::Unavailable("not served yet") until a later unit."""
+
+[[unit]]
+id = "U-1772"
+item = "P-056"
+title = "The session page shows the role and the permissions of a session"
+deps = ["U-1771"]
+files = ["crates/kapel-link/src/projects.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/tree.rs", "crates/kapel-tui/src/live/sessions.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-004 check: the Session page shows the given parameters. Add role and permissions (String) to SessionDetails in projects.rs, update its test construction in page.rs, fill them in kapel-pages tree.rs from the record (serde names), and add the two fields to the test helper literal in kapel-tui live/sessions.rs and to any other construction the workspace build names. Tests: the details of a session on the sessions page carry both."""
