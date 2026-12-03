@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 kapel-claude = { path = "../kapel-claude" }
+kapel-code = { path = "../kapel-code" }
 kapel-core = { path = "../kapel-core" }
 kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
@@ -33,6 +34,7 @@ kapel-reqs = { path = "../kapel-reqs" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-system = { path = "../kapel-system" }
+kapel-tui = { path = "../kapel-tui" }
 kapel-wire = { path = "../kapel-wire" }
 kapel-word = { path = "../kapel-word" }
 serde = { version = "1", features = ["derive"] }

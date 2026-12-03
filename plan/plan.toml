@@ -16704,7 +16704,7 @@ what = """R-127: new src/live/card.rs: CardSource of Live: structure from Query:
 id = "U-1457"
 item = "P-038"
 title = "TUI live processes and devices"
-deps = ["U-1456", "U-1403"]
+deps = ["U-1868", "U-1403"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16734,7 +16734,7 @@ what = """R-142: new src/live/newproject.rs: NewProjectSource of Live: folders f
 id = "U-1460"
 item = "P-038"
 title = "kapel tui uses the running core"
-deps = ["U-1459", "U-973"]
+deps = ["U-973"]
 files = ["crates/kapel/src/main.rs", "crates/kapel/tests/tui_live.rs", "crates/kapel-tui/src/cli.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -17725,7 +17725,7 @@ what = """R-033, R-081, R-031. New module owneritems.rs: (1) a function that rec
 id = "U-1554"
 item = "P-050"
 title = "A declined version adds a correction item that is really in the plan"
-deps = ["U-1553"]
+deps = ["U-1857"]
 files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -17864,7 +17864,7 @@ what = """Requirements R-050, R-052. New module fastdesk.rs holding the pending 
 id = "U-1567"
 item = "P-051"
 title = "R-050/R-052/R-053: fast checks proven through kapel serve"
-deps = ["U-1566"]
+deps = ["U-1878"]
 files = ["crates/kapel/tests/fast_checks.rs"]
 size = 95
 check = "cargo test -p kapel"
@@ -18660,7 +18660,7 @@ what = """R-043 (when stuck), R-044: after the center's decision on a case is ap
 id = "U-1643"
 item = "P-055"
 title = "The structure page shows withdrawn and deferred items with their reason"
-deps = ["U-1641", "U-1631", "U-1749"]
+deps = ["U-1882", "U-1631", "U-1749"]
 files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -18680,7 +18680,7 @@ what = """R-043: when a wave ends the center rebuilds the near plan. New module 
 id = "U-1645"
 item = "P-055"
 title = "The answer of a wave review is checked and recorded"
-deps = ["U-1814", "U-1641", "U-1628"]
+deps = ["U-1814", "U-1882", "U-1628"]
 files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -19588,7 +19588,7 @@ what = """R-016: new module subcenterreport. Decide from the plan and journal wh
 id = "U-1732"
 item = "P-057"
 title = "serve stops ended sub-centers and all of them at the threshold"
-deps = ["U-1731"]
+deps = ["U-1829"]
 files = ["crates/kapel/src/subdesk.rs", "crates/kapel/src/feed.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -19728,7 +19728,7 @@ what = """R-016 check: new kapel module researchdesk, one call per feed turn: fo
 id = "U-1746"
 item = "P-057"
 title = "the center is woken by a report"
-deps = ["U-1745", "U-1731"]
+deps = ["U-1745", "U-1829"]
 files = ["crates/kapel-wire/src/reportcase.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -20554,7 +20554,7 @@ what = """Requirement R-077: direct writes to the main branch by an agent are fo
 id = "U-1823"
 item = "P-051"
 title = "R-077: every served agent session runs under the main branch push guard"
-deps = ["U-1822"]
+deps = ["U-1855"]
 files = ["crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/main_write.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel --test main_write"
@@ -20601,3 +20601,742 @@ files = ["crates/kapel-claude/tests/common/mod.rs", "crates/kapel-claude/tests/p
 size = 30
 check = "cargo test -p kapel-claude"
 what = """R-133. In the Windows gate sandbox the test helper alive(pid) in crates/kapel-claude/tests/common/mod.rs fails: tasklist.exe goes through the management service and is refused under a restricted token. On Windows use the process API through the crate sysinfo instead (safe Rust; the workspace forbids unsafe code): a dev-dependency only under [target.'cfg(windows)'.dev-dependencies] with default features off and only the system feature; refresh just the asked process id and report whether it exists. The helper for other systems stays unchanged. Commit the updated Cargo.lock. No product code changes, no test removed or weakened. Tests: the existing process tests; add one on all systems showing that alive is true for the test's own process id and false for a child that was started and has been waited for."""
+
+# ---------- cut of U-1731 by the center: over the size limit (about 208 added lines, limit 150). U-1731 dropped; its draft is on unit/U-1731.
+
+[[unit]]
+id = "U-1828"
+item = "P-057"
+title = "whether a sub-center has ended"
+deps = ["U-1730"]
+files = ["crates/kapel-wire/src/subcenterreport.rs", "crates/kapel-wire/src/scopequeue.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: new module subcenterreport. From the plan and journal give the live sub-centers without a report that ended: scope done (every unit of its items done, merged or dropped) or line cap reached with no line of it active; the end reason (scope_done, line_cap, usage_stop). The sessions that already have a subcenter_report event are excluded, and the scope queue offers an item again only while it has units not done: a done item is not offered. Compact tests with hand-written journal events. Draft: the dropped unit's code is on branch unit/U-1731 (`git show unit/U-1731:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1829"
+item = "P-057"
+title = "recording a sub-center's report"
+deps = ["U-1828"]
+files = ["crates/kapel-wire/src/subcenterreport.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: record in one batch, as the program, subcenter_report (session, items, reason, lines started, units done, units stuck or waiting) for each named live sub-center that has none; expose the project's reports that no later center_report_read names by its seq. Test: a report is recorded once, the capped item is offered again, a read report is no longer unread. Draft: the dropped unit's code is on branch unit/U-1731 (`git show unit/U-1731:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: shortest way to a window - command line without the shot options first
+
+[[unit]]
+id = "U-1830"
+item = "P-038"
+title = "TUI command line: run the interface"
+deps = ["U-1439"]
+files = ["crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: src/cli.rs: args(list) gives Run{sample, lang} from [--sample] [--lang ru|en]; an unknown argument or language is an error. main(args) -> Result<(), String>: parses, sets the language (see src/text.rs) and starts run of src/run.rs over the sample source with --sample, otherwise over the Offline source so no sample data is shown as real. The --shot option is not part of this unit (it is a later unit). Tests: argument parsing and the errors. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+# ---------- units added by a sub-center for item P-054: sc93: journal entries lack fields R-100 asks for
+
+[[unit]]
+id = "U-1831"
+item = "P-054"
+title = "A handed-in result names its commit and the reviewer session its unit"
+deps = []
+files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/weakreview.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100: through the served program an accepted hand-in keeps its commit only in data, and the reviewer's session_created event has no unit, so it is missing from the unit's journal. In crates/kapel-wire/src/handin.rs set the event's commit to the handed-in commit when it is accepted, and record the reviewer session with record_created_for for that unit. Do the same for a reviewer recorded in crates/kapel-wire/src/weakreview.rs if its unit is known there. Check every reader of session_created that filters by unit and make it filter by role where a reviewer must not be taken for the executor; report a reader outside these files instead of editing it. Tests."""
+
+[[unit]]
+id = "U-1832"
+item = "P-054"
+title = "A review verdict names the reviewer session, harness and model"
+deps = ["U-1831"]
+files = ["crates/kapel-wire/src/gateresult.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100: review_verdict has role reviewer but no session, harness or model. In record_review (crates/kapel-wire/src/gateresult.rs) take them, with the device and package version, from the latest session_created event of role reviewer for that project and unit; with none they stay empty. Test with two reviewer sessions and with none."""
+
+[[unit]]
+id = "U-1833"
+item = "P-054"
+title = "Gate and merge entries name the device they ran on"
+deps = ["U-1832", "U-1618"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/merge.rs"]
+size = 80
+check = "cargo test -p kapel-wire && cargo test -p kapel reviews"
+what = """R-100: unit_gate_ran, gate_result and merged carry no device. Set the device on unit_gate_ran (crates/kapel/src/reviews.rs), gate_result (crates/kapel-wire/src/gateresult.rs) and merged (crates/kapel-wire/src/merge.rs) to the name the program already gives the device these steps run on (the same name session events carry for a local session); do not invent one for a step whose device is not known. Tests."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: the Windows gate step runner
+
+[[unit]]
+id = "U-1834"
+item = "P-017"
+title = "kapel-winsandbox: the crate with its own lint table, the stub and SIDs"
+deps = ["U-1827"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/sid.rs", "docs/code-map.md", "Cargo.lock", "docs/requirements-decisions.md"]
+size = 100
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. New crate crates/kapel-winsandbox, the one place of the workspace that may call Win32. Its Cargo.toml has its own [lints] tables instead of workspace = true: they repeat every workspace lint except unsafe_code, and add rust unsafe_op_in_unsafe_fn = "deny" and clippy undocumented_unsafe_blocks = "deny". lib.rs: on all systems pub fn supported() -> bool (false except on Windows: 'no sandbox'). sid.rs (Windows only): an owned SID type made from its string form (ConvertStringSidToSidW, freed on Drop), back to a string, and the user SID and logon SID of the current process token. Add to docs/requirements-decisions.md one line: center decision SC-101, the Windows gate sandbox needs Win32 calls; no safe crate covers restricted tokens, jobs, desktops, logon start and data protection, so one small crate kapel-winsandbox with its own lint table may use unsafe; the workspace rule stays forbid everywhere else; conditions (a)-(d) below. Windows tests: a well-known SID round-trips; text that is no SID is an error; the own user and logon SIDs are read. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1835"
+item = "P-017"
+title = "kapel-winsandbox: the write-restricted token of a step"
+deps = ["U-1834"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/token.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. token.rs (Windows only): from the current process token make a restricted token with CreateRestrictedToken, flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN and WRITE_RESTRICTED and a given list of restricting SIDs; set its default DACL to full access for a given list of SIDs only. Safe API taking the crate's SID type; the token handle is owned. Windows tests: a token can be made from the own token with a made-up SID, the logon SID and Everyone; IsTokenRestricted says it is restricted. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1836"
+item = "P-017"
+title = "kapel-winsandbox: the kill-on-close job of a step"
+deps = ["U-1835"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/job.rs", "docs/code-map.md", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. job.rs (Windows only): an owned Job Object with KILL_ON_JOB_CLOSE and DIE_ON_UNHANDLED_EXCEPTION and no breakaway; terminate with an exit code; the number of active processes. Windows tests: a new job has no active process; terminating an empty job succeeds. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1837"
+item = "P-017"
+title = "kapel-winsandbox: command line and environment block of a process"
+deps = ["U-1836"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/cmdline.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. cmdline.rs (all systems, plain Rust, no unsafe): quote arguments into one Windows command line by the usual rules (quotes and the backslashes before them), and build the UTF-16 environment block from name and value pairs, sorted by name ignoring ASCII case, double zero ended; a name that is empty or holds '=' or a zero, or a value with a zero, is an error. Tests on all systems. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1838"
+item = "P-017"
+title = "kapel-winsandbox: inherited handles and the attribute list of a new process"
+deps = ["U-1837"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/attrs.rs", "docs/code-map.md", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. attrs.rs (Windows only): the standard handles of a new process (NUL as input, one new output file for both outputs, both inheritable) and an owned process attribute list that names exactly those handles to inherit (PROC_THREAD_ATTRIBUTE_HANDLE_LIST) and the job the process starts in (PROC_THREAD_ATTRIBUTE_JOB_LIST). Windows tests: handles and list are made for a temp file and an empty job, and dropped. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1839"
+item = "P-017"
+title = "kapel-winsandbox: start a process under a restricted token in a job and wait for it"
+deps = ["U-1838"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/spawn.rs", "docs/code-map.md", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. spawn.rs (Windows only): start a command line with CreateProcessAsUserW under the restricted token, in the job, with the explicit environment block, a working folder, an optional desktop name, the inherited handles and no console window; error dialogs off through SetErrorMode first (inherited). Wait with a time limit and give the exit code, or 'timed out' after terminating the job; processes left in the job are terminated after the main one ends. Windows tests with cmd.exe of the system folder: its exit code comes back; a long command with a short limit is timed out and the job has no active process afterwards. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1840"
+item = "P-017"
+title = "kapel-winsandbox: a private desktop the step user may use"
+deps = ["U-1839"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/desktop.rs", "docs/code-map.md", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. desktop.rs (Windows only): create a desktop with a unique name whose access list (from an SDDL text built from given SIDs) gives full access to the owner SID and use without delete, access list change or owner change to the other given SIDs; give its 'WinSta0\\name' form; close it on Drop. Windows tests: a desktop is created for the own user and closed; a bad SID is an error. A test must not switch to any desktop. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1841"
+item = "P-017"
+title = "kapel-winsandbox: the password protected by the system, held only in memory"
+deps = ["U-1840"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/secret.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. secret.rs (Windows only): decrypt a data protection blob of the current account (CryptUnprotectData with a given entropy, no user interface) into a UTF-16 password type that overwrites its memory on Drop, has no Debug or Display and is read only by the crate's own logon start; errors carry only the system error code. Windows test: a blob made in the test with CryptProtectData and the same entropy decrypts (compare inside the crate); a wrong entropy is an error. If data protection is not available in the test session, the test accepts that error of the protecting call and checks only that garbage is refused. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1842"
+item = "P-017"
+title = "kapel-winsandbox: start a runner as another local user without a window"
+deps = ["U-1841"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/logon.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. logon.rs (Windows only): start a program with CreateProcessWithLogonW as a given local user with the protected password, without loading a profile, with CREATE_NO_WINDOW, an explicit environment block and working folder; error dialogs off through SetErrorMode around the call. Wait with a time limit and give the exit code, or terminate the process and say it timed out; a handle that lets the caller poll and terminate it. Windows test: a user name that does not exist gives an error that holds no password. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1843"
+item = "P-017"
+title = "kapel-runs: the local settings of the Windows gate and the id of a run"
+deps = []
+files = ["crates/kapel-runs/src/winconfig.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winconfig.rs (all systems, no Win32). The machine setup (gate user, network filters, access to the toolchain, work folder) is made once by the owner's setup script; Kapel only uses it. From the local config text read the table windows_gate: user (name of the gate user), credential (absolute path of the protected password file, base64 text), entropy (text, the entropy of the protection), work_root (absolute path), path (list of folders that make the PATH of a step, such as the toolchain bin folder), env (table of further variables of a step, such as the compiler's). A missing table is Ok(None); a table with a missing user, credential or work_root, or a relative path, is an error naming the key. A run SID: text S-1-5-21-1801547884-A-B-C with three random u32 numbers (use std only for randomness, for example RandomState hashing of time and process id); it is the synthetic SID of one run that channel_acl of kapel-core accepts from the variable KAPEL_STEP_SID. Tests on all systems."""
+
+[[unit]]
+id = "U-1844"
+item = "P-017"
+title = "kapel-runs: the explicit environment of a Windows gate step"
+deps = ["U-1843"]
+files = ["crates/kapel-runs/src/winenv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winenv.rs (all systems, no Win32): build the whole environment of a step from the settings of winconfig, the run folder, the cargo home, the optional build variable and path, the declared variables and the run SID; nothing else is taken from the caller. Set SystemRoot, windir and ComSpec from a given system folder, PATHEXT, PATH (the configured folders, then System32), USERPROFILE, HOME, APPDATA and LOCALAPPDATA under an empty profile folder in the run folder, TEMP and TMP in the run folder, CARGO_HOME, CARGO_NET_OFFLINE=true, KAPEL_STEP_SID, the configured env, the declared variables, the build variable. Configured or declared variables cannot override KAPEL_STEP_SID, the profile variables or CARGO_NET_OFFLINE (compare names ignoring ASCII case). Tests on all systems."""
+
+[[unit]]
+id = "U-1845"
+item = "P-017"
+title = "kapel-runs: rights of one Windows gate run on its folders"
+deps = ["U-1844"]
+files = ["crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. wingrant.rs. For one run the gate user and the run SID get modify rights (inherited by files and folders) on the step folder, the build folder and the run's temp and profile folders, and the gate user alone gets read and execute on the project cargo home; the run folder with the runner copy is read only for the step. Use icacls.exe of the system folder by its absolute path (no unsafe code). A guard removes on Drop exactly the entries it added, by SID. A failing grant is an error and removes what was already added. The argument lists are pure functions tested on all systems; a Windows test grants and removes on a temp folder with a made-up run SID."""
+
+[[unit]]
+id = "U-1846"
+item = "P-017"
+title = "kapel-runs: the runner of a Windows gate step inside the gate user"
+deps = ["U-1845", "U-1839"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/Cargo.toml", "docs/code-map.md", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs plus the dependency kapel-winsandbox in Cargo.toml. The request of one step (serde, a JSON file in the run folder): command line, environment pairs, working folder, desktop name, run SID, time limit, output file, result file. run_request(path): on Windows make the restricted token (restricting SIDs: run SID, logon SID, Everyone; default access list: logon SID, run SID, SYSTEM, own user), the job, start the step on the desktop and wait; write to the result file either the exit code or 'timed out'; any failure writes no code. On other systems it always fails. A result reader gives Option<i32>: a missing, partial or other text and a time out are no result. Tests on all systems for the request and result texts; a Windows test runs a request with cmd.exe of the system folder without the other user. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh test -p kapel-runs'."""
+
+[[unit]]
+id = "U-1847"
+item = "P-017"
+title = "kapel-runs: the owner side starts the runner as the gate user"
+deps = ["U-1846", "U-1842"]
+files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winowner.rs: for one step make a new run folder under work_root, copy the given runner program into it, write the request, grant the rights (wingrant), make the private desktop for the owner, the gate user, the logon SID and the run SID, decrypt the password (credential file: base64; a small decoder in this module, tested), start the copied runner as the gate user without a window with the given runner arguments and the request path, wait with a backstop of the step limit plus 60 seconds, and read the result. Every failure on the way is no result; the run folder and the rights are removed afterwards in all cases; no error text holds the password. A cancel flag terminates the runner (its job then ends the step). Leave no decision about network name lookup, ping or the shared logon session here. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh test -p kapel-runs'. Tests: the decoder on all systems; on Windows settings with a missing credential file give no result and leave no run folder."""
+
+[[unit]]
+id = "U-1848"
+item = "P-017"
+title = "kapel-runs: a gate on Windows runs its steps as the gate user, else no result"
+deps = ["U-1847"]
+files = ["crates/kapel-runs/src/winstep.rs", "crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. Wire winowner into local.rs. Sandbox gets pub windows: Option<winconfig settings plus the runner program and its arguments>, None by default. On Windows a step runs only through it, as 'cmd.exe /d /s /c' with the step text; before the first step a probe step (a command that cannot fail by itself) must give exit 0, else the whole gate is no result, as an unusable sandbox is on Linux; without settings, with a missing gate user or a failing probe there is no result. A heavy step goes through the run limiter as on Linux if one is configured (the limiter wraps the owner side only if it can; otherwise a heavy step with a limiter gives no result; say so in a comment). Time out and cancel are no result. Keep Linux behaviour unchanged; put the Windows part in a new module winstep.rs so local.rs grows little. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh test -p kapel-runs'. Tests on Windows: without settings and with settings naming a user that does not exist every step has no result and nothing of the step ran."""
+
+[[unit]]
+id = "U-1849"
+item = "P-017"
+title = "kapel: the hidden runner command and the Windows gate settings of the core"
+deps = ["U-1848"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wingate.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-077, R-133. The kapel program gets a hidden subcommand 'gate-runner <request path>' that calls the runner of kapel-runs winrunner and exits 0 only when it wrote a result. Where the core builds the sandbox of its gates (serve and the jobs it hands it to), on Windows fill Sandbox.windows from the table windows_gate of the local config, with the own executable and 'gate-runner' as the runner; an invalid table is a named start error, a missing one leaves None (every gate step then has no result). Linux is unchanged. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh clippy -p kapel --all-targets -- -D warnings'. Tests on all systems: the subcommand is parsed; the settings are read into the sandbox."""
+
+# ---------- units added by a sub-center for item P-055: SC-94: gap noted while building U-1631
+
+[[unit]]
+id = "U-1850"
+item = "P-055"
+title = "serve with a pinned device also builds from the journal plan"
+deps = ["U-1631"]
+files = ["crates/kapel/src/remoteserve.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-031: the plan has no separate source of state. remoteserve.rs (remote_driver) still calls load_project, so kapel serve with a pinned device fails when the plan file is gone. Use the same fallback to the plan rebuilt from the journal as serve.rs build_with does. Test it without a real device (the existing tests of remoteserve.rs show how)."""
+
+# ---------- cut of U-1610 by the center: over the size limit: the one end-to-end test with its fixtures was about 217 lines. U-1610 dropped; its draft is on unit/U-1610.
+
+[[unit]]
+id = "U-1851"
+item = "P-054"
+title = "Served program: the journal page test rig"
+deps = ["U-1609", "U-1597", "U-1605"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 100
+check = "cargo test -p kapel --test page_journal"
+what = """R-098 through the real program: new test crates/kapel/tests/page_journal.rs: project and plan fixtures, a stand-in claude on PATH, a temp folder with the served `kapel serve --project` stopped on drop, and a first test that Query::Journal for the unit over the socket lists run_queued before the executor's session_created, in seq order. Draft: the dropped unit's whole test is on branch unit/U-1610 (`git show unit/U-1610:crates/kapel/tests/page_journal.rs`); take only the fixtures, the serving and this first assertion; the next two units add the rest to the same file."""
+
+[[unit]]
+id = "U-1852"
+item = "P-054"
+title = "Served program: the journal page shows a unit's path to the merge in order"
+deps = ["U-1851"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 70
+check = "cargo test -p kapel --test page_journal"
+what = """R-098 check: in crates/kapel/tests/page_journal.rs let the stand-in harness edit, hand in and review, wait until the unit is merged and assert that the page lists the run, session, hand-in, review, gate and merge entries in path order with times set by the program. Draft: branch unit/U-1610, same file; take only this part."""
+
+[[unit]]
+id = "U-1853"
+item = "P-054"
+title = "Served program: journal entries carry their fields and no secret"
+deps = ["U-1852"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 80
+check = "cargo test -p kapel --test page_journal"
+what = """R-100, R-102 check: in crates/kapel/tests/page_journal.rs assert that session entries name the harness (with its version after init), model, device and package version, that unit entries from run_queued on carry attempt 1 and run entries the run and outcome, and that a secret of the serving environment is found nowhere in the journal file or the page answers while its reference is in the journal. Draft: branch unit/U-1610, same file; take only this part."""
+
+# ---------- cut of U-1822 by the center: over size (168 added lines, limit 150). U-1822 dropped; its draft is on unit/U-1822.
+
+[[unit]]
+id = "U-1854"
+item = "P-051"
+title = "R-077: read from a command whether a git push may write the main branch"
+deps = []
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077. New module crates/kapel-sessions/src/pushguard.rs with pub fn push_refusal(main_branch: &str, command: &str) -> Option<String>: the DirectWriteRefused text when the command holds a git push that may write the main branch, decided by kapel_merge::protect::check_update with Writer::Agent (add kapel-merge as a path dependency). Lexical reading, no shell parser (say so in the doc comment), as in the draft: its functions pushed and push_updates and the text clean-up of its function refusal. Tests: the draft's list of refused commands and the commands that pass, asserted on push_refusal with the exact refusal text. Not in this part: the session rule wrapper guard_main and its tests."""
+
+[[unit]]
+id = "U-1855"
+item = "P-051"
+title = "R-077: the session rule refuses a git push that writes the main branch"
+deps = ["U-1854"]
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077. In crates/kapel-sessions/src/pushguard.rs add pub fn guard_main(main_branch: String, rule: kapel_claude::session::Rule) -> Rule over push_refusal, exported from lib.rs: a permission request of the tool Bash with a refused command is answered Deny, a PreToolUse hook callback of Bash is answered HookDeny, every other message goes to the wrapped rule unchanged. Tests as in the draft: other tools, other events and allowed commands reach the wrapped rule; a refused permission request and a refused hook callback are denied with the refusal text."""
+
+# ---------- cut of U-1553 by the center: over the size limit (about 169 added lines). U-1553 dropped; its draft is on unit/U-1553.
+
+[[unit]]
+id = "U-1856"
+item = "P-050"
+title = "Plan items recorded as plan changes appear in the effective plan"
+deps = ["U-1552"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part. R-033, R-081, R-031. New module owneritems.rs, reading side only: a function with_items(plan, events, project) that returns the plan with the journalled owner items appended: only plan_change events of this project that carry a title (data: item, parent, title, wave, view), added and not later removed, never an id the plan file already has, applying twice changes nothing. centerplan::with_cuts applies it too, so every user of the effective plan sees the items. Tests record events with plan_change_event (plan.rs) plus the title, wave and view fields: an added item shows up in with_cuts with its title, wave and view; a removed one does not; a change without a title and another project's item do not appear."""
+
+[[unit]]
+id = "U-1857"
+item = "P-050"
+title = "A plan item from the owner's input is built, checked and recorded"
+deps = ["U-1856"]
+files = ["crates/kapel-wire/src/owneritems.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-033, R-081. In owneritems.rs add the recording side: record_owner_item(core, plan, project, OwnerItem {base id, title, view flag, parent, remarks}, who) builds and checks the item with kapel_reqs::remark::place_item (as the center) in the wave of the plan, with the published versions from the journal (versions::channels_from_journal), and records one plan_change event (change added) whose data also holds title, wave and view, authored by the given role; the id is the first free one of base, base-2, ... that neither the plan file nor an earlier added plan change of the project has. A refusal records nothing. Tests: a recorded item with parent version:0.1.0 shows up in the effective plan; the id gets a suffix when taken; another project's changes do not take an id; a missing parent version is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: link actions wired from their places, and a review note
+
+[[unit]]
+id = "U-1858"
+item = "P-038"
+title = "TUI card of an archived project returns it"
+deps = []
+files = ["crates/kapel-tui/src/data/projects.rs", "crates/kapel-tui/src/sample/projects.rs", "crates/kapel-tui/src/pages/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125, R-127: ProjectsSource gains return_project (the default refuses as unavailable); the sample source returns an archived project to active; on the card of an archived project the key 'a' returns the project (no second press needed) and the hint says so, on another card it archives as before. Tests: an archived sample project comes back; the hint differs. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1859"
+item = "P-038"
+title = "TUI live return of an archived project"
+deps = ["U-1858", "U-1459"]
+files = ["crates/kapel-tui/src/live.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-125: in src/live.rs return_project sends the link action ReturnProject. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1860"
+item = "P-038"
+title = "TUI device page reconnects a withdrawn device"
+deps = []
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125: DeviceSource gains reconnect_device (the default refuses as unavailable); the sample source brings a withdrawn device back; on the page of a withdrawn device the key 'r' reconnects it and says so, the hint shows only there; on a connected device the key does nothing. Tests for both. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1861"
+item = "P-038"
+title = "TUI live reconnect of a device"
+deps = ["U-1860", "U-1457"]
+files = ["crates/kapel-tui/src/live/devices.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-125: in src/live/devices.rs reconnect_device sends the link action ReconnectDevice. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1862"
+item = "P-038"
+title = "TUI source of the interface settings"
+deps = ["U-1459"]
+files = ["crates/kapel-tui/src/data/settings.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/sample/settings.rs", "crates/kapel-tui/src/sample/mod.rs", "crates/kapel-tui/src/source.rs", "crates/kapel-tui/src/live.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: new area SettingsSource in src/data/settings.rs: settings() gives rows of key, value and choices; set_setting(key, value) (defaults: no rows, refused as unavailable). Register it in the areas list of src/source.rs, implement it for Live as the empty default in src/live.rs, and in the sample source with the settings language (ru, en) and notifications (on, off). Tests: the sample changes a value and refuses an unknown key or value. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1863"
+item = "P-038"
+title = "TUI settings window shows and changes the settings of the source"
+deps = ["U-1862"]
+files = ["crates/kapel-tui/src/pages/settings.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: in src/pages/settings.rs below the look section the rows of the source's settings (label by the setting key, value in the same choice form); left, right and Enter step to the next or previous choice and call set_setting; a refusal is said; a changed language also changes the interface language (src/text.rs). With no rows only the look section shows. Tests with the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1864"
+item = "P-038"
+title = "TUI live interface settings"
+deps = ["U-1862"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/settings.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """R-125: new src/live/settings.rs: Live reads settings() from Query::Settings and set_setting sends the link action SetSetting; move the empty impl out of src/live.rs. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1865"
+item = "P-038"
+title = "TUI neutral kind for other yes or no notices"
+deps = []
+files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-124: a review note: in src/live/notices.rs an item of kind other without options is shown with the security kind label and done message. Give it a neutral kind of its own in the notices data and page, still answered yes or no with the same fixed replies. Test. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+# ---------- cut of U-1456 by the center: over the size limit (about 234 lines, limit 150). U-1456 dropped; its draft is on unit/U-1456.
+
+[[unit]]
+id = "U-1866"
+item = "P-038"
+title = "TUI live project card: structure"
+deps = ["U-1478"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-127: new src/live/card.rs with the CardSource of Live (move the empty impl out of src/live.rs): only structure from Query::ProjectStructure with works, parts and the dated journal, and its test with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1867"
+item = "P-038"
+title = "TUI live project card: system choice"
+deps = ["U-1866"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """R-127: in src/live/card.rs: systems_to_choose from Query::Systems (not archived) and set_project_system sends Action::SwitchSystem; tests of both and of a failed link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1868"
+item = "P-038"
+title = "TUI live project card: information and connections"
+deps = ["U-1867"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-127: in src/live/card.rs: card_info from Query::ProjectInfo and Query::ProjectSettings (folders, repository, token use, the connections of the project, system) with one compact test with a stand-in Link; methods the link has no action for keep the Unavailable default. Keep the added lines under 140. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+# Item added by a sub-center for the center: SC-103 flaky tests
+[[item]]
+id = "P-058"
+title = "Tests give one outcome per commit on a loaded machine"
+parent = ["R-055"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky tests
+
+[[unit]]
+id = "U-1869"
+item = "P-058"
+title = "kapel tests: rules_run waits for the journal event, not for one second"
+deps = []
+files = ["crates/kapel/tests/rules_run.rs"]
+size = 30
+check = "cargo test -p kapel --test rules_run"
+what = """R-055, flaky test. In crates/kapel/tests/rules_run.rs the helper `served` drives the project for a fixed 1 second and then reads the latest event of a kind; on a loaded machine the event is not journaled yet, so a_rule_in_two_files_is_red_naming_both and a_limit_of_one_records_a_red_core fail. Fix: drive until an event of the asked kind is journaled, with a generous upper limit (120 s); keep every assert. Raise the other 60 s upper limits of this file to the same value. Also look for any other wait of a fixed length in the file. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1870"
+item = "P-058"
+title = "kapel tests: the lostfeed stand-in session reads both input lines before it ends"
+deps = []
+files = ["crates/kapel/src/lostfeed.rs"]
+size = 20
+check = "cargo test -p kapel --lib lostfeed"
+what = """R-055, R-063, flaky test lostfeed::tests::a_feed_retries_a_dropped_or_rejected_session_only_when_its_device_is_silent failed with 'process I/O failed: Broken pipe'. Cause read in the code: the stand-in is `sh -c 'read -r line'`, which exits after the first line (initialize), while host.launch still writes the second one (the first prompt, sessiontask::start), so the write races the exit. Fix in the test module of crates/kapel/src/lostfeed.rs: the stand-in ends only after it has read both lines. Also raise the 10 s upper limits of this test module (closed(), the wait for feed.finished) to 120 s: they are loops that end on the event. Check whether any other stand-in in crates/kapel/src tests ends before it has read everything that is written to it, and name such places in the summary. Product code stays as it is unless you prove a real race in it. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1871"
+item = "P-058"
+title = "kapel tests: device_return does not lose a device that only answers slowly"
+deps = []
+files = ["crates/kapel/tests/device_return.rs"]
+size = 20
+check = "cargo test -p kapel --test device_return"
+what = """R-055, R-063, flaky test: a_vanished_device_that_answers_again_is_checked_and_back_in_the_pool failed at the assert on the events since the loss. Suspected cause, to confirm from the printed events: the test sets device_probe_secs 1 and device_silent_secs 2, and on a loaded machine one probe of the stand-in ssh (several shell processes) takes longer than that, so the returned device vanishes again during the check or the settle time. Fix in crates/kapel/tests/device_return.rs: a silence limit far above a slow probe (about 15 s) while the probe interval stays 1 s, and upper limits of the waits large enough for it (120 s); the settle check that nothing more happens stays. If the printed events show another cause, fix that one; a real race in product code is reported in the summary with its evidence. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1872"
+item = "P-058"
+title = "kapel tests: device_retry and serve_fleet do not lose a device that only answers slowly"
+deps = []
+files = ["crates/kapel/tests/device_retry.rs", "crates/kapel/tests/serve_fleet.rs"]
+size = 25
+check = "cargo test -p kapel --test device_retry --test serve_fleet"
+what = """R-055, R-063, R-064, flaky test: crates/kapel/tests/device_retry.rs failed at the assert that the second run started on the other device. Suspected cause, to confirm from the printed devices and events: device_silent_secs 3 with probe interval 1 is shorter than a probe of the stand-in ssh on a loaded machine, so a device that is up is declared lost. Fix in device_retry.rs and in crates/kapel/tests/serve_fleet.rs (same settings): a silence limit of about 15 s, probe interval unchanged, upper limits of the waits 120 s or more. All asserts stay. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1873"
+item = "P-058"
+title = "kapel tests: generous upper limits in device_load and restart"
+deps = []
+files = ["crates/kapel/tests/device_load.rs", "crates/kapel/tests/restart.rs"]
+size = 30
+check = "cargo test -p kapel --test device_load --test restart"
+what = """R-055, flaky tests: crates/kapel/tests/device_load.rs and crates/kapel/tests/restart.rs gave both red and green on one commit on a loaded machine. Find the cause by reproducing and reading the printed events or journal. Candidates, not proven: the 20 s wait in device_load for the run to start on the idle device; the 60 s and 90 s limits in restart.rs and its gate step timeout of 3 s (a green step that needs more than 3 s on a loaded machine gives no result: choose a larger step limit that the held merge still exceeds through its sleep). Fix: wait for the event or state with generous upper limits; all asserts stay. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1874"
+item = "P-058"
+title = "kapel tests: page_slow_actions and page_slow allow a slow machine"
+deps = []
+files = ["crates/kapel/tests/page_slow_actions.rs", "crates/kapel/tests/page_slow.rs"]
+size = 30
+check = "cargo test -p kapel --test page_slow_actions --test page_slow"
+what = """R-055, flaky test: another_page_is_answered_while_a_slow_ssh_action_waits (crates/kapel/tests/page_slow_actions.rs) failed at the assert that the second slow action ended Ok. Suspected cause, to confirm: the client of the slow action has a 20 s timeout and the other client 5 s, too short on a loaded machine; the waits for the socket and for the stand-in are 10 s. Fix in page_slow_actions.rs and crates/kapel/tests/page_slow.rs: generous upper limits (120 s) for client timeouts and for loops that end on the event. A check that an answer comes while the slow action is still pending must keep its meaning: pending is asserted by the release file, not by time. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+# ---------- units added by a sub-center for item P-017: Windows main red: the test helper alive does not compile on Windows
+
+[[unit]]
+id = "U-1875"
+item = "P-017"
+title = "kapel-claude tests: the Windows alive helper compiles again"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs"]
+size = 10
+check = "cargo test -p kapel-claude"
+what = """R-133. Main does not compile on Windows: in crates/kapel-claude/tests/common/mod.rs the Windows version of alive (brought by U-1827) uses System::new() as a System, but in the locked sysinfo version it returns Result<System, sysinfo::Error>. Fix only that function. When the system cannot be created the helper must fail loudly, never answer true or false (either answer would let some assertion pass without a check): use expect with a short message and a function-level allow of clippy::expect_used with a reason (this helper is not itself a test function, so the test allowance of clippy.toml may not cover it). The version for other systems stays unchanged; no test removed or weakened; no new dependency. Linux never compiles this function, so prove it before the gate: temporarily change its cfg and the cfg of the sysinfo dev-dependency so that this Linux machine compiles the Windows body, run clippy for the tests of kapel-claude with warnings denied, then revert those temporary changes completely (Cargo.toml and Cargo.lock end unchanged). Also read crates/kapel-claude/tests/process.rs for anything else that cannot compile on Windows."""
+
+# ---------- cut of U-1566 by the center: over size (about 221 added lines, limit 150). U-1566 dropped; its draft is on unit/U-1566.
+
+[[unit]]
+id = "U-1876"
+item = "P-051"
+title = "R-050/R-052: the record of ended fast checks and what follows them"
+deps = ["U-1788"]
+files = ["crates/kapel/src/fastverdict.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New public module fastverdict.rs (public items, so nothing is dead code before the hook): the events of ended fast checks ('after_edit_check' with step and exit code for each after-edit step that ran; 'fast_checks' with commit, steps with exits and outcome), the message that returns a red step and its output to the executor, and the decision: green or no result = hand in; the first red of a session = send back; the second red = hand in anyway, so the gate and the counter judge it. Tests on a real journal and plain values. Draft: the dropped unit's code is on branch unit/U-1566 (`git show unit/U-1566:crates/kapel/src/fastdesk.rs`); take only this part."""
+
+[[unit]]
+id = "U-1877"
+item = "P-051"
+title = "R-050: the desk of pending fast checks by session"
+deps = ["U-1876"]
+files = ["crates/kapel/src/fastdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirement R-050. New public module fastdesk.rs using fastverdict: FastDesk with start (false when the project declares no [fast]), forget, and advance (drops jobs of finished or stopped sessions; for each ended job records it, then sends the red back to its session or hands the commit in through reviews.handed_in and the HandedIn signal, closing the session). In feed.rs only factor out check_timeout from steps() and make check_of and write visible to the crate. Tests: green hands in; the first red goes back and the second hands in. Draft: the dropped unit's code is on branch unit/U-1566 (`git show unit/U-1566:crates/kapel/src/fastdesk.rs`); take only this part."""
+
+[[unit]]
+id = "U-1878"
+item = "P-051"
+title = "R-050/R-052: kapel serve runs the fast checks at hand-in, before the review"
+deps = ["U-1877"]
+files = ["crates/kapel/src/feed.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. Hook FastDesk into LocalFeed in feed.rs: a field; in turn_ended of an executor forget the session's old job first, and when fast.start accepts the read commit, return and keep the session open; call advance in signals() before reviews.advance. Without [fast] nothing changes. Keep the edit small. Draft: the dropped unit's code is on branch unit/U-1566 (`git diff main...unit/U-1566 -- crates/kapel/src/feed.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused mut in a sessions test
+
+[[unit]]
+id = "U-1879"
+item = "P-052"
+title = "kapel-sessions tests: no unused mut on Windows in the code tools path test"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 10
+check = "cargo test -p kapel-sessions"
+what = """R-133. Main does not compile on Windows: in crates/kapel-sessions/src/codetools.rs the test paths_leaving_the_folder_are_refused (brought by U-1801) declares `let mut paths` that is changed only inside a cfg(unix) block, so other systems report an unused mut, an error with warnings denied. Restructure so the variable needs no mut where nothing is added, for example by binding the list without mut and shadowing it with the extended list inside the cfg(unix) part, or use cfg_attr(not(unix), allow(unused_mut, reason = ...)). The test keeps checking the same paths on every system, the symbolic link included on unix. Read the rest of that test module for other code that would warn or not compile on Windows. Nothing else changes."""
+
+# ---------- cut of U-1641 by the center: over size (158 lines, limit 150). U-1641 dropped; its draft is on unit/U-1641.
+
+[[unit]]
+id = "U-1880"
+item = "P-055"
+title = "An overridden item shows its new title in the plan view"
+deps = ["U-1640", "U-1784", "U-1630", "U-1627"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: new module outcomeview.rs with with_outcomes(plan, events, project): an item with an override outcome shows the latest new title (units keep theirs). planview::view applies it after with_cuts. Test: two overrides, the latest title shows; another project is untouched. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1881"
+item = "P-055"
+title = "A withdrawn or deferred item can not be deleted from the plan"
+deps = ["U-1880"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/planview.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-044: in outcomeview::with_outcomes: items that have a withdraw, defer or override outcome and are missing from the plan are restored with their units from planrebuild::last_entry_of (cuts apply to the restored units too, see the draft's planview). Test: a withdrawn item removed from the file is still in the view. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1882"
+item = "P-055"
+title = "Units of deferred and withdrawn items are not given out"
+deps = ["U-1881"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/pick.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: in outcomeview.rs: held(events, project) = items whose latest outcome is defer or withdraw. pick.rs give_out_ready leaves the not yet started units of held items out, so that they neither start nor claim files (waitslot sync too). Test: a deferred item's unit is not given out until a continue outcome, and a unit sharing a file with it is. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-047: SC-81d: live Windows device check, defects 4, 9, 10 and the loosened removal test
+
+[[unit]]
+id = "U-1883"
+item = "P-047"
+title = "A remote executor session that ends before its result is a broken connection"
+deps = []
+files = ["crates/kapel/src/lostfeed.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/remoteserve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064. In crates/kapel/src/lostfeed.rs the function cut_off no longer asks any sign of life: when a session of an executor on a device other than local ends before its result (Seen::Closed, the feed's dropped path), its open run is returned as a broken connection (lostline::broken_connection), also when the device answers again, so settle_lost closes it with no result and the unit is retried within device_loss_retries. No ssh call is made in the turn. A reviewer and a local session stay as now. A session rejected by the version pin (Seen::Rejected) is not a broken connection: the device has just answered with a line, so it stays counted (NoHandIn). Remove LocalFeed::with_alive and the alive field if nothing else needs them (crates/kapel/src/remoteserve.rs calls it) and update the tests of lostfeed.rs: dropped remote executor with a device that answers or not is retried; rejected one gives NoHandIn."""
+
+[[unit]]
+id = "U-1884"
+item = "P-047"
+title = "End to end: a cut ssh session on an answering device is retried with no result"
+deps = ["U-1883"]
+files = ["crates/kapel/tests/session_cut.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064. New test file crates/kapel/tests/session_cut.rs through the real program (serve::build_with with a pinned stand-in ssh device and serve::with_ssh_desk, the way tests/serve_device.rs does it): the first executor session ends without a result (the stand-in claude exits after reading the prompt) while the stand-in ssh keeps answering; assert the journal has run_returned with cause device_lost, the run finished with outcome no result, a second executor session is started and the unit gets done and is never stuck. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1885"
+item = "P-047"
+title = "Hand-in reads that run off the core's turn, one per device"
+deps = []
+files = ["crates/kapel/src/handinjobs.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058. New module crates/kapel/src/handinjobs.rs built on offturn::Pending: HandInJobs::ask(session_number, device, job: Box<dyn FnOnce() -> Result<kapel_wire::unitclone::HandInRead, String> + Send>) queues the read; at most one job per device runs at a time, the others wait in order of asking; reading(session_number) tells whether one is queued or running; finished() -> Vec<(String, Result<HandInRead, String>)> never blocks, returns ended reads by session number (a panicked job gives an Err) and starts the next waiting one of that device. Tests with jobs that wait on a channel, every wait with a time limit."""
+
+[[unit]]
+id = "U-1886"
+item = "P-047"
+title = "The feed reads a remote hand-in off the core's turn"
+deps = ["U-1884", "U-1885"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058, R-064. In crates/kapel/src/feed.rs, when an executor turn ends and its hand-in is read from an ssh device (remotefeed::source gives Some), the read (remotefeed::read_unit with owned values) goes to handinjobs::HandInJobs by the session's device instead of running in turn_ended; a later call of signals takes the finished read and goes on exactly as now (turns::executor_turn with the text and error flag of that turn, plan refusal, report check, signals, nudge, close). A local read stays in place. A result of a session stopped by the owner or already finished meanwhile (lost device) is discarded. A session that closes while its read is pending is not treated as dropped at once: when the read gives a commit or an unclear question it counts; otherwise the session is handled as ended before its result. Move the continuation into a new module if feed.rs would grow much. Keep the tests short: one with a stand-in ssh that blocks the read until released (signals returns meanwhile, afterwards the hand-in signal comes); the broader end-to-end case is the next unit."""
+
+[[unit]]
+id = "U-1887"
+item = "P-047"
+title = "End to end: the core keeps serving while a remote hand-in is read"
+deps = ["U-1886"]
+files = ["crates/kapel/tests/handin_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-072. New test file crates/kapel/tests/handin_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk, as tests/serve_device.rs): the stand-in ssh blocks the git calls of the hand-in read (ls-remote on the unit folder) until a release file appears; driver turns keep returning while it blocks, only one such call is waiting, and after release the unit is handed in, reviewed and done. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1888"
+item = "P-047"
+title = "Session lines drained in one turn are journaled in one batch"
+deps = ["U-1887"]
+files = ["crates/kapel/src/linebatch.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-098, R-099. Each journal write is synced to disk, and the feed writes the events of every session line one by one, so a chatty session makes one sync per event inside the core's turn. New module crates/kapel/src/linebatch.rs: a buffer of events that flush(core) records in one core.batch (one write, one sync, order kept; empty buffer writes nothing). In crates/kapel/src/feed.rs the events of map_incoming are put into the buffer and flushed before anything else reads or writes the core or acts on a session (a result line's handling, any other kind of host event, the end of the drain). Nothing is dropped and no event stays unsynced when the turn releases the core. Test: several lines drained in one signals call stand in the journal file as one batch (every line but the last carries more)."""
+
+[[unit]]
+id = "U-1889"
+item = "P-047"
+title = "The sign of life of an ssh device is one cheap command"
+deps = []
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/tests/device_beat.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063. In crates/kapel/src/devbeat.rs SshAlive (alive and job) no longer runs probe_over_ssh, a full inventory of many ssh connections: it runs one command over ssh that works in sh, cmd and PowerShell (echo of a fixed word) with a time limit, and the device is alive when it ends with exit code 0. The inventory stays where the device is connected and checked again. Tests: a counted stand-in ssh gets exactly one call per sign of life, an unreachable one (exit 255) is not alive; through serve::with_ssh_desk one beat of a pooled device makes exactly that one call for the sign of life. Adjust existing stand-ins only where they must answer the new command."""
+
+[[unit]]
+id = "U-1890"
+item = "P-047"
+title = "kapel status tells a busy core from one that is not running"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-010, R-125. In crates/kapel/src/main.rs the command status first tries to connect (kapel_core::channel::connect, as crates/kapel/src/stop.rs does): no connection prints kapel core is not running with exit code 3 as now; a core that accepts the connection but gives no state within the time limit prints kapel core is busy and exits with code 4. The time limit is a parameter so that the test does not wait long. Test: a core served with kapel_core::server::serve_ticking whose tick waits on a channel gives busy and 4; after release its units are printed; no socket gives not running and 3."""
+
+[[unit]]
+id = "U-1891"
+item = "P-047"
+title = "The session host can prepare a session off the turn, one preparation per device"
+deps = []
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010. In crates/kapel/src/host.rs a new method Host::launch_prepared(launching, device, prepare: Box<dyn FnOnce() -> Result<(String, Vec<String>), String> + Send>) returns at once; the session task (new module crates/kapel/src/hostprep.rs) runs prepare on a blocking thread, at most one preparation per device at a time (a per-device async lock held until the job itself ends), then starts the session with the program and arguments it returned, exactly as a launched one. A failed or panicked preparation, or a start that fails, gives Seen::Closed with the reason; a Close command received while it waits or prepares gives Seen::Closed(None), the session is never started and a job still waiting for the device is not run. Tests with jobs that wait on a channel, every wait with a time limit."""
+
+[[unit]]
+id = "U-1892"
+item = "P-047"
+title = "Launching a line on an ssh device leaves the core's turn"
+deps = ["U-1891", "U-1883"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/fleetharness.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-064. In crates/kapel/src/remoteharness.rs launch_remote does only local work in the turn and passes the ssh work to Host::launch_prepared with the device id: probing or creating the unit folder (remoteclone::create), writing the base file, and the upload of the windows launcher (remotelaunch::windows_launch) before it gives program and arguments. The job owns its values (take the remote repository as an Arc). A failure there now ends the session before its result, so the feed returns the run as a broken connection and retries it. Update the tests of remoteharness.rs and callers (crates/kapel/src/fleetharness.rs) so they wait, with a time limit, for the prepared folder; add a test that launch returns while the stand-in ssh is blocked."""
+
+[[unit]]
+id = "U-1893"
+item = "P-047"
+title = "The package install of a fleet line launch leaves the core's turn"
+deps = ["U-1892"]
+files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-010, R-083. In crates/kapel/src/fleetharness.rs launch_placed calls remoteenv::ensure in the turn before launch_remote. Move it into the preparation job of the launch (crates/kapel/src/remoteharness.rs launch_remote takes the project when the package must be ensured first); a failed install fails the preparation with its reason and no session starts. Update the tests: an unreachable device no longer fails the launch call, the session ends with the reason; launch returns while the stand-in ssh blocks."""
+
+[[unit]]
+id = "U-1894"
+item = "P-047"
+title = "End to end: the core keeps serving while a line starts on an ssh device"
+deps = ["U-1893"]
+files = ["crates/kapel/tests/line_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-064. New test file crates/kapel/tests/line_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk, as tests/serve_device.rs): the stand-in ssh blocks the creation of the unit folder until a release file appears; driver turns keep returning while it blocks; after release the session starts and the unit gets done. A second case: the creation fails once (exit 255); the run finishes with no result, the journal holds the reason, the unit is retried and gets done. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1895"
+item = "P-047"
+title = "The package check of the pinned ssh device leaves the core's turn"
+deps = []
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/devdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-083, R-037. With serve --device the driver asks remoteenv::driver_check, an ssh call, inside the turn. In crates/kapel/src/serve.rs with_ssh_desk gives the desk a FleetPackages of the one session device (repository from fleet::fleet of the local config, project file read from the served folder) and removes the driver's environment gate for it (crates/kapel/src/drive.rs gets a method that drops the gate and takes the version as checked; no always-passing gate, it would withdraw the notifications). In crates/kapel/src/devdesk.rs the desk holds every line while the session device is among the blocked packages, also before the first answer. Test: a blocked or not yet answered package holds the start, a good answer lets it go."""
+
+[[unit]]
+id = "U-1896"
+item = "P-047"
+title = "End to end: the core keeps serving while the pinned device's package is checked"
+deps = ["U-1895"]
+files = ["crates/kapel/tests/package_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-083. New test file crates/kapel/tests/package_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk): the stand-in ssh blocks the reads of the installed package until a release file appears (the build's own install runs before the block is set); turns keep returning and no unit starts while it blocks, no second check piles up, after release the unit starts. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1897"
+item = "P-047"
+title = "The removal retry test counts ssh calls exactly again, with a stand-in clock"
+deps = ["U-1895"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/unit_cleanup.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-015, R-063. The test crates/kapel/tests/unit_cleanup.rs was loosened: the exact count of ssh calls was removed and one count of failures of 2 became at least 2, because under load a turn can outlast the retry time. Give crates/kapel/src/drive.rs a way to set the clock (seconds) the driver hands to Remover::tick, the system clock by default; the test uses a stand-in clock it moves itself: while the clock stands, exactly 2 failed calls however many turns run; moved to one second before the retry time nothing is called; moved past it exactly the 2 retries; at the end exactly 4 calls and 2 failures. No wall-clock assertion remains; every wait has a time limit."""

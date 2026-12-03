@@ -8,9 +8,13 @@ use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::give_up;
 use kapel_wire::centercase::{Case, open_cases};
+use kapel_wire::centerhandover::start_next_center;
 use kapel_wire::centerreply::{Reply, handle_answer};
+use kapel_wire::centerturn::{CenterTurn, center_turn};
+use kapel_wire::handovertext::handover_text;
 use kapel_wire::session::record_created;
 use serde_json::json;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Starts a center session for a waiting unit and takes its answer; never more than one at a time.
 pub struct CenterDesk {
@@ -34,18 +38,40 @@ impl CenterDesk {
         self.parts.plan = plan.clone();
     }
 
-    /// Calls the center for the first open case, unless it is busy, absent or the usage is too high.
+    /// Calls the center for the first open case, unless it is busy or absent, or it is not its turn: with listed
+    /// connections one of them has to be free, without them the usage has to be low enough.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
         let project = self.parts.project.name.clone();
-        if self.parts.project.roles.center.is_none() || self.open.is_some() || reading.percent >= self.stop_percent {
+        if self.parts.project.roles.center.is_none() || self.open.is_some() {
             return;
         }
         let events = core.events_after(0).to_vec();
+        let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let next = match center_turn(&events, &project, now_secs) {
+            CenterTurn::NoConnection if reading.percent < self.stop_percent => None,
+            CenterTurn::Start { connection, after } => Some((connection, after)),
+            CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
+        };
         let Some(case) = open_cases(&events, &project, &self.parts.plan).into_iter().next() else {
             return;
         };
-        let started = launch_center(&self.parts, &events, &case).and_then(|record| {
-            record_created(core, &record, &project).map_err(|e| e.to_string())?;
+        let connection = next.as_ref().map(|(connection, _)| connection.clone());
+        let after = next.as_ref().and_then(|(_, after)| after.as_ref());
+        let moved = after.filter(|a| a.connection.is_some() && a.connection != connection);
+        let text = moved.and_then(|a| handover_text(&events, &project, &a.number));
+        let started = launch_center(&self.parts, &events, &case, connection, text.as_deref()).and_then(|record| {
+            let recorded = if next.is_some() {
+                let previous = after.map(|a| a.number.as_str());
+                start_next_center(core, &project, &record, previous).map_err(|e| e.to_string())
+            } else {
+                record_created(core, &record, &project)
+                    .map(drop)
+                    .map_err(|e| e.to_string())
+            };
+            if let Err(reason) = recorded {
+                self.parts.host.close(&record.number);
+                return Err(reason);
+            }
             Ok(record.number)
         });
         let number = match started {
@@ -109,11 +135,19 @@ impl CenterDesk {
 mod tests {
     use super::*;
     use crate::host::Host;
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
     use kapel_model::Role;
     use kapel_model::UnitStatus::{InList, Running, Stuck};
     use kapel_plan::MoveProof;
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::connections::CONNECTIONS_SET;
+    use kapel_project::registry::registration_event;
+    use kapel_system::connection::{Connection, added_event};
+    use kapel_wire::centerhandover::center_links;
     use kapel_wire::status::record_move_in;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     const PROJECT: &str = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
         required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
@@ -128,7 +162,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("units/U-1"))?;
         let claude = dir.join("claude");
-        let write = r#"printf '#!/bin/sh\ncat > /dev/null\n' > "$1" && chmod +x "$1""#;
+        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
         assert!(
             std::process::Command::new("sh")
                 .args(["-c", write, "sh"])
@@ -195,6 +229,96 @@ mod tests {
             feed.signals(&mut core);
             assert_eq!(called(&core, "center_called"), 1);
         }
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    fn event(project: &str, kind: &str, role: Role, session: Option<&str>, data: serde_json::Value) -> Event {
+        let who = Who {
+            role,
+            session: session.map(Into::into),
+            env: None,
+            model: None,
+        };
+        Event {
+            kind: kind.into(),
+            project: project.into(),
+            who,
+            data: Some(data),
+            ..core_started(false)
+        }
+    }
+
+    /// Registers the project with connections a (primary) and b.
+    fn list_connections(core: &mut Core) -> Result<(), Box<dyn std::error::Error>> {
+        for name in ["a", "b"] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "h".into(),
+                login: name.into(),
+                device: "d1".into(),
+            }))?;
+        }
+        let card = ProjectCard {
+            number: 1,
+            name: "demo".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let owner = event("demo", CONNECTIONS_SET, Role::Owner, None, json!(null)).who;
+        core.record(registration_event(&Registration { card, package }, owner)?)?;
+        let listing = json!({"connections": ["a", "b"], "primary": "a"});
+        core.record(event("demo", CONNECTIONS_SET, Role::Owner, None, listing))?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_next_center_moves_off_a_limited_primary_with_the_hand_over() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("turn")?;
+        let second = PLAN.replace("wave=1\n", "").replace("U-1", "U-2");
+        parts.plan = kapel_plan::parse_plan(&format!("{PLAN}{second}")).map_err(|e| format!("{e:?}"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [InList, Running, Stuck] {
+            record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        list_connections(&mut core)?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        let first = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no first call")?;
+        for (kind, data) in [
+            ("session_init", json!({})),
+            ("session_result", json!({"is_error": false})),
+        ] {
+            core.record(event("demo", kind, Role::Center, Some(&first), data))?;
+        }
+        desk.turn_ended(&mut core, &first, false, "DECISION: rework\n{\"note\":\"try again\"}");
+        let rejected = json!({"connection": "a", "kind": "k", "status": "rejected", "resets_at": null});
+        core.record(event("kapel", "rate_limit", Role::Program, None, rejected))?;
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        let next = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no second call")?;
+        let links = center_links(core.events_after(0), "demo");
+        assert_eq!(links, [(first.clone(), next.clone())]);
+        let registry = kapel_wire::session::registry_of(&core);
+        let connection = |n: &str| registry.get(n).and_then(|e| e.record.connection.clone());
+        assert_eq!(
+            (connection(&first), connection(&next)),
+            (Some("a".into()), Some("b".into()))
+        );
+        let wanted = format!("Previous central session {first} ran on a");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        while !seen().contains(&wanted) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen().contains(&wanted), "{}", seen());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

@@ -1,7 +1,8 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::Case;
+use crate::centercase::{Case, CaseKind};
+use crate::centerplan::with_cuts;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -18,7 +19,9 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 18] = [
+    "executor_question",
+    "executor_question_answered",
     "gate_result",
     "system_gate_result",
     "review_verdict",
@@ -75,6 +78,17 @@ fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
     lines.concat()
 }
 
+/// The questions of the event that made a question case, and how to answer them (R-006).
+fn question_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::Question {
+        return String::new();
+    }
+    let asked = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let questions = asked.and_then(|e| e.data.as_ref()?.get("questions"));
+    let questions = questions.unwrap_or(&Value::Null);
+    format!("The executor asks: {questions}\nAnswer it with DECISION: answer, then {{\"text\":\"your answer\"}}.\n")
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -95,9 +109,19 @@ pub fn case_prompt(
             text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
         }
     }
+    // A gap or script item is only in the journal, so the item is looked up in the view.
+    let view = (case.kind == CaseKind::Uncomposed).then(|| with_cuts(plan, events, project));
+    let items = view.iter().flat_map(|v| &v.items);
+    for item in items.filter(|i| i.id == case.unit) {
+        text += &format!("Plan item {}: {}\n", item.id, item.title);
+        text += &format!("Parent requirements: {}\n", item.parent.join(", "));
+        text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        text += "This item has no units: you must compose its units (DECISION: compose); only ask is also accepted.\n";
+    }
     for parent in parents {
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
     }
+    text += &question_part(events, case);
     let journal = journal_lines(events, project, &case.unit);
     text + &format!("Code: {folder}\n\n## What the journal says\n{journal}\n## Answer\n{ANSWER_FORMAT}")
 }
@@ -106,7 +130,6 @@ pub fn case_prompt(
 mod tests {
     use super::*;
     use crate::base::draft_in;
-    use crate::centercase::CaseKind;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_model::Role;
@@ -140,6 +163,70 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             rest = after;
         }
         assert_eq!(rest, format!("\n{ANSWER_FORMAT}"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_case_gives_the_item_its_parents_and_the_order_to_compose() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let text =
+            "wave=1\nsettings={cut_target_lines=77}\nitem=[{id='P-2',title='empty',wave=1,parent=['R-1','R-2']}]";
+        let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "P-2".to_string(),
+            kind: CaseKind::Uncomposed,
+            seq: 0,
+        };
+        let dir = TestDir::new("centerfacts", "uncomposed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"id": "G", "title": "gap", "parent": ["R-3"]});
+        core.record(draft_in("mine", "plan_item_added", Role::Center, None, data))?;
+        for (id, title, parents) in [("P-2", "empty", "R-1, R-2"), ("G", "gap", "R-3")] {
+            let case = Case {
+                unit: id.to_string(),
+                ..case.clone()
+            };
+            let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+            let want = format!(
+                "Case: uncomposed\nPlan item {id}: {title}\nParent requirements: {parents}\nCut target: 77\n\
+                This item has no units: you must compose its units (DECISION: compose)"
+            );
+            assert!(text.contains(&want), "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_case_shows_its_questions_and_asks_for_an_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "question")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"session": "1", "questions": [{"question": "which?"}]});
+        let asked = core.record(draft_in("mine", "executor_question", Role::Executor, Some("U-1"), data))?;
+        let seq = asked.event().seq;
+        let answered = json!({"answer": "that"});
+        core.record(draft_in(
+            "mine",
+            "executor_question_answered",
+            Role::Program,
+            Some("U-1"),
+            answered,
+        ))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Question,
+            seq,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: question\n",
+            "The executor asks: [{\"question\":\"which?\"}]\n",
+            "DECISION: answer",
+            "\nexecutor_question {",
+            "\nexecutor_question_answered {\"answer\":\"that\"}\n",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
         Ok(())
     }
 

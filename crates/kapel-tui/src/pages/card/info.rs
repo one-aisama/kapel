@@ -125,8 +125,8 @@ mod tests {
             format!("{primary} /work/shop-bot"),
             "laptop-windows C:/work/shop-bot".to_owned(),
             format!("{} git@repo.example:team/shop-bot.git", t("card.repository_address")),
-            format!("Claude Code · main opus {} 42%", bar(42, 100, BAR.into())),
-            format!("Claude Code · spare opus {} 100%", bar(100, 100, BAR.into())),
+            format!("Claude Code · account 3 opus {} 42%", bar(42, 100, BAR.into())),
+            format!("Claude Code · account 1 opus {} 100%", bar(100, 100, BAR.into())),
             format!("{} Standard build", t("card.project_system")),
         ] {
             assert!(lines.contains(&expected), "{expected}: {lines:?}");

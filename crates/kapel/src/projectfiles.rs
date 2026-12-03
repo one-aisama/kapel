@@ -1,5 +1,6 @@
 //! The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133).
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use kapel_plan::{PlanError, PlanFile, parse_plan};
@@ -20,11 +21,26 @@ pub struct ProjectFiles {
 
 /// Reads .kapel/project.toml, the plan and the requirements, and makes the units folder.
 pub fn load_project(project: &Path) -> Result<ProjectFiles, String> {
+    load_project_or(project, |_| None)
+}
+
+/// [`load_project`]; only when the plan file does not exist, the plan is what `fallback` gives for the
+/// project's name (R-031).
+pub fn load_project_or(
+    project: &Path,
+    fallback: impl FnOnce(&str) -> Option<PlanFile>,
+) -> Result<ProjectFiles, String> {
     let repo = canonical("project folder", project)?;
     let read = |path: PathBuf| std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()));
     let file = parse_project(&read(repo.join(".kapel/project.toml"))?).map_err(|error| error.to_string())?;
-    let plan = parse_plan(&read(repo.join(&file.plan))?)
-        .map_err(|PlanError::Parse(error)| format!("plan {}: {error}", file.plan))?;
+    let path = repo.join(&file.plan);
+    let plan = match std::fs::read_to_string(&path) {
+        Ok(text) => parse_plan(&text).map_err(|PlanError::Parse(error)| format!("plan {}: {error}", file.plan))?,
+        Err(error) => {
+            let other = (error.kind() == ErrorKind::NotFound).then(|| fallback(&file.name));
+            other.flatten().ok_or_else(|| format!("{}: {error}", path.display()))?
+        }
+    };
     let requirements = read(repo.join(&file.requirements))?;
     // A relative folder is inside the project; an absolute one replaces the base.
     let folder = repo.join(&file.units_folder);

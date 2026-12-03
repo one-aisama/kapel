@@ -131,6 +131,7 @@ fn the_owners_allow_reaches_the_session_once() -> R {
         rule: Box::new(|_| None),
         prompt: "go".into(),
         pin: None,
+        notes: Default::default(),
     })?;
     let live = pages(Some(&driver));
     let (path, stop) = (socket.clone(), served.stop.clone());

@@ -11,10 +11,12 @@ use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_runs::local::{GateRun, Step};
+use kapel_runs::run::{RunId, RunKind};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
+use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started};
 use kapel_wire::settingslog::settings_from_events;
 use serde_json::json;
 
@@ -28,6 +30,8 @@ use crate::wire_guard::record_full_crashes;
 /// A snapshot whose full run is going.
 struct Going {
     number: u64,
+    /// The number of this try in the run list.
+    run: RunId,
     head: String,
     units: Vec<String>,
     /// The further tries of this snapshot that were made.
@@ -99,8 +103,7 @@ impl FullRunner {
         if reuse {
             return green(core, &parts.project.name, number, &head, units, true);
         }
-        let seen = core.events_after(0).len();
-        self.going = Some(start(parts, number, head, units, 0, steps, seen));
+        self.going = Some(start(core, parts, number, head, units, 0, steps));
         Vec::new()
     }
 
@@ -195,6 +198,8 @@ impl FullRunner {
             unit: unit.clone(),
             change: String::new(),
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+            base: None,
+            prepared: Default::default(),
         };
         let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone());
         self.rolling = Some((unit, thread));
@@ -204,6 +209,7 @@ impl FullRunner {
         let project = &parts.project.name;
         let Going {
             number,
+            run,
             head,
             units,
             tries,
@@ -215,6 +221,9 @@ impl FullRunner {
             record_full_crashes(core, project, &units, seen, &run.crashed);
             run.gate.outcome()
         });
+        if let Err(error) = record_full_run_finished(core, project, run, outcome) {
+            eprintln!("kapel: an event is not recorded: {error}");
+        }
         let written = match outcome {
             RunOutcome::Green => return green(core, project, number, &head, units, false),
             RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
@@ -226,8 +235,7 @@ impl FullRunner {
         if outcome == RunOutcome::NoResult {
             if retry(core, parts, number, tries) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                let seen = core.events_after(0).len();
-                self.going = Some(start(parts, number, head, units, tries + 1, steps, seen));
+                self.going = Some(start(core, parts, number, head, units, tries + 1, steps));
             } else {
                 self.no_result = Some(head);
             }
@@ -236,24 +244,30 @@ impl FullRunner {
     }
 }
 
-/// Starts the thread of one try of the full run of a snapshot.
+/// Enters one try of the full run of a snapshot into the run list and starts its thread.
 fn start(
+    core: &mut Core,
     parts: &FeedParts,
     number: u64,
     head: String,
     units: Vec<String>,
     tries: u64,
     steps: Vec<Step>,
-    seen: usize,
 ) -> Going {
+    let seen = core.events_after(0).len();
     let name = format!("full-{number}-{}-{tries}", std::process::id());
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
+    let run = next_run_id(core.events_after(0));
+    if let Err(error) = record_full_run_started(core, &project, run, number, full_kind(core, &project)) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
     let waited = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&waited);
     let thread = spawn_full_run(repo, folder, head.clone(), Vec::new(), steps, limiter, project, flag);
     Going {
         number,
+        run,
         head,
         units,
         tries,
@@ -263,16 +277,28 @@ fn start(
     }
 }
 
-/// Journals one more try of what gave no result for snapshot `number`, after `done` further tries; false when
-/// the setting device_loss_retries allows no more, or the try cannot be journaled (R-064).
-fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
-    let name = "device_loss_retries";
-    let limit = settings_from_events(core.events_after(0), &parts.project.name)
+/// The value of the setting `name` for the project, or its default.
+fn setting(core: &Core, project: &str, name: &str) -> u64 {
+    settings_from_events(core.events_after(0), project)
         .ok()
         .and_then(|settings| settings.get(name))
         .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
-    if done >= limit {
+        .unwrap_or_default()
+}
+
+/// Short when the last finished full run of the project took at most short_run_seconds, else long (R-049).
+fn full_kind(core: &Core, project: &str) -> RunKind {
+    let limit_ms = setting(core, project, "short_run_seconds").saturating_mul(1000);
+    match last_full_run_ms(core.events_after(0), project) {
+        Some(took) if took <= limit_ms => RunKind::Short,
+        _ => RunKind::Long,
+    }
+}
+
+/// Journals one more try of what gave no result for snapshot `number`, after `done` further tries; false when
+/// the setting device_loss_retries allows no more, or the try cannot be journaled (R-064).
+fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
+    if done >= setting(core, &parts.project.name, "device_loss_retries") {
         return false;
     }
     let data = json!({"snapshot": number, "try": done + 1});
@@ -310,6 +336,7 @@ mod tests {
     use super::*;
     use crate::host::Host;
     use crate::mergejob::tests::Temp;
+    use crate::runmirror::RunMirror;
     use kapel_journal::state::STATUS_KIND;
     use std::time::{Duration, Instant};
 
@@ -436,6 +463,42 @@ mod tests {
         };
         assert_eq!((wait.project.as_str(), &wait.unit), ("demo", &None));
         assert_eq!(wait.data, Some(json!({"reason": "limiter busy", "snapshot": 1})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_is_in_the_run_list_first_long_then_short() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-listed", PROJECT, "exit 1")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let pool = kapel_device::Pool::new();
+        let mut mirror = RunMirror::from_events(core.events_after(0), "demo");
+        let mut runner = FullRunner::default();
+        for (number, kind) in [(1, RunKind::Long), (2, RunKind::Short)] {
+            let before = core.events_after(0).len();
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            let events = core.events_after(0);
+            let queued = events.iter().skip(before).position(|r| r.event().kind == "run_queued");
+            let waiting = RunMirror::from_events(&events[..=before + queued.ok_or("not queued")?], "demo");
+            let listed: Vec<_> = waiting.list.runs().iter().map(|r| (r.id, r.kind)).collect();
+            assert_eq!(listed, [(RunId(number), kind)]);
+            mirror.follow(&mut core, &pool)?;
+            assert_eq!(mirror.list.running_on("local"), [RunId(number)]);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while runner.advance(&mut core, &parts).is_empty() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            mirror.follow(&mut core, &pool)?;
+            assert!(mirror.list.running_on("local").is_empty() && mirror.list.runs().is_empty());
+            let moved = json!({"units": ["U-2"], "old": head, "new": head});
+            record(&mut core, program_event(&parts, "main_move_started", "U-2", moved));
+            let status = json!({"status": kapel_model::UnitStatus::Merged});
+            record(&mut core, program_event(&parts, STATUS_KIND, "U-2", status));
+        }
+        let data = |number: u64, kind: &str| json!({"snapshot": number, "kind": kind});
+        assert_eq!(of_kind(&core, "run_queued"), [data(1, "long"), data(2, "short")]);
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let ends: Vec<_> = events.filter(|e| e.kind == "run_finished").map(|e| e.outcome).collect();
+        assert_eq!(ends, [Some(RunOutcome::Green); 2]);
         Ok(())
     }
 
