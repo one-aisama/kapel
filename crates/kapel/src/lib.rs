@@ -43,6 +43,7 @@ pub mod pageslive;
 pub mod pagesoutside;
 pub mod pagessshfolders;
 pub mod placer;
+pub mod poolcheck;
 pub mod projectfiles;
 pub mod queued;
 pub mod recheck;

@@ -41,6 +41,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("device_min_free_memory_mb", 512),
     // Retries of a line lost with its device before the unit goes to the center (placeholder, refinable by metrics).
     ("device_loss_retries", 2),
+    // Seconds between two checks of the card of a device in the pool (R-062).
+    ("device_check_secs", 3600),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
