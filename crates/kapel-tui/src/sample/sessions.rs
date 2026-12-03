@@ -60,6 +60,29 @@ impl State {
             session.state = SessionState::Active;
         }
     }
+
+    /// Adds a session that works on a system and returns its id.
+    pub fn start_system(&mut self, name: &str) -> String {
+        // Sessions are never removed, so the count gives a new id.
+        let id = format!("system-session-{}", self.sessions.len());
+        self.sessions.push(SessionInfo {
+            id: id.clone(),
+            name: name.to_owned(),
+            project: None,
+            place: System,
+            parent: None,
+            device: "desk-linux".to_owned(),
+            dir: "~/.kapel/systems".to_owned(),
+            age: "now".to_owned(),
+            state: SessionState::Active,
+            model: "opus".to_owned(),
+            effort: "high".to_owned(),
+            connection: "Claude Code · account 3".to_owned(),
+            context: Some((2, 200)),
+            ended: None,
+        });
+        id
+    }
 }
 
 /// The session of a row; what the row does not tell follows from its parent, place and id.
