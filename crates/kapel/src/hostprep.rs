@@ -2,8 +2,7 @@
 
 use crate::sessiontask::{Asked, Command, HostEvent, Launching, Seen, run};
 use std::sync::{Arc, mpsc};
-use tokio::sync::Mutex;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{Mutex, mpsc::UnboundedReceiver};
 
 /// The blocking job that prepares a session; it gives the program and arguments to start.
 pub type Prepare = Box<dyn FnOnce() -> Result<(String, Vec<String>), String> + Send>;
@@ -110,8 +109,10 @@ mod tests {
         let host = Host::new()?;
         let (_runs, gate) = prepared(&host, "7", "a", None)?;
         gate.send(())?;
-        let seen = polled(&host, 2);
-        assert!(matches!(seen.as_slice(), [(_, Seen::Line(_)), (_, Seen::Line(_))]));
+        assert!(matches!(
+            polled(&host, 2).as_slice(),
+            [(_, Seen::Line(_)), (_, Seen::Line(_))]
+        ));
         Ok(())
     }
 
