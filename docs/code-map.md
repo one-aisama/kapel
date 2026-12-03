@@ -5,7 +5,7 @@
 | `crates/kapel-claude/src/capabilities.rs` | Capability check: which required capabilities are missing from the init list. |
 | `crates/kapel-claude/src/incoming.rs` | Parse one line of the Claude Code stream: init, result, control requests, other. |
 | `crates/kapel-claude/src/lib.rs` | Crate kapel-claude: parsing and driving the `claude --output-format stream-json` stream. |
-| `crates/kapel-claude/src/limit.rs` | Rate limit readings: the reset time and whether a rejection is still in force (R-039). |
+| `crates/kapel-claude/src/limit.rs` | Rate limit readings: reset time, used share and whether a rejection is still in force (R-039). |
 | `crates/kapel-claude/src/outgoing.rs` | Outgoing stream lines: user message, control_request, control_response. |
 | `crates/kapel-claude/src/process.rs` | Run a Claude Code process: lines in, parsed output events on a channel. |
 | `crates/kapel-claude/src/session.rs` | Claude Code session: initialize with hooks, user message, interrupt, rule answers to requests. |

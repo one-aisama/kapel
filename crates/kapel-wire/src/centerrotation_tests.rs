@@ -64,6 +64,7 @@ fn limit(core: &mut Core, rec: &SessionRecord, resets_at: u64) -> R {
         kind: "five_hour".into(),
         status: "rejected".into(),
         resets_at: Some(resets_at),
+        utilization_percent: None,
     });
     record_incoming(core, rec, "p", &init)?;
     record_incoming(core, rec, "p", &rejected)?;
