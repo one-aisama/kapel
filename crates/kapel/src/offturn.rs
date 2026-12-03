@@ -66,21 +66,31 @@ impl<T: Send + 'static> Pending<T> {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     use super::*;
+
+    /// The time limit of every wait here, in the test and inside its jobs.
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    fn wait_until_ended<T: Send + 'static>(pending: &Pending<T>, key: &str) {
+        let started = Instant::now();
+        while pending.is_running(key) {
+            assert!(started.elapsed() < LIMIT, "job {key:?} did not end within {LIMIT:?}");
+            thread::yield_now();
+        }
+    }
 
     #[test]
     fn a_blocked_job_keeps_its_key_and_gives_its_value_once() {
         let (release, wait) = mpsc::channel::<u32>();
         let mut pending = Pending::new();
-        assert!(pending.start("a", Box::new(move || wait.recv().unwrap_or(0))));
+        assert!(pending.start("a", Box::new(move || wait.recv_timeout(LIMIT).unwrap_or(0))));
         assert!(pending.is_running("a"));
         assert!(!pending.start("a", Box::new(|| 1)));
         assert!(pending.finished().is_empty());
         assert!(release.send(7).is_ok());
-        while pending.is_running("a") {
-            thread::yield_now();
-        }
+        wait_until_ended(&pending, "a");
         assert_eq!(pending.finished(), [("a".to_owned(), Some(7))]);
         assert!(pending.finished().is_empty());
     }
@@ -90,14 +100,12 @@ mod tests {
         let (release, wait) = mpsc::channel::<()>();
         let mut pending = Pending::<u32>::new();
         let job = move || {
-            let _ = wait.recv();
+            let _ = wait.recv_timeout(LIMIT);
             std::panic::resume_unwind(Box::new("job failed"))
         };
         assert!(pending.start("a", Box::new(job)));
         assert!(release.send(()).is_ok());
-        while pending.is_running("a") {
-            thread::yield_now();
-        }
+        wait_until_ended(&pending, "a");
         assert_eq!(pending.finished(), [("a".to_owned(), None)]);
     }
 
@@ -106,11 +114,9 @@ mod tests {
         let (release, wait) = mpsc::channel::<()>();
         let mut pending = Pending::new();
         assert!(pending.start("a", Box::new(|| 1)));
-        while pending.is_running("a") {
-            thread::yield_now();
-        }
+        wait_until_ended(&pending, "a");
         let job = move || {
-            let _ = wait.recv();
+            let _ = wait.recv_timeout(LIMIT);
             2
         };
         assert!(pending.start("a", Box::new(job)));
