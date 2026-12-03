@@ -1,7 +1,8 @@
 //! Load of the devices: measured by the serve program itself on the cadence of the settings (R-067, R-072).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use kapel_device::{DeviceCard, DeviceId, Load, Os, Pool, SshDevice, linux_script, load_command, read_load, sshrun};
@@ -40,13 +41,39 @@ impl Meter for Meters {
     }
 }
 
-/// Remembers when each device was measured last.
+/// The loads that were really measured, shared with whoever shows them: device id -> load.
+#[derive(Clone, Default)]
+pub struct MeasuredLoads(Arc<Mutex<BTreeMap<String, Load>>>);
+
+impl MeasuredLoads {
+    fn loads(&self) -> MutexGuard<'_, BTreeMap<String, Load>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces the loads with the latest ones.
+    pub fn publish(&self, loads: BTreeMap<String, Load>) {
+        *self.loads() = loads;
+    }
+
+    /// A copy of the latest loads.
+    pub fn snapshot(&self) -> BTreeMap<String, Load> {
+        self.loads().clone()
+    }
+}
+
+/// Remembers when each device was measured last and whether that measurement succeeded.
 #[derive(Default)]
 pub struct LoadBeat {
     last_measure: BTreeMap<String, u64>,
+    good: BTreeSet<String>,
 }
 
 impl LoadBeat {
+    /// Whether the last measurement of the device succeeded.
+    pub fn is_good(&self, id: &str) -> bool {
+        self.good.contains(id)
+    }
+
     /// Measures every in-pool device whose measurement is due. A failed one counts as fully loaded:
     /// a device whose free memory and processor are unknown takes no new run (R-067).
     pub fn tick(
@@ -69,7 +96,13 @@ impl LoadBeat {
                 continue;
             };
             self.last_measure.insert(id.to_string(), now);
-            let load = meter.measure(card).unwrap_or(Load {
+            let measured = meter.measure(card);
+            if measured.is_some() {
+                self.good.insert(id.to_string());
+            } else {
+                self.good.remove(id);
+            }
+            let load = measured.unwrap_or(Load {
                 used_memory_mib: card.memory_mib,
                 busy_cores: card.processor.cores,
                 sessions: 0,

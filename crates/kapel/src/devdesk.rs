@@ -1,7 +1,7 @@
 //! The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-062, R-063, R-067, R-068, R-072).
 
 use crate::devbeat::{Alive, Beater};
-use crate::devload::{LoadBeat, Meter};
+use crate::devload::{LoadBeat, MeasuredLoads, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
@@ -40,6 +40,7 @@ pub struct DeviceDesk {
     beater: Beater,
     waits: Waits,
     meter: Option<(Box<dyn Meter + Send>, LoadBeat)>,
+    measured: MeasuredLoads,
     alive: Box<dyn Alive + Send>,
     recheck: Option<(Box<dyn Recheck + Send>, Returns)>,
     project: String,
@@ -67,6 +68,7 @@ impl DeviceDesk {
             beater: Beater::default(),
             waits: Waits::default(),
             meter: None,
+            measured: MeasuredLoads::default(),
             alive,
             recheck: None,
             project: project.to_owned(),
@@ -85,6 +87,11 @@ impl DeviceDesk {
     pub fn with_meter(mut self, meter: Box<dyn Meter + Send>) -> Self {
         self.meter = Some((meter, LoadBeat::default()));
         self
+    }
+
+    /// R-067: the loads of the in-pool devices whose last measurement succeeded, kept current by every tick.
+    pub fn measured_loads(&self) -> MeasuredLoads {
+        self.measured.clone()
     }
 
     /// R-062, R-063: every tick checks a vanished device that answers again and takes it back when it passes.
@@ -116,6 +123,10 @@ impl DeviceDesk {
         if let Some((meter, beat)) = &mut self.meter {
             let every = setting(settings, "device_load_secs");
             beat.tick(&self.pool.pool, meter.as_mut(), &mut self.loads, now, every);
+            let ids = self.pool.pool.in_pool_ids().into_iter();
+            let good = ids.filter(|id| beat.is_good(id));
+            let shown = good.filter_map(|id| Some((id.to_owned(), *self.loads.get(id)?)));
+            self.measured.publish(shown.collect());
         }
         self.publish(core, settings);
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
@@ -515,6 +526,29 @@ mod tests {
         let held = placing.tick(&mut core, &settings, LATE + 10)?;
         assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_good_measurement_of_a_pooled_device_is_shared() -> R {
+        let mut core = journal("shared")?;
+        join(&mut core, "b", "p")?;
+        let good = Load {
+            used_memory_mib: 100,
+            ..Load::default()
+        };
+        let meter = Reports(vec![good].into_iter());
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_meter(Box::new(meter));
+        let shared = desk.measured_loads();
+        let settings = Settings::default();
+        desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!(shared.snapshot(), BTreeMap::from([("a".to_owned(), good)]));
+        assert!(desk.loads.contains_key("b"));
+        let a = DeviceId::new("a").map_err(|e| e.to_string())?;
+        core.record(device_event("device_retired", &a, json!({})))?;
+        desk.tick(&mut core, &settings, LATE + 10)?;
+        assert!(shared.snapshot().is_empty());
         Ok(())
     }
 
