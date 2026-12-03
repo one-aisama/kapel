@@ -16684,7 +16684,7 @@ what = """R-124: new src/live/notices.rs: NoticeSource of Live reads Query::Noti
 id = "U-1455"
 item = "P-038"
 title = "TUI live sessions"
-deps = ["U-1454"]
+deps = ["U-1473"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/sessions.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16853,3 +16853,25 @@ files = ["crates/kapel-tui/src/pages/processes.rs", "locales/tui/processes.ru.to
 size = 75
 check = "cargo test -p kapel-tui"
 what = """In src/pages/processes.rs (R-120): below the machines, running then waiting jobs and merges of all projects, then the journal of finished and failed ones. Test with sample_app: rows and the journal split. Enter comes in the next unit. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names. Template: the agreed clickable mock, READ ONLY (never write there, never copy its Russian texts or machine names into code), folder design/tui-mock two levels above the folder that holds reqs.py (src/pages/processes.rs)."""
+
+# ---------- cut of U-1454 by the center: over the size limit (about 183 lines, limit 150). U-1454 dropped; its draft is on unit/U-1454.
+
+[[unit]]
+id = "U-1472"
+item = "P-038"
+title = "TUI live notifications: reading"
+deps = ["U-1453"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/notices.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-124: new src/live/notices.rs: the notices of NoticeSource of Live read Query::Notifications (kind, options, target: the session when given, else the project; the source is the project). Answering keeps the default until the next unit. Test with a stand-in Link: the mapping, and a failed query gives none. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1473"
+item = "P-038"
+title = "TUI live notifications: answers"
+deps = ["U-1472"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/notices.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-124: in src/live/notices.rs: answer_notice of Live sends Action::Answer with the reply that fits the kind (a choice for a question with options, yes or no for the others); a refused or failed action returns a Refusal. Test with a stand-in Link: the sent replies. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
