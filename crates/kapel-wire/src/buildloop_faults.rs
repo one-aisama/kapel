@@ -129,7 +129,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
     // In a full run a failed give-out stays its unit's own result, so Done and the earlier give-outs are committed.
     let cases: [(&str, bool, usize, &[usize]); 8] = [
         ("next", false, 0, &[0, 0, 0, 0, 0, 0, 6, 7, 7, 7]),
-        ("failed", false, 0, &[0, 0, 0, 0, 0, 0, 6, 7, 7]),
+        ("failed", false, 0, &[0, 0, 0, 0, 0, 0, 6, 7, 7, 7]),
         ("refused", false, 0, &[0, 0, 0, 0, 0, 0, 6, 6]),
         ("worked", false, 1, &[0; 6]),
         ("merged", false, 2, &[0; 4]),
