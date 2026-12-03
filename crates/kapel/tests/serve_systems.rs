@@ -112,8 +112,14 @@ fn serve(case: &str, red: bool) -> R {
         claude: dir.0.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
-    // The build only adds the local device; the test stands in for its check.
+    // The build only adds the local device; the test stands in for its check. The desk measures the real load of
+    // this machine against the card, so the card is huge: the executor stays here also on a busy machine.
     let local = DeviceId::new("local").map_err(|e| e.to_string())?;
+    let card = json!({
+        "os": "linux", "os_version": "1", "memory_mib": 1u64 << 40, "cores": 1_000_000, "cpu_model": "m",
+        "programs": {}, "env_version": "1", "projects": ["sample"], "kind": "own",
+    });
+    core.record(device_event("device_added", &local, card))?;
     core.record(device_event("device_confirmed", &local, json!({})))?;
     let mut driver = with_local_desk(&mut core, driver, "sample", &config)?;
     let done = |core: &Core| {
