@@ -3,6 +3,7 @@
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
+use crate::outlinecheck;
 use crate::subcentercase::escalation;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
@@ -91,6 +92,19 @@ fn question_part(events: &[Recorded], case: &Case) -> String {
     format!("The executor asks: {questions}\nAnswer it with DECISION: answer, then {{\"text\":\"your answer\"}}.\n")
 }
 
+/// The tool of the request that made a no-rule case, and what to answer (R-006).
+fn no_rule_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::NoRule {
+        return String::new();
+    }
+    let asked = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let tool = asked.and_then(|e| e.data.as_ref()?.get("tool")).unwrap_or(&Value::Null);
+    format!(
+        "No rule covers the tool {tool}: the request got no.\n\
+         This case accepts only DECISION: answer, then {{\"text\":\"the rule you propose: allow or deny, and why\"}}.\n"
+    )
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -106,6 +120,7 @@ pub fn case_prompt(
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
         text += &format!("Check: {}\n", unit.check);
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        text += &outlinecheck::lines(events, project, &unit.item);
         if let Some(item) = plan.items.iter().find(|i| i.id == unit.item) {
             let view = if item.view { "yes" } else { "no" };
             text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
@@ -128,6 +143,7 @@ pub fn case_prompt(
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
     }
     text += &question_part(events, case);
+    text += &no_rule_part(events, case);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
     }
@@ -233,6 +249,36 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             "DECISION: answer",
             "\nexecutor_question {",
             "\nexecutor_question_answered {\"answer\":\"that\"}\n",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_rule_case_names_the_tool_and_asks_for_a_rule() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "norule")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"tool": "WebFetch"});
+        let asked = core.record(draft_in(
+            "mine",
+            "permission_no_rule",
+            Role::Executor,
+            Some("U-1"),
+            data,
+        ))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::NoRule,
+            seq: asked.event().seq,
+        };
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: no_rule\n",
+            "No rule covers the tool \"WebFetch\"",
+            "DECISION: answer",
+            "allow or deny, and why",
         ] {
             assert!(text.contains(part), "{part}");
         }

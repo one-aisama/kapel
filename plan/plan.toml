@@ -16714,7 +16714,7 @@ what = """R-120: new src/live/devices.rs: ProcessSource of Live from Query::Proc
 id = "U-1458"
 item = "P-038"
 title = "TUI live connections and systems"
-deps = ["U-1457", "U-1412", "U-1418"]
+deps = ["U-1932", "U-1412", "U-1418"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -18804,7 +18804,7 @@ what = """R-047, R-021. The owner has no action to withdraw a unit. Add Action::
 id = "U-1657"
 item = "P-050"
 title = "kapel serve closes the git branch and the sessions of a withdrawn unit"
-deps = ["U-1656"]
+deps = ["U-1929"]
 files = ["crates/kapel/src/dropped.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -18824,7 +18824,7 @@ what = """R-047. New integration test (Unix) through the real binary, following 
 id = "U-1659"
 item = "P-050"
 title = "Owner action: a remark about the product becomes a plan item"
-deps = ["U-1656"]
+deps = ["U-1929"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -20954,7 +20954,7 @@ what = """R-125: DeviceSource gains reconnect_device (the default refuses as una
 id = "U-1861"
 item = "P-038"
 title = "TUI live reconnect of a device"
-deps = ["U-1860", "U-1457"]
+deps = ["U-1860", "U-1932"]
 files = ["crates/kapel-tui/src/live/devices.rs"]
 size = 40
 check = "cargo test -p kapel-tui"
@@ -21626,3 +21626,79 @@ files = ["crates/kapel-wire/src/subcentercase.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-016: the answer of a sub-center is read with the center's answer parsing: rework and cut are applied with the sub-center's number as the session; withdraw, ask and any other variant, a refused or a failed answer are not applied: record subcenter_escalation (unit, cause = case seq, the sub-center's text) so that the case goes to the center. Tests. Draft: the dropped unit's code is on branch unit/U-1733 (`git show unit/U-1733:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: the Windows build of the kapel-claude tests is broken
+
+[[unit]]
+id = "U-1926"
+item = "P-017"
+title = "kapel-claude tests: the process helper compiles on Windows"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs"]
+size = 15
+check = "cargo test -p kapel-claude"
+what = """R-133. The Windows build of the kapel-claude tests fails: in crates/kapel-claude/tests/common/mod.rs the Windows alive(pid) uses sysinfo 0.40, where System::new() returns a Result (compile errors E0599 on refresh_processes_specifics and process). Handle the Result: a system object that cannot be made fails the test loudly, never reads as 'not alive'. No other change. The Linux gate does not compile this code, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-claude'; both must pass (exit 78 means busy: try again)."""
+
+# ---------- cut of U-1656 by the center: over the size limit (about 180 added lines). U-1656 dropped; its draft is on unit/U-1656.
+
+[[unit]]
+id = "U-1927"
+item = "P-050"
+title = "The pages withdraw a unit on the owner's word in one journal batch"
+deps = ["U-1547", "U-1554"]
+files = ["crates/kapel-pages/src/withdrawunit.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-047, R-021. New pages module withdrawunit.rs with a public function that takes the core, the effective plan of the project (the caller applies centerplan::with_cuts), the project, the unit and the reason: refuse a blank reason, an unregistered project and a unit the plan does not have or that is merged, done or already dropped. In one journal batch: apply the withdrawal with kapel_wire::withdrawfacts::withdraw_from_journal as the owner (it cancels the real runs, leaves the queue, records the branch close and the move to dropped) and record the plan change removed for the unit with the author owner (plan_change_event, with data why and affects = kapel_plan::affects). Return Done with the sequence number. A refusal records nothing. Tests: a running unit with two open runs that stands in the queue gets run_cancelled twice, queue_left, branch_closed, unit_withdrawn, status dropped and plan_change; a merged unit, a blank reason and an unknown unit are refused and record nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+[[unit]]
+id = "U-1928"
+item = "P-050"
+title = "Owner action WithdrawUnit reaches the pages"
+deps = ["U-1927"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/withdrawunit.rs"]
+size = 80
+check = "cargo test -p kapel-pages -p kapel-link"
+what = """R-047, R-021. Add Action::WithdrawUnit { project, unit, reason } to the link (with the round-trip entry of the test) and handle it in backend.rs act: the plan of the project from live.plan with centerplan::with_cuts applied (no plan: unavailable), then the function of withdrawunit.rs; after it succeeds call live.left_queue with the unit. Test with a recording Live through Backend::act: the action withdraws a queued unit and the unit left the queue; a refused action calls nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+[[unit]]
+id = "U-1929"
+item = "P-050"
+title = "Withdrawing a unit closes its open sessions"
+deps = ["U-1928"]
+files = ["crates/kapel-pages/src/withdrawunit.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-047. After the owner's withdrawal call live.close_sessions with the numbers of the sessions of this unit that are still open (session registry, kapel_sessions::Registry, and the session_created events of this project and unit). Test: the open session of the withdrawn unit is closed, the session of another unit is not, a refused action closes nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+# ---------- cut of U-1457 by the center: over the size limit (about 191 lines, limit 150). U-1457 dropped; its draft is on unit/U-1457.
+
+[[unit]]
+id = "U-1930"
+item = "P-038"
+title = "TUI live machines of the processes page"
+deps = ["U-1868", "U-1403"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-120: new src/live/devices.rs with the ProcessSource of Live (move the empty impl out of src/live.rs): only the machines from Query::Processes; one test of the mapping and of a failed query with a stand-in Link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1931"
+item = "P-038"
+title = "TUI live jobs and their journal"
+deps = ["U-1930"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/live/devices.rs: the jobs of ProcessSource: running and waiting jobs and the journal of finished ones from Query::Processes, with one compact test and the failed query. Keep the added lines under 140. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1932"
+item = "P-038"
+title = "TUI live devices"
+deps = ["U-1931"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/live/devices.rs: the DeviceSource of Live (move the empty impl out of src/live.rs): devices from Query::Devices and withdraw_device sending Action::WithdrawDevice; tests of both and of a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
