@@ -18,6 +18,7 @@ pub mod devprobe;
 pub mod devreturn;
 pub mod drive;
 pub mod envcheck;
+pub mod fastselect;
 pub mod feed;
 pub mod fleet;
 pub mod fleetharness;
