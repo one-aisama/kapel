@@ -10,11 +10,11 @@ use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, Permissions, StartItem, Started, SystemRef, WorkerRequest};
+use kapel_sessions::{NewSession, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
 use kapel_sessions::{executor_rules, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const ROLES: &str = "the local run starts executors and reviewers only";
@@ -139,6 +139,20 @@ impl Harness for LocalHarness {
             }
             _ => return Err(ROLES.into()),
         };
+        self.start_in(started, unit, &folder, rules)
+    }
+}
+
+impl LocalHarness {
+    /// Starts the session of `started` for `unit` on this device, in `folder`.
+    pub(crate) fn start_in(
+        &self,
+        started: &Started,
+        unit: String,
+        folder: &Path,
+        rules: Vec<PermRule>,
+    ) -> Result<(), String> {
+        let (parts, record) = (&self.parts, &started.record);
         let launch = started.launch(local_os(), rules).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
             tag: Tag {
@@ -146,7 +160,7 @@ impl Harness for LocalHarness {
                 unit,
             },
             program: "sh".into(),
-            args: claude_args(record, &parts.claude, &folder, launch.args),
+            args: claude_args(record, &parts.claude, folder, launch.args),
             hooks: launch.hooks,
             rule: launch.rule,
             prompt: started.prompt.clone(),
