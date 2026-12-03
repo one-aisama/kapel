@@ -17,6 +17,7 @@ pub mod devpool;
 pub mod devprobe;
 pub mod devreturn;
 pub mod drive;
+mod dropped;
 pub mod envcheck;
 pub mod fastdesk;
 pub mod fastjob;
