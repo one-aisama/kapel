@@ -3,7 +3,8 @@
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::ownerstops::OwnerStops;
-use crate::pagescreation::{CreationParts, launch_creation};
+use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
+use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
 use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
@@ -210,8 +211,18 @@ impl Live for HostLive {
         let Some(parts) = &self.creation else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
-        launch_creation(parts, core, new).map_err(Refusal::Refused)?;
-        Ok(())
+        let started = match self.ssh_device(&new.device) {
+            Some(far) => {
+                let cards = pagesdevices::cards(core.events_after(0), self.served_name());
+                let card = cards.iter().find(|card| card.id == far.id);
+                let os = card.map_or(Os::Linux, |card| card.os);
+                let launching = creation_launching_ssh(parts, core.events_after(0), new, far, os)?;
+                launch_recorded(parts, core, &new.name, launching)
+            }
+            // It refuses every device but this one.
+            None => launch_creation(parts, core, new),
+        };
+        started.map(drop).map_err(Refusal::Refused)
     }
 
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
