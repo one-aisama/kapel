@@ -15516,7 +15516,7 @@ what = """R-005, R-063, R-064, R-115. New module kapel fleetharness.rs: `pub str
 id = "U-1347"
 item = "P-047"
 title = "the reviewer of a line built on an ssh device runs on the core"
-deps = ["U-1346"]
+deps = ["U-1451"]
 files = ["crates/kapel/src/fleetharness.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -16625,3 +16625,25 @@ files = ["crates/kapel/src/testdir.rs", "crates/kapel/src/lib.rs", "crates/kapel
 size = 75
 check = "cargo test -p kapel"
 what = """The Windows check of main is red in five tests of crates/kapel: three in runwait.rs, one in wire_guard.rs, one in wire_settings.rs. Cause: each builds its temp folder from a tag and the process id only and never empties or removes it; the system reuses process ids and keeps the temp folder, so a later run opens the journal of an earlier one (doubled event counts, a duplicate system, an old bad event). Fix: add a test-only module crates/kapel/src/testdir.rs (declared in lib.rs under cfg(test), not public) with a TestDir guard like crates/kapel-wire/src/testdir.rs: new(prefix, name) removes any old folder, creates it again and returns io::Result; drop removes it; Deref to Path. Use it in the tests of the three files; keep the guard alive for as long as the Core of that folder, bound before the Core so that the Core is dropped first. Add one test in testdir.rs: a file left in the folder is gone after new is called again with the same names, and the folder is gone after drop. No product code changes, no test switched off per system."""
+
+# ---------- cut of U-1346 by the center: over the size limit (175 lines, limit 150). U-1346 dropped; its draft is on unit/U-1346.
+
+[[unit]]
+id = "U-1450"
+item = "P-047"
+title = "the fleet harness asks for an executor on the picked device"
+deps = ["U-1373", "U-1344", "U-1345"]
+files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-063, R-064, R-115. New public module kapel fleetharness.rs: `pub struct FleetHarness { pub local: LocalHarness, pub fleet: BTreeMap<String, Arc<RemoteRepo>>, pub placer: Placer, .. }` with `new`, implementing kapel_wire::sessionexec::Harness. request(Executor, unit): the local request, then the device = placer.pick(project, unit); for an ssh device of the fleet set session.device and session.folder = remote.folder(unit) and remember session number -> device; `local` stays; a name that is neither is an error; on an error the number is forgotten (local.take_asked). Other roles, parents, base, unit_system and replan go to the local harness. launch: a session placed on an ssh device is refused with an error saying the remote launch is not built yet (the next unit builds it), every other one is LocalHarness::launch. Tests only for request: an ssh pick gives its device and folder, a local pick stays, no pick and a pick outside the fleet are errors. Draft: the dropped unit's code is on branch unit/U-1346 (`git show unit/U-1346:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1451"
+item = "P-047"
+title = "the fleet harness launches an executor on its ssh device"
+deps = ["U-1450"]
+files = ["crates/kapel/src/fleetharness.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-005, R-063, R-115. In fleetharness.rs launch of a session placed on an ssh device: first the environment package is ensured there (remoteenv::ensure with the local harness's project; its error refuses the start and the number is forgotten), then remoteharness::launch_remote; remove the refusal. Test over the stand-in ssh and stand-in claude: a pick of the ssh device launches there and the package is installed; a pick of local launches locally. Draft: the dropped unit's code is on branch unit/U-1346 (`git show unit/U-1346:<path>`); take only this part."""
