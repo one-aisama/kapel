@@ -1,5 +1,6 @@
 //! The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127).
 
+use crate::sessionactions::Parameters;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
@@ -61,6 +62,16 @@ pub trait Live: Send {
         _core: &mut Core,
         _project: &str,
         _closed: SessionRecord,
+        _message: &str,
+    ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
+    /// Starts a new session of the project with the checked parameters; answers the seq of its `session_created` record.
+    fn start_session(
+        &mut self,
+        _core: &mut Core,
+        _project: &str,
+        _parameters: Parameters,
         _message: &str,
     ) -> Result<u64, Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
