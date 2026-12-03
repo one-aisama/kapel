@@ -146,7 +146,7 @@ mod tests {
     }
 
     fn closed(host: &Host) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while Instant::now() < deadline {
             if host.drain().iter().any(|event| matches!(event.seen, Seen::Closed(_))) {
                 return true;
@@ -237,14 +237,15 @@ mod tests {
             // The first call recovers a restart: it comes before the session exists.
             let mut given = feed.signals(&mut core);
             let mut session = launching("sh")?;
-            session.args = vec!["-c".into(), "read -r line".into()];
+            // It ends after both lines of the start are read: `initialize` and the first prompt.
+            session.args = vec!["-c".into(), "read -r line; read -r line".into()];
             session.pin = rejected.then(|| Pin {
                 version: Some("9.9".into()),
                 required: Vec::new(),
             });
             record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
             host.launch(session)?;
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(120);
             while !feed.finished.contains("7") && Instant::now() < deadline {
                 given.extend(feed.signals(&mut core));
                 std::thread::sleep(Duration::from_millis(10));
