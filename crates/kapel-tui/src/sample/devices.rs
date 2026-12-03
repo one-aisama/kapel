@@ -123,6 +123,17 @@ impl DeviceSource for Sample {
         Ok(moved)
     }
 
+    /// The jobs moved off the device stay where they went.
+    fn reconnect_device(&mut self, name: &str) -> Result<(), Refusal> {
+        let found = self.devices.devices.iter_mut().find(|d| d.name == name);
+        let device = found.ok_or(Refusal::NotFound)?;
+        if !device.withdrawn {
+            return Err(Refusal::Already);
+        }
+        device.withdrawn = false;
+        Ok(())
+    }
+
     /// The sample finds the same on every draft, with one program missing.
     fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
         Ok(DeviceCheck {
@@ -176,7 +187,7 @@ mod tests {
         let on_desk: Vec<_> = jobs.iter().filter(|j| j.device == "desk-linux").collect();
         assert!(!on_desk.is_empty() && on_desk.iter().all(|j| !j.state.live()));
         let busy: Vec<_> = sample.machines().iter().map(|m| (m.busy, m.withdrawn)).collect();
-        assert_eq!(busy, [(0, true), (4, false), (0, false)]);
+        assert_eq!(busy, [(Some(0), true), (Some(4), false), (Some(0), false)]);
     }
 
     #[test]
@@ -185,6 +196,16 @@ mod tests {
         assert_eq!(sample.withdraw_device("laptop-windows"), Ok(1));
         assert_eq!(sample.withdraw_device("laptop-windows"), Err(Refusal::Already));
         assert_eq!(sample.withdraw_device("unknown"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn reconnect_brings_a_withdrawn_device_back() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.reconnect_device("laptop-windows"), Err(Refusal::Already));
+        assert_eq!(sample.withdraw_device("laptop-windows"), Ok(1));
+        assert_eq!(sample.reconnect_device("laptop-windows"), Ok(()));
+        assert!(sample.devices().iter().all(|d| !d.withdrawn));
+        assert_eq!(sample.reconnect_device("unknown"), Err(Refusal::NotFound));
     }
 
     #[test]

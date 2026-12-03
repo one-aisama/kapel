@@ -56,6 +56,11 @@ pub trait DeviceSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Brings the withdrawn device with this name back.
+    fn reconnect_device(&mut self, _name: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Looks at the device a draft describes without connecting it.
     fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
         Err(Refusal::Unavailable)
@@ -80,6 +85,7 @@ mod tests {
         let draft = DeviceDraft::default();
         assert!(source.devices().is_empty());
         assert_eq!(source.withdraw_device("builder"), Err(Refusal::Unavailable));
+        assert_eq!(source.reconnect_device("builder"), Err(Refusal::Unavailable));
         assert_eq!(source.check_device(&draft), Err(Refusal::Unavailable));
         assert_eq!(source.connect_device(&draft), Err(Refusal::Unavailable));
     }

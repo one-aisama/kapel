@@ -21,7 +21,7 @@ ALLOWED_IPS = {"127.0.0.1", "0.0.0.0"}
 LOCALES = "locales/"
 
 
-def sh(cmd, heavy=False, secs=360, tries=15, pause=20):  # 110 s timed out at ~1900 tests (2026-12-02); 240 s at ~2450 (2026-12-03)
+def sh(cmd, heavy=False, secs=600, tries=15, pause=20):  # the full run took 323 s under load, 360 was too close (2026-12-03)
     """Run a step. A heavy step with no free slot (the limiter's busy code) is tried again every `pause` seconds,
     `tries` times, so the gate itself waits a few minutes for room instead of giving no_result at once."""
     prefix, lim_env, busy = config.limiter() if heavy else ([], {}, None)
@@ -159,6 +159,23 @@ def steps(unit_check):
     return s
 
 
+WINDOWS = "x86_64-pc-windows-msvc"
+
+
+def windows_lint(changed):
+    """Lint for Windows, on this machine, of the crates whose changed files hold code that differs between systems:
+    such code reached main unseen and kept it red on Windows for hours (2026-12-03). It only checks, it does not link."""
+    crates = []
+    for f in changed:
+        if os.path.exists(f) and re.search(r"#\[(cfg|cfg_attr)\([^\n]*(unix|windows|target_os)", read_text(f)):
+            m = re.match(r"crates/([^/]+)/", f)
+            if m and m.group(1) not in crates:
+                crates.append(m.group(1))
+    if not crates:
+        return None
+    return f"cargo clippy {' '.join('-p ' + c for c in crates)} --all-targets --target {WINDOWS} -- -D warnings"
+
+
 def run(unit, who="program", allow_test_removal=False, tries=15, check=None, size=True):
     """`check` replaces the unit's own check (a merge batch joins the checks of its units); size=False skips the unit
     size steps (a merge batch adds several units at once, each already passed its own size check)."""
@@ -167,7 +184,14 @@ def run(unit, who="program", allow_test_removal=False, tries=15, check=None, siz
     if subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
         res.append({"name": "all committed", "code": 1, "outcome": "red", "tail": "there are uncommitted changes"})
     u = plan.unit(unit)
-    for name, cmd, heavy in steps(u.get("check") if check is None else check):
+    todo = steps(u.get("check") if check is None else check)
+    if check is None and os.path.exists("Cargo.toml"):  # the unit's own gate; merges do not repeat it
+        base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
+        files = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True, text=True)
+        lint = windows_lint(files.stdout.split())
+        if lint:
+            todo.insert(3, ("lint for Windows", lint, True))
+    for name, cmd, heavy in todo:
         code, tail = cmd() if callable(cmd) else sh(cmd, heavy, tries=tries)
         out = "green" if code == 0 else "no_result" if heavy and code in no_result_codes() else "red"
         res.append({"name": name, "code": code, "outcome": out, "tail": tail})

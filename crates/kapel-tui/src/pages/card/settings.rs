@@ -103,10 +103,10 @@ mod tests {
         let labels: Vec<_> = items.map(|r| r.cells[0].text.clone()).collect();
         let system = t("card.project_system");
         let links = [
-            "Claude Code · main",
-            "Claude Code · spare",
-            "Codex · main",
-            "Grok · main",
+            "Claude Code · account 3",
+            "Claude Code · account 1",
+            "Codex · account 2",
+            "Grok Build · account 1",
         ];
         assert_eq!(labels[0], system);
         assert_eq!(labels[1..], links);

@@ -16,7 +16,7 @@ pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
-use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
@@ -34,9 +34,10 @@ use kapel_project::card::ProjectKind;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -76,7 +77,7 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
 /// (R-060, R-063).
 pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -> Result<Driver, String> {
     if let Some(device) = device {
-        let name = load_project(&project)?.file.name;
+        let name = read_project(core, &project)?.0.file.name;
         let driver = crate::remoteserve::remote_driver(core, project, &device)?;
         let config = local_config_text(&|name| std::env::var(name).ok())?;
         return with_ssh_desk(core, driver, &name, &config, &device);
@@ -85,7 +86,7 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
     let claude = "claude";
-    let file = load_project(&project)?.file;
+    let file = read_project(core, &project)?.0.file;
     let name = file.name;
     let config_text = local_config_text(&|name| std::env::var(name).ok())?;
     let check = check_local_device(claude, &name, &file.env_version, &config_text)?;
@@ -107,7 +108,9 @@ pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text:
     let alive = desk_alive(&driver);
     let fleet = crate::fleet::fleet(config_text, core.events_after(0), name)?;
     let packages = match driver.served() {
-        Some((_, folder)) if !fleet.is_empty() => Some(FleetPackages::new(&fleet, load_project(&folder)?.file)?),
+        Some((_, folder)) if !fleet.is_empty() => {
+            Some(FleetPackages::new(&fleet, read_project(core, &folder)?.0.file)?)
+        }
         _ => None,
     };
     with_device_desk(core, driver, name, config_text, alive, (Some("local"), packages))
@@ -184,13 +187,14 @@ pub fn build_with(
         config_text,
         claude,
     } = options;
+    let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
         file,
         plan,
         requirements,
         units,
-    } = load_project(&project)?;
+    } = files;
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
@@ -207,7 +211,10 @@ pub fn build_with(
         let (list, why) = (&file.required_systems, "from .kapel/project.toml");
         change_list_setting(core, &mut settings, &name, LIST, list, "program", why, at_ms).map_err(named(LIST))?;
     }
-    record_plan_file(core, &name, &plan).map_err(named("the record of the plan's changes"))?;
+    // A rebuilt plan is the journal's own: against it there is nothing to record, and no removal.
+    if !rebuilt {
+        record_plan_file(core, &name, &plan).map_err(named("the record of the plan's changes"))?;
+    }
     record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
@@ -251,7 +258,8 @@ pub fn build_with(
     let ids = loaded.rules.rules().iter().zip(&loaded.places);
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
-    let harness = LocalHarness::new(parts, next);
+    let read_limit = settings.get("read_limit_lines");
+    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
     let remote = remote.map(Arc::new);
     let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
     let env_check = match &remote {
@@ -300,6 +308,17 @@ pub fn build_with(
     let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
     let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
+}
+
+/// The files of the project folder; without its plan file the plan is rebuilt from the journal (R-031),
+/// and the flag says so.
+fn read_project(core: &Core, project: &Path) -> Result<(ProjectFiles, bool), String> {
+    let mut rebuilt = false;
+    let files = load_project_or(project, |name| {
+        rebuilt = true;
+        from_journal(core.events_after(0), name)
+    })?;
+    Ok((files, rebuilt))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.

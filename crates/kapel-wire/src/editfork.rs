@@ -2,11 +2,13 @@
 
 use crate::base::draft_in;
 use crate::centerapply::ApplyError;
+use crate::plan::record_plan_change;
 use crate::settingslog::settings_from_events;
 use kapel_core::core::Core;
 use kapel_gate::fork::{EditFacts, ForkDecision, SmallEditLimits, small_fork};
 use kapel_journal::Recorded;
 use kapel_model::Role;
+use kapel_plan::PlanFile;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -21,12 +23,13 @@ pub struct Mark {
     pub check: String,
 }
 
-/// Applies the mark to the open proposal `id`. A return to the project is recorded together with the center's
-/// decision that closes the proposal, in one batch; an edit that runs at once is only answered, not recorded.
+/// Applies the mark to the open proposal `id`: a unit or a return to the project, and the center's decision that
+/// closes the proposal, in one batch. `plan` is the view that holds the origin unit of the proposal.
 pub fn apply_mark(
     core: &mut Core,
     project: &str,
     session: &str,
+    plan: &PlanFile,
     id: &str,
     mark: &Mark,
 ) -> Result<ForkDecision, ApplyError> {
@@ -57,13 +60,26 @@ pub fn apply_mark(
             has_check: !mark.check.trim().is_empty(),
         };
         let decision = small_fork(&facts, &limits);
-        let reason = match &decision {
-            ForkDecision::RunningAtOnce => return Ok(decision),
-            ForkDecision::ToProject { reason } => reason,
+        match &decision {
+            ForkDecision::RunningAtOnce => {
+                let origin = proposal.data.as_ref().and_then(|d| d["origin_unit"].as_str());
+                let unit = plan.units.iter().find(|u| Some(u.id.as_str()) == origin);
+                let unit = unit.ok_or_else(|| refused("the origin unit is not in the plan"))?;
+                let data = json!({"id": id, "item": unit.item, "title": mark.title, "what": mark.what,
+                    "files": mark.files, "size": mark.size, "check": mark.check});
+                core.record(draft_in(project, "edit_unit_added", Role::Program, Some(id), data))?;
+                let item = std::slice::from_ref(&unit.item);
+                let from = std::slice::from_ref(&unit.id);
+                let why = "a small obvious edit";
+                record_plan_change(core, project, "added", id, item, Role::Center, why, from)
+                    .map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+            }
+            ForkDecision::ToProject { reason } => {
+                let data = json!({"id": id, "reason": reason});
+                core.record(draft_in(project, "edit_to_project", Role::Program, Some(id), data))?;
+            }
             ForkDecision::NotApplicable => return Err(refused("the fork does not apply")),
-        };
-        let data = json!({"id": id, "reason": reason});
-        core.record(draft_in(project, "edit_to_project", Role::Program, Some(id), data))?;
+        }
         let data = json!({"case": "edit", "outcome": "edit", "mark": mark});
         let mut closing = draft_in(project, "center_decision", Role::Center, Some(id), data);
         closing.who.session = Some(session.to_string());
@@ -80,15 +96,18 @@ mod tests {
     use crate::settingslog::change_setting;
     use crate::testdir::TestDir;
     use kapel_metrics::settings::Settings;
+    use kapel_plan::parse_plan;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    /// A journal with the open proposal U-1-F1 of a review of U-1.
-    fn journal(name: &str) -> R<(TestDir, Core)> {
+    const PLAN: &str = "wave=1\n[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+
+    /// A journal with the open proposal U-1-F1 of a review of U-1, and the plan view that holds U-1.
+    fn journal(name: &str) -> R<(TestDir, Core, PlanFile)> {
         let dir = TestDir::new("editfork", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         record_findings(&mut core, "web", "U-1", "abc", "FINDING: a.rs | 9 | fix | test")?;
-        Ok((dir, core))
+        Ok((dir, core, parse_plan(PLAN).map_err(|e| format!("{e:?}"))?))
     }
 
     fn mark(size: u32, files: &[&str], check: &str) -> Mark {
@@ -115,8 +134,8 @@ mod tests {
             ("mark", unmarked, "not marked"),
         ];
         for (name, mark, why) in rows {
-            let (_dir, mut core) = journal(name)?;
-            let got = apply_mark(&mut core, "web", "s-1", "U-1-F1", &mark);
+            let (_dir, mut core, plan) = journal(name)?;
+            let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &mark);
             assert!(matches!(&got, Ok(ForkDecision::ToProject { reason }) if reason.contains(why)));
             let new: Vec<_> = core.events_after(0).iter().skip(2).map(Recorded::event).collect();
             let kinds: Vec<&str> = new.iter().map(|e| e.kind.as_str()).collect();
@@ -125,7 +144,7 @@ mod tests {
             assert!(data["reason"].as_str().is_some_and(|r| r.contains(why)));
             assert_eq!(new[1].unit.as_deref(), Some("U-1-F1"));
             assert_eq!(new[1].cause, Some(core.events_after(0)[1].event().seq));
-            let again = apply_mark(&mut core, "web", "s-1", "U-1-F1", &mark);
+            let again = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &mark);
             assert!(matches!(&again, Err(ApplyError::Refused(r)) if r.contains("already")));
             assert_eq!(core.events_after(0).len(), 4);
         }
@@ -133,16 +152,40 @@ mod tests {
     }
 
     #[test]
-    fn a_small_edit_by_the_journaled_limit_records_nothing_and_an_unknown_id_is_refused() -> R {
-        let (_dir, mut core) = journal("small")?;
+    fn thirty_lines_one_file_and_a_check_make_a_unit_once() -> R {
+        let (_dir, mut core, plan) = journal("unit")?;
+        let thirty = mark(30, &["a.rs"], "c");
+        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &thirty);
+        assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
+        let new: Vec<_> = core.events_after(0).iter().skip(2).map(Recorded::event).collect();
+        let kinds: Vec<&str> = new.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["edit_unit_added", "plan_change", "center_decision"]);
+        let unit = json!({"id": "U-1-F1", "item": "P", "title": "t", "what": "w", "files": ["a.rs"],
+            "size": 30, "check": "c"});
+        assert_eq!(new[0].data, Some(unit));
+        let change = new[1].data.clone().ok_or("no data")?;
+        assert_eq!(change["change"], json!("added"));
+        assert_eq!(
+            (&change["parent"], &change["affects"]),
+            (&json!(["P"]), &json!(["U-1"]))
+        );
+        assert_eq!((new[1].who.role, new[2].who.role), (Role::Center, Role::Center));
+        assert_eq!(new[2].cause, Some(core.events_after(0)[1].event().seq));
+        let again = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &thirty);
+        assert!(matches!(&again, Err(ApplyError::Refused(r)) if r.contains("already")));
+        assert_eq!(core.events_after(0).len(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn the_journaled_setting_moves_the_line_limit_and_an_unknown_id_is_refused() -> R {
+        let (_dir, mut core, plan) = journal("small")?;
         let mut settings = Settings::default();
         change_setting(&mut core, &mut settings, "web", "small_edit_lines", 31, "owner", "w", 1)?;
-        let before = core.events_after(0).len();
-        let got = apply_mark(&mut core, "web", "s-1", "U-1-F1", &mark(31, &["a.rs"], "c"));
+        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &mark(31, &["a.rs"], "c"));
         assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
-        let unknown = apply_mark(&mut core, "web", "s-1", "U-1-F9", &mark(1, &["a.rs"], "c"));
+        let unknown = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F9", &mark(1, &["a.rs"], "c"));
         assert!(matches!(&unknown, Err(ApplyError::Refused(r)) if r.contains("no such")));
-        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 }

@@ -2,19 +2,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::fullrunjob::record_merge_checked;
-use crate::limiterwait::wait_while_busy;
+use crate::suite::Suites;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::{Crashed, GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
@@ -35,9 +35,15 @@ pub struct MergeAsk {
     pub unit: String,
     pub change: String,
     pub code_map: Option<PathBuf>,
+    /// The earlier checked merge to merge on top of, instead of the main branch tip (R-074).
+    pub base: Option<String>,
+    /// The listed suites of the project; each among the steps runs in parts (R-071).
+    pub(crate) suites: Suites,
+    /// Set by the merge thread to the new merge commit before the gate runs; `None` without one.
+    pub prepared: Arc<OnceLock<Option<String>>>,
 }
 
-/// What the thread found; `old` is the main branch commit the merge started from.
+/// What the thread found; `old` is the commit the merge started from.
 pub enum Checked {
     Conflict {
         old: String,
@@ -109,7 +115,14 @@ fn check_flagged(
     waited: &AtomicBool,
 ) -> Result<Checked, MergeRunError> {
     let map = ask.code_map.as_deref();
-    let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit, map);
+    let (main, base) = (&ask.main_branch, ask.base.as_deref());
+    let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base);
+    let commit = match &prepared {
+        Ok(Prepared::Merged { new, .. }) => Some(new.clone()),
+        Ok(Prepared::Conflict { .. }) | Err(_) => None,
+    };
+    // An ask that is checked again keeps the commit of its first merge.
+    ask.prepared.set(commit).ok();
     let checked = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
         Err(error @ (MergeRunError::BadName(_) | MergeRunError::FolderExists)) => return Err(error),
@@ -119,11 +132,7 @@ fn check_flagged(
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
                 let run = match merge_sandbox(Sandbox::default(), &ask.project, &ask.folder) {
-                    Some(sandbox) => wait_while_busy(
-                        || run_gate_report(&ask.folder, steps, limiter, &sandbox),
-                        std::thread::sleep,
-                        waited,
-                    ),
+                    Some(sandbox) => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
                         prepare_output: None,
@@ -325,10 +334,13 @@ fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests {
     use super::*;
-    use crate::limiterwait::{GIVE_UP, LONGEST_PAUSE};
+    use crate::gatejob::gate_steps;
+    use crate::limiterwait::{GIVE_UP, LONGEST_PAUSE, wait_while_busy};
     use kapel_journal::Recorded;
+    use kapel_project::localproject::parse_project;
     use std::error::Error;
     use std::fs;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn Error>>;
@@ -389,6 +401,9 @@ pub(crate) mod tests {
                 unit: "U-1".to_owned(),
                 change: self.git(&["rev-parse", "unit/U-1"])?,
                 code_map: map.map(PathBuf::from),
+                base: None,
+                prepared: Arc::default(),
+                suites: Suites::default(),
             };
             let step = Step {
                 name: "both".to_owned(),
@@ -509,6 +524,74 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_merge_check_runs_a_listed_suite_in_parts_and_is_red_when_one_fails() -> Outcome {
+        let cases = [
+            ("true {tests}", false, RunOutcome::Green),
+            ("test {tests} != b", false, RunOutcome::Red),
+            // The limiter is busy for the first heavy run, which is the list command.
+            ("true {tests}", true, RunOutcome::Green),
+        ];
+        for (number, (run, busy, want)) in cases.into_iter().enumerate() {
+            let temp = Temp::forked(&format!("suite-{number}"), "unit.rs")?;
+            // At 100 seconds each, the two tests do not fit one part.
+            fs::write(temp.0.join("suite.times"), "a 100\nb 100\n")?;
+            let project = parse_project(&format!(
+                r#"
+                name = "demo"
+                plan = "plan.toml"
+                requirements = "requirements.md"
+                main_branch = "main"
+                units_folder = "units"
+                required_systems = ["linux"]
+                env_version = "1"
+                roles = {{ executor = {{ model = "a", effort = "medium" }}, reviewer = {{ model = "b", effort = "high" }} }}
+                [[gate]]
+                name = "test"
+                run = "{run}"
+                list = "printf 'a\\nb\\n'"
+                heavy = true
+                timeout = 30
+            "#
+            ))?;
+            let ask = MergeAsk {
+                project: "demo".to_owned(),
+                repo: temp.0.join("repo"),
+                folder: temp.0.join("merge"),
+                main_branch: "main".to_owned(),
+                env_version: "1".to_owned(),
+                unit: "U-1".to_owned(),
+                change: temp.git(&["rev-parse", "unit/U-1"])?,
+                code_map: None,
+                base: None,
+                prepared: Arc::default(),
+                suites: Suites::of(&project, &[]),
+            };
+            let mut limiter = Limiter::default();
+            if busy {
+                let script = r#"[ -e "$0" ] && exec "$@"; touch "$0"; exit 78"#;
+                let mark = temp.0.join("asked").display().to_string();
+                limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+            }
+            let waited = Arc::new(AtomicBool::new(false));
+            let steps = gate_steps(&project, "", 30);
+            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited));
+            let ran = thread.join().map_err(|_| "the merge thread panicked")?;
+            let Checked::Merged { gate, steps, .. } = ran.result? else {
+                return Err("expected a merge".into());
+            };
+            assert_eq!(gate.outcome(), want);
+            assert_eq!(waited.load(Ordering::Acquire), busy);
+            let names: Vec<&str> = gate.steps.iter().map(|step| step.name.as_str()).collect();
+            assert_eq!(names, ["test part 1/2", "test part 2/2"]);
+            // The reuse of a green input compares the commands as the project declares them.
+            assert_eq!(steps, [run]);
+            let times = fs::read_to_string(temp.0.join("suite.times"))?;
+            assert!(!times.contains("a 100"), "{times}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_red_step_fails_the_merge_and_main_stays() -> Outcome {
         // The step of the merge needs `unit.rs`, which this unit does not add.
         let temp = Temp::forked("settle-red", "other.rs")?;
@@ -521,6 +604,69 @@ pub(crate) mod tests {
             return Err("expected MergeFailed".into());
         };
         assert_eq!(failed.removed.unit, "U-1");
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    /// `U-1` merged, and a new unit `U-2` merged on top of that merge, with both checks green.
+    fn stacked(label: &str) -> Result<(Temp, Ran, Ran), Box<dyn Error>> {
+        let temp = Temp::forked(label, "unit.rs")?;
+        temp.git(&["checkout", "-q", "-b", "unit/U-2"])?;
+        temp.commit("second.rs")?;
+        temp.git(&["checkout", "-q", "main"])?;
+        let first = temp.merge(30)?;
+        let ask = MergeAsk {
+            project: "demo".to_owned(),
+            repo: temp.0.join("repo"),
+            folder: temp.0.join("merge-second"),
+            main_branch: "main".to_owned(),
+            env_version: "1".to_owned(),
+            unit: "U-2".to_owned(),
+            change: temp.git(&["rev-parse", "unit/U-2"])?,
+            code_map: None,
+            base: first.ask.prepared.get().cloned().flatten(),
+            prepared: Arc::default(),
+            suites: Suites::default(),
+        };
+        let step = Step {
+            name: "both".to_owned(),
+            run: "test -f unit.rs && test -f second.rs".to_owned(),
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let thread = spawn_merge(ask, vec![step], Limiter::default());
+        let second = thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok((temp, first, second))
+    }
+
+    /// The merge commit of a green check, which is also what the thread announced.
+    fn green(ran: &Ran) -> Result<(String, String), Box<dyn Error>> {
+        let Ok(Checked::Merged { old, new, gate, .. }) = &ran.result else {
+            return Err("expected a merge".into());
+        };
+        assert_eq!(gate.outcome(), RunOutcome::Green);
+        assert_eq!(ran.ask.prepared.get(), Some(&Some(new.clone())));
+        Ok((old.clone(), new.clone()))
+    }
+
+    #[test]
+    fn a_stacked_merge_is_checked_with_both_changes_and_main_moves_twice() -> Outcome {
+        let (temp, first, second) = stacked("stack-order")?;
+        let (_, below) = green(&first)?;
+        let (old, top) = green(&second)?;
+        assert_eq!(old, below);
+        for (ran, new) in [(first, below), (second, top)] {
+            assert!(matches!(temp.settle(ran)?, Settled::Signals(_)));
+            assert_eq!(temp.git(&["rev-parse", "main"])?, new);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stacked_merge_settled_first_is_a_retry_and_main_stays() -> Outcome {
+        let (temp, _, second) = stacked("stack-early")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        assert!(matches!(temp.settle(second)?, Settled::Retry(_)));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         Ok(())
     }
@@ -750,8 +896,9 @@ pub(crate) mod tests {
     fn a_conflicting_branch_is_a_conflict() -> Outcome {
         let temp = Temp::forked("conflict", "shared")?;
         let main = temp.git(&["rev-parse", "main"])?;
-        let result = temp.merge(30)?.result?;
-        assert!(matches!(result, Checked::Conflict { old } if old == main));
+        let ran = temp.merge(30)?;
+        assert_eq!(ran.ask.prepared.get(), Some(&None));
+        assert!(matches!(ran.result?, Checked::Conflict { old } if old == main));
         assert!(!temp.0.join("merge").exists());
         Ok(())
     }
