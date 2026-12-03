@@ -1,9 +1,10 @@
-//! Statuses of plan items, computed from the statuses of their units (R-040).
+//! Statuses of plan items, computed from their outcomes and the statuses of their units (R-040).
 
 use crate::centerplan::with_cuts;
 use kapel_journal::{Recorded, State};
 use kapel_model::{ItemStatus, UnitStatus};
-use kapel_plan::PlanFile;
+use kapel_plan::{ItemOutcome, PlanFile};
+use serde::Deserialize;
 
 /// The status of every item of the plan, with the center's cuts applied, in plan order.
 pub fn of(plan: &PlanFile, events: &[Recorded], project: &str) -> Vec<(String, ItemStatus)> {
@@ -11,6 +12,9 @@ pub fn of(plan: &PlanFile, events: &[Recorded], project: &str) -> Vec<(String, I
     let view = with_cuts(plan, events, project);
     let state = State::from_events(events);
     let status = |item: &str| {
+        if let Some(set) = set_by_outcome(events, project, item) {
+            return set;
+        }
         let own = view.units.iter().filter(|u| u.item == item);
         let units: Vec<Option<UnitStatus>> = own.map(|u| state.status_in(project, &u.id)).collect();
         from_units(&units)
@@ -35,12 +39,28 @@ fn from_units(units: &[Option<UnitStatus>]) -> ItemStatus {
     }
 }
 
+/// The status the latest withdraw or defer holds the item in, unless a later continue or cut_finer lifted it.
+fn set_by_outcome(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus> {
+    let newest_first = events.iter().rev().map(Recorded::event);
+    let own = newest_first.filter(|e| e.kind == "item_outcome" && e.project == project);
+    let mut outcomes = own.filter_map(|e| {
+        let data = e.data.as_ref().filter(|d| d["item"] == item)?;
+        ItemOutcome::deserialize(data.get("outcome")?).ok()
+    });
+    // An override says nothing about the status, so it neither sets nor lifts one.
+    match outcomes.find(|o| *o != ItemOutcome::Override)? {
+        ItemOutcome::Withdraw => Some(ItemStatus::Dropped),
+        ItemOutcome::Defer => Some(ItemStatus::Postponed),
+        ItemOutcome::Continue | ItemOutcome::CutFiner | ItemOutcome::Override => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::testdir::TestDir;
-    use ItemStatus::{Coarse, Detailed, Done, Dropped, InProgress};
+    use ItemStatus::{Coarse, Detailed, Done, Dropped, InProgress, Postponed};
     use kapel_core::core::Core;
     use kapel_model::Role;
     use kapel_plan::parse_plan;
@@ -105,6 +125,35 @@ mod tests {
         unit_is(&mut core, "B", UnitStatus::Dropped)?;
         // The dropped B is a status of its own; the part A-1 keeps the item from being dropped.
         assert_eq!(first(&core, &plan), Some(InProgress));
+        Ok(())
+    }
+
+    #[test]
+    fn outcomes_withdraw_and_defer_until_a_later_one_lifts_them() -> R {
+        let (_dir, mut core, plan) = setup("outcomes")?;
+        unit_is(&mut core, "A", UnitStatus::Running)?;
+        let steps = [
+            ("P", "override", InProgress),
+            ("P", "defer", Postponed),
+            ("P", "override", Postponed),
+            ("Q", "continue", Postponed),
+            ("P", "continue", InProgress),
+            ("P", "withdraw", Dropped),
+            ("P", "override", Dropped),
+            ("P", "cut_finer", InProgress),
+        ];
+        for (item, outcome, want) in steps {
+            let data = json!({"item": item, "outcome": outcome});
+            core.record(draft_in("p", "item_outcome", Role::Center, None, data))?;
+            assert_eq!(first(&core, &plan), Some(want), "{item} {outcome}");
+        }
+        // An outcome decides for an item without units too, and only in its own project.
+        let data = json!({"item": "Q", "outcome": "defer"});
+        core.record(draft_in("other", "item_outcome", Role::Center, None, data.clone()))?;
+        let last = |core: &Core| of(&plan, core.events_after(0), "p").pop().map(|(_, s)| s);
+        assert_eq!(last(&core), Some(Coarse));
+        core.record(draft_in("p", "item_outcome", Role::Center, None, data))?;
+        assert_eq!(last(&core), Some(Postponed));
         Ok(())
     }
 }
