@@ -126,6 +126,11 @@ impl LocalHarness {
         &self.parts
     }
 
+    /// The gift of the next launch, forgotten here; an empty one if there is none.
+    pub(crate) fn take_gift(&self) -> SessionGift {
+        self.gift.take().unwrap_or_default()
+    }
+
     /// The own folder of the sub-center session `number`.
     fn sub_folder(&self, number: &str) -> PathBuf {
         self.parts.units.join(format!("sub-{number}"))
@@ -274,7 +279,7 @@ impl LocalHarness {
         rules: Vec<PermRule>,
     ) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
-        let gift = self.gift.take().unwrap_or_default();
+        let gift = self.take_gift();
         let given = Some(unit.as_str()).filter(|unit| !unit.is_empty());
         let plan = brief_of(&parts.plan, given);
         let task = match record.role {
