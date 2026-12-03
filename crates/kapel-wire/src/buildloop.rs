@@ -2,7 +2,7 @@
 
 use crate::counter::record_counter;
 use crate::counteract::counteract;
-use crate::gated::{end_run, gated, no_hand_in};
+use crate::gated::{end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
@@ -73,6 +73,11 @@ pub enum Signal {
     NoHandIn {
         unit: String,
     },
+    /// The owner's view is unclear to the run of a unit: the unit waits and the center is to ask (R-019).
+    Unclear {
+        unit: String,
+        question: String,
+    },
     /// The center decided that a running unit with no open run gets another run.
     Rework {
         unit: String,
@@ -109,6 +114,11 @@ pub enum StepOutcome {
     StartFailed {
         unit: String,
         reason: String,
+    },
+    /// No device can take the unit's run yet: it waits in the run list (R-068).
+    Waiting {
+        unit: String,
+        run: RunId,
     },
     Refused {
         unit: String,
@@ -167,8 +177,10 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated` and `NoHandIn` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `NoHandIn` and `Unclear` need one, `Rework` none.
     NotRunning(String),
+    /// The question of an unclear view of this unit is blank.
+    BlankQuestion(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
     /// The unit of a full run is not merged.
@@ -288,6 +300,9 @@ pub fn step(
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
         Signal::NoHandIn { unit } => outcomes.push(core.batch(|core| no_hand_in(core, ctx.project, unit))?),
+        Signal::Unclear { unit, question } => {
+            outcomes.push(core.batch(|core| unclear(core, ctx.project, unit, &question))?);
+        }
         Signal::Rework { unit } => {
             refuse_archived(core, ctx.project)?;
             let events = core.events_after(0);
@@ -515,6 +530,7 @@ fn start(
     Ok(match start_line(core, project, executor, &unit)? {
         LineStart::Started(run) => StepOutcome::Started { unit, run },
         LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
+        LineStart::Waiting(run) => StepOutcome::Waiting { unit, run },
     })
 }
 

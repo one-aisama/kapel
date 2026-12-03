@@ -1,6 +1,7 @@
-//! Build loop: how a run ends: a gate result with the review verdict, or no hand-in (R-050, R-133, R-058, R-015).
+//! Build loop: how a run ends: a gate result with the review verdict, no hand-in or an unclear view (R-050, R-133, R-058, R-015, R-019).
 
 use crate::active::{ActiveKind, record_active_ended};
+use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, is_running};
 use crate::counteract::counteract;
 use crate::gatepath::{GateInput, settle_unit_gate};
@@ -16,6 +17,7 @@ use kapel_gate::review::Verdict;
 use kapel_gate::steps::Gate;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
+use serde_json::json;
 
 /// Finishes the open run of a running unit with this outcome, ends its line and moves the unit to `to`.
 pub(crate) fn end_run(
@@ -46,6 +48,18 @@ pub(crate) fn no_hand_in(core: &mut Core, project: &str, unit: String) -> Result
     Ok(StepOutcome::NeedsCenter { unit })
 }
 
+/// Records the question of an unclear view, ends the unit's run with no result and leaves the unit waiting for an
+/// answer, which goes to the center. A blank question is refused. The caller batches the step (R-019, R-099).
+pub(crate) fn unclear(core: &mut Core, project: &str, unit: String, question: &str) -> Result<StepOutcome, LoopError> {
+    if question.trim().is_empty() {
+        return Err(LoopError::BlankQuestion(unit));
+    }
+    let data = json!({"question": question});
+    core.record(draft_in(project, "executor_unclear", Role::Program, Some(&unit), data))?;
+    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer)?;
+    Ok(StepOutcome::NeedsCenter { unit })
+}
+
 /// Ends the run of a running unit with the gate of `system`, records that system's mark and settles the unit by the
 /// journalled marks over the required systems. A unit left waiting for a further system goes to the center: its run
 /// is over and the loop has no other source of that result. The caller batches the step (R-099).
@@ -73,9 +87,13 @@ pub(crate) fn gated(
 #[cfg(test)]
 mod tests {
     use crate::active::active_now;
+    use crate::base::draft_in;
     use crate::buildloop::tests::{PLAN, StandIn};
     use crate::buildloop::{LoopError, Signal, StepOutcome, step};
-    use crate::centercase::{CaseKind, open_cases};
+    use crate::centeranswer::About;
+    use crate::centerapply::apply_rework;
+    use crate::centerask::apply_ask;
+    use crate::centercase::{Case, CaseKind, open_cases};
     use crate::centerfacts::case_prompt;
     use crate::gatepath::GatePathError;
     use crate::giveout::GiveOutInputs;
@@ -94,6 +112,8 @@ mod tests {
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, RunOutcome, UnitStatus};
     use kapel_plan::{MoveProof, PlanFile, UsageReading, parse_plan};
+    use kapel_runs::run::RunId;
+    use serde_json::json;
     use std::error::Error;
     use std::path::Path;
 
@@ -120,6 +140,10 @@ mod tests {
                 settings,
                 _dir: dir,
             })
+        }
+
+        fn cases(&self) -> Vec<Case> {
+            open_cases(self.core.events_after(0), "demo", &self.plan)
         }
 
         fn send(&mut self, signal: Signal) -> Result<Vec<StepOutcome>, LoopError> {
@@ -187,6 +211,64 @@ mod tests {
         let again = run.send(signal);
         assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(run.core.events_after(0).len(), recorded);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unclear_view_parks_the_unit_until_the_center_asks_and_is_answered() -> Result<(), Box<dyn Error>> {
+        let mut run = GatedLoop::new("unclear", Settings::default())?;
+        let second = "[[unit]]\nid='U-2'\nitem='P-1'\ntitle='t'\nfiles=['b.rs']\nsize=50\ncheck='c'\nwhat='w'\n";
+        run.plan = parse_plan(&format!("{PLAN}\n{second}")).map_err(|e| format!("{e:?}"))?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let signal = |question: &str| Signal::Unclear {
+            unit: "U-1".into(),
+            question: question.into(),
+        };
+        let recorded = run.core.events_after(0).len();
+        let blank = run.send(signal(" \n"));
+        assert!(matches!(blank, Err(LoopError::BlankQuestion(u)) if u == "U-1"));
+        assert_eq!(run.core.events_after(0).len(), recorded);
+        let done = run.send(signal("Which colour?")).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
+        let events = run.core.events_after(0);
+        let status = State::from_events(events).status_in("demo", "U-1");
+        assert_eq!(status, Some(UnitStatus::WaitsAnswer));
+        assert!(open_run(events, "demo", "U-1").is_none());
+        assert!(active_now(events).is_empty());
+        let finished = events.iter().map(|r| r.event()).filter(|e| e.kind == "run_finished");
+        let finished: Vec<_> = finished.map(|e| e.outcome).collect();
+        assert_eq!(finished, [Some(RunOutcome::NoResult)]);
+        let cases = run.cases();
+        let [case] = cases.as_slice() else {
+            return Err(format!("not one case: {cases:?}").into());
+        };
+        assert_eq!((case.unit.as_str(), case.kind.name()), ("U-1", "unclear"));
+        let text = case_prompt(events, "demo", &run.plan, case, &[], "/code");
+        assert!(text.contains(r#"executor_unclear {"question":"Which colour?"}"#));
+        let next = run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let unit = "U-2".to_string();
+        assert_eq!(next, [StepOutcome::Started { unit, run: RunId(2) }]);
+        let options = ["red".to_string(), "blue".to_string()];
+        let (core, plan) = (&mut run.core, &run.plan);
+        apply_ask(core, "demo", "c", plan, case, "Which?", &options, 0, About::View, None)
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(run.cases(), []);
+        let release = json!({"unit_to_release": "U-1"});
+        run.core
+            .record(draft_in("kapel", "inbox_item_answered", Role::Owner, None, release))?;
+        let cases = run.cases();
+        let [answered] = cases.as_slice() else {
+            return Err(format!("not one case: {cases:?}").into());
+        };
+        assert_eq!((answered.unit.as_str(), answered.kind), ("U-1", CaseKind::Answered));
+        let signals = apply_rework(&mut run.core, "demo", "c", answered, "red").map_err(|e| format!("{e:?}"))?;
+        for signal in signals {
+            let done = run.send(signal).map_err(|e| format!("{e:?}"))?;
+            let unit = "U-1".to_string();
+            assert_eq!(done, [StepOutcome::Started { unit, run: RunId(3) }]);
+        }
+        assert!(open_run(run.core.events_after(0), "demo", "U-1").is_some());
+        assert_eq!(run.cases(), []);
         Ok(())
     }
 
