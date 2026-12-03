@@ -209,6 +209,12 @@ class Repo(unittest.TestCase):
         self.assertEqual(journal.unit_status("U-002"), "running")
         self.assertFalse(os.path.exists("b.txt"))
         self.assertEqual(journal.read("merge_batch")[0]["outcome"], "red")
+        # the unit that broke the batch does not ride in the next one
+        self.approved("U-003", "c.txt", "c")
+        with mock.patch.object(gate, "run", side_effect=red_with_b) as g:
+            outcome, why = merge.run("U-003")
+        self.assertEqual((outcome, g.call_count), ("green", 1), why)
+        self.assertEqual(journal.unit_status("U-002"), "running")
 
     def test_gate_red_on_uncommitted_changes(self):
         open("dirty.txt", "w").write("x")

@@ -44,7 +44,7 @@ impl Harness for RemoteHarness {
                 .units
                 .join(format!("review-{unit}-{}", request.number));
             request.session.folder = folder.to_string_lossy().into_owned();
-        } else {
+        } else if role == Role::Executor {
             request.session.device = self.remote.device.id.as_str().into();
             request.session.folder = self.remote.folder(unit);
         }
@@ -60,6 +60,10 @@ impl Harness for RemoteHarness {
     }
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
+        // A sub-center runs on this device (R-016).
+        if started.record.role == Role::Center {
+            return self.local.launch(started);
+        }
         launch_remote(&mut self.local, &self.remote, started)
     }
 }
@@ -163,6 +167,20 @@ mod tests {
         let session = harness.request(Role::Executor, "U-1")?.session;
         assert_eq!(session.device, "dev-a");
         assert_eq!(session.folder, harness.remote.folder("U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_sub_center_is_asked_for_and_started_on_this_device() -> Outcome {
+        let (fixture, mut harness) = setup("center")?;
+        let request = harness.request(Role::Center, "")?;
+        let folder = fixture.0.join("units").join(format!("sub-{}", request.number));
+        assert_eq!(request.session.device, "local");
+        assert_eq!(std::path::Path::new(&request.session.folder), folder);
+        let started =
+            kapel_sessions::start_center(request, "demo", "", "lead".into()).map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        assert!(folder.is_dir());
         Ok(())
     }
 

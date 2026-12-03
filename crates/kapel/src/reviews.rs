@@ -13,7 +13,7 @@ use kapel_device::card::Os;
 use kapel_gate::reviewtask::parse_verdict;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
-use kapel_model::Role;
+use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{GateRun, Step};
 use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
@@ -24,7 +24,7 @@ use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::{SystemCheck, system_checks};
 use kapel_wire::systemgate::required_systems;
 
-use crate::gatecache::GateInput;
+use crate::gatecache::{self, GateInput};
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
@@ -235,6 +235,9 @@ impl Pending {
                         event.commit = Some(self.commit.clone());
                         record(core, event);
                     }
+                    if run.gate.outcome() == RunOutcome::NoResult && self.retried(core, ctx, unit) {
+                        return Ok(None);
+                    }
                     self.gate = Some(run.gate);
                 }
                 running => self.thread = running,
@@ -299,6 +302,18 @@ impl Pending {
         }))
     }
 
+    /// Whether the gate without a result is to be started again: journaled as gate_retried, and
+    /// never without that record. The unit's failure counter does not grow (R-064).
+    fn retried(&self, core: &mut Core, ctx: &ReviewCtx, unit: &str) -> bool {
+        let Some(number) = gatecache::next_try(core.events_after(0), ctx.project, unit, &self.commit) else {
+            return false;
+        };
+        let data = serde_json::json!({"try": number});
+        let mut event = program_event(ctx, gatecache::RETRIED, unit, data);
+        event.commit = Some(self.commit.clone());
+        record(core, event)
+    }
+
     /// A busy limiter is no gate result: the wait starts anew and is journaled once per hand-in.
     fn slot_busy(&mut self, core: &mut Core, ctx: &ReviewCtx, unit: &str) {
         let events = core.events_after(0);
@@ -357,12 +372,14 @@ fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Valu
     }
 }
 
-/// A journal fault stays set in the core; the review goes on.
-fn record(core: &mut Core, event: Event) {
+/// A journal fault stays set in the core; the review goes on. False when the event is not recorded.
+fn record(core: &mut Core, event: Event) -> bool {
     let (kind, unit) = (event.kind.clone(), event.unit.clone());
-    if let Err(error) = core.record(event) {
+    let written = core.record(event);
+    if let Err(error) = &written {
         eprintln!("kapel: {kind} of unit {unit:?} is not recorded: {error}");
     }
+    written.is_ok()
 }
 
 #[cfg(test)]
@@ -659,6 +676,48 @@ mod tests {
         let waits: Vec<_> = events.filter(|e| e.kind == "run_waits").collect();
         let waits: Vec<_> = waits.iter().map(|e| (e.run.as_deref(), &e.data)).collect();
         assert_eq!(waits, [(Some("7"), &Some(json!({"reason": "limiter busy"})))]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_without_a_result_is_started_again_up_to_the_limit() -> R {
+        for (label, lost, starts) in [("lost-once", 1, 2), ("lost-always", usize::MAX, 3)] {
+            let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
+            temp.hand_in()?;
+            let reviewer = json!({"number": "2", "role": "reviewer"});
+            temp.write("session_created", "reviewer", reviewer)?;
+            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+            let mut spawned = 0;
+            let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+                spawned += 1;
+                let mut run = green_run();
+                if spawned <= lost {
+                    run.gate.steps[0].exit = None;
+                }
+                std::thread::spawn(move || run)
+            };
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+                std::thread::yield_now();
+            }
+            let want = if starts > lost {
+                RunOutcome::Green
+            } else {
+                RunOutcome::NoResult
+            };
+            assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if gate.outcome() == want));
+            assert_eq!(spawned, starts);
+            let events = temp.1.events_after(0).iter().map(Recorded::event);
+            let retried: Vec<_> = events.filter(|e| e.kind == "gate_retried").collect();
+            let retried: Vec<_> = retried
+                .iter()
+                .map(|e| (e.unit.as_deref(), e.commit.as_deref(), &e.data))
+                .collect();
+            let tries: Vec<_> = (1..starts).map(|number| Some(json!({"try": number}))).collect();
+            let want: Vec<_> = tries.iter().map(|data| (Some("U-1"), Some("c1"), data)).collect();
+            assert_eq!(retried, want);
+        }
         Ok(())
     }
 

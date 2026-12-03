@@ -31,16 +31,22 @@ def not_approved(head):
     return None
 
 
+def suspects():
+    """Heads that must not ride in another unit's batch again: one bad unit made batch after batch red (2026-12-03).
+    Such a unit still lands by its own merge; a new commit on its branch clears it."""
+    return {h for e in journal.read("merge_suspect") for h in e["heads"]}
+
+
 def candidates(unit, n):
     """Up to n other running units whose branch head is approved and not yet in main."""
-    out = []
+    out, suspect = [], suspects()
     for u, st in journal.statuses().items():
         if len(out) >= n:
             break
         if u == unit or st != "running":
             continue
         head = head_of(u)
-        if head and not not_approved(head) and subprocess.run(
+        if head and head not in suspect and not not_approved(head) and subprocess.run(
                 ["git", "merge-base", "--is-ancestor", head, "main"], capture_output=True).returncode:
             out.append(u)
     return out
@@ -62,7 +68,10 @@ def run(unit, tries=18, batch_size=None):
     extra = candidates(unit, n - 1)
     outcome, why = attempt(unit, extra, root, tries)
     if outcome == "batch_red":
+        heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
+        if outcome in ("green", "red"):  # green alone: one of the others broke the batch; red alone: this unit did
+            journal.append("merge_suspect", unit=unit, heads=heads if outcome == "green" else [head])
     return outcome, why
 
 

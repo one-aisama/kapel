@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod action;
 pub mod health;
+pub mod journal;
 pub mod metrics;
 pub mod newproject;
 pub mod other;
@@ -15,6 +16,7 @@ pub mod work;
 
 pub use action::{Action, NewProject, Reply};
 pub use health::Health;
+pub use journal::{JournalLine, JournalPage};
 pub use metrics::{MetricEntry, MetricFigure, MetricLine};
 pub use newproject::{Draft, STEPS, Step};
 pub use other::{
