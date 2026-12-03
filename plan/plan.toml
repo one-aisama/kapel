@@ -18157,3 +18157,312 @@ files = ["crates/kapel-runs/tests/clean_runs.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
 what = """R-070: an end-to-end test of the real gate path of kapel-runs (run_gate_report with the default Sandbox and a project name, a temporary data home so that nothing of the user's own stores is touched): a step of project one writes a file into its build folder, into its private temp and its home; a step of project two on the same machine sees none of them, its build folder and cargo home are empty on first start, and a file standing for a key of project one outside the shown folders is not readable inside project two's step. Skip with a message only if bwrap cannot run on the machine. If the test shows a real leak, say so in the summary and do not change product code."""
+
+# Item added by a sub-center for the center: sc93: journal data, metrics, settings, page data
+[[item]]
+id = "P-054"
+title = "Journal data, metrics, settings and page data reach the real program"
+parent = ["R-098", "R-100", "R-102", "R-104", "R-105", "R-106", "R-107", "R-126", "R-127", "R-131"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-054: sc93: journal data, metrics, settings, page data
+
+[[unit]]
+id = "U-1595"
+item = "P-054"
+title = "Journal stamps the attempt number of a unit event"
+deps = []
+files = ["crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-journal"
+what = """R-100: no event carries `attempt` today. New module crates/kapel-journal/src/stamp.rs, hooked into Journal in write.rs: the journal sets the attempt of every event that has a unit = the number of `run_queued` events of that (project, unit) written so far, the one being written included; events of a unit with no run_queued yet and events without a unit keep None; a value already set by the writer is kept. The count is rebuilt from the file on open and is restored when a batch is rolled back. Tests: two attempts of one unit across a reopen; two projects with the same unit id; a rolled back batch does not count."""
+
+[[unit]]
+id = "U-1596"
+item = "P-054"
+title = "Session events name the harness wrapper"
+deps = []
+files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/src/registry.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 45
+check = "cargo test -p kapel-sessions"
+what = """R-100, R-131: `who.env` is never written. Every event born of a session (new_event in crates/kapel-sessions/src/stream.rs and created_event in registry.rs) sets who.env = EnvValue::Value("claude-code"), the one connected harness (R-130); keep the name in one constant. Adjust tests that compare whole Who values."""
+
+[[unit]]
+id = "U-1597"
+item = "P-054"
+title = "Journal adds the harness version to the events of a session"
+deps = ["U-1595", "U-1596"]
+files = ["crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs"]
+size = 75
+check = "cargo test -p kapel-journal"
+what = """R-100 (harness with version): extend crates/kapel-journal/src/stamp.rs: from an event of kind `session_init` with a data string `version` remember it for (project, who.session); every later event of that session (that session_init included) whose who.env is Value(name) without a space gets Value("<name> <version>"). A session with no known version keeps the bare name. Rebuilt from the file on open, restored on batch rollback. No harness name is written into the journal crate. Tests: version applied to later events only, survives reopen, other sessions untouched."""
+
+[[unit]]
+id = "U-1598"
+item = "P-054"
+title = "A session start says explicitly what the harness cannot give"
+deps = ["U-1596"]
+files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-131, R-105: nothing writes `session_started` or `rules_loaded`, so metrics `loaded_rules` and `permanent_context_size` never have a source. In map_incoming (crates/kapel-sessions/src/stream.rs) an init line gives, besides session_init, one `session_started` event with data {"no_data":["context_chars"]} and one `rules_loaded` event with data {"no_data":["rules"]} (the stream does not report them). Use the kind names of kapel_metrics::kind if the crate may depend on it, else the same literals with a test that pins them. Test: with the mapped events in a journal, kapel_metrics::rules_loaded and context_sizes report the session as no data (dev-dependency allowed). Adjust existing tests that count the events of an init line, in this crate."""
+
+[[unit]]
+id = "U-1599"
+item = "P-054"
+title = "Stream parsing: token use and context of a turn result"
+deps = []
+files = ["crates/kapel-claude/src/tokens.rs", "crates/kapel-claude/src/incoming.rs", "crates/kapel-claude/src/lib.rs", "crates/kapel-claude/tests/samples.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-claude"
+what = """R-105 (cost in tokens), R-126: a result line of the Claude Code stream carries `usage` (input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens for the whole turn; `iterations` is a list whose last entry is the last model call) and `modelUsage` (per model, with `contextWindow`). New module crates/kapel-claude/src/tokens.rs: struct TokenUse {tokens: u64 (sum of the four fields of usage), context_used: Option<u64> (sum of the four fields of the last iteration), context_window: Option<u64> (largest contextWindow of modelUsage)}; Incoming::Result gets `usage: Option<TokenUse>`, None when the line has no usage object. Update constructions of the variant in this crate's tests. Tests on sample lines with and without usage."""
+
+[[unit]]
+id = "U-1600"
+item = "P-054"
+title = "Turn results give tokens_used and context_use events"
+deps = ["U-1598", "U-1599"]
+files = ["crates/kapel-sessions/src/stream.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-105, R-126, R-127: nothing writes `tokens_used`. In map_incoming (crates/kapel-sessions/src/stream.rs) a result line with usage gives, besides session_result, a `tokens_used` event with data {"tokens": n} and, when both context numbers are known, a `context_use` event with data {"used": n, "available": n}. who.model is already the session's model. No event for a result without usage. Tests for both cases."""
+
+[[unit]]
+id = "U-1601"
+item = "P-054"
+title = "Metrics read the real main branch and release events"
+deps = []
+files = ["crates/kapel-metrics/src/waiting.rs", "crates/kapel-metrics/src/branch.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-wire/src/metricsreport.rs"]
+size = 100
+check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport"
+what = """R-105, SC-86 N13: `main_state` and `release` events are written by nobody. In crates/kapel-metrics: the main branch state is read from the journal kinds the program already writes: `snapshot_green` = green, `snapshot_red` = red (a `main_state` event still counts); when there are merges (`main_move_started`) but no state at all, the green share is NotChecked, not NoData. The share of failed releases = number of `version_restored` events (a release judged bad and rolled back) over the number of `version_released` events, the part never above the whole; no release is NoData. Update the kind constants and the catalogue source lists to the real kinds. Reference tests."""
+
+[[unit]]
+id = "U-1602"
+item = "P-054"
+title = "Owner appeals are counted from the inbox items"
+deps = ["U-1601"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-wire/src/metricsreport.rs"]
+size = 45
+check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport"
+what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to the owner is an `inbox_item_added` event (role program). The kind constant OWNER_APPEAL of kapel-metrics becomes that kind; update catalogue and reference tests that use the old literal. Test: an item added through kapel_wire::inbox is counted once, its answer is not counted."""
+
+[[unit]]
+id = "U-1603"
+item = "P-054"
+title = "Cost of a merged unit counts the tokens of the center and sub-centers"
+deps = ["U-1602"]
+files = ["crates/kapel-metrics/src/cost.rs", "crates/kapel-wire/src/metricsreport.rs"]
+size = 70
+check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport"
+what = """R-105: center and sub-center sessions work on no unit, so their `tokens_used` events are dropped from the cost metric. In kapel-wire metricsreport.rs and kapel-metrics cost.rs: a token record of a center or sub-center session with no unit is overhead of its project and counts to that role, divided by the number of merged units of the project like the rest; records of other roles with no unit stay out. Tests with two projects."""
+
+[[unit]]
+id = "U-1604"
+item = "P-054"
+title = "Program commands scrub secrets from the journal as serve does"
+deps = []
+files = ["crates/kapel/src/wire_projectcli.rs", "crates/kapel/tests/secrets.rs"]
+size = 70
+check = "cargo test -p kapel --test secrets"
+what = """R-102, SC-86 D5: on_stopped_core (register, step, device connect) opens the journal with Core::open, so secrets are not scrubbed. Open it with Core::open_with_secrets using crate::wire_secrets::secrets over the process environment and the local config text, as serve does in main.rs; a bad config is the command's error. Extend crates/kapel/tests/secrets.rs: a program command with a secret in the environment whose value ends up in an event leaves no occurrence of it in the journal file."""
+
+[[unit]]
+id = "U-1605"
+item = "P-054"
+title = "Page answers of the served core hold no secret values"
+deps = []
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/Cargo.toml", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-102 (the interface display finds 0 occurrences): pages can show text that never passed the journal (open questions of a session, folder names, outside sessions). The core keeps its secrets (open_with_secrets) and every page response, the immediate and the deferred (off the turn) one, is scrubbed with kapel_journal::Secrets over its JSON before it is encoded. Test in kapel-core with a Pages double that returns a secret in both forms."""
+
+[[unit]]
+id = "U-1606"
+item = "P-054"
+title = "Sessions page shows the context used out of the available one"
+deps = ["U-1600"]
+files = ["crates/kapel-pages/src/tree.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-126: SessionNode.context is always None. In crates/kapel-pages/src/tree.rs fill it from the latest `context_use` event (data used, available) of that session in that project; none stays None (no data, R-131). Test: two sessions, one with two reports, one without."""
+
+[[unit]]
+id = "U-1607"
+item = "P-054"
+title = "A refusal by a session's guard is journaled as a guard trigger"
+deps = ["U-1598"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/guardseen.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-105, R-098, SC-86 N13: `guard_trigger` is written by nobody. When the rule of a session answers a request with a denial (Answer::Deny or Answer::HookDeny), the session task reports it as a new Seen::Denied(reason) event after the line it answers (crates/kapel/src/sessiontask.rs, `watched`), and the feed records a `guard_trigger` event of that session (role, session, unit, device; data {"reason"}) in crates/kapel/src/feed.rs. A crashed guard keeps its existing GuardCrashed path and adds no trigger. Keep the change in feed.rs to one match arm calling a small function in a new module. Tests: a denying rule gives one trigger, an allowing rule none."""
+
+[[unit]]
+id = "U-1608"
+item = "P-054"
+title = "Client link: the journal page of a project or unit"
+deps = []
+files = ["crates/kapel-link/src/journal.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-098: the client link has no journal query. New module crates/kapel-link/src/journal.rs: JournalLine {seq, at_ms, kind, project, unit, attempt, run, device, role (String), session, harness, model, outcome (String), commit, package_version, cause} (optional where the event field is optional; no event data), JournalPage {lines, older: bool}. Query::Journal {project: Option<String>, unit: Option<String>, before_seq: Option<u64>} and Page::Journal(JournalPage). If kapel-tui matches Query or Page exhaustively, add the arm there. Round trip tests; add the query to the round trip list."""
+
+[[unit]]
+id = "U-1609"
+item = "P-054"
+title = "The served core answers the journal page"
+deps = ["U-1608"]
+files = ["crates/kapel-pages/src/journalpage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-098 (the Journal page shows the events in order): new module crates/kapel-pages/src/journalpage.rs folds events into JournalPage: filtered by project and unit when given (an unknown project is refused like the other project queries), the newest 200 with seq below before_seq when given, returned in journal order, `older` when more exist before them; harness = who.env value, or the text "no data" for EnvValue::NoData; model likewise. Hook Query::Journal into Backend::page_at. Tests: order, filters, paging."""
+
+[[unit]]
+id = "U-1610"
+item = "P-054"
+title = "Served program: the journal page shows a unit's path in order with its fields"
+deps = ["U-1609", "U-1597", "U-1605"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 100
+check = "cargo test -p kapel --test page_journal"
+what = """R-098, R-100, R-102 check through the real program: new test crates/kapel/tests/page_journal.rs, reusing the setup style of tests/local_run.rs and tests/page_metrics.rs: a served `kapel serve --project` with a stand-in harness takes a unit through edit, hand-in, review, gate and merge, with a secret in the environment; Query::Journal for the unit over the socket lists in order the session, run, gate and merge events; session events name the harness (with version after init) and model, unit events carry the attempt; the secret value is found nowhere in the journal file or the page answer. If a step of the path writes no event, say so in the hand-in rather than change product code."""
+
+[[unit]]
+id = "U-1611"
+item = "P-054"
+title = "Client link: numeric settings of a project and their change"
+deps = ["U-1608"]
+files = ["crates/kapel-link/src/limits.rs", "crates/kapel-link/src/action.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-106: the owner has no way to see or change a numeric setting from the client. New module crates/kapel-link/src/limits.rs: LimitChange {was, became, who, why, at_ms}, LimitRow {name, value: u64, history: Vec<LimitChange>}; Query::ProjectLimits {project}, Page::ProjectLimits(Vec<LimitRow>), Action::SetLimit {project, name, value, why}. Add arms where kapel-tui or others match exhaustively. Round trip tests."""
+
+[[unit]]
+id = "U-1612"
+item = "P-054"
+title = "Served core shows and changes numeric settings with their history"
+deps = ["U-1611", "U-1609"]
+files = ["crates/kapel-pages/src/limits.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-106: new module crates/kapel-pages/src/limits.rs: the page lists every name of kapel_metrics::settings::DEFAULTS with the current value of the project (kapel_wire::settingslog::settings_from_events) and its history; the action calls change_setting with who "owner", the given why and the current time; every refusal (unknown name, same value, empty why, rules core limit, zero silent time) becomes Refusal::Refused with its text; an unknown project is refused. Hook query and action into backend.rs. Tests: a change shows a history entry with all five fields; refusals leave the journal unchanged."""
+
+[[unit]]
+id = "U-1613"
+item = "P-054"
+title = "Served program: a setting changed over the client link reaches the running core"
+deps = ["U-1612"]
+files = ["crates/kapel/tests/page_limits.rs"]
+size = 80
+check = "cargo test -p kapel --test page_limits"
+what = """R-106 through the real program: new test crates/kapel/tests/page_limits.rs in the style of tests/settings_live.rs and tests/page_connection.rs: against `kapel serve --project` send Action::SetLimit for a numeric setting over the socket; Query::ProjectLimits shows the new value and one history entry (was, became, who, why, time); the running loop uses it (observe it the way settings_live.rs does)."""
+
+[[unit]]
+id = "U-1614"
+item = "P-054"
+title = "Client link: the Merge and Environment sections of a project"
+deps = ["U-1611"]
+files = ["crates/kapel-link/src/sections.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-107: the project has no Merge and no Environment section. New module crates/kapel-link/src/sections.rs: QueuedUnit {unit, since_ms, blocked: Option<String>}, MergedUnit {unit, at_ms, commit: Option<String>}, MergeSection {queue, merged, red_head: Option<String>}; Document {name, path}, EnvironmentSection {system: Option<String>, package_version: Option<String>, rules: Vec<String>, documents: Vec<Document>}. Query::ProjectMerge and Query::ProjectEnvironment {project}, matching Page variants. Add arms where others match exhaustively. Round trip tests."""
+
+[[unit]]
+id = "U-1615"
+item = "P-054"
+title = "Served core answers the Merge section"
+deps = ["U-1614", "U-1612"]
+files = ["crates/kapel-pages/src/mergepage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-107 (data from journal events): new module crates/kapel-pages/src/mergepage.rs: queue = units of the project whose status is in_merge_queue, in the order they entered, with the reason of a `merge_blocked` event written after they entered; merged = units merged, newest first, with the commit; red_head = the head of an open red snapshot as kapel_wire::fullrun::fold gives it for the project. Hook into backend.rs. Tests over journaled events, two projects."""
+
+[[unit]]
+id = "U-1616"
+item = "P-054"
+title = "Served core answers the Environment section and the project repository"
+deps = ["U-1615"]
+files = ["crates/kapel-pages/src/envpage.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-107 (Environment with documentation and rules), R-127 (repository): new module crates/kapel-pages/src/envpage.rs: system = the project's current system, package_version = its current package version from the journal, rules = Live::rules, documents = a new hook Live::documents(project) (default empty). Add hook Live::repository(project) (default None) and fill ProjectInfo.repository from it in backend.rs. Tests with a Live double."""
+
+[[unit]]
+id = "U-1617"
+item = "P-054"
+title = "Served program fills the project documents and repository"
+deps = ["U-1616"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/pagesdocs.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/page_sections.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel --test page_sections"
+what = """R-107, R-127 on the real path: in crates/kapel/src/pageslive.rs implement Live::documents and Live::repository for the served project: documents = its plan, requirements and code map files from the local project file (name and path as configured); repository = the repository folder the program serves; other projects get nothing. Put any helper in a new module to keep pageslive.rs small. Test through `kapel serve` in crates/kapel/tests/page_sections.rs: ProjectEnvironment lists the documents, ProjectInfo the repository."""
+
+[[unit]]
+id = "U-1618"
+item = "P-054"
+title = "Gate runs journal their tests and results"
+deps = ["U-1524"]
+files = ["crates/kapel/src/gatetests.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-104 (which tests, and the outcome): the unit gate runs in a thread and the journal learns nothing about its tests. New module crates/kapel/src/gatetests.rs and a small hook in reviews.rs: when the unit gate is started record `gate_tests_planned` {tests: [step names]} with unit and commit; when its result is taken record `gate_tests_finished` {tests: [{name, exit (null when not run)}]}. Build on the code of reviews.rs after its latest changes. Tests: both events for a green and a red gate."""
+
+[[unit]]
+id = "U-1619"
+item = "P-054"
+title = "Client link: the Attempt and Run pages"
+deps = ["U-1614"]
+files = ["crates/kapel-link/src/attempt.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-link"
+what = """R-104: new module crates/kapel-link/src/attempt.rs: StepState (done, current, pending), AttemptStepRow {step: String, state}, TestState (pending, running, passed, failed, not_run), TestRow {name, state}, RunRef {id, state: String, outcome: Option<String>}, AttemptPage {unit, attempt: Option<u32>, status: Option<String>, steps, runs: Vec<RunRef>, tests: Vec<TestRow>}, RunPage {id, unit: Option<String>, attempt: Option<u32>, device: Option<String>, state: String, outcome: Option<String>, tests}. Query::ProjectAttempt {project, unit}, Query::ProjectRun {project, run}, matching Page variants. Add arms where others match exhaustively. Round trip tests."""
+
+[[unit]]
+id = "U-1620"
+item = "P-054"
+title = "Served core answers the Attempt page"
+deps = ["U-1619", "U-1616"]
+files = ["crates/kapel-pages/src/attemptpage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-104 (the Attempt page shows the current step; data match the journal): new module crates/kapel-pages/src/attemptpage.rs, folding the events of the unit since its latest `run_queued`: steps are kapel_gate::path::ATTEMPT_PATH with their labels (add the kapel-gate dependency if missing); current = Edit until `result_handed_in`; Gate while a `gate_tests_planned` has no later `gate_tests_finished` or `gate_result`; else Review until `review_verdict`; Merge queue while the status is in_merge_queue; all done once merged; steps before the current one are done. runs = the runs of the unit with state and outcome; tests = those of the latest gate_tests events (running when `gate_test_started` named it and no finish). Unknown unit is refused. Hook into backend.rs. Tests per stage."""
+
+[[unit]]
+id = "U-1621"
+item = "P-054"
+title = "Served core answers the Run page"
+deps = ["U-1620"]
+files = ["crates/kapel-pages/src/runpage.rs", "crates/kapel-pages/src/attemptpage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-pages"
+what = """R-104 (the Run page shows the tests and the outcome): new module crates/kapel-pages/src/runpage.rs: for run id of the project: unit, attempt, device, state (waiting, running, finished, cancelled) and outcome from the run events; tests = those of the gate_tests events of that unit and attempt, mapped as in attemptpage.rs (reuse its function). Unknown run is refused. Hook into backend.rs. Tests."""
+
+[[unit]]
+id = "U-1622"
+item = "P-054"
+title = "Gate run reports the start of each step"
+deps = ["U-1523", "U-1618"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs"]
+size = 80
+check = "cargo test -p kapel-runs && cargo test -p kapel"
+what = """R-104 (which test is running now): in kapel-runs local.rs let the caller of a gate run be told, before each step starts, the step's name (an optional std mpsc Sender carried by the Sandbox or a new argument with the old function kept), and thread it through crates/kapel/src/gatejob.rs spawn_gate so its handle's owner can receive the names. No journal writing here. Test in kapel-runs: names arrive in order and stop after a red step. Build on these files after their latest changes."""
+
+[[unit]]
+id = "U-1623"
+item = "P-054"
+title = "The journal shows which test of a unit gate is running"
+deps = ["U-1622"]
+files = ["crates/kapel/src/gatetests.rs", "crates/kapel/src/reviews.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-104: using the step names the gate thread reports (spawn_gate), reviews.rs drains them on each turn and records `gate_test_started` {test} with unit and commit through crates/kapel/src/gatetests.rs. Test: a gate with two steps journals both starts in order before gate_tests_finished."""
+
+[[unit]]
+id = "U-1624"
+item = "P-054"
+title = "Served program: the Attempt and Run pages of a unit in progress"
+deps = ["U-1621", "U-1623"]
+files = ["crates/kapel/tests/page_attempt.rs"]
+size = 100
+check = "cargo test -p kapel --test page_attempt"
+what = """R-104 through the real program: new test crates/kapel/tests/page_attempt.rs in the style of tests/local_run.rs: `kapel serve --project` with a stand-in harness and a gate step that waits for a file; while it waits, Query::ProjectAttempt shows the current step and the running test and Query::ProjectRun the run; after the file appears the pages show the outcome; the data agree with the journal events."""
