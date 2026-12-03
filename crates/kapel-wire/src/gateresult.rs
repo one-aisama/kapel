@@ -219,7 +219,7 @@ mod tests {
         let event = last_verdict(&mut core)?;
         assert_eq!(event.who.role, Role::Reviewer);
         assert_eq!(event.who.session.as_deref(), Some("2"));
-        assert_eq!(event.who.env, Some(EnvValue::Value(kapel_sessions::HARNESS.into())));
+        assert_eq!(event.who.env, Some(EnvValue::Value("claude-code".into())));
         assert_eq!(event.who.model, Some(EnvValue::Value("model-2".into())));
         assert_eq!(event.device.as_deref(), Some("dev-2"));
         assert_eq!(event.package_version.as_deref(), Some("1.2"));
