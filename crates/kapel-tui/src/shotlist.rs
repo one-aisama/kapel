@@ -173,6 +173,7 @@ fn device_check(app: &mut App) {
 mod tests {
     use super::*;
     use crate::shot::render_text;
+    use crate::text::t;
 
     #[test]
     fn every_id_builds_and_the_window_ids_show_a_window() {
@@ -185,5 +186,25 @@ mod tests {
             assert_eq!(window, WINDOW_IDS.contains(&id), "{id}");
         }
         assert!(app_for("nowhere").is_none());
+    }
+
+    #[test]
+    fn every_shot_renders_at_all_sizes() {
+        for (width, height) in [(80, 24), (60, 20), (40, 10), (100, 30), (200, 60)] {
+            for &id in IDS {
+                // Shown only when the test fails: the last line names a shot that panicked.
+                println!("{id} {width}x{height}");
+                let mut app = app_for(id).expect(id);
+                let text = render_text(&mut app, width, height);
+                // Under 60x20 the screen is the message alone, without a top line.
+                if width < 60 || height < 20 {
+                    assert_eq!(text.trim_end(), t("common.too_small"), "{id}");
+                    continue;
+                }
+                let top = text.lines().nth(1).unwrap_or_default();
+                assert!(top.contains(&t("shell.notices")), "{id}: {top}");
+                assert!(top.ends_with(&t("shell.menu")), "{id}: {top}");
+            }
+        }
     }
 }
