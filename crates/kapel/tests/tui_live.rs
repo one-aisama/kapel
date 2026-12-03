@@ -3,8 +3,6 @@
 
 use kapel_core::client::CoreLink;
 use kapel_tui::cli::source;
-use kapel_tui::data::projects::ProjectsSource;
-use kapel_tui::data::work::WorkSource;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -56,14 +54,15 @@ fn the_source_is_live_with_a_served_core_and_offline_without_one() -> Result<(),
     assert!(registered.success());
     let offline = source(link());
 
-    // No file may grow under this core, so its first journal write fails for real and shows in its health.
-    let script = "trap '' XFSZ; ulimit -f 0; exec \"$0\" serve --journal \"$1\" --socket \"$2\"";
+    // XFSZ is ignored, so that a write past the file size limit set below fails instead of killing the core.
+    let script = "trap '' XFSZ; exec \"$0\" serve --journal \"$1\" --socket \"$2\"";
     let child = Command::new("sh")
         .args(["-c", script, env!("CARGO_BIN_EXE_kapel")])
         .args([&journal, &socket])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
+    let pid = child.id().to_string();
     served.1 = Some(child);
     for _ in 0..500 {
         if UnixStream::connect(&socket).is_ok() {
@@ -77,6 +76,9 @@ fn the_source_is_live_with_a_served_core_and_offline_without_one() -> Result<(),
     let names: Vec<_> = live.projects().into_iter().map(|row| row.name).collect();
     assert_eq!(names, ["sample"]);
     assert_eq!(live.journal_fault(), None);
+    // No file may grow under the started core: its next journal write fails for real and shows in its health.
+    let limited = Command::new("prlimit").args(["--pid", &pid, "--fsize=0"]).status()?;
+    assert!(limited.success());
     assert!(live.archive_project("sample").is_err());
     assert!(live.journal_fault().is_some_and(|fault| !fault.is_empty()));
     Ok(())
