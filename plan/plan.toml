@@ -21970,3 +21970,25 @@ files = ["crates/kapel-sessions/src/pushguard.rs"]
 size = 40
 check = "cargo test -p kapel-sessions"
 what = """Requirements R-077, R-051 (review note of U-1854). In crates/kapel-sessions/src/pushguard.rs the words after push that start with '-' are taken as options, but -o, --push-option, --receive-pack, --exec and --repo written as a separate word also take the next word. Today git push -o ci.skip origin is read with ci.skip as the remote and origin as a refspec, so a push without a refspec passes. For these options, written without '=' and (for -o) without a glued value, skip the next word too. Tests: git push -o ci.skip origin and git push --receive-pack x origin are refused; git push -o ci.skip origin unit/U-1 passes; git push --push-option=ci.skip origin main is refused."""
+
+# ---------- units added by a sub-center for item P-048: SC-100: review notes of U-1513 and U-1516
+
+[[unit]]
+id = "U-1958"
+item = "P-048"
+title = "R-078: a restart closes a full run left open"
+deps = []
+files = ["crates/kapel/src/recover.rs"]
+size = 70
+check = "cargo test -p kapel recover"
+what = """Requirements R-078, R-049, R-010, R-051 (review note of U-1513). A full run is an entry of the common run list without a unit (kapel_wire::runevents: record_full_run_started, record_full_run_finished). If Kapel restarts during a full run, crates/kapel/src/recover.rs closes only runs of units, so the entry stays listed as running. In recover, close every run of the project that was queued without a unit and has no run_finished, with the outcome no result, in the same recording style as the unit runs. Test in recover.rs: a journal with a started full run, after recover it has run_finished with no result; a second recover adds nothing; a finished full run and a full run of another project are untouched."""
+
+[[unit]]
+id = "U-1959"
+item = "P-048"
+title = "R-074: test that a merge with a conflict or an error prepares no commit"
+deps = []
+files = ["crates/kapel/src/mergejob.rs"]
+size = 60
+check = "cargo test -p kapel mergejob"
+what = """Requirements R-074, R-051 (review note of U-1516). In crates/kapel/src/mergejob.rs the merge thread sets MergeAsk prepared to None when the preparation ends in a conflict or an error, so that no merge is stacked on it. No test covers that. Add tests in mergejob.rs tests on a real repository: a unit branch that conflicts with main leaves prepared set to None; a preparation that fails (for example the merge folder already exists) leaves prepared set to None. If a test shows that an error path leaves the value unset, set it to None there. No other product change."""
