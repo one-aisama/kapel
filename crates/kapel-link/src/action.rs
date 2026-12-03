@@ -57,6 +57,14 @@ pub enum Action {
         #[serde(rename = "at_threshold")]
         action: String,
     },
+    /// The model of a role of a system (R-013, R-106); `role` is `center`, `sub_center`, `executor`, `reviewer` or
+    /// `runner`.
+    SetRoleModel {
+        system: String,
+        role: String,
+        model: String,
+        why: String,
+    },
     WithdrawDevice {
         device: String,
     },
@@ -110,6 +118,23 @@ pub enum Action {
         target: String,
         reply: Reply,
     },
+    /// Starts a session of a project with the owner's parameters (R-004); `role`, `effort` and
+    /// `permissions` are their serde names.
+    NewSession {
+        project: String,
+        device: String,
+        folder: String,
+        role: String,
+        model: String,
+        effort: String,
+        permissions: String,
+        message: String,
+    },
+    /// Continues a closed session by its number (R-004).
+    ContinueSession {
+        number: String,
+        message: String,
+    },
 }
 
 #[cfg(test)]
@@ -153,6 +178,12 @@ mod tests {
                 system: s(),
                 action: s(),
             },
+            Action::SetRoleModel {
+                system: s(),
+                role: s(),
+                model: s(),
+                why: s(),
+            },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
             Action::SetDevicePlaces { device: s(), places: 3 },
@@ -191,6 +222,20 @@ mod tests {
                 step: s(),
                 target: s(),
                 reply: Reply::Yes { text: s() },
+            },
+            Action::NewSession {
+                project: s(),
+                device: s(),
+                folder: s(),
+                role: s(),
+                model: s(),
+                effort: s(),
+                permissions: s(),
+                message: s(),
+            },
+            Action::ContinueSession {
+                number: s(),
+                message: s(),
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {

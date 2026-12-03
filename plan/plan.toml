@@ -17943,7 +17943,7 @@ what = """R-005, R-015. New module plantools.rs in kapel-sessions: PlanTools imp
 id = "U-1574"
 item = "P-052"
 title = "sessions: the session rule serves tools, records no-rule and holds questions"
-deps = ["U-1571", "U-1573"]
+deps = ["U-1571", "U-1777"]
 files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-sessions"
@@ -20031,3 +20031,35 @@ files = ["crates/kapel-wire/src/waitslot.rs", "crates/kapel/src/drive.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-039 check: fill a device's memory with sessions up to the threshold; a new unit does not start and gets the status waits for place; after memory is freed it starts. Today a turn the device desk holds back gives no unit a status. In kapel-wire waitslot.rs add hold(core, project, plan): enlist the plan units that have no status (kapel_wire::pick::enlist), then move every unit in the list that kapel_plan::task_list reports as ready to waits_slot; nothing is recorded when nothing changes. In crates/kapel/src/drive.rs turn, call it when the desk holds the start back (small hook; an error is printed once). When the desk lets starts go again the existing sync of the give-out puts them back and gives one out. Tests: on a real journal through Driver::turn with a desk that waits for memory (see the device desk tests) the ready unit becomes waits_slot and no line starts; once the desk is free it is given out; a second held turn records nothing."""
+
+# ---------- cut of U-1573 by the center: SC-90: over the size limit (188 added lines, limit 150). U-1573 dropped; its draft is on unit/U-1573.
+
+[[unit]]
+id = "U-1775"
+item = "P-052"
+title = "sessions: the plan and task tools"
+deps = ["U-1698"]
+files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-015. plantools.rs: SessionBrief { unit: Option<String>, plan: String, task: String, notes: Notes } and PlanTools implementing toolserver::ToolSet with the tools plan and task; a task call naming a unit other than the given one is refused and notes task_refused {unit, reason}. The result tool and brief_of come in the next parts. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
+
+[[unit]]
+id = "U-1776"
+item = "P-052"
+title = "sessions: the result tool"
+deps = ["U-1775"]
+files = ["crates/kapel-sessions/src/plantools.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-015. Add to PlanTools the tool result {unit, commit}: accepted only for the given unit with a non-blank commit (note result_claimed {unit, commit}, the answer says to commit the work and end the turn, the program reads the commit itself); every refusal notes result_refused {unit, reason}. Its tests. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
+
+[[unit]]
+id = "U-1777"
+item = "P-052"
+title = "sessions: the plan text of a session"
+deps = ["U-1776"]
+files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """R-005. Add fn brief_of(plan: &PlanFile, unit: Option<&str>) -> String to plantools.rs and export it: the wave, for a unit its plan item (id, title, parent requirements) with the units of that item and the unit's area of responsibility (its files), without a unit the list of items. Its test. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
