@@ -91,6 +91,7 @@ mod testdir;
 pub mod unitclone;
 pub mod unitdiff;
 pub mod unpinreplay;
+pub mod usageaction;
 pub mod usageguard;
 pub mod versionanswer;
 pub mod versions;
