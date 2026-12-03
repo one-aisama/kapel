@@ -45,6 +45,7 @@ mod localos;
 pub mod lostfeed;
 pub mod lostline;
 pub mod mergejob;
+mod mergestack;
 pub mod offturn;
 pub mod othersystems;
 pub mod ownerstops;
