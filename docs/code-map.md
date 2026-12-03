@@ -233,6 +233,7 @@
 | `crates/kapel-sessions/src/hardguard.rs` | Hard write guard: the PreToolUse hook, its answer and the rule of a session (R-057). |
 | `crates/kapel-sessions/src/launchargs.rs` | Launch arguments of the Bash sandbox for sessions with write roots (R-057). |
 | `crates/kapel-sessions/src/lib.rs` | Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-057, R-095). |
+| `crates/kapel-sessions/src/note.rs` | Session notes: how a session rule tells the program what to journal (R-006, R-015). |
 | `crates/kapel-sessions/src/openrequest.rs` | Open requests of sessions, left unanswered by their rule, and the owner's answer to one (R-139, R-006). |
 | `crates/kapel-sessions/src/outside.rs` | Sessions started outside Kapel: listed apart and never taken over (R-009). |
 | `crates/kapel-sessions/src/overview.rs` | The session overview: one row for every session, with its state group (R-139). |
@@ -252,6 +253,7 @@
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stategroup.rs` | The overview group of a session: needs the owner, working, waiting, finished (R-139). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
+| `crates/kapel-sessions/src/toolserver.rs` | Kapel's tool server: answers one JSON-RPC message of a session from its tool sets (R-005, R-015). |
 | `crates/kapel-sessions/src/wake.rs` | Decision for a waiting session: wake before the cache expires, or end and start fresh (R-091). |
 | `crates/kapel-sessions/src/workerinput.rs` | Worker start input: an executor or reviewer gets the task and not the owner's conversation (R-005). |
 | `crates/kapel-sessions/src/workrules.rs` | Built-in permission rules of executor, reviewer, center and system author sessions (R-006, R-057, R-088). |
