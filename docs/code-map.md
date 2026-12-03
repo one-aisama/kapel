@@ -487,6 +487,7 @@
 | `crates/kapel-wire/src/skeletongate.rs` | A new project gets no unit before its skeleton is ready (R-110, R-091). |
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
+| `crates/kapel-wire/src/subcentercase.rs` | The owner of a case among sub-centers: the live sub-center that answers it, or the center (R-016). |
 | `crates/kapel-wire/src/subcenterhandoff.rs` | What a sub-center starts with: the main center session it hangs under and its hand-over text (R-014, R-016). |
 | `crates/kapel-wire/src/subcenterlines.rs` | Lines of a sub-center's item: the live sub-center a unit's line and its sessions are bound to, up to its cap (R-016). |
 | `crates/kapel-wire/src/subcenterreport.rs` | The end of a sub-center: which live ones ended and why, their reports and the reports not yet read (R-016). |

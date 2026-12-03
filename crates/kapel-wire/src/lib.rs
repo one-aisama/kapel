@@ -97,6 +97,7 @@ pub mod sizegate;
 pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
+pub mod subcentercase;
 mod subcenterhandoff;
 mod subcenterlines;
 pub mod subcenterreport;
