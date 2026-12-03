@@ -21958,3 +21958,15 @@ files = ["crates/kapel/tests/secrets.rs", "crates/kapel/tests/detach.rs"]
 size = 15
 check = "cargo test -p kapel --test secrets --test detach"
 what = """R-055. The 20 s WAIT of crates/kapel/tests/secrets.rs and the 30 s receive limit of crates/kapel/tests/detach.rs, and any shorter wait for an event in these two files. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+# ---------- units added by a sub-center for item P-051: SC-100: review note of U-1854
+
+[[unit]]
+id = "U-1957"
+item = "P-051"
+title = "R-077: the push guard skips the value of a push option"
+deps = []
+files = ["crates/kapel-sessions/src/pushguard.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """Requirements R-077, R-051 (review note of U-1854). In crates/kapel-sessions/src/pushguard.rs the words after push that start with '-' are taken as options, but -o, --push-option, --receive-pack, --exec and --repo written as a separate word also take the next word. Today git push -o ci.skip origin is read with ci.skip as the remote and origin as a refspec, so a push without a refspec passes. For these options, written without '=' and (for -o) without a glued value, skip the next word too. Tests: git push -o ci.skip origin and git push --receive-pack x origin are refused; git push -o ci.skip origin unit/U-1 passes; git push --push-option=ci.skip origin main is refused."""
