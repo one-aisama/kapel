@@ -22,6 +22,7 @@ use kapel_wire::systemchecks::system_checks;
 
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::reviewjournal::accepted_hand_in;
+use crate::verdictfile;
 use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
@@ -52,6 +53,8 @@ struct Pending {
     /// Whether the second reviewer of weakened tests was asked for, and its verdict and reasons.
     asked: bool,
     second: Option<(bool, String)>,
+    /// Whether the verdict file was already written for this hand-in.
+    filed: bool,
 }
 
 /// The pending review of each unit.
@@ -72,6 +75,7 @@ impl Reviews {
             answer: None,
             asked: false,
             second: None,
+            filed: false,
         };
         self.pending.insert(unit.to_owned(), review);
     }
@@ -189,6 +193,12 @@ impl Pending {
             reasons,
         )
         .map_err(|error| error.to_string())?;
+        if !self.filed {
+            self.filed = true;
+            if let Err(error) = verdictfile::write(ctx.repo, unit, &self.commit, &verdict) {
+                eprintln!("kapel: the verdict file of unit {unit} is not written: {error}");
+            }
+        }
         if verdict.accepted() {
             let unit_commit = (unit, self.commit.as_str(), self.base.as_str());
             match next(core, ctx, unit_commit, self.asked, self.second.as_ref())? {
