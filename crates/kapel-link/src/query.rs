@@ -31,6 +31,12 @@ pub enum Query {
     ProjectLimits {
         project: String,
     },
+    ProjectMerge {
+        project: String,
+    },
+    ProjectEnvironment {
+        project: String,
+    },
     Sessions,
     Processes,
     Devices,
@@ -71,6 +77,8 @@ mod tests {
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
             Query::ProjectLimits { project: project() },
+            Query::ProjectMerge { project: project() },
+            Query::ProjectEnvironment { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,
