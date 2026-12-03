@@ -173,7 +173,7 @@
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
 | `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
 | `crates/kapel-pages/src/usageaction.rs` | The owner's choice of what a system does at the usage threshold (R-039). |
-| `crates/kapel-pages/src/withdrawunit.rs` | The owner's withdrawal of a unit: runs cancelled, queue left, branch closed, plan change recorded (R-047, R-021). |
+| `crates/kapel-pages/src/withdrawunit.rs` | The owner's withdrawal of a unit: runs cancelled, queue left, branch closed, open sessions stopped (R-047, R-021). |
 | `crates/kapel-plan/src/affects.rs` | What a change of a plan item or unit affects (R-031). |
 | `crates/kapel-plan/src/cutcheck.rs` | Cut check: refuses a cut when a part is estimated above the cut target. |
 | `crates/kapel-plan/src/giveout.rs` | Give-out check: the conditions a unit must meet before it is given out (R-037). |
@@ -335,7 +335,7 @@
 | `crates/kapel-tui/src/linkcache.rs` | A link that keeps the answer of each query for a moment, so that one frame asks the core only once (R-129). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
-| `crates/kapel-tui/src/live/devices.rs` | The live Processes page: the machines of the link with their load, its jobs and their journal (R-120). |
+| `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
 | `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
@@ -591,6 +591,7 @@
 | `crates/kapel/src/mergestack.rs` | The running merges of one project, in queue order: the first one is next to move main (R-074, R-041). |
 | `crates/kapel/src/offturn.rs` | Keyed background jobs for work that must not run in the core's turn (R-010, R-072). |
 | `crates/kapel/src/othersystems.rs` | The gate results of the other required systems, recorded as marks of a handed-in commit (R-133, R-068). |
+| `crates/kapel/src/ownersession.rs` | The session the owner creates: its checks and its launch on this device (R-004). |
 | `crates/kapel/src/ownerstops.rs` | What an owner action stopped and the run must stop too: sessions and queued units (R-134). |
 | `crates/kapel/src/pagescreation.rs` | The creation session of a new project: its start, what is refused, and its launch (R-142). |
 | `crates/kapel/src/pagescreationssh.rs` | The creation session of a new project on an ssh device: its folder check and its launch over ssh (R-142, R-005). |

@@ -51,11 +51,11 @@ impl ProcessSource for Sample {
     fn machines(&self) -> Vec<Machine> {
         let machine = |d: DeviceInfo| Machine {
             name: d.name,
-            busy: Some(d.busy),
-            slots: Some(d.slots),
-            mem_used_gb: Some(d.mem_used_gb),
-            mem_total_gb: Some(d.mem_total_gb),
-            cpu_percent: Some(d.cpu_percent),
+            busy: d.busy,
+            slots: d.slots,
+            mem_used_gb: d.mem_used_gb,
+            mem_total_gb: d.mem_total_gb,
+            cpu_percent: d.cpu_percent,
             withdrawn: d.withdrawn,
         };
         self.devices().into_iter().map(machine).collect()

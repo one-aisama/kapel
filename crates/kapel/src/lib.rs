@@ -48,6 +48,7 @@ pub mod mergejob;
 mod mergestack;
 pub mod offturn;
 pub mod othersystems;
+pub mod ownersession;
 pub mod ownerstops;
 pub mod pagescreation;
 pub mod pagescreationssh;

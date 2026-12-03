@@ -1,12 +1,14 @@
-//! The owner's withdrawal of a unit: runs cancelled, queue left, branch closed, plan change recorded (R-047, R-021).
+//! The owner's withdrawal of a unit: runs cancelled, queue left, branch closed, open sessions stopped (R-047, R-021).
 
 use crate::backend::registered;
+use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_journal::State;
+use kapel_journal::{Recorded, State};
 use kapel_link::Done;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
+use kapel_sessions::Registry;
 use kapel_wire::plan::plan_change_event;
 use kapel_wire::status::MoveRecordError;
 use kapel_wire::withdraw::WithdrawApplyError;
@@ -50,11 +52,26 @@ pub fn withdraw(core: &mut Core, plan: &PlanFile, project: &str, unit: &str, why
     Ok(Done { seq: Some(seq) })
 }
 
+/// Stops the sessions of the withdrawn unit that are still open.
+pub fn close_open_sessions(live: &mut impl Live, events: &[Recorded], project: &str, unit: &str) {
+    let all = events.iter().map(Recorded::event);
+    let of_unit: Vec<_> = all
+        .filter(|e| e.kind == "session_created" && e.project == project && e.unit.as_deref() == Some(unit))
+        .filter_map(|e| e.data.as_ref()?.get("number")?.as_str())
+        .collect();
+    let registry = Registry::from_events(events);
+    let open = registry.list().into_iter().filter(|entry| {
+        let number = entry.record.number.as_str();
+        entry.project == project && of_unit.contains(&number) && !entry.state.is_some_and(|s| s.is_terminal())
+    });
+    let numbers: Vec<_> = open.map(|entry| entry.record.number.clone()).collect();
+    live.close_sessions(&numbers);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::Backend;
-    use crate::live::Live;
     use kapel_core::pages::Pages;
     use kapel_journal::Recorded;
     use kapel_journal::state::STATUS_KIND;
@@ -75,8 +92,8 @@ mod tests {
         }
     }
 
-    /// Gives its plan and keeps the units that left the queue.
-    struct Spy(Option<PlanFile>, Vec<String>);
+    /// Gives its plan and keeps the units that left the queue and the sessions to close.
+    struct Spy(Option<PlanFile>, Vec<String>, Vec<String>);
 
     impl Live for Spy {
         fn plan(&mut self, _project: &str) -> Option<PlanFile> {
@@ -84,6 +101,9 @@ mod tests {
         }
         fn left_queue(&mut self, units: &[String]) {
             self.1.extend_from_slice(units);
+        }
+        fn close_sessions(&mut self, numbers: &[String]) {
+            self.2.extend_from_slice(numbers);
         }
     }
 
@@ -107,13 +127,24 @@ mod tests {
                 record_move_in(&mut core, "p", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
             }
         }
+        for (number, unit) in [("1", "U-1"), ("2", "U-2")] {
+            let data = json!({
+                "number": number, "device": "d", "folder": "f", "role": "executor", "model": "m",
+                "effort": "low", "permissions": "plan", "variant": "executor",
+                "system": {"name": "web", "package_version": "1"}, "resumes": null,
+            });
+            let who = json!({"role": "program", "session": number});
+            let created = json!({"seq": 0, "kind": "session_created", "project": "p", "unit": unit,
+                "who": who, "data": data});
+            core.record(serde_json::from_value(created)?)?;
+        }
         for run in [1, 2] {
             record_run_queued(&mut core, "p", RunId(run), "U-1")?;
             record_run_started(&mut core, "p", RunId(run), "U-1", "d")?;
         }
         let unit = |id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
         let plan = parse_plan(&format!("wave=1\n{}{}", unit("U-1"), unit("U-2"))).map_err(|e| format!("{e:?}"))?;
-        let mut backend = Backend::new(Spy(None, Vec::new()));
+        let mut backend = Backend::new(Spy(None, Vec::new(), Vec::new()));
         let action = |project: &str, unit: &str, why: &str| Action::WithdrawUnit {
             project: project.into(),
             unit: unit.into(),
@@ -133,7 +164,7 @@ mod tests {
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
-        assert!(backend.live.1.is_empty());
+        assert!(backend.live.1.is_empty() && backend.live.2.is_empty());
         let done = backend.act(&mut core, &action("p", "U-1", "no need"));
         let done = done.map_err(|e| format!("{e:?}"))?;
         let added: Vec<_> = core.events_after(0)[before..].iter().map(Recorded::event).collect();
@@ -161,6 +192,7 @@ mod tests {
         assert!(matches!(again, Err(Refusal::Refused(_))), "{again:?}");
         assert_eq!(core.events_after(0).len(), before + want.len());
         assert_eq!(backend.live.1, ["U-1"]);
+        assert_eq!(backend.live.2, ["1"]);
         Ok(())
     }
 }
