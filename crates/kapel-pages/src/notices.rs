@@ -10,7 +10,7 @@ use serde_json::Value;
 pub(crate) fn acknowledged(kind: &str) -> bool {
     matches!(
         kind,
-        "center_question" | "stack_choice" | "device_needed" | "rollback_message"
+        "center_question" | "stack_choice" | "device_needed" | "rollback_message" | "usage_threshold"
     )
 }
 

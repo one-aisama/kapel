@@ -495,7 +495,7 @@
 | `crates/kapel-wire/src/workway.rs` | Ways of work recorded in the journal (R-013). |
 | `crates/kapel-word/src/authority.rs` | Who may record the owner's word and which protected actions it authorizes (R-021). |
 | `crates/kapel-word/src/inbox.rs` | The inbox list: items waiting for the owner across projects and option questions (R-017, R-019). |
-| `crates/kapel-word/src/inbox_kind.rs` | Closed list of the nine kinds of inbox items that need the owner (R-017). |
+| `crates/kapel-word/src/inbox_kind.rs` | Closed list of the ten kinds of inbox items that need the owner (R-017). |
 | `crates/kapel-word/src/lib.rs` | Kapel words to the owner: closed lists such as the kinds of inbox items. |
 | `crates/kapel-word/src/reason.rs` | The four reasons to call the owner, the triggers that raise them and a call counter (R-018). |
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
