@@ -1,6 +1,6 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
-use crate::gated::{end_run, gated, no_hand_in};
+use crate::gated::{end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
@@ -69,6 +69,11 @@ pub enum Signal {
     /// The executor's turn of a unit ended with no commit handed in (R-015).
     NoHandIn {
         unit: String,
+    },
+    /// The owner's view is unclear to the run of a unit: the unit waits and the center is to ask (R-019).
+    Unclear {
+        unit: String,
+        question: String,
     },
     /// The center decided that a running unit with no open run gets another run.
     Rework {
@@ -164,8 +169,10 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated` and `NoHandIn` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `NoHandIn` and `Unclear` need one, `Rework` none.
     NotRunning(String),
+    /// The question of an unclear view of this unit is blank.
+    BlankQuestion(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
     /// The unit of a full run is not merged.
@@ -277,6 +284,9 @@ pub fn step(
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
         Signal::NoHandIn { unit } => outcomes.push(core.batch(|core| no_hand_in(core, ctx.project, unit))?),
+        Signal::Unclear { unit, question } => {
+            outcomes.push(core.batch(|core| unclear(core, ctx.project, unit, &question))?);
+        }
         Signal::Rework { unit } => {
             refuse_archived(core, ctx.project)?;
             let events = core.events_after(0);
