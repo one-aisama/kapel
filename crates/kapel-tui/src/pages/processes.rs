@@ -18,18 +18,27 @@ fn machine_table() -> Table {
 fn machine_row(machine: &Machine) -> Row {
     let (state, style) = if machine.withdrawn {
         ("processes.state_withdrawn", theme::dim())
-    } else if machine.busy > 0 {
-        ("processes.state_busy", theme::bright())
     } else {
-        ("processes.state_free", theme::text())
+        match machine.busy {
+            Some(0) => ("processes.state_free", theme::text()),
+            Some(_) => ("processes.state_busy", theme::bright()),
+            None => ("", theme::text()),
+        }
     };
-    let (used, total) = (machine.mem_used_gb.to_string(), machine.mem_total_gb.to_string());
+    let state = if state.is_empty() { String::new() } else { t(state) };
+    let places = machine.busy.zip(machine.slots);
+    let memory = machine.mem_used_gb.zip(machine.mem_total_gb).map(|(used, total)| {
+        let (used, total) = (used.to_string(), total.to_string());
+        fill("processes.memory", &[("used", &used), ("total", &total)])
+    });
     item(vec![
         c(&machine.name),
-        c(format!("{} / {}", machine.busy, machine.slots)),
-        c(fill("processes.memory", &[("used", &used), ("total", &total)])),
-        c(format!("{}%", machine.cpu_percent)),
-        cs(t(state), style),
+        c(places
+            .map(|(busy, slots)| format!("{busy} / {slots}"))
+            .unwrap_or_default()),
+        c(memory.unwrap_or_default()),
+        c(machine.cpu_percent.map(|p| format!("{p}%")).unwrap_or_default()),
+        cs(state, style),
     ])
     .t(&machine_table())
 }
@@ -168,6 +177,17 @@ mod tests {
         let withdrawn = Some(t("processes.state_withdrawn"));
         let first = rows_of(&machines).into_iter().find(|r| r.kind == Kind::Item);
         assert_eq!(first.and_then(|r| r.state().map(|c| c.text.clone())), withdrawn);
+        let unknown = Machine {
+            name: "m".to_owned(),
+            busy: None,
+            slots: None,
+            mem_used_gb: None,
+            mem_total_gb: None,
+            cpu_percent: None,
+            withdrawn: false,
+        };
+        let cells = machine_row(&unknown).cells;
+        assert!(cells[1..].iter().all(|c| c.text.is_empty()));
     }
 
     #[test]

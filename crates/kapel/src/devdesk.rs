@@ -19,8 +19,8 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_runs::device::DeviceView;
-use kapel_runs::run::Requirements;
-use kapel_wire::inbox::waiting_from_events;
+use kapel_runs::run::{Requirements, RunId};
+use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 use kapel_word::{Inbox, InboxItem};
 use std::collections::BTreeMap;
 
@@ -84,7 +84,8 @@ impl DeviceDesk {
         })
     }
 
-    /// R-062: names the device the sessions run on; while it is not in the pool every tick holds the line.
+    /// R-062, R-083: names the device the sessions run on; while it is not in the pool or its package is blocked
+    /// every tick holds the line.
     pub fn sessions_on(mut self, device: &str) -> Self {
         self.sessions = Some(device.to_owned());
         self
@@ -160,7 +161,9 @@ impl DeviceDesk {
         }
         self.publish(core, settings);
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
-        if self.sessions.as_ref().is_some_and(absent) {
+        let blocked = self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default();
+        let unfit = |device: &String| absent(device) || blocked.contains(device);
+        if self.sessions.as_ref().is_some_and(unfit) {
             return Ok(Verdict::Waits(WaitReason::NoDevice));
         }
         let verdict = self.decide(core, settings, now)?;
@@ -224,29 +227,69 @@ impl DeviceDesk {
         })
     }
 
-    /// R-067, R-068, R-072: holds the next start back only when no waiting run can be placed; starts nothing.
-    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+    /// R-066: the waiting runs of the list in the order they should start.
+    fn order(&self, settings: &Settings, now: u64) -> Result<Vec<RunId>, CoreError> {
         let projects = std::slice::from_ref(&self.project);
         let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
-        let (views, cards) = self.offered(settings);
-        let list = &self.mirror.list;
-        let order = next_waiting(list, now, &rule);
-        match first_to_start(list, &views, &cards, &order, MIN_FREE_CPU) {
-            None => Ok(Verdict::Free),
-            Some((run, Decision::Go(_))) => {
-                self.waits.cleared(run);
-                Ok(Verdict::Free)
+        Ok(next_waiting(&self.mirror.list, now, &rule))
+    }
+
+    /// R-066, R-067: the waiting runs of this project that have a unit and that a device offered now fits, in the
+    /// order they should start. With a placer it must be able to take the run; without one only the session device,
+    /// if named, runs sessions. The caller has the mirror follow the journal first.
+    pub fn startable(&self, core: &Core, settings: &Settings, now: u64) -> Result<Vec<(RunId, String)>, CoreError> {
+        let (mut views, cards) = self.offered(settings);
+        views.retain(|view| self.sessions.as_ref().is_none_or(|device| *device == view.name));
+        let fits = |id: &RunId| {
+            let list = &self.mirror.list;
+            let run = list.runs().iter().find(|run| run.id == *id);
+            match &self.placer {
+                Some(placer) => run.is_some_and(|run| placer.can_take(&self.project, &run.requirements)),
+                None => matches!(
+                    first_to_start(list, &views, &cards, &[*id], MIN_FREE_CPU),
+                    Some((_, Decision::Go(_)))
+                ),
             }
-            Some((run, Decision::Wait(reason, need))) => {
-                let number = run.0.to_string();
-                let mut events = core.events_after(0).iter().map(|r| r.event());
-                let queued = events.rfind(|e| e.project == self.project && e.run.as_deref() == Some(&number));
-                let unit = queued.and_then(|e| e.unit.clone()).unwrap_or_else(|| "-".to_owned());
-                self.waits
-                    .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
-                Ok(Verdict::Waits(reason))
-            }
+        };
+        let ready = self.order(settings, now)?.into_iter().filter(fits);
+        Ok(ready.filter_map(|id| Some((id, self.unit_of(core, id)?))).collect())
+    }
+
+    /// R-068: the run has started: its wait is forgotten and a question about a device for it is withdrawn.
+    pub fn started(&mut self, core: &mut Core, run: RunId) -> Result<(), CoreError> {
+        self.waits.cleared(run);
+        let id = format!("device-for-run-{}", run.0);
+        if waiting_from_events(core.events_after(0)).iter().any(|w| w.id == id) {
+            record_withdrawal(core, &self.project, &id, "the run started")?;
         }
+        Ok(())
+    }
+
+    /// The unit the journal names for the run.
+    fn unit_of(&self, core: &Core, run: RunId) -> Option<String> {
+        let number = run.0.to_string();
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let queued = events.rfind(|e| e.project == self.project && e.run.as_deref() == Some(&number));
+        queued?.unit.clone()
+    }
+
+    /// R-067, R-068, R-072: journals why the waiting runs wait while none can be placed. One that no device fits
+    /// holds nothing back; one that waits for a busy device holds the next start. Starts nothing.
+    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+        let mut order = self.order(settings, now)?;
+        let (views, cards) = self.offered(settings);
+        while let Some((run, Decision::Wait(reason, need))) =
+            first_to_start(&self.mirror.list, &views, &cards, &order, MIN_FREE_CPU)
+        {
+            let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
+            self.waits
+                .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
+            if reason != WaitReason::NoDevice {
+                return Ok(Verdict::Waits(reason));
+            }
+            order.retain(|id| *id != run);
+        }
+        Ok(Verdict::Free)
     }
 
     fn vanished(&self) -> Vec<String> {
@@ -384,6 +427,38 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         core.record(device_event("device_confirmed", &id, json!({})))?;
         assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unanswered_or_blocked_package_of_the_session_device_holds_the_line() -> R {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use crate::remoteenv::{ensure, tests::project};
+        let mut core = journal("package")?;
+        join(&mut core, "dev-a", "p")?;
+        let stand = Fixture::new("desk-package", LOCAL_SH);
+        let remote = std::sync::Arc::new(stand.remote());
+        ensure(&remote, &project(3))?;
+        let fleet = BTreeMap::from([("dev-a".to_owned(), remote.clone())]);
+        let packages = FleetPackages::new(&fleet, project(2))?;
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.sessions_on("dev-a").with_packages(packages);
+        let settings = Settings::default();
+        let held = Verdict::Waits(WaitReason::NoDevice);
+        assert_eq!(desk.tick(&mut core, &settings, LATE)?, held);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let answered = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "unit_withheld");
+        while !answered(&core) {
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            assert_eq!(desk.tick(&mut core, &settings, LATE)?, held);
+        }
+        std::fs::remove_dir_all(stand.0.join("root"))?;
+        ensure(&remote, &project(2))?;
+        let every = setting(&settings, "device_check_secs");
+        while desk.tick(&mut core, &settings, LATE + every)? != Verdict::Free {
+            assert!(std::time::Instant::now() < deadline, "still held");
+        }
         Ok(())
     }
 

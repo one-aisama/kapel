@@ -1,11 +1,13 @@
 //! The new project form: the draft of its steps and their view (R-142).
 
 use crate::app::App;
+use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::HarnessLink;
+use crate::data::newproject::NewProject;
 use crate::draw::rows::{Cell, Row, Table, blank, c, cs, info, item, text};
 use crate::draw::view::{View, hints};
-use crate::pages::{PageImpl, Win};
+use crate::pages::{FolderTarget, Page, PageImpl, Win};
 use crate::source::Source;
 use crate::text::t;
 use crate::theme;
@@ -13,12 +15,17 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 /// The folder the folders of new projects are proposed in.
 const WORK_FOLDER: &str = "~/work";
+/// The name of a project created without one.
+const UNNAMED: &str = "new-project";
 /// The positions of the typed steps, which show a cursor when selected.
 const NAME: usize = 0;
 const FOLDER: usize = 3;
 /// The positions of the steps changed with the left and right arrows; the system is the last step.
 const PRIMARY: usize = 1;
 const DEVICE: usize = 2;
+/// The positions of the extras, picked with the right arrow and removed with Backspace.
+const CONNECTIONS: usize = 4;
+const DEVICES: usize = 5;
 const SYSTEM: usize = 6;
 
 /// The draft of a new project while its steps are filled in; `None` stands for the default.
@@ -57,6 +64,14 @@ impl NewProjectDraft {
     pub fn folder_path(&self) -> String {
         let proposed = || format!("{WORK_FOLDER}/{}", self.name.trim());
         self.folder.clone().unwrap_or_else(proposed)
+    }
+
+    /// Drops the extras that became the primary connection or the main device.
+    fn tidy(&mut self, source: &dyn Source) {
+        let primary = self.primary_link(source).map(|link| link.id);
+        let main = self.device_name(source);
+        self.extra_connections.retain(|id| Some(id) != primary.as_ref());
+        self.extra.retain(|(device, _)| *device != main);
     }
 
     /// The chosen system, by default the first one there is to choose.
@@ -123,7 +138,7 @@ fn form_rows(app: &App, selected: usize) -> Vec<Row> {
         ("newproject.step_system", choice(draft.system_name(source))),
     ];
     // The lines under the two steps of the extras, by the position of the step.
-    let mut extras = [(4, connections.collect()), (5, draft.extra.clone())]
+    let mut extras = [(CONNECTIONS, connections.collect()), (DEVICES, draft.extra.clone())]
         .into_iter()
         .peekable();
     let table = Table::new(&[1], &[], 0);
@@ -175,19 +190,58 @@ fn change(app: &mut App, step: usize, forward: bool) {
     if let Some(next) = neighbour(all, &current, forward) {
         *chosen = Some(next);
     }
+    draft.tidy(source);
+}
+
+/// Creates the project of the draft, resets the draft and opens the creation session.
+/// A refused project leaves the draft as it is.
+fn create(app: &mut App) {
+    let (draft, source) = (&app.pages.new_project, app.source.as_ref());
+    let mut named = NewProjectDraft {
+        name: draft.name.trim().to_owned(),
+        folder: draft.folder.clone(),
+        ..NewProjectDraft::default()
+    };
+    if named.name.is_empty() {
+        named.name = UNNAMED.to_owned();
+    }
+    let project = NewProject {
+        folder: named.folder_path(),
+        name: named.name,
+        primary: draft.primary_link(source).map(|link| link.id).unwrap_or_default(),
+        device: draft.device_name(source),
+        extra_connections: draft.extra_connections.clone(),
+        extra: draft.extra.clone(),
+        system: draft.system_name(source),
+    };
+    match app.source.create_project(&project) {
+        Ok(id) => {
+            app.pages.new_project = NewProjectDraft::default();
+            app.open_session(&id);
+        }
+        Err(Refusal::Already) => app.say(t("newproject.create_taken")),
+        Err(_) => app.say(t("newproject.create_refused")),
+    }
 }
 
 /// The keys of the selected step.
 fn step_hints(selected: usize) -> Vec<(String, String)> {
     let (step, back) = (t("newproject.hint_step"), t("newproject.hint_back"));
     let (choose, next) = (t("newproject.hint_choose"), t("newproject.hint_next"));
+    let (text, path) = (t("newproject.hint_text"), t("newproject.hint_path"));
+    let (browse, remove) = (t("newproject.hint_browse"), t("newproject.hint_remove"));
+    let connection = t("newproject.hint_add_connection");
+    let device = t("newproject.hint_add_device");
     let mut pairs = vec![("↑↓", &*step)];
-    if matches!(selected, PRIMARY | DEVICE | SYSTEM) {
-        pairs.push(("←→", &*choose));
+    match selected {
+        PRIMARY | DEVICE | SYSTEM => pairs.push(("←→", &*choose)),
+        FOLDER => pairs.extend([(&*text, &*path), ("→", &*browse)]),
+        CONNECTIONS => pairs.extend([("→", &*connection), ("Backspace", &*remove)]),
+        DEVICES => pairs.extend([("→", &*device), ("Backspace", &*remove)]),
+        _ => {}
     }
-    if selected <= SYSTEM {
-        pairs.push(("Enter", &*next));
-    }
+    let create = t("newproject.hint_create");
+    pairs.push(("Enter", if selected <= SYSTEM { &*next } else { &*create }));
     pairs.push(("Esc", &*back));
     hints(&pairs)
 }
@@ -208,11 +262,39 @@ impl PageImpl for Newproject {
         }
     }
 
+    fn enter(&self, app: &mut App, win: &Win) {
+        // The row after the last step is the create row.
+        if win.sel == SYSTEM + 1 {
+            create(app);
+        }
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         match (win.sel, key.code) {
             (NAME, KeyCode::Char(ch)) => app.pages.new_project.name.push(ch),
             (NAME, KeyCode::Backspace) => {
                 app.pages.new_project.name.pop();
+            }
+            (FOLDER, KeyCode::Char(ch)) => {
+                let draft = &mut app.pages.new_project;
+                let mut folder = draft.folder_path();
+                folder.push(ch);
+                draft.folder = Some(folder);
+            }
+            (FOLDER, KeyCode::Backspace) => {
+                let draft = &mut app.pages.new_project;
+                let mut folder = draft.folder_path();
+                folder.pop();
+                draft.folder = Some(folder);
+            }
+            (FOLDER, KeyCode::Right) => app.open(Page::Folders(FolderTarget::Main)),
+            (CONNECTIONS, KeyCode::Right) => app.open(Page::PickLinks),
+            (CONNECTIONS, KeyCode::Backspace) => {
+                app.pages.new_project.extra_connections.pop();
+            }
+            (DEVICES, KeyCode::Right) => app.open(Page::PickDevices),
+            (DEVICES, KeyCode::Backspace) => {
+                app.pages.new_project.extra.pop();
             }
             (PRIMARY | DEVICE | SYSTEM, KeyCode::Left) => change(app, win.sel, false),
             (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => change(app, win.sel, true),
@@ -231,7 +313,6 @@ impl PageImpl for Newproject {
 mod tests {
     use super::*;
     use crate::draw::rows::row_text;
-    use crate::pages::Page;
     use crate::shot::{press, sample_app, typed};
 
     #[test]
@@ -286,5 +367,65 @@ mod tests {
         assert_eq!(chosen(&app), expect("grok-1", "laptop-windows"));
         press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Left]);
         assert_eq!(app.pages.new_project.system.as_deref(), Some("Light build"));
+    }
+
+    #[test]
+    fn creation_opens_the_session_in_the_folder_and_resets_the_draft() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        typed(&mut app, "sample-app");
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        let session = app.cur_session();
+        let place = session.as_ref().map(|s| (s.project.as_deref(), s.dir.as_str()));
+        assert_eq!(place, Some((Some("sample-app"), "~/work/sample-app")));
+        assert!(app.stack.is_empty() && !app.home);
+        assert!(app.pages.new_project.name.is_empty());
+    }
+
+    fn with_extras() -> App {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        let draft = &mut app.pages.new_project;
+        draft.extra_connections = vec!["codex-1".to_owned(), "grok-1".to_owned()];
+        let extra = |device: &str| (device.to_owned(), "~/builds".to_owned());
+        draft.extra = vec![extra("console-linux"), extra("laptop-windows")];
+        app
+    }
+
+    fn extras(app: &App) -> (Vec<&str>, Vec<&str>) {
+        let draft = &app.pages.new_project;
+        let connections = draft.extra_connections.iter().map(String::as_str);
+        let devices = draft.extra.iter().map(|(device, _)| device.as_str());
+        (connections.collect(), devices.collect())
+    }
+
+    #[test]
+    fn backspace_edits_the_folder_and_removes_the_last_extra() {
+        let mut app = with_extras();
+        app.pages.new_project.name = "sample-app".to_owned();
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+        press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
+        typed(&mut app, "i");
+        assert_eq!(app.pages.new_project.folder_path(), "~/work/sample-ai");
+        press(&mut app, &[KeyCode::Down, KeyCode::Backspace]);
+        assert_eq!(extras(&app), (vec!["codex-1"], vec!["console-linux", "laptop-windows"]));
+        press(&mut app, &[KeyCode::Down, KeyCode::Backspace]);
+        assert_eq!(extras(&app), (vec!["codex-1"], vec!["console-linux"]));
+        press(&mut app, &[KeyCode::Right]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::PickDevices));
+        press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Right]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::PickLinks));
+        press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Right]);
+        let folders = Page::Folders(FolderTarget::Main);
+        assert_eq!(app.win().map(|w| &w.page), Some(&folders));
+    }
+
+    #[test]
+    fn extras_equal_to_the_primary_or_the_main_device_are_dropped() {
+        let mut app = with_extras();
+        press(&mut app, &[KeyCode::Down, KeyCode::Right]);
+        assert_eq!(extras(&app), (vec!["grok-1"], vec!["laptop-windows"]));
+        press(&mut app, &[KeyCode::Down, KeyCode::Right]);
+        assert_eq!(extras(&app), (vec!["grok-1"], vec![]));
     }
 }

@@ -59,7 +59,7 @@ pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, p
 pub use overview::{Overview, SessionRow, session_rows, sessions_by_state};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
 pub use plantools::{PlanTools, SessionBrief, brief_of};
-pub use pushguard::push_refusal;
+pub use pushguard::{guard_main, push_refusal};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};

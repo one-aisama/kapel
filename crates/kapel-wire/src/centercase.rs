@@ -1,11 +1,13 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
+use crate::centerplan::with_cuts;
 use crate::linestart::open_run;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::RUN_FINISHED;
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// The event kinds after which a session asks nothing any more.
 const SESSION_ENDS: [&str; 3] = ["session_result", "session_dropped", "session_start_rejected"];
@@ -23,6 +25,8 @@ pub enum CaseKind {
     Unclear,
     /// A plan item without units: the case's unit field holds the item id (R-014).
     Uncomposed,
+    /// A tool that was asked for under no rule: the center proposes one (R-006).
+    NoRule,
 }
 
 impl CaseKind {
@@ -36,6 +40,7 @@ impl CaseKind {
             Self::Answered => "answered",
             Self::Unclear => "unclear",
             Self::Uncomposed => "uncomposed",
+            Self::NoRule => "no_rule",
         }
     }
 }
@@ -48,7 +53,8 @@ pub struct Case {
     pub seq: u64,
 }
 
-/// The open cases of the project: at most one per plan unit, in plan order.
+/// The open cases of the project: at most one per plan unit, in plan order,
+/// then one per item of the current wave that has no unit, in item order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -59,12 +65,51 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
                 && e.cause == Some(case.seq)
         })
     };
+    let no_rules = no_rules(events, project, plan);
     let units = plan.units.iter();
     let cases = units.filter_map(|u| {
         let question = questions(events, project, &u.id).find(|case| !handled(case));
-        question.or_else(|| {
+        let first = question.or_else(|| {
             let status = state.status_in(project, &u.id)?;
             case_of(events, project, &u.id, status).filter(|case| !handled(case))
+        });
+        first.or_else(|| {
+            let mut own = no_rules.iter().filter(|case| case.unit == u.id);
+            own.find(|case| !handled(case)).cloned()
+        })
+    });
+    let view = with_cuts(plan, events, project);
+    let empty = view
+        .items
+        .iter()
+        .filter(|item| item.wave == view.wave && !item.unclear && !view.units.iter().any(|u| u.item == item.id));
+    let uncomposed = empty.map(|item| {
+        let made = last_seq(events, |e| {
+            let id = e.data.as_ref().and_then(|d| d.get("id"));
+            e.kind == "plan_item_added" && e.project == project && id.and_then(Value::as_str) == Some(item.id.as_str())
+        });
+        Case {
+            unit: item.id.clone(),
+            kind: CaseKind::Uncomposed,
+            seq: made.unwrap_or(0),
+        }
+    });
+    cases.chain(uncomposed.filter(|case| !handled(case))).collect()
+}
+
+/// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
+fn no_rules(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
+    let mut tools = HashSet::new();
+    let asked = events.iter().map(Recorded::event);
+    let ours = asked.filter(|e| e.kind == "permission_no_rule" && e.project == project);
+    let cases = ours.filter_map(|e| {
+        let unit = e.unit.as_ref()?;
+        plan.units.iter().find(|u| u.id == *unit)?;
+        let tool = e.data.as_ref()?.get("tool")?.as_str()?;
+        tools.insert(tool).then(|| Case {
+            unit: unit.clone(),
+            kind: CaseKind::NoRule,
+            seq: e.seq,
         })
     });
     cases.collect()
@@ -217,6 +262,44 @@ mod tests {
     }
 
     #[test]
+    fn an_item_of_the_current_wave_without_units_is_uncomposed_until_decided() -> R {
+        let (_dir, mut core) = journal("uncomposed")?;
+        let text = "wave=2
+item=[{id='A',title='t',wave=2},{id='B',title='t',wave=2,unclear=true},{id='C',title='t',wave=3},\
+{id='D',title='t',wave=2},{id='E',title='t',wave=1}]
+unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
+        let mut plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = |core: &Core, plan: &PlanFile| -> Vec<String> {
+            let cases = open_cases(core.events_after(0), "kapel", plan).into_iter();
+            cases
+                .map(|c| format!("{} {} {}", c.unit, c.kind.name(), c.seq))
+                .collect()
+        };
+        assert_eq!(found(&core, &plan), ["A uncomposed 0"]);
+        note(&mut core, "wave_started", "kapel", "", json!({"wave": 2}))?;
+        let added = note(
+            &mut core,
+            "plan_item_added",
+            "kapel",
+            "",
+            json!({"id": "G", "title": "gap"}),
+        )?;
+        assert_eq!(found(&core, &plan), ["A uncomposed 0"]);
+        plan.wave = 3;
+        let reached = ["C uncomposed 0".to_string(), format!("G uncomposed {added}")];
+        assert_eq!(found(&core, &plan), reached);
+        let part = json!({"title": "t", "what": "w", "files": ["a.rs"], "size": 1, "check": "c"});
+        let data = json!({"outcome": "compose", "ids": ["G-1"], "parts": [part]});
+        note(&mut core, "center_decision", "kapel", "G", data)?;
+        assert_eq!(found(&core, &plan), reached[..1]);
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("C"), json!({}));
+        gave_up.cause = Some(0);
+        core.record(gave_up)?;
+        assert!(found(&core, &plan).is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn two_projects_sharing_a_unit_id_do_not_mix_their_cases() -> R {
         let (_dir, mut core) = journal("two")?;
         moves(&mut core, "U-1", &[InList, Running, Stuck])?;
@@ -318,6 +401,38 @@ mod tests {
             event.cause = Some(seq);
             core.record(event)?;
             assert_eq!(cases(&core, "kapel")?, next);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_request_of_a_tool_under_no_rule_is_a_case_after_the_others() -> R {
+        let (_dir, mut core) = journal("norule")?;
+        let ask = |core: &mut Core, project, unit, tool| {
+            note(core, "permission_no_rule", project, unit, json!({"tool": tool}))
+        };
+        ask(&mut core, "other", "U-1", "Read")?;
+        ask(&mut core, "kapel", "U-9", "Read")?;
+        let read = ask(&mut core, "kapel", "U-1", "Read")?;
+        ask(&mut core, "kapel", "U-2", "Read")?;
+        let web = ask(&mut core, "kapel", "U-1", "Web")?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 no_rule {read}")]);
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
+        let rest = [
+            vec![format!("U-1 no_rule {read}")],
+            vec![format!("U-1 no_rule {web}")],
+            vec![],
+        ];
+        for (kind, cause, want) in [
+            ("center_gave_up", stuck, &rest[0]),
+            ("center_decision", read, &rest[1]),
+            ("center_gave_up", web, &rest[2]),
+        ] {
+            let mut event = draft_in("kapel", kind, Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(cause);
+            core.record(event)?;
+            assert_eq!(&cases(&core, "kapel")?, want);
         }
         Ok(())
     }

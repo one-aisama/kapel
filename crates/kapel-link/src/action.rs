@@ -149,6 +149,12 @@ pub enum Action {
         target: String,
         reply: Reply,
     },
+    /// The owner withdraws a unit of a project, with the reason (R-047, R-021).
+    WithdrawUnit {
+        project: String,
+        unit: String,
+        reason: String,
+    },
 }
 
 #[cfg(test)]
@@ -262,6 +268,11 @@ mod tests {
                 kind: s(),
                 target: s(),
                 reply: Reply::No { reason: s() },
+            },
+            Action::WithdrawUnit {
+                project: s(),
+                unit: s(),
+                reason: s(),
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {

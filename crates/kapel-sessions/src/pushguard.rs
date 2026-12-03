@@ -1,6 +1,29 @@
 //! Push guard: reads from a command whether a git push in it may write the main branch (R-077).
 
+use kapel_claude::Incoming;
+use kapel_claude::outgoing::is_pre_tool_use;
+use kapel_claude::session::{Answer, Rule};
 use kapel_merge::protect::{RefUpdate, UpdateKind, Writer, check_update};
+use serde_json::Value;
+
+/// `rule` behind the push guard: a `Bash` permission request or `PreToolUse` callback whose command
+/// has a refusal is denied with it; every other message goes to `rule`.
+pub fn guard_main(main_branch: String, mut rule: Rule) -> Rule {
+    Box::new(move |incoming| {
+        let refusal = |input: &Value| {
+            let command = input["command"].as_str()?;
+            push_refusal(&main_branch, command)
+        };
+        let denied = match incoming {
+            Incoming::CanUseTool { tool_name, input, .. } if tool_name == "Bash" => refusal(input).map(Answer::Deny),
+            Incoming::HookCallback { input, .. } if is_pre_tool_use(input) && input["tool_name"] == "Bash" => {
+                refusal(&input["tool_input"]).map(Answer::HookDeny)
+            }
+            _ => None,
+        };
+        denied.or_else(|| rule(incoming))
+    })
+}
 
 /// The refusal text if `command` holds a git push that may write `main_branch`.
 ///
@@ -85,6 +108,8 @@ fn push_updates(main_branch: &str, words: &[&str]) -> Vec<RefUpdate> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     const REFUSED: &str = "direct write to the main branch 'main' is refused: merging goes through the Kapel queue";
@@ -126,5 +151,51 @@ mod tests {
         for command in commands {
             assert_eq!(push_refusal("main", command), None, "{command}");
         }
+    }
+
+    fn ask(tool: &str, command: &str) -> Incoming {
+        Incoming::CanUseTool {
+            request_id: "q".into(),
+            tool_name: tool.into(),
+            input: json!({ "command": command }),
+        }
+    }
+
+    fn call(event: &str, tool: &str, command: &str) -> Incoming {
+        Incoming::HookCallback {
+            request_id: "q".into(),
+            callback_id: "write_guard".into(),
+            input: json!({ "hook_event_name": event, "tool_name": tool, "tool_input": { "command": command } }),
+        }
+    }
+
+    /// The answer of a wrapped rule that names the message it got.
+    fn reached(incoming: &Incoming) -> Option<Answer> {
+        Some(Answer::Mcp(json!(format!("{incoming:?}"))))
+    }
+
+    #[test]
+    fn other_messages_reach_the_wrapped_rule() {
+        let mut rule = guard_main("main".into(), Box::new(reached));
+        let messages = [
+            ask("Write", "git push origin main"),
+            ask("Bash", "git push origin unit/U-1"),
+            call("PreToolUse", "Write", "git push origin main"),
+            call("PreToolUse", "Bash", "git log main"),
+            call("PostToolUse", "Bash", "git push origin main"),
+            Incoming::Other(Value::Null),
+        ];
+        for message in messages {
+            assert_eq!(rule(&message), reached(&message), "{message:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_push_is_denied() {
+        let mut rule = guard_main("main".into(), Box::new(reached));
+        let command = "git push origin main";
+        assert_eq!(rule(&ask("Bash", command)), Some(Answer::Deny(REFUSED.into())));
+        let answer = rule(&call("PreToolUse", "Bash", command));
+        assert_eq!(answer, Some(Answer::HookDeny(REFUSED.into())));
     }
 }

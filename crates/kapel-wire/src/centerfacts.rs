@@ -2,6 +2,9 @@
 
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
+use crate::centerplan::with_cuts;
+use crate::outlinecheck;
+use crate::subcentercase::escalation;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -13,6 +16,7 @@ Decide one of:
 - rework: the executor works again with your note.
 - cut: split the unit into 2 or more smaller parts; the old unit is dropped.
 - withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
+- duplicate: the item of this unit duplicates another item of the plan; the unit is dropped.
 - ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
 set withdraw_item true to ask to withdraw the item of this unit.
 ";
@@ -88,6 +92,19 @@ fn question_part(events: &[Recorded], case: &Case) -> String {
     format!("The executor asks: {questions}\nAnswer it with DECISION: answer, then {{\"text\":\"your answer\"}}.\n")
 }
 
+/// The tool of the request that made a no-rule case, and what to answer (R-006).
+fn no_rule_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::NoRule {
+        return String::new();
+    }
+    let asked = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let tool = asked.and_then(|e| e.data.as_ref()?.get("tool")).unwrap_or(&Value::Null);
+    format!(
+        "No rule covers the tool {tool}: the request got no.\n\
+         This case accepts only DECISION: answer, then {{\"text\":\"the rule you propose: allow or deny, and why\"}}.\n"
+    )
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -103,15 +120,33 @@ pub fn case_prompt(
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
         text += &format!("Check: {}\n", unit.check);
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        text += &outlinecheck::lines(events, project, &unit.item);
         if let Some(item) = plan.items.iter().find(|i| i.id == unit.item) {
             let view = if item.view { "yes" } else { "no" };
             text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
+            text += "Other plan items:\n";
+            for other in plan.items.iter().filter(|i| i.id != item.id) {
+                text += &format!("{}: {}\n", other.id, other.title);
+            }
         }
+    }
+    // A gap or script item is only in the journal, so the item is looked up in the view.
+    let view = (case.kind == CaseKind::Uncomposed).then(|| with_cuts(plan, events, project));
+    let items = view.iter().flat_map(|v| &v.items);
+    for item in items.filter(|i| i.id == case.unit) {
+        text += &format!("Plan item {}: {}\n", item.id, item.title);
+        text += &format!("Parent requirements: {}\n", item.parent.join(", "));
+        text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        text += "This item has no units: you must compose its units (DECISION: compose); only ask is also accepted.\n";
     }
     for parent in parents {
         text += &format!("Parent {}: {}\n", parent.id, parent.text);
     }
     text += &question_part(events, case);
+    text += &no_rule_part(events, case);
+    if let Some(said) = escalation(events, project, case) {
+        text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
+    }
     let journal = journal_lines(events, project, &case.unit);
     text + &format!("Code: {folder}\n\n## What the journal says\n{journal}\n## Answer\n{ANSWER_FORMAT}")
 }
@@ -127,7 +162,7 @@ mod tests {
 
     const PLAN: &str = "wave=1
 settings={cut_target_lines=77}
-item=[{id='P-1',title='the item',wave=1,view=true}]
+item=[{id='P-1',title='the item',wave=1,view=true},{id='P-2',title='the other',wave=1}]
 unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs'],size=55,check='the check'}]";
 
     #[test]
@@ -144,15 +179,45 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         });
         let text = case_prompt(&[], "mine", &plan, &case, &parents, "/code");
         let mut rest = text.as_str();
-        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|withdraw:|owner's word|\
+        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|withdraw:|owner's word|duplicate:|\
             ask:|set withdraw_item true|Case: rolled_back|Unit U-1: the title|What: the what|Files: a.rs, b.rs|\
-            Size: 55|Check: the check|Cut target: 77|Plan item P-1: the item|Owner's view: yes|\
+            Size: 55|Check: the check|Cut target: 77|Plan item P-1: the item|Owner's view: yes|Other plan items:\nP-2: the other\n|\
             Parent R-1: first|Parent R-2: second|Code: /code|## Answer";
         for part in parts.split('|') {
             let (_, after) = rest.split_once(part).ok_or(part)?;
             rest = after;
         }
         assert_eq!(rest, format!("\n{ANSWER_FORMAT}"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_case_gives_the_item_its_parents_and_the_order_to_compose() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let text =
+            "wave=1\nsettings={cut_target_lines=77}\nitem=[{id='P-2',title='empty',wave=1,parent=['R-1','R-2']}]";
+        let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "P-2".to_string(),
+            kind: CaseKind::Uncomposed,
+            seq: 0,
+        };
+        let dir = TestDir::new("centerfacts", "uncomposed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"id": "G", "title": "gap", "parent": ["R-3"]});
+        core.record(draft_in("mine", "plan_item_added", Role::Center, None, data))?;
+        for (id, title, parents) in [("P-2", "empty", "R-1, R-2"), ("G", "gap", "R-3")] {
+            let case = Case {
+                unit: id.to_string(),
+                ..case.clone()
+            };
+            let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+            let want = format!(
+                "Case: uncomposed\nPlan item {id}: {title}\nParent requirements: {parents}\nCut target: 77\n\
+                This item has no units: you must compose its units (DECISION: compose)"
+            );
+            assert!(text.contains(&want), "{text}");
+        }
         Ok(())
     }
 
@@ -184,6 +249,36 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             "DECISION: answer",
             "\nexecutor_question {",
             "\nexecutor_question_answered {\"answer\":\"that\"}\n",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_rule_case_names_the_tool_and_asks_for_a_rule() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "norule")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"tool": "WebFetch"});
+        let asked = core.record(draft_in(
+            "mine",
+            "permission_no_rule",
+            Role::Executor,
+            Some("U-1"),
+            data,
+        ))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::NoRule,
+            seq: asked.event().seq,
+        };
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: no_rule\n",
+            "No rule covers the tool \"WebFetch\"",
+            "DECISION: answer",
+            "allow or deny, and why",
         ] {
             assert!(text.contains(part), "{part}");
         }

@@ -14,12 +14,14 @@ use kapel_runs::sandbox::Sandbox;
 const LIST: &str = ".kapel-suite.list";
 
 /// Runs the list command of `step` in the gate folder `folder` as a gate of one step, inside the
-/// sandbox and through the limiter, and reads the test names it printed, one per line.
+/// sandbox and through the limiter, and reads the test names it printed, one per line. `busy` is
+/// set when the limiter was busy, so the list command did not run.
 pub(crate) fn test_names(
     step: &GateStep,
     folder: &Path,
     limiter: &Limiter,
     sandbox: &Sandbox,
+    busy: &mut bool,
 ) -> Result<Vec<String>, String> {
     let command = step.list.as_deref().ok_or("the step has no list command")?;
     let file = folder.join(LIST);
@@ -33,7 +35,9 @@ pub(crate) fn test_names(
         heavy: true,
         timeout_secs: step.timeout,
     };
-    let outcome = run_gate_report(folder, &[list], limiter, sandbox).gate.outcome();
+    let report = run_gate_report(folder, &[list], limiter, sandbox);
+    *busy |= report.limiter_busy;
+    let outcome = report.gate.outcome();
     if outcome != RunOutcome::Green {
         return Err(format!("the list command ended {outcome:?}"));
     }
@@ -75,7 +79,7 @@ mod tests {
             windows: false,
             timeout: 60,
         };
-        test_names(&step, folder, &Limiter::default(), &Sandbox::default())
+        test_names(&step, folder, &Limiter::default(), &Sandbox::default(), &mut false)
     }
 
     #[test]
