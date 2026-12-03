@@ -20507,3 +20507,65 @@ files = ["crates/kapel/src/devbeat.rs"]
 size = 15
 check = "cargo test -p kapel"
 what = """R-062: review note. In crates/kapel/src/devbeat.rs the final assertion of the off-turn probe test would also pass if its wait loop timed out with the probe still running; assert that the probe is no longer running (or that the wait did not time out) before the last sign of life is checked. Test code only, at most 30 lines."""
+
+# ---------- units added by a sub-center for item P-051: SC-100: R-052 type signs from the project's data, R-077 no direct write to the main branch on the real path
+
+[[unit]]
+id = "U-1819"
+item = "P-051"
+title = "R-052: the project file declares its type weakening signs"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """Requirement R-052; recorded decision: the signs of a weakened type are data of the project, the default covers `any` of TypeScript, other languages and forms are added as data. In crates/kapel-project/src/localproject.rs add to LocalProject the optional key type_signs: a list of tables {extension, pattern} (new struct DeclaredSign with deny_unknown_fields; serde default: empty list). Value checks like the other keys: a blank extension or a pattern that is empty after trim is refused (ProjectFileError::Value, field type_signs). Update every struct literal of LocalProject that no longer compiles. Tests: a project file with two signs is read in order; without the key the list is empty; a blank pattern and a blank extension are refused. Another unit may add a different key to the same struct: touch only what this key needs."""
+
+[[unit]]
+id = "U-1820"
+item = "P-051"
+title = "R-052: the unit gate judges weakened types by the project's signs"
+deps = ["U-1819"]
+files = ["crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/Cargo.toml", "Cargo.lock", "crates/kapel/src/wire_weakening.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel"
+what = """Requirement R-052. Today crates/kapel-wire/src/codegate.rs find_weakenings passes only kapel_code::types::default_signs(). Make find_weakenings(change, signs) take the signs. New function in codegate.rs project_signs(repo, base) that returns default_signs() followed by the signs of the key type_signs of .kapel/project.toml as committed at the commit `base` (git show base:.kapel/project.toml, no working tree, so a unit cannot drop the signs it is judged by). A repository without that file at base gives the defaults alone; read only the type_signs key (parse the text as a toml table or with a small serde struct that ignores other keys); a malformed type_signs or a failing git for another reason is an error and the gate settles nothing (like an unreadable diff). gatepath.rs settle_unit_gate uses project_signs(input.repo, input.base). crates/kapel/src/wire_weakening.rs only reads the weakened tests, so it passes no type signs (or uses the tests check alone). Add the toml dependency to kapel-wire if needed. Tests through settle_unit_gate on a real repository and journal (see the existing tests of gatepath.rs): the base commit declares the sign {extension rs, pattern Box<dyn Any>}, the unit commit adds such a line: the code_check event 'weakened types' is red and names it; the same unit commit also removing the declaration is still red; without a declaration the same line is green."""
+
+[[unit]]
+id = "U-1821"
+item = "P-051"
+title = "R-052: a declared type sign turns the gate red through kapel serve"
+deps = ["U-1820"]
+files = ["crates/kapel/tests/type_signs.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --test type_signs"
+what = """Requirement R-052. New end-to-end test crates/kapel/tests/type_signs.rs (Linux only), built like crates/kapel/tests/weakening.rs: the served driver, a stand-in claude program, a project file whose type_signs declares {extension rs, pattern Box<dyn Any>} and a unit whose executor commits a line with that type. Drive turns until the journal holds the code_check event of step 'weakened types'; assert its exit is 1, its findings name the file and the pattern, and the unit is not merged (no 'merged' event, main unchanged). Keep the test small: copy only the helpers it needs. No product code change."""
+
+[[unit]]
+id = "U-1822"
+item = "P-051"
+title = "R-077: the session rule refuses a git push that writes the main branch"
+deps = []
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077: direct writes to the main branch by an agent are forbidden. Under the Bash sandbox the write guard has no objection to Bash commands, and a lexical check does not know a remote name. New module crates/kapel-sessions/src/pushguard.rs with pub fn guard_main(main_branch: String, rule: kapel_claude::session::Rule) -> Rule: for a permission request of the tool Bash it answers Deny, and for a PreToolUse hook callback of Bash it answers HookDeny, when the command holds a git push that may write the main branch; every other incoming message goes to the wrapped rule unchanged. The decision uses kapel_merge::protect::check_update(main_branch, Writer::Agent, update) (add kapel-merge as a path dependency) and the answer text is the DirectWriteRefused text. Reading the command (lexical, no shell parser, say so in the doc comment): split it into simple commands at ; | & and line ends, drop quotes; a push is a word git (or a path ending in /git) followed, after global options (-C and -c take one more word), by the word push. Of the words after push, the first non-option is the remote and the others are refspecs: the destination is the part after ':' or the whole refspec, a leading '+' means force, an empty source or --delete means delete. Refused: a destination that check_update refuses; --all or --mirror; no refspec at all or the destination HEAD (the destination cannot be told). A push that names only other branches passes. Tests: push origin HEAD:main, +x:refs/heads/main, :main, --delete origin main, git -C d push origin main, --all, bare push are refused; push origin unit/U-1 and a command without push (git log main) pass to the wrapped rule; hook callback gets HookDeny."""
+
+[[unit]]
+id = "U-1823"
+item = "P-051"
+title = "R-077: every served agent session runs under the main branch push guard"
+deps = ["U-1822"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/main_write.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --test main_write"
+what = """Requirement R-077. Wrap the rule of the launched session with kapel_sessions::guard_main(project main_branch, launch.rule) where kapel serve launches agent sessions of a project: crates/kapel/src/harness.rs (start_in: executors, reviewers, sub-centers), crates/kapel/src/remoteharness.rs (launch_remote) and crates/kapel/src/centerlaunch.rs (the center session). New end-to-end test crates/kapel/tests/main_write.rs (Linux only), built like crates/kapel/tests/local_run.rs: the executor stand-in sends a control_request can_use_tool for Bash with the command 'git push origin HEAD:main' (see the stand-in of crates/kapel/tests/owner_answer.rs), appends the control_response line it receives to a file beside the script, then commits its work and answers; assert the response is a deny whose message holds 'merging goes through the Kapel queue', the journal has a guard_trigger of that session and the unit still reaches main through the queue merge."""
+
+[[unit]]
+id = "U-1824"
+item = "P-051"
+title = "R-077: the unit folder of an agent cannot push to its origin"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs", "crates/kapel/src/remoteclone.rs"]
+size = 60
+check = "cargo test -p kapel-wire -p kapel"
+what = """Requirement R-077: an executor that tries to push a change directly to the main branch is refused. A unit folder is a clone whose origin is the repository of the main branch, so a plain git push from it writes there. Set at clone time (git clone -c, so the key is in the config of the clone) remote.origin.pushurl to a value git cannot push to, for example kapel-queue-only://push-refused, in crates/kapel-wire/src/unitclone.rs (clone_and_checkout) and in the clone of a remote unit folder in crates/kapel/src/remoteclone.rs. Fetching from origin stays as it is. This is a second layer: an agent can edit its own clone config, the sandbox and the session push guard hold that case; say so in a comment. Tests: in unitclone.rs, a commit in the made folder and git push origin HEAD:main fail, the main branch of the repository is unchanged and git fetch origin still works; in remoteclone.rs extend the existing clone test to check the key (and its expected command line). Keep existing tests as strict as they are."""
