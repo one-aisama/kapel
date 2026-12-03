@@ -3,6 +3,7 @@
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
 use crate::skeletongate::awaits_skeleton;
 use crate::status::{MoveRecordError, record_move_in};
+use crate::waitslot;
 use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
@@ -64,6 +65,7 @@ pub(crate) fn record_system(core: &mut Core, project: &str, unit: &str) -> Resul
 /// (R-091, R-039, R-110, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.project, ctx.plan)?;
+    waitslot::sync(core, ctx.project, ctx.plan)?;
     let mut picked = Picked {
         unit: None,
         refused: Vec::new(),
@@ -91,6 +93,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         match result {
             Ok(()) => {
                 record_system(core, ctx.project, id)?;
+                waitslot::sync(core, ctx.project, ctx.plan)?;
                 picked.unit = Some(id.to_string());
                 break;
             }
