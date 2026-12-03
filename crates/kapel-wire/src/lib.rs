@@ -67,6 +67,7 @@ pub mod mergerun;
 pub mod mergetestmap;
 pub mod metricsreport;
 pub mod newprojectrecord;
+pub mod owneritems;
 pub mod pick;
 pub mod plan;
 pub mod planintake;

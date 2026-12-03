@@ -1,12 +1,14 @@
 //! The plan with the center's cuts and the journalled items: a view of the plan from the journal (R-031, R-014).
 
 use crate::centeranswer::Part;
+use crate::owneritems::with_items;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::{CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The plan as it stands after the project's recorded cuts and added items, applied in journal order.
+/// The plan as it stands after the project's recorded cuts and added items, applied in journal order,
+/// with the owner items of the plan changes appended.
 pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     let mut view = plan.clone();
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
@@ -16,7 +18,7 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
             _ => {}
         }
     }
-    view
+    with_items(&view, events, project)
 }
 
 /// Adds a journalled item whose id is new to the plan, to wait in the next wave until it is composed.
