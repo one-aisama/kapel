@@ -19055,7 +19055,7 @@ what = """R-101: whatever starts has an end, including broke off; a unit has a t
 id = "U-1681"
 item = "P-056"
 title = "kapel serve breaks off a silent session"
-deps = ["U-1680"]
+deps = ["U-1940"]
 files = ["crates/kapel/src/silent.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/silent_session.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -21768,3 +21768,25 @@ files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/pages/card/i
 size = 80
 check = "cargo test -p kapel-tui"
 what = """R-127: found by running the program against a served core: the information tab shows a connection limit of 0 percent and zero sessions and jobs of all time, while the link carries neither. Make the limit of a connection and the two totals optional in src/data/card.rs; the page shows a dash and no bar for an absent figure; the live source gives them absent, the sample source as before. Tests. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1680 by the center: over the size limit. U-1680 dropped; its draft is on unit/U-1680.
+
+[[unit]]
+id = "U-1939"
+item = "P-056"
+title = "kapel-wire: the sessions that went silent past a threshold"
+deps = ["U-1923"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-101: whatever starts has an end. Add the setting session_silent_secs (default 1800; 0 switches the check off) to kapel-metrics settings.rs. New module crates/kapel-wire/src/silence.rs: last_movement(events, project, unit) -> the journal time of the latest event of the unit; silent(events, project, now_ms) -> for every session of the project in state working (not waiting for an answer or a permission, not terminal) whose latest event with that session is older than the setting of the project and has no session_broke_off yet: {session, unit, silent_ms, last_movement_ms}. Tests with a real journal and a passed now: below and above the threshold, a waiting session is never silent, 0 switches off."""
+
+[[unit]]
+id = "U-1940"
+item = "P-056"
+title = "kapel-wire: a session that went silent is recorded as broken off"
+deps = ["U-1939"]
+files = ["crates/kapel-wire/src/silence.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-101. In silence.rs add record_broke_off(core, project, silent entry): writes session_broke_off {session, silent_secs, last_movement_ms} by the program on the unit. Test: recorded once (after it silent() no longer lists the session) and the unit's last movement is not older than the record."""
