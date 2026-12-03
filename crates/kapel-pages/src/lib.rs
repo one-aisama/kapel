@@ -12,6 +12,7 @@ pub mod journalpage;
 pub mod lifecycle;
 pub mod limits;
 pub mod live;
+pub mod mergepage;
 pub mod metrics;
 pub mod notices;
 pub mod ownerword;
