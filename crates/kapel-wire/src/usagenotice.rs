@@ -78,8 +78,8 @@ mod tests {
 
     /// The id that the last raising record of the journal has to carry.
     fn raised_id(core: &Core) -> String {
-        let events = core.events_after(0).iter().map(Recorded::event);
-        let added = events.filter(|e| e.kind == "inbox_item_added").next_back();
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let added = events.rfind(|e| e.kind == "inbox_item_added");
         format!("usage-p-{}", added.map_or(0, |e| e.seq))
     }
 
