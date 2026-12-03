@@ -29,7 +29,9 @@ pub fn build_review_task(unit_title: &str, item_title: &str, parents: &[ParentTe
 pub fn answer_section(base: &str, commit: &str) -> String {
     format!(
         "The change under review is the commit range `{base}..{commit}`.\n\
-         The first line of your answer must be exactly `VERDICT: pass` or `VERDICT: fail`; the reasons follow it.\n"
+         The first line of your answer must be exactly `VERDICT: pass` or `VERDICT: fail`; the reasons follow it.\n\
+         Write each non-blocking finding on a line of its own, exactly as \
+         `FINDING: <file> | <estimated added lines> | <what> | <way of checking or ->`.\n"
     )
 }
 
@@ -77,6 +79,7 @@ mod tests {
         assert!(s.contains("`abc123..def456`"));
         assert!(s.contains("first line"));
         assert!(s.contains("`VERDICT: pass`") && s.contains("`VERDICT: fail`"));
+        assert!(s.contains("`FINDING: <file> | <estimated added lines> | <what> | <way of checking or ->`"));
     }
 
     #[test]

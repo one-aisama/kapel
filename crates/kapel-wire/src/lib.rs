@@ -33,6 +33,7 @@ pub mod envjournal;
 pub mod envlife;
 pub mod envsessions;
 pub mod failure;
+mod findings;
 pub mod fixplan;
 pub mod freshtree;
 pub mod fullrun;
