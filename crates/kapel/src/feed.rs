@@ -319,6 +319,8 @@ impl Feed for LocalFeed {
                     }
                     if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
                         && tag.record.role == Role::Center
+                        // A sub-center's answer is not the answer to a case of the desk (R-016).
+                        && tag.record.started_by.is_none()
                     {
                         for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
                             if let Signal::Rework { unit } = &signal {
@@ -405,6 +407,14 @@ impl Feed for LocalFeed {
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
             desk.advance(core, reading);
+        }
+        if let Some(reading) = self.reading {
+            signals.extend(crate::subdesk::next_start(
+                core,
+                &self.parts.project,
+                &self.parts.plan,
+                reading,
+            ));
         }
         signals
     }
