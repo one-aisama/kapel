@@ -109,10 +109,12 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
         };
         reply = verdict_reply(reply)?;
     }
+    let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
     let (choice, words, verdict, reason) = match &reply {
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
         Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
         Reply::Text { text } => (None, text.clone(), None, None),
+        Reply::Choice { index: 0, text } if seen => (None, text.clone(), None, None),
         Reply::Choice { index, text } => (usize::try_from(*index).ok(), text.clone(), None, None),
         _ => return Err(refused("this reply does not fit an inbox item")),
     };
@@ -302,6 +304,67 @@ mod tests {
         };
         assert!(text.contains("recorded") && text.ends_with("no channel"));
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn every_inbox_kind_is_listed_and_answered() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-kinds-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut projects = Vec::new();
+        for (n, kind) in InboxKind::all().into_iter().enumerate() {
+            let (id, project) = (format!("i{n}"), ["p1", "p2"][n % 2]);
+            let item = match kind {
+                InboxKind::ViewQuestion => {
+                    let options = vec!["a".into(), "b".into()];
+                    InboxItem::question(&id, project, "t", "U-1", options, 0, None)
+                }
+                InboxKind::PlanItemChange => InboxItem::plan_item(&id, project, "t", "P-1", PlanChange::Defer),
+                _ => InboxItem::new(&id, project, kind, "t", "s"),
+            };
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+            projects.push(project);
+        }
+        let listed = crate::notices::notifications(core.events_after(0), 0);
+        assert_eq!(listed.iter().map(|n| n.project.as_str()).collect::<Vec<_>>(), projects);
+        assert_eq!(listed.len(), 9);
+        let mut host = Host::default();
+        for (n, item) in listed.iter().enumerate() {
+            let reply = match item.options.first() {
+                Some(text) => Reply::Choice {
+                    index: 0,
+                    text: text.clone(),
+                },
+                None => {
+                    use kapel_link::NotificationKind::{Security, VersionRelease};
+                    assert!(matches!(item.kind, VersionRelease | Security));
+                    // An item that needs a verdict is not closed by a choice.
+                    let seen = Reply::Choice {
+                        index: 0,
+                        text: "Seen".into(),
+                    };
+                    assert!(answer(&mut core, &mut host, &item.id, &seen, 1).is_err());
+                    Reply::Yes { text: "go".into() }
+                }
+            };
+            if item.options == ["Seen"] {
+                assert_eq!(item.kind, kapel_link::NotificationKind::Question);
+                let other = Reply::Choice {
+                    index: 1,
+                    text: "Seen".into(),
+                };
+                assert!(answer(&mut core, &mut host, &item.id, &other, 2).is_err());
+            }
+            answer(&mut core, &mut host, &item.id, &reply, 3).map_err(|e| format!("{e:?}"))?;
+            if item.options == ["Seen"] {
+                let mut events = core.events_after(0).iter().map(|r| r.event());
+                let word = events.rfind(|e| e.kind == "owner_word").and_then(|e| e.data.clone());
+                let word = word.ok_or("no owner word")?;
+                assert_eq!((&word["text"], &word["verdict"]), (&json!("Seen"), &Value::Null));
+            }
+            assert_eq!(crate::notices::notifications(core.events_after(0), 0).len(), 8 - n);
+        }
         Ok(())
     }
 }
