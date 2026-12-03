@@ -20667,3 +20667,165 @@ files = ["crates/kapel/src/reviews.rs", "crates/kapel-wire/src/gateresult.rs", "
 size = 80
 check = "cargo test -p kapel-wire && cargo test -p kapel reviews"
 what = """R-100: unit_gate_ran, gate_result and merged carry no device. Set the device on unit_gate_ran (crates/kapel/src/reviews.rs), gate_result (crates/kapel-wire/src/gateresult.rs) and merged (crates/kapel-wire/src/merge.rs) to the name the program already gives the device these steps run on (the same name session events carry for a local session); do not invent one for a step whose device is not known. Tests."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: the Windows gate step runner
+
+[[unit]]
+id = "U-1834"
+item = "P-017"
+title = "kapel-winsandbox: the crate with its own lint table, the stub and SIDs"
+deps = ["U-1827"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/sid.rs", "docs/code-map.md", "Cargo.lock", "docs/requirements-decisions.md"]
+size = 100
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. New crate crates/kapel-winsandbox, the one place of the workspace that may call Win32. Its Cargo.toml has its own [lints] tables instead of workspace = true: they repeat every workspace lint except unsafe_code, and add rust unsafe_op_in_unsafe_fn = "deny" and clippy undocumented_unsafe_blocks = "deny". lib.rs: on all systems pub fn supported() -> bool (false except on Windows: 'no sandbox'). sid.rs (Windows only): an owned SID type made from its string form (ConvertStringSidToSidW, freed on Drop), back to a string, and the user SID and logon SID of the current process token. Add to docs/requirements-decisions.md one line: center decision SC-101, the Windows gate sandbox needs Win32 calls; no safe crate covers restricted tokens, jobs, desktops, logon start and data protection, so one small crate kapel-winsandbox with its own lint table may use unsafe; the workspace rule stays forbid everywhere else; conditions (a)-(d) below. Windows tests: a well-known SID round-trips; text that is no SID is an error; the own user and logon SIDs are read. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1835"
+item = "P-017"
+title = "kapel-winsandbox: the write-restricted token of a step"
+deps = ["U-1834"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/token.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. token.rs (Windows only): from the current process token make a restricted token with CreateRestrictedToken, flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN and WRITE_RESTRICTED and a given list of restricting SIDs; set its default DACL to full access for a given list of SIDs only. Safe API taking the crate's SID type; the token handle is owned. Windows tests: a token can be made from the own token with a made-up SID, the logon SID and Everyone; IsTokenRestricted says it is restricted. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1836"
+item = "P-017"
+title = "kapel-winsandbox: the kill-on-close job of a step"
+deps = ["U-1835"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/job.rs", "docs/code-map.md", "Cargo.lock"]
+size = 70
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. job.rs (Windows only): an owned Job Object with KILL_ON_JOB_CLOSE and DIE_ON_UNHANDLED_EXCEPTION and no breakaway; terminate with an exit code; the number of active processes. Windows tests: a new job has no active process; terminating an empty job succeeds. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1837"
+item = "P-017"
+title = "kapel-winsandbox: command line and environment block of a process"
+deps = ["U-1836"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/cmdline.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. cmdline.rs (all systems, plain Rust, no unsafe): quote arguments into one Windows command line by the usual rules (quotes and the backslashes before them), and build the UTF-16 environment block from name and value pairs, sorted by name ignoring ASCII case, double zero ended; a name that is empty or holds '=' or a zero, or a value with a zero, is an error. Tests on all systems. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1838"
+item = "P-017"
+title = "kapel-winsandbox: inherited handles and the attribute list of a new process"
+deps = ["U-1837"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/attrs.rs", "docs/code-map.md", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. attrs.rs (Windows only): the standard handles of a new process (NUL as input, one new output file for both outputs, both inheritable) and an owned process attribute list that names exactly those handles to inherit (PROC_THREAD_ATTRIBUTE_HANDLE_LIST) and the job the process starts in (PROC_THREAD_ATTRIBUTE_JOB_LIST). Windows tests: handles and list are made for a temp file and an empty job, and dropped. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1839"
+item = "P-017"
+title = "kapel-winsandbox: start a process under a restricted token in a job and wait for it"
+deps = ["U-1838"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/spawn.rs", "docs/code-map.md", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. spawn.rs (Windows only): start a command line with CreateProcessAsUserW under the restricted token, in the job, with the explicit environment block, a working folder, an optional desktop name, the inherited handles and no console window; error dialogs off through SetErrorMode first (inherited). Wait with a time limit and give the exit code, or 'timed out' after terminating the job; processes left in the job are terminated after the main one ends. Windows tests with cmd.exe of the system folder: its exit code comes back; a long command with a short limit is timed out and the job has no active process afterwards. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1840"
+item = "P-017"
+title = "kapel-winsandbox: a private desktop the step user may use"
+deps = ["U-1839"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/desktop.rs", "docs/code-map.md", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. desktop.rs (Windows only): create a desktop with a unique name whose access list (from an SDDL text built from given SIDs) gives full access to the owner SID and use without delete, access list change or owner change to the other given SIDs; give its 'WinSta0\\name' form; close it on Drop. Windows tests: a desktop is created for the own user and closed; a bad SID is an error. A test must not switch to any desktop. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1841"
+item = "P-017"
+title = "kapel-winsandbox: the password protected by the system, held only in memory"
+deps = ["U-1840"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/secret.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. secret.rs (Windows only): decrypt a data protection blob of the current account (CryptUnprotectData with a given entropy, no user interface) into a UTF-16 password type that overwrites its memory on Drop, has no Debug or Display and is read only by the crate's own logon start; errors carry only the system error code. Windows test: a blob made in the test with CryptProtectData and the same entropy decrypts (compare inside the crate); a wrong entropy is an error. If data protection is not available in the test session, the test accepts that error of the protecting call and checks only that garbage is refused. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1842"
+item = "P-017"
+title = "kapel-winsandbox: start a runner as another local user without a window"
+deps = ["U-1841"]
+files = ["crates/kapel-winsandbox/Cargo.toml", "crates/kapel-winsandbox/src/lib.rs", "crates/kapel-winsandbox/src/logon.rs", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-winsandbox"
+what = """R-077, R-133. logon.rs (Windows only): start a program with CreateProcessWithLogonW as a given local user with the protected password, without loading a profile, with CREATE_NO_WINDOW, an explicit environment block and working folder; error dialogs off through SetErrorMode around the call. Wait with a time limit and give the exit code, or terminate the process and say it timed out; a handle that lets the caller poll and terminate it. Windows test: a user name that does not exist gives an error that holds no password. Rules of the crate kapel-winsandbox (executor and reviewer check every one): (a) only Win32 calls and their safe wrappers, no gate logic; the public API is safe; (b) every unsafe block has a SAFETY comment; (c) bindings only from the official windows-sys crate, a Windows-only dependency, its Cargo.lock lines in the same unit; on other systems the crate is a stub that answers 'no sandbox'; (d) every handle and allocation is released by Drop; a password never reaches a log, an error text, a Debug output or a command line. The Linux gate compiles only the stub, so before handing in also run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-winsandbox --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-winsandbox'; both must pass (exit 78 means busy: try again). Windows tests must open no window on any desktop; call SetErrorMode before starting a process that could fail to load, so no error dialog appears. A working model of the calls and constants: the layout of a restricted token with the restricting SIDs (run write SID, logon SID, Everyone) and flags DISABLE_MAX_PRIVILEGE, LUA_TOKEN, WRITE_RESTRICTED, a kill-on-close job without breakaway, and a runner started by CreateProcessWithLogonW."""
+
+[[unit]]
+id = "U-1843"
+item = "P-017"
+title = "kapel-runs: the local settings of the Windows gate and the id of a run"
+deps = []
+files = ["crates/kapel-runs/src/winconfig.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winconfig.rs (all systems, no Win32). The machine setup (gate user, network filters, access to the toolchain, work folder) is made once by the owner's setup script; Kapel only uses it. From the local config text read the table windows_gate: user (name of the gate user), credential (absolute path of the protected password file, base64 text), entropy (text, the entropy of the protection), work_root (absolute path), path (list of folders that make the PATH of a step, such as the toolchain bin folder), env (table of further variables of a step, such as the compiler's). A missing table is Ok(None); a table with a missing user, credential or work_root, or a relative path, is an error naming the key. A run SID: text S-1-5-21-1801547884-A-B-C with three random u32 numbers (use std only for randomness, for example RandomState hashing of time and process id); it is the synthetic SID of one run that channel_acl of kapel-core accepts from the variable KAPEL_STEP_SID. Tests on all systems."""
+
+[[unit]]
+id = "U-1844"
+item = "P-017"
+title = "kapel-runs: the explicit environment of a Windows gate step"
+deps = ["U-1843"]
+files = ["crates/kapel-runs/src/winenv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winenv.rs (all systems, no Win32): build the whole environment of a step from the settings of winconfig, the run folder, the cargo home, the optional build variable and path, the declared variables and the run SID; nothing else is taken from the caller. Set SystemRoot, windir and ComSpec from a given system folder, PATHEXT, PATH (the configured folders, then System32), USERPROFILE, HOME, APPDATA and LOCALAPPDATA under an empty profile folder in the run folder, TEMP and TMP in the run folder, CARGO_HOME, CARGO_NET_OFFLINE=true, KAPEL_STEP_SID, the configured env, the declared variables, the build variable. Configured or declared variables cannot override KAPEL_STEP_SID, the profile variables or CARGO_NET_OFFLINE (compare names ignoring ASCII case). Tests on all systems."""
+
+[[unit]]
+id = "U-1845"
+item = "P-017"
+title = "kapel-runs: rights of one Windows gate run on its folders"
+deps = ["U-1844"]
+files = ["crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. wingrant.rs. For one run the gate user and the run SID get modify rights (inherited by files and folders) on the step folder, the build folder and the run's temp and profile folders, and the gate user alone gets read and execute on the project cargo home; the run folder with the runner copy is read only for the step. Use icacls.exe of the system folder by its absolute path (no unsafe code). A guard removes on Drop exactly the entries it added, by SID. A failing grant is an error and removes what was already added. The argument lists are pure functions tested on all systems; a Windows test grants and removes on a temp folder with a made-up run SID."""
+
+[[unit]]
+id = "U-1846"
+item = "P-017"
+title = "kapel-runs: the runner of a Windows gate step inside the gate user"
+deps = ["U-1845", "U-1839"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/Cargo.toml", "docs/code-map.md", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs plus the dependency kapel-winsandbox in Cargo.toml. The request of one step (serde, a JSON file in the run folder): command line, environment pairs, working folder, desktop name, run SID, time limit, output file, result file. run_request(path): on Windows make the restricted token (restricting SIDs: run SID, logon SID, Everyone; default access list: logon SID, run SID, SYSTEM, own user), the job, start the step on the desktop and wait; write to the result file either the exit code or 'timed out'; any failure writes no code. On other systems it always fails. A result reader gives Option<i32>: a missing, partial or other text and a time out are no result. Tests on all systems for the request and result texts; a Windows test runs a request with cmd.exe of the system folder without the other user. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh test -p kapel-runs'."""
+
+[[unit]]
+id = "U-1847"
+item = "P-017"
+title = "kapel-runs: the owner side starts the runner as the gate user"
+deps = ["U-1846", "U-1842"]
+files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winowner.rs: for one step make a new run folder under work_root, copy the given runner program into it, write the request, grant the rights (wingrant), make the private desktop for the owner, the gate user, the logon SID and the run SID, decrypt the password (credential file: base64; a small decoder in this module, tested), start the copied runner as the gate user without a window with the given runner arguments and the request path, wait with a backstop of the step limit plus 60 seconds, and read the result. Every failure on the way is no result; the run folder and the rights are removed afterwards in all cases; no error text holds the password. A cancel flag terminates the runner (its job then ends the step). Leave no decision about network name lookup, ping or the shared logon session here. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh test -p kapel-runs'. Tests: the decoder on all systems; on Windows settings with a missing credential file give no result and leave no run folder."""
+
+[[unit]]
+id = "U-1848"
+item = "P-017"
+title = "kapel-runs: a gate on Windows runs its steps as the gate user, else no result"
+deps = ["U-1847"]
+files = ["crates/kapel-runs/src/winstep.rs", "crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. Wire winowner into local.rs. Sandbox gets pub windows: Option<winconfig settings plus the runner program and its arguments>, None by default. On Windows a step runs only through it, as 'cmd.exe /d /s /c' with the step text; before the first step a probe step (a command that cannot fail by itself) must give exit 0, else the whole gate is no result, as an unusable sandbox is on Linux; without settings, with a missing gate user or a failing probe there is no result. A heavy step goes through the run limiter as on Linux if one is configured (the limiter wraps the owner side only if it can; otherwise a heavy step with a limiter gives no result; say so in a comment). Time out and cancel are no result. Keep Linux behaviour unchanged; put the Windows part in a new module winstep.rs so local.rs grows little. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh test -p kapel-runs'. Tests on Windows: without settings and with settings naming a user that does not exist every step has no result and nothing of the step ran."""
+
+[[unit]]
+id = "U-1849"
+item = "P-017"
+title = "kapel: the hidden runner command and the Windows gate settings of the core"
+deps = ["U-1848"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wingate.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-077, R-133. The kapel program gets a hidden subcommand 'gate-runner <request path>' that calls the runner of kapel-runs winrunner and exits 0 only when it wrote a result. Where the core builds the sandbox of its gates (serve and the jobs it hands it to), on Windows fill Sandbox.windows from the table windows_gate of the local config, with the own executable and 'gate-runner' as the runner; an invalid table is a named start error, a missing one leaves None (every gate step then has no result). Linux is unchanged. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh clippy -p kapel --all-targets -- -D warnings'. Tests on all systems: the subcommand is parsed; the settings are read into the sandbox."""
