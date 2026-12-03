@@ -117,6 +117,11 @@ impl Harness for FleetHarness {
         self.local.replan(plan);
     }
 
+    fn must_wait(&mut self, _unit: &str, needs: &Requirements) -> bool {
+        let project = &self.local.parts().project.name;
+        *needs != Requirements::default() && !self.placer.can_take(project, needs)
+    }
+
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         let mut request = self.local.request(role, unit)?;
         if role == Role::Executor
@@ -316,6 +321,24 @@ mod tests {
         plan.units[0].needs = Some(r#"{"os":"linux","device":"dev-a"}"#.into());
         harness.replan(&plan);
         assert_eq!(harness.request(Role::Executor, "U-1")?.session.device, "dev-a");
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_with_needs_waits_while_no_offered_device_fits_it() -> Outcome {
+        let (_fixture, mut harness) = setup("fleet-wait", Some("dev-a"))?;
+        let needs = |text| Requirements::from_json(text).map_err(|e| format!("{e:?}"));
+        let linux = needs(r#"{"os":"linux"}"#)?;
+        assert!(!harness.must_wait("U-1", &linux));
+        assert!(harness.must_wait("U-1", &needs(r#"{"os":"windows"}"#)?));
+        // A device that fits but is busy does not count.
+        let mut busy = std::mem::take(&mut *harness.placer.offer());
+        busy.min_free_cpu = 90;
+        harness.placer.publish(busy);
+        assert!(harness.must_wait("U-1", &linux));
+        harness.placer.publish(Offer::default());
+        assert!(harness.must_wait("U-1", &linux));
+        assert!(!harness.must_wait("U-1", &Requirements::default()));
         Ok(())
     }
 

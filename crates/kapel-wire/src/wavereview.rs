@@ -1,8 +1,19 @@
-//! Which ended wave waits for the center's review, and which of its open items need an analysis (R-043).
+//! Which ended wave waits for the center's review, which of its open items need an analysis, and the task text (R-043).
 
-use kapel_journal::{Event, Recorded};
+use kapel_journal::{Event, Recorded, State};
+use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
+
+const PREAMBLE: &str = "You are the center of this project's build; a wave has ended with open items. \
+Rebuild the near plan anew from the goal and the requirements. You only read and decide, the program carries the \
+decision out.";
+
+const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: wave`, then one JSON object and nothing after it:
+DECISION: wave
+{"items":[{"item":"<item id>","outcome":"continue","reason":"why","analysis":"why it does not move","title":"new wording"}]}
+Give each open item exactly one outcome: continue, cut_finer, override, withdraw or defer. A stalled item needs an analysis; an override needs a title, the new wording of the item. Withdraw, override and defer of an item with the owner's view need the owner's word.
+"#;
 
 /// An ended wave that waits for its review; `seq` is the journal seq of its wave_ended event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +59,31 @@ pub fn stalled(events: &[Recorded], project: &str, plan: &PlanFile, review: &Rev
         recorded || ends.count() >= plan.settings.no_movement_waves as usize
     };
     review.items.iter().filter(|i| stalled(i)).cloned().collect()
+}
+
+/// The whole task of a center session that reviews an ended wave.
+pub fn prompt(events: &[Recorded], project: &str, plan: &PlanFile, review: &Review) -> String {
+    let state = State::from_events(events);
+    let need = stalled(events, project, plan, review);
+    let mut text = format!("{PREAMBLE}\n\nEnded wave: {}\n", review.wave);
+    for id in &review.items {
+        text += &format!("\nPlan item {id}");
+        if let Some(item) = plan.items.iter().find(|i| i.id == *id) {
+            let view = if item.view { "yes" } else { "no" };
+            text += &format!(": {}\nOwner's view: {view}", item.title);
+        }
+        let analysis = if need.contains(id) {
+            "yes, give an analysis"
+        } else {
+            "no"
+        };
+        text += &format!("\nStalled: {analysis}\n");
+        for unit in plan.units.iter().filter(|u| u.item == *id) {
+            let status = state.status_in(project, &unit.id).unwrap_or(UnitStatus::InList);
+            text += &format!("Unit {} ({}): {}\n", unit.id, status.label(), unit.title);
+        }
+    }
+    text + &format!("\n## Answer\n{ANSWER_FORMAT}")
 }
 
 #[cfg(test)]
@@ -115,6 +151,41 @@ mod tests {
         assert_eq!(stalled(events, "p", &plan, &review), ["P-1", "P-3"]);
         plan.settings.no_movement_waves = 3;
         assert_eq!(stalled(events, "p", &plan, &review), ["P-3"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_prompt_lists_items_units_stalled_marks_and_the_answer_format() -> R {
+        let dir = TestDir::new("wavereview", "prompt")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let text = "wave=3
+item=[{id='P-1',title='first item',wave=3,view=true},{id='P-2',title='second item',wave=3}]
+unit=[{id='U-1',item='P-1',title='one',what='w',files=[],size=1},
+    {id='U-2',item='P-1',title='two',what='w',files=[],size=1}]";
+        let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        end(&mut core, "p", 2, &["P-1"])?;
+        end(&mut core, "p", 3, &["P-1", "P-2"])?;
+        core.record(draft_in(
+            "p",
+            "status",
+            Role::Program,
+            Some("U-1"),
+            json!({"status": "stuck"}),
+        ))?;
+        let events = core.events_after(0);
+        let review = pending(events, "p").ok_or("no review")?;
+        let items = "Ended wave: 3\n\
+            \nPlan item P-1: first item\nOwner's view: yes\nStalled: yes, give an analysis\n\
+            Unit U-1 (stuck): one\nUnit U-2 (in list): two\n\
+            \nPlan item P-2: second item\nOwner's view: no\nStalled: no\n\n## Answer\n";
+        let text = prompt(events, "p", &plan, &review);
+        assert_eq!(text, format!("{PREAMBLE}\n\n{items}{ANSWER_FORMAT}"));
+        let parts = [
+            "DECISION: wave\n{\"items\":[{\"item\"",
+            "continue, cut_finer, override, withdraw or defer",
+            "Withdraw, override and defer of an item with the owner's view need the owner's word",
+        ];
+        assert!(parts.iter().all(|part| text.contains(part)));
         Ok(())
     }
 }

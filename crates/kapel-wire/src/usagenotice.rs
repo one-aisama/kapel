@@ -3,58 +3,85 @@
 use crate::base::draft_in;
 use crate::inbox::{record_item, record_withdrawal, waiting_from_events};
 use crate::settingslog::settings_from_events;
+use crate::usageaction::{AtThreshold, usage_action};
+use crate::usagemeter::connection_percent;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_model::Role;
+use kapel_project::connections::project_connections;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 const EPISODE_OVER: &str = "usage_episode_over";
+/// The subject of the item of a project that lists no connections; a listed one's is its connection.
+const UNLISTED: &str = "usage";
 
-/// The id of the item that raised the project's episode, while that episode is not over.
-fn open_episode(events: &[Recorded], project: &str) -> Option<String> {
-    let mut open = None;
+/// The project's episodes that are not over: the subject and the id of the item that raised each.
+fn open_episodes(events: &[Recorded], project: &str) -> BTreeMap<String, String> {
+    let mut open = BTreeMap::new();
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         let Some(data) = &event.data else { continue };
         if event.kind == "inbox_item_added" && data["kind"] == InboxKind::UsageThreshold.machine_name() {
-            open = data["id"].as_str().map(str::to_string);
+            if let (Some(subject), Some(id)) = (data["subject"].as_str(), data["id"].as_str()) {
+                open.insert(subject.to_string(), id.to_string());
+            }
         } else if event.kind == EPISODE_OVER {
-            open = None;
+            open.remove(data["connection"].as_str().unwrap_or(UNLISTED));
         }
     }
     open
 }
 
-/// Raises one item when the reading reaches the stop threshold and withdraws it when the reading falls
-/// below; an answered item is not raised again until the episode is over. The time matters only for the
-/// readings of connections, which are not looked at here.
-pub fn sync(core: &mut Core, project: &str, _now_secs: u64, reading_percent: u32) -> Result<(), CoreError> {
+/// Raises one item for each connection of the project that reached the stop threshold (only for the primary
+/// one when the project's system stops there), or for `reading_percent` when the project lists none, and
+/// withdraws it when that no longer holds; an answered item is not raised again until its episode is over.
+pub fn sync(core: &mut Core, project: &str, now_secs: u64, reading_percent: u32) -> Result<(), CoreError> {
     let events = core.events_after(0);
     let settings = settings_from_events(events, project).map_err(|e| CoreError::JournalFault(e.to_string()))?;
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
-    let reached = u64::from(reading_percent) >= stop;
-    match open_episode(events, project) {
-        None if reached => {
-            // The item's own record is the next one of the journal.
-            let seq = events.last().map_or(0, |r| r.event().seq) + 1;
-            let id = format!("usage-{project}-{seq}");
-            let title = "Usage reached the threshold: no new work is given out";
-            let item = InboxItem::new(&id, project, InboxKind::UsageThreshold, title, "usage")
-                .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
-            record_item(core, &item)
+    let reached = |percent: u32| u64::from(percent) >= stop;
+    let mut happens = "no new work is given out";
+    let high: Vec<String> = match project_connections(project, events) {
+        Some(mut listing) => {
+            match usage_action(events, project) {
+                AtThreshold::Stop => listing.connections.retain(|name| *name == listing.primary),
+                AtThreshold::HandOver => happens = "work goes to another connection, or waits when none is free",
+            }
+            (listing.connections.into_iter())
+                .filter(|name| connection_percent(events, name, now_secs).is_some_and(reached))
+                .collect()
         }
-        Some(id) if !reached => {
-            let waiting = waiting_from_events(events).iter().any(|item| item.id == id);
-            core.batch(|core| {
-                if waiting {
-                    record_withdrawal(core, project, &id, "the usage fell below the threshold")?;
-                }
-                let over = draft_in(project, EPISODE_OVER, Role::Program, None, json!({}));
-                core.record(over).map(drop)
-            })
-        }
-        _ => Ok(()),
+        None if reached(reading_percent) => vec![UNLISTED.to_string()],
+        None => Vec::new(),
+    };
+    let open = open_episodes(events, project);
+    let waiting = waiting_from_events(events);
+    for (subject, id) in open.iter().filter(|(subject, _)| !high.contains(subject)) {
+        core.batch(|core| {
+            if waiting.iter().any(|item| item.id == *id) {
+                record_withdrawal(core, project, id, "the usage no longer holds at the threshold")?;
+            }
+            let data = json!({"connection": subject});
+            let over = draft_in(project, EPISODE_OVER, Role::Program, None, data);
+            core.record(over).map(drop)
+        })?;
     }
+    for subject in high.iter().filter(|subject| !open.contains_key(*subject)) {
+        // The item's own record is the next one of the journal.
+        let seq = core.events_after(0).last().map_or(0, |r| r.event().seq) + 1;
+        let (named, of) = if subject == UNLISTED {
+            (String::new(), String::new())
+        } else {
+            (format!("-{subject}"), format!(" of connection {subject}"))
+        };
+        let id = format!("usage-{project}{named}-{seq}");
+        let title = format!("Usage{of} reached the threshold: {happens}");
+        let item = InboxItem::new(&id, project, InboxKind::UsageThreshold, &title, subject)
+            .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+        record_item(core, &item)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -62,6 +89,13 @@ mod tests {
     use super::*;
     use crate::inbox::{WaitingItem, answered_event};
     use crate::testdir::TestDir;
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::KAPEL_WIDE;
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::connections::CONNECTIONS_SET;
+    use kapel_project::projectsystem::SWITCHED;
+    use kapel_project::registry::registration_event;
+    use kapel_system::connection::{Connection, added_event};
     use kapel_word::{Inbox, Origin, WordRecorder};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -124,6 +158,88 @@ mod tests {
         sync(&mut core, "p", 10, 5)?;
         sync(&mut core, "p", 10, 99)?;
         assert_eq!(waiting(&core).len(), 1);
+        Ok(())
+    }
+
+    /// The project "p", built by "web" with `action`, that lists the connections "a" and "b", "b" primary.
+    fn listed(core: &mut Core, action: &str) -> R {
+        let card = ProjectCard {
+            number: 1,
+            name: "p".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: Vec::new(),
+            docs: Vec::new(),
+        };
+        let owner = |project, kind, data| draft_in(project, kind, Role::Owner, None, data);
+        let switched = owner("p", SWITCHED, json!({"system": "web"}));
+        core.record(registration_event(
+            &Registration { card, package },
+            switched.who.clone(),
+        )?)?;
+        core.record(switched)?;
+        for name in ["a", "b"] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "h".into(),
+                login: name.into(),
+                device: "d1".into(),
+            }))?;
+        }
+        let listing = json!({"connections": ["a", "b"], "primary": "b"});
+        core.record(owner("p", CONNECTIONS_SET, listing))?;
+        let set = json!({"system": "web", "action": action});
+        core.record(owner(KAPEL_WIDE, "system_usage_action_set", set))?;
+        Ok(())
+    }
+
+    fn read(core: &mut Core, connection: &str, percent: u32) -> R {
+        let data = json!({"connection": connection, "kind": "five_hour", "resets_at": 100, "percent": percent});
+        core.record(draft_in("p", "rate_limit", Role::Program, None, data))?;
+        Ok(())
+    }
+
+    /// The connection of each waiting item, after checking its title and id.
+    fn named(core: &Core, happens: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        for item in waiting(core) {
+            let rest = item.id.strip_prefix("usage-p-").unwrap_or_default();
+            let name = rest.split_once('-').map_or("", |(name, _)| name);
+            let title = format!("Usage of connection {name} reached the threshold: {happens}");
+            assert_eq!(item.title, title, "{}", item.id);
+            names.push(name.to_string());
+        }
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn listed_connections_are_named_and_followed_by_their_own_readings() -> R {
+        let hand_over = "work goes to another connection, or waits when none is free";
+        let table: [(&str, &str, &[&str], &[&str]); 2] = [
+            ("hand_over", hand_over, &["a", "b"], &["a"]),
+            ("stop", "no new work is given out", &["b"], &[]),
+        ];
+        for (action, happens, raised, left) in table {
+            let (_dir, mut core) = open(action)?;
+            listed(&mut core, action)?;
+            sync(&mut core, "p", 10, 100)?;
+            assert!(waiting(&core).is_empty());
+            read(&mut core, "a", 99)?;
+            read(&mut core, "b", 100)?;
+            sync(&mut core, "p", 10, 0)?;
+            sync(&mut core, "p", 10, 0)?;
+            assert_eq!(named(&core, happens), raised);
+            read(&mut core, "b", 3)?;
+            sync(&mut core, "p", 10, 100)?;
+            assert_eq!(named(&core, happens), left);
+            read(&mut core, "b", 99)?;
+            sync(&mut core, "p", 10, 0)?;
+            assert_eq!(named(&core, happens), raised);
+        }
         Ok(())
     }
 }
