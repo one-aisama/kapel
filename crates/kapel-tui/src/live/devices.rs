@@ -38,11 +38,11 @@ fn device(row: DeviceRow) -> DeviceInfo {
         address: String::new(),
         user: String::new(),
         key_path: String::new(),
-        busy: 0,
-        slots: 0,
-        mem_used_gb: 0,
-        mem_total_gb: 0,
-        cpu_percent: 0,
+        busy: None,
+        slots: None,
+        mem_used_gb: None,
+        mem_total_gb: None,
+        cpu_percent: None,
         programs: Vec::new(),
         projects: Vec::new(),
     }
@@ -130,10 +130,10 @@ impl DeviceSource for Live {
         }
     }
 
-    fn withdraw_device(&mut self, name: &str) -> Result<usize, Refusal> {
+    fn withdraw_device(&mut self, name: &str) -> Result<Option<usize>, Refusal> {
         let device = name.to_owned();
         // The link does not carry the number of jobs moved off the device.
-        self.act(&Action::WithdrawDevice { device }).map(|()| 0)
+        self.act(&Action::WithdrawDevice { device }).map(|()| None)
     }
 }
 
@@ -247,8 +247,10 @@ mod tests {
         let devices = source.devices();
         let shown: Vec<_> = devices.iter().map(|d| (d.name.as_str(), d.withdrawn)).collect();
         assert_eq!(shown, [("a", false), ("b", true)]);
-        assert!(devices.iter().all(|d| d.os.is_empty() && d.slots == 0));
-        assert_eq!(source.withdraw_device("a"), Ok(0));
+        assert!(devices.iter().all(|d| d.os.is_empty() && d.busy.or(d.slots).is_none()));
+        let memory = |d: &DeviceInfo| d.mem_used_gb.or(d.mem_total_gb).or(d.cpu_percent);
+        assert!(devices.iter().all(|d| memory(d).is_none()));
+        assert_eq!(source.withdraw_device("a"), Ok(None));
         let device = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::WithdrawDevice { device }]);
     }
