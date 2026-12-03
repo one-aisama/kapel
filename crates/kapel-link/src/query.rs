@@ -33,6 +33,9 @@ pub enum Query {
     Devices,
     Connections,
     Systems,
+    System {
+        name: String,
+    },
     Notifications,
     Settings,
     NewProjectChoices,
@@ -69,6 +72,7 @@ mod tests {
             Query::Devices,
             Query::Connections,
             Query::Systems,
+            Query::System { name: "s".to_string() },
             Query::Notifications,
             Query::Settings,
             Query::NewProjectChoices,

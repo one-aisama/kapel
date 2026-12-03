@@ -1,8 +1,21 @@
 //! The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133).
 
+use crate::fastchecks::{FastChecks, check_fast};
 use kapel_merge::ownerno::NoOnStable;
 use kapel_sessions::Effort;
 use serde::Deserialize;
+
+/// The names of a step list's name, command and timeout fields, as a refusal shows them.
+macro_rules! step_fields {
+    ($list:literal) => {
+        [
+            concat!($list, ".name"),
+            concat!($list, ".run"),
+            concat!($list, ".timeout"),
+        ]
+    };
+}
+pub(crate) use step_fields;
 
 /// The run settings of a project, as written in .kapel/project.toml.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -25,6 +38,8 @@ pub struct LocalProject {
     /// The `[[gate]]` steps; none when the key is absent.
     #[serde(default)]
     pub gate: Vec<GateStep>,
+    /// The `[fast]` table; no fast checks when absent (R-053).
+    pub fast: Option<FastChecks>,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -43,6 +58,8 @@ impl LocalProject {
 pub struct GateStep {
     pub name: String,
     pub run: String,
+    /// A command that prints one test name per line; `run` then holds `{tests}` (R-071).
+    pub list: Option<String>,
     #[serde(default)]
     pub heavy: bool,
     /// The step may run on a Windows device, which has no sandbox.
@@ -171,7 +188,10 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
     if project.required_systems.is_empty() {
         return refuse("required_systems", "is empty");
     }
-    check_steps(&project.gate)
+    if let Some(fast) = &project.fast {
+        check_fast(fast)?;
+    }
+    check_steps(step_fields!("gate"), &project.gate)
 }
 
 fn check_code_rules(project: &LocalProject) -> Result<(), ProjectFileError> {
@@ -204,7 +224,7 @@ fn check_code_rules(project: &LocalProject) -> Result<(), ProjectFileError> {
     Ok(())
 }
 
-fn check_steps(steps: &[GateStep]) -> Result<(), ProjectFileError> {
+pub(crate) fn check_steps([name, run, timeout]: [&'static str; 3], steps: &[GateStep]) -> Result<(), ProjectFileError> {
     let refuse = |field, step, problem| {
         Err(ProjectFileError::Value {
             field,
@@ -215,17 +235,22 @@ fn check_steps(steps: &[GateStep]) -> Result<(), ProjectFileError> {
     let mut names = std::collections::HashSet::new();
     for (index, step) in steps.iter().enumerate() {
         if step.name.trim().is_empty() {
-            return refuse("gate.name", StepRef::Position(index + 1), "is blank");
+            return refuse(name, StepRef::Position(index + 1), "is blank");
         }
         let named = || StepRef::Name(step.name.clone());
         if step.run.trim().is_empty() {
-            return refuse("gate.run", named(), "is blank");
+            return refuse(run, named(), "is blank");
+        }
+        match (&step.list, step.run.contains("{tests}")) {
+            (Some(_), false) => return refuse(run, named(), "lacks {tests}, which a step with list needs"),
+            (None, true) => return refuse(run, named(), "holds {tests}, which needs a step with list"),
+            _ => {}
         }
         if !names.insert(&step.name) {
-            return refuse("gate.name", named(), "is used by two steps");
+            return refuse(name, named(), "is used by two steps");
         }
         if step.timeout == 0 {
-            return refuse("gate.timeout", named(), "is 0");
+            return refuse(timeout, named(), "is 0");
         }
     }
     Ok(())
@@ -276,6 +301,7 @@ effort = "high"
         let step = |name: &str, run: &str, heavy, timeout| GateStep {
             name: name.into(),
             run: run.into(),
+            list: None,
             heavy,
             windows: false,
             timeout,
@@ -299,6 +325,7 @@ effort = "high"
                 step("fmt", "cargo fmt --check", false, 60),
                 step("test", "cargo test", true, 600),
             ],
+            fast: None,
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),
@@ -395,6 +422,35 @@ effort = "high"
         assert_eq!(marks(&set)?, [false, true]);
         refused("heavy = true", "windows = \"yes\"", "expected a boolean");
         Ok(())
+    }
+
+    #[test]
+    fn list_is_read_when_the_run_holds_the_placeholder() -> Result<(), ProjectFileError> {
+        let set = FULL.replacen(
+            "run = \"cargo test\"",
+            "run = \"cargo test {tests}\"\nlist = \"list-tests\"",
+            1,
+        );
+        let lists: Vec<_> = parse_project(&set)?.gate.into_iter().map(|step| step.list).collect();
+        assert_eq!(lists, [None, Some("list-tests".to_owned())]);
+        Ok(())
+    }
+
+    #[test]
+    fn list_and_placeholder_without_each_other_are_refused() {
+        for (to, problem) in [
+            (
+                "run = \"cargo test\"\nlist = \"list-tests\"",
+                "lacks {tests}, which a step with list needs",
+            ),
+            (
+                "run = \"cargo test {tests}\"",
+                "holds {tests}, which needs a step with list",
+            ),
+        ] {
+            let message = format!(": gate.run (step \"test\"): {problem}");
+            refused("run = \"cargo test\"", to, &message);
+        }
     }
 
     #[test]

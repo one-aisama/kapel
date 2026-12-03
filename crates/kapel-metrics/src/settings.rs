@@ -15,6 +15,12 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("merge_window", 4),
     // Red attempts after which a unit is cut finer (placeholder, refinable by metrics).
     ("stuck_red_attempts", 3),
+    // Cuts of a unit in a row after which it is stuck (R-048).
+    ("cuts_before_stuck", 2),
+    // Red attempts in a row on the same failed steps, after a cut, that count as no movement (R-048).
+    ("no_movement_attempts", 3),
+    // Ended waves in a row that list an item as open after which it is recorded as stalled (R-043).
+    ("stalled_waves", 2),
     // Plan volatility share in percent that raises a signal (placeholder, refinable by metrics).
     ("plan_volatility_percent", 50),
     // Appeals to the owner per day that raise a signal (placeholder, refinable by metrics).
@@ -41,6 +47,20 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("device_min_free_memory_mb", 512),
     // Retries of a line lost with its device before the unit goes to the center (placeholder, refinable by metrics).
     ("device_loss_retries", 2),
+    // Longest file a session may read whole (placeholder, refinable by metrics).
+    ("read_limit_lines", 400),
+    // Seconds between two checks of the card of a device in the pool (R-062).
+    ("device_check_secs", 3600),
+    // Seconds before a failed removal of the folders of a unit is tried again (placeholder, refinable by metrics).
+    ("unit_folder_retry_secs", 300),
+    // Most sub-centers working at once (R-016).
+    ("max_subcenters", 2),
+    // Line runs after which a sub-center ends with its report (R-016).
+    ("subcenter_line_cap", 15),
+    // Seconds the prompt cache of a waiting session lives before it expires (R-091).
+    ("cache_ttl_secs", 3600),
+    // Identical recorded answers of the center to one signal kind that make it a script (R-091).
+    ("script_after_repeats", 3),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
@@ -280,10 +300,15 @@ mod tests {
             ("short_run_seconds", 120),
             ("merge_window", 4),
             ("stuck_red_attempts", 3),
+            ("cuts_before_stuck", 2),
+            ("no_movement_attempts", 3),
+            ("stalled_waves", 2),
             ("plan_volatility_percent", 50),
             ("owner_appeal_per_day", 20),
             ("unused_build_days", 7),
             ("gate_check_timeout_secs", 600),
+            ("read_limit_lines", 400),
+            ("unit_folder_retry_secs", 300),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
@@ -331,6 +356,21 @@ mod tests {
             assert_eq!(s.get(name), Some(value + 1), "{name}");
         }
         assert_eq!(s.history().len(), want.len());
+    }
+
+    #[test]
+    fn subcenter_wake_and_script_defaults() {
+        let want = [
+            ("max_subcenters", 2),
+            ("subcenter_line_cap", 15),
+            ("cache_ttl_secs", 3600),
+            ("script_after_repeats", 3),
+        ];
+        let s = Settings::default();
+        for (name, value) in want {
+            assert_eq!(Settings::default_of(name), Some(value), "{name}");
+            assert_eq!(s.get(name), Some(value), "{name}");
+        }
     }
 
     #[test]

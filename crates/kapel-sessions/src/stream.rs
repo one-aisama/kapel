@@ -70,10 +70,14 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             kind,
             status,
             resets_at,
+            utilization_percent,
         }) => {
             let mut data = json!({"kind": kind, "status": status});
             if let (Some(t), Some(o)) = (resets_at, data.as_object_mut()) {
                 o.insert("resets_at".into(), json!(t));
+            }
+            if let (Some(p), Some(o)) = (utilization_percent, data.as_object_mut()) {
+                o.insert("percent".into(), json!(p));
             }
             vec![ev("rate_limit", data)]
         }
@@ -120,7 +124,7 @@ pub(crate) fn new_event(rec: &SessionRecord, project: &str, kind: &str, data: Va
         who: Who {
             role: rec.role,
             session: Some(rec.number.clone()),
-            env: None,
+            env: Some(EnvValue::Value(crate::HARNESS.into())),
             model: Some(EnvValue::Value(rec.model.clone())),
         },
         device: rec.device.clone(),
@@ -207,6 +211,7 @@ pub(crate) mod tests {
             assert_eq!(events.len(), 2);
             for e in &events {
                 assert_eq!(e.data.get("connection").and_then(Value::as_str), connection);
+                assert_eq!(e.who.env, Some(EnvValue::Value("claude-code".into())));
             }
         }
     }
@@ -278,6 +283,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn rate_limit_carries_the_percent_only_when_known() {
+        let evs = kinds(&[
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "utilization": 0.98}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 0.11}}}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}),
+        ]);
+        assert_eq!(evs.len(), 3);
+        assert_eq!(evs[0].data["percent"], 98);
+        assert_eq!(evs[1].data["percent"], 11);
+        assert_eq!(evs[2].data.get("percent"), None);
+    }
+
+    #[test]
     fn tool_input_values_never_reach_events() -> Result<(), serde_json::Error> {
         let all = kinds(&[req("can_use_tool", json!({"command": "SECRET-VALUE"}))]);
         assert!(!serde_json::to_string(&all.iter().map(|e| &e.data).collect::<Vec<_>>())?.contains("SECRET-VALUE"));
@@ -298,7 +316,7 @@ pub(crate) mod tests {
             (9, "proj", "session_result")
         );
         assert_eq!(e.package_version.as_deref(), Some("1.2"));
-        assert_eq!(e.who.env, None);
+        assert_eq!(e.who.env, Some(EnvValue::Value("claude-code".into())));
         assert_eq!(e.data.as_ref().map(|d| d["subtype"].clone()), Some(json!("success")));
         assert_eq!(e.data.as_ref().map(|d| d["session"].clone()), Some(json!("S-1")));
         assert_eq!(e.device.as_deref(), Some("dev-a"));

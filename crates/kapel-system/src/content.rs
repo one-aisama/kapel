@@ -1,6 +1,7 @@
 //! Harness-neutral content of a system: parts, hooks and the moments they run at.
 
 use kapel_env::class::{Class, Topic};
+use kapel_model::Role;
 use serde::{Deserialize, Serialize};
 
 /// One element of a system. A sequence of steps is a `Vec<Part>`; its order is the sequence.
@@ -12,9 +13,12 @@ pub struct Part {
     /// Where the element is stored.
     pub location: String,
     pub body: String,
+    /// The role variants the part belongs to; empty means every role (R-013).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<Role>,
 }
 
-/// The first blank required field of a part.
+/// The first refused field of a part.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartError {
@@ -22,17 +26,21 @@ pub struct PartError {
 }
 
 impl Part {
-    /// Refuses a blank id, description or location. The body is the caller's concern.
+    /// Refuses a blank id, description or location, and a role without a variant.
+    /// The body is the caller's concern.
     pub fn check(&self) -> Result<(), PartError> {
         let required = [
             ("id", &self.id),
             ("description", &self.description),
             ("location", &self.location),
         ];
-        match required.iter().find(|(_, value)| value.trim().is_empty()) {
-            Some((field, _)) => Err(PartError { field: (*field).into() }),
-            None => Ok(()),
+        if let Some((field, _)) = required.iter().find(|(_, value)| value.trim().is_empty()) {
+            return Err(PartError { field: (*field).into() });
         }
+        if self.roles.iter().any(|r| matches!(r, Role::Program | Role::Owner)) {
+            return Err(PartError { field: "roles".into() });
+        }
+        Ok(())
     }
 }
 
@@ -78,6 +86,7 @@ mod tests {
                 description: "Formats changed files".into(),
                 location: "hooks/format".into(),
                 body: "fmt".into(),
+                roles: Vec::new(),
             },
             moment: Moment::AfterAction,
             action: ActionKind::ChangeFile,
@@ -107,6 +116,14 @@ mod tests {
             value.as_object_mut().unwrap().remove(field);
             assert!(serde_json::from_value::<Hook>(value).is_err(), "{field}");
         }
+    }
+
+    #[test]
+    fn part_without_roles_parses_and_serializes_unchanged() {
+        let old = r#"{"id":"a","description":"d","location":"l","body":"b"}"#;
+        let part: Part = serde_json::from_str(old).unwrap();
+        assert!(part.roles.is_empty());
+        assert_eq!(serde_json::to_string(&part).unwrap(), old);
     }
 
     #[test]

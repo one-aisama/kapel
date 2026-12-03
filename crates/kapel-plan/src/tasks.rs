@@ -17,7 +17,7 @@ pub enum TaskState {
     },
     /// Ready, but the cap on ready units is reached; it still claims its files.
     WaitsForCapacity,
-    /// Past `InList` and not final; `Stuck`, `RolledBack` and `Merged` count as active (chosen: they still need attention or a final status).
+    /// Past `InList` and `WaitsSlot` and not final; `Stuck`, `RolledBack` and `Merged` count as active (chosen: they still need attention or a final status).
     Active,
     /// `Done` or `Dropped`.
     Final,
@@ -33,7 +33,7 @@ fn holds_files(s: UnitStatus) -> bool {
     matches!(s, UnitStatus::Running | UnitStatus::AtGate | UnitStatus::InMergeQueue)
 }
 
-/// Task list in plan file order; a unit missing from `statuses` is `InList`.
+/// Task list in plan file order; a unit missing from `statuses` is `InList`, and `WaitsSlot` counts like `InList`.
 /// Of two ready units sharing a file the earlier one is `Ready`, the later waits for a place.
 /// `limit` caps `Ready` entries; the extra ones become `WaitsForCapacity` and still claim their files.
 pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>, limit: Option<usize>) -> Vec<TaskEntry> {
@@ -49,7 +49,7 @@ pub fn task_list(plan: &PlanFile, statuses: &HashMap<String, UnitStatus>, limit:
     for u in &plan.units {
         let state = match status(&u.id) {
             UnitStatus::Done | UnitStatus::Dropped => TaskState::Final,
-            UnitStatus::InList => {
+            UnitStatus::InList | UnitStatus::WaitsSlot => {
                 let deps = u.deps.iter();
                 let open: Vec<String> = deps.filter(|d| status(d) != UnitStatus::Done).cloned().collect();
                 let clash = u.files.iter().find_map(|f| {
@@ -112,6 +112,7 @@ mod tests {
             cut: CutKind::Vertical,
             contract: None,
             size_limit: None,
+            needs: None,
         }
     }
 
@@ -234,6 +235,30 @@ mod tests {
         let units = vec![unit("U-1", &["U-9"], &["a"]), unit("U-2", &[], &["a"])];
         let got = states(units, &[]);
         assert_eq!(got, [TaskState::BlockedByDeps(vec!["U-9".into()]), TaskState::Ready]);
+    }
+
+    #[test]
+    fn waits_slot_unit_is_ready_when_free_and_claims_only_as_ready() {
+        let st = [("U-1", UnitStatus::WaitsSlot)];
+        let pair = || vec![unit("U-1", &[], &["a"]), unit("U-2", &[], &["a"])];
+        let held = TaskState::WaitsForPlace {
+            file: "a".into(),
+            held_by: "U-1".into(),
+        };
+        assert_eq!(states(pair(), &st), [TaskState::Ready, held.clone()]);
+        let got = states_with(pair(), &st, Some(0));
+        assert_eq!(got, [TaskState::WaitsForCapacity, held]);
+        // Blocked by a dependency, it claims no file.
+        let units = vec![unit("U-1", &["U-9"], &["a"]), unit("U-2", &[], &["a"])];
+        let got = states(units, &st);
+        assert_eq!(got, [TaskState::BlockedByDeps(vec!["U-9".into()]), TaskState::Ready]);
+        // An earlier ready unit holds the file first: it holds no claim before its turn.
+        let got = states(pair(), &[("U-2", UnitStatus::WaitsSlot)]);
+        let held = TaskState::WaitsForPlace {
+            file: "a".into(),
+            held_by: "U-1".into(),
+        };
+        assert_eq!(got, [TaskState::Ready, held]);
     }
 
     #[test]

@@ -45,6 +45,19 @@ impl Error for UnitDiffError {}
 /// The fork commit of `base` (the main branch commit) and `tip` (the unit commit), and the diff
 /// from it to `tip`, so later commits of the main branch are no part of it.
 pub fn read_unit_diff(repo: &Path, base: &str, tip: &str) -> Result<(String, Vec<FileDiff>), UnitDiffError> {
+    let (fork, raw) = fork_diff(repo, base, tip)?;
+    let diff = parse_diff_bytes(&raw).map_err(UnitDiffError::Diff)?;
+    Ok((fork, diff))
+}
+
+/// The unified diff [`read_unit_diff`] parses, as git prints it; bytes that are not UTF-8 are replaced.
+pub fn read_unit_raw_diff(repo: &Path, base: &str, tip: &str) -> Result<String, UnitDiffError> {
+    let (_, raw) = fork_diff(repo, base, tip)?;
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
+/// The fork commit of `base` and `tip`, and the bytes of the diff from it to `tip`.
+fn fork_diff(repo: &Path, base: &str, tip: &str) -> Result<(String, Vec<u8>), UnitDiffError> {
     for revision in [base, tip] {
         if revision.is_empty() || revision.starts_with('-') {
             return Err(UnitDiffError::BadRevision(revision.to_string()));
@@ -69,8 +82,7 @@ pub fn read_unit_diff(repo: &Path, base: &str, tip: &str) -> Result<(String, Vec
             "--",
         ],
     )?;
-    let diff = parse_diff_bytes(&raw).map_err(UnitDiffError::Diff)?;
-    Ok((fork.to_string(), diff))
+    Ok((fork.to_string(), raw))
 }
 
 /// The diff of a unit and its touched Rust files, before (at the fork) and after (at the tip).

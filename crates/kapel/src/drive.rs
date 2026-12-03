@@ -83,20 +83,34 @@ pub trait Feed: Send {
 pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>;
 
 /// The environment check and what it answered last.
-struct EnvGate {
+pub(crate) struct EnvGate {
     check: EnvCheck,
     /// The device the check looks at, as its events name it.
     device: String,
-    withheld: bool,
+    pub(crate) withheld: bool,
     /// Package version and data of the withheld answer that is already in the journal.
     recorded: Option<(Option<String>, Option<Value>)>,
 }
 
 impl EnvGate {
+    pub(crate) fn new(device: &str, check: EnvCheck) -> Self {
+        Self {
+            check,
+            device: device.to_string(),
+            withheld: false,
+            recorded: None,
+        }
+    }
+
     /// Asks the check and records a new withheld answer, with an inbox item of `project` when only the owner can
     /// repair the package (R-017); true when the version is the expected one, and then such items are withdrawn.
     fn pass(&mut self, core: &mut Core, project: &str) -> bool {
         let answer = (self.check)();
+        self.settle(core, project, answer)
+    }
+
+    /// [`EnvGate::pass`] for an answer already at hand.
+    pub(crate) fn settle(&mut self, core: &mut Core, project: &str, answer: Option<Event>) -> bool {
         self.withheld = answer.is_some();
         let Some(event) = answer else {
             self.recorded = None;
@@ -168,7 +182,12 @@ fn withdraw_items(core: &mut Core, project: &str, device: &str) {
 
 /// Drives the build loop of one project, one scheduled turn at a time.
 pub struct Driver {
+    /// The view of `base` the loop builds from.
     plan: PlanFile,
+    /// The plan as loaded; every view is computed from it and the journal (R-031).
+    base: PlanFile,
+    /// The requirement ids as loaded.
+    requirements: Vec<String>,
     project: String,
     inputs: GiveOutInputs,
     settings: Settings,
@@ -213,6 +232,8 @@ impl Driver {
         feed: Box<dyn Feed>,
     ) -> Self {
         Self {
+            base: plan.clone(),
+            requirements: inputs.known_requirements.clone(),
             plan,
             project,
             inputs,
@@ -238,12 +259,7 @@ impl Driver {
 
     /// Has the environment package version on `device` checked before a unit can be given out (R-083, R-037).
     pub fn with_env_check(mut self, device: &str, check: EnvCheck) -> Self {
-        self.env = Some(EnvGate {
-            check,
-            device: device.to_string(),
-            withheld: false,
-            recorded: None,
-        });
+        self.env = Some(EnvGate::new(device, check));
         self
     }
 
@@ -375,13 +391,30 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let signals = self.feed.signals(core);
-        let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
+        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
+        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
+            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
+        }
+        self.inputs.known_requirements = view.linked;
+        let mut cut = view.plan;
+        // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
+        loop {
+            let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+            if fixed == cut {
+                break;
+            }
+            cut = fixed;
+        }
         if cut != self.plan {
             self.executor.replan(&cut);
             self.feed.replan(&cut);
             self.plan = cut;
             self.unchanged = None;
         }
+        if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
+            eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
+        }
+        crate::wavekeeper::keep(core, &self.project, &self.plan);
         self.inputs.base_tip = self.feed.base_tip();
         let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         if let Some(env) = &mut self.env

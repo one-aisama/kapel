@@ -16,11 +16,12 @@ pub enum ViewSection {
     Rules,
     Checks,
     Documentation,
+    CodeMap,
 }
 
 impl ViewSection {
     /// Every section, in display order.
-    pub const ALL: [ViewSection; 8] = [
+    pub const ALL: [ViewSection; 9] = [
         Self::LogicAndSequence,
         Self::Utilities,
         Self::GuardsAndHooks,
@@ -29,6 +30,7 @@ impl ViewSection {
         Self::Rules,
         Self::Checks,
         Self::Documentation,
+        Self::CodeMap,
     ];
 
     /// The English title of the section.
@@ -42,6 +44,7 @@ impl ViewSection {
             Self::Rules => "Rules",
             Self::Checks => "Checks",
             Self::Documentation => "Documentation",
+            Self::CodeMap => "Code map",
         }
     }
 }
@@ -63,7 +66,23 @@ fn item(id: &str, description: &str, location: &str) -> Item {
 }
 
 fn from_part(part: &Part) -> Item {
-    item(&part.id, &part.description, &part.location)
+    item(&part.id, &described(part), &part.location)
+}
+
+/// The description of a part, followed by its role variants when it has any (R-013).
+fn described(part: &Part) -> String {
+    if part.roles.is_empty() {
+        return part.description.clone();
+    }
+    let roles: Vec<_> = part.roles.iter().map(|role| role.label()).collect();
+    format!("{} [{}]", part.description, roles.join(", "))
+}
+
+/// The package docs that are the code map, or all the others (R-084).
+fn docs(system: &System, code_map: bool) -> Vec<Item> {
+    let docs = system.package.docs.iter();
+    let chosen = docs.filter(|d| (d.id == "code-map") == code_map);
+    chosen.map(|d| item(&d.id, &d.id, &d.path)).collect()
 }
 
 /// An item with " (off)" appended to the description of a switched-off element.
@@ -97,14 +116,12 @@ pub fn items(system: &System, section: ViewSection) -> Vec<Item> {
             let hooks = system
                 .hooks
                 .iter()
-                .map(|h| switchable(&h.part.id, &h.part.description, &h.part.location, h.enabled));
+                .map(|h| switchable(&h.part.id, &described(&h.part), &h.part.location, h.enabled));
             elements(system, ElementKind::Guard).chain(hooks).collect()
         }
         ViewSection::Checks => elements(system, ElementKind::Check).collect(),
-        ViewSection::Documentation => {
-            let docs = system.package.docs.iter();
-            docs.map(|d| item(&d.id, &d.id, &d.path)).collect()
-        }
+        ViewSection::Documentation => docs(system, false),
+        ViewSection::CodeMap => docs(system, true),
     }
 }
 
@@ -115,6 +132,7 @@ mod tests {
     use crate::store::tests::system;
     use kapel_env::class::{Class, Element, Topic};
     use kapel_env::package::DocEntry;
+    use kapel_model::Role;
 
     const PACKAGE_SECTIONS: [ViewSection; 3] = [
         ViewSection::GuardsAndHooks,
@@ -209,6 +227,7 @@ mod tests {
             description: format!("about {id}"),
             location: format!("at/{id}"),
             body: "b".into(),
+            roles: Vec::new(),
         }
     }
 
@@ -238,6 +257,36 @@ mod tests {
         for (section, expected) in expected {
             assert_eq!(items(&web, section), expected, "{}", section.label());
         }
+    }
+
+    #[test]
+    fn the_code_map_is_listed_apart_from_the_other_docs() {
+        let mut web = system("web");
+        web.package.docs = vec![doc("guide"), doc("code-map"), doc("api")];
+        let others = [
+            item("guide", "guide", "docs/guide.md"),
+            item("api", "api", "docs/api.md"),
+        ];
+        let map = [item("code-map", "code-map", "docs/code-map.md")];
+        assert_eq!(items(&web, ViewSection::Documentation), others);
+        assert_eq!(items(&web, ViewSection::CodeMap), map);
+    }
+
+    #[test]
+    fn role_variants_follow_the_description_of_a_part_and_a_hook() {
+        let mut web = system("web");
+        let mut rule = part("english");
+        rule.roles = vec![Role::Center];
+        web.rules = vec![rule];
+        let mut format = hook("format", false);
+        format.part.roles = vec![Role::Center, Role::Executor];
+        web.package.elements.clear();
+        web.hooks = vec![format];
+        let rules = [item("english", "about english [center]", "at/english")];
+        let described = "about format [center, executor] (off)";
+        let hooks = [item("format", described, "at/format")];
+        assert_eq!(items(&web, ViewSection::Rules), rules);
+        assert_eq!(items(&web, ViewSection::GuardsAndHooks), hooks);
     }
 
     #[test]

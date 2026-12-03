@@ -187,8 +187,11 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::{record_answer, record_item};
     use crate::testdir::TestDir;
+    use kapel_core::core::Core;
     use kapel_journal::{Event, Journal, read_all};
+    use kapel_word::{Inbox, InboxItem, Origin, WordRecorder};
     use serde_json::{Value, json};
     use std::error::Error;
 
@@ -236,7 +239,7 @@ mod tests {
     #[test]
     fn reference_values_of_the_twelve_metrics() -> Result<(), Box<dyn Error>> {
         let main = |s: &str| ev("main_state", json!({"data": {"state": s}}));
-        let release = |r: &str| ev("release", json!({"data": {"result": r}}));
+        let kind = |k: &str| ev(k, json!({}));
         let recs = written(
             "reference",
             vec![
@@ -248,16 +251,17 @@ mod tests {
                 status("at_gate"),
                 status("running"),
                 finished("green"),
+                kind("snapshot_green"),
+                kind("snapshot_red"),
                 main("green"),
-                main("red"),
-                main("green"),
-                release("ok"),
-                release("failed"),
+                kind("version_released"),
+                kind("version_released"),
+                kind("version_restored"),
                 plan("added", ""),
                 plan("added", "R-1"),
                 plan("removed", ""),
                 plan("changed", ""),
-                ev("owner_appeal", json!({})),
+                ev("inbox_item_added", json!({})),
                 ev("guard_trigger", json!({})),
             ],
         )?;
@@ -284,11 +288,36 @@ mod tests {
     }
 
     #[test]
+    fn an_inbox_item_is_one_appeal_and_its_answer_is_none() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("metricsreport", "appeal")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let options = vec!["a".to_string(), "b".to_string()];
+        let item = InboxItem::question("q", "p", "Which?", "U-1", options, 0, Some("U-1".into()));
+        let item = item.map_err(|e| format!("{e:?}"))?;
+        record_item(&mut core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut words = WordRecorder::new();
+        let answer = inbox.answer("q", origin, Some(0), "a".into(), 5, None, None, &mut words);
+        record_answer(&mut core, &answer.map_err(|e| format!("{e:?}"))?)?;
+        let rows = report_core(core.events_after(0), u64::MAX, 3600, ALL);
+        assert_eq!(value(&rows, MetricId::OwnerAppeals, ""), Some(MetricValue::Number(1.0)));
+        Ok(())
+    }
+
+    #[test]
     fn unknown_main_state_is_not_checked() -> Result<(), Box<dyn Error>> {
         let main = |s: &str| ev("main_state", json!({"data": {"state": s}}));
         let recs = written("unknown", vec![main("green"), main("unknown")])?;
         let now = recs.last().map_or(0, Recorded::at_ms) + 1000;
         let rows = report_core(&recs, now, 3600, ALL);
+        assert_eq!(
+            value(&rows, MetricId::MainGreenShare, ""),
+            Some(MetricValue::NotChecked)
+        );
+        let merges = written("merges", vec![ev("main_move_started", json!({}))])?;
+        let rows = report_core(&merges, 1000, 3600, ALL);
         assert_eq!(
             value(&rows, MetricId::MainGreenShare, ""),
             Some(MetricValue::NotChecked)

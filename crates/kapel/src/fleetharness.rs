@@ -68,18 +68,6 @@ impl FleetHarness {
         }
     }
 
-    /// Makes the reviewer's clone at the tip of the unit branch of the core repository and starts it there.
-    fn launch_review(&mut self, started: &Started, unit: String) -> Result<(), String> {
-        // A number is launched once, also when the launch fails.
-        drop(self.local.take_asked(&started.record.number));
-        let repo = &self.local.parts().repo;
-        let branch = format!("unit/{unit}");
-        let tip = unitdirs::main_tip(repo, &branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
-        let folder = Path::new(&started.record.folder);
-        create_unit_folder(repo, folder, &unit, &tip).map_err(|error| error.to_string())?;
-        self.local.start_in(started, unit, folder, reviewer_rules())
-    }
-
     /// Starts an executor on the ssh device it was placed on, or on this one.
     fn launch_placed(&mut self, started: &Started, remote: Option<&RemoteRepo>) -> Result<(), String> {
         let Some(remote) = remote else {
@@ -94,9 +82,23 @@ impl FleetHarness {
     }
 }
 
+/// Makes the reviewer's clone at the tip of the unit branch of the core repository and starts it there.
+pub(crate) fn launch_review(local: &LocalHarness, started: &Started, unit: String) -> Result<(), String> {
+    let repo = &local.parts().repo;
+    let branch = format!("unit/{unit}");
+    let tip = unitdirs::main_tip(repo, &branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
+    let folder = Path::new(&started.record.folder);
+    create_unit_folder(repo, folder, &unit, &tip).map_err(|error| error.to_string())?;
+    local.start_in(started, unit, folder, reviewer_rules())
+}
+
 impl Harness for FleetHarness {
     fn unit_system(&mut self, system: Option<String>) {
         self.local.unit_system(system);
+    }
+
+    fn role_model(&mut self, model: Option<String>) {
+        self.local.role_model(model);
     }
 
     fn replan(&mut self, plan: &PlanFile) {
@@ -129,7 +131,9 @@ impl Harness for FleetHarness {
     fn launch(&mut self, started: &Started) -> Result<(), String> {
         let number = &started.record.number;
         if let Some(unit) = self.reviews.remove(number) {
-            return self.launch_review(started, unit);
+            // A number is launched once, also when the launch fails.
+            drop(self.local.take_asked(number));
+            return launch_review(&self.local, started, unit);
         }
         let Some((unit, remote)) = self.placed.remove(number) else {
             return self.local.launch(started);

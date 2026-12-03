@@ -16,13 +16,20 @@ pub struct FullRuns {
     pub merged: Vec<Merge>,
     pub awaiting: Vec<Merge>,
     pub last_green_head: Option<String>,
-    pub since_green: Vec<Merge>,
+    /// The merges since the last green snapshot without the rolled-back ones and their reverts; each
+    /// with the guilty merge commits it holds that were reverted after it, in the order of the reverts.
+    pub since_green: Vec<(Merge, Vec<String>)>,
     pub open_red: Option<Event>,
+    /// The heads of the red snapshots that did not reproduce: each head is let through only once.
+    pub unreproduced: Vec<String>,
+    /// The commit of the newest main move that did not fail, a revert merge of a rollback included.
+    pub newest_move: Option<String>,
 }
 
-/// Folds the journal into the merges and the state of the full runs.
+/// Folds the project's events of the journal into its merges and the state of its full runs.
 pub fn fold(core: &Core, project: &str) -> FullRuns {
-    let events: Vec<&Event> = core.events_after(0).iter().map(|r| r.event()).collect();
+    let all = core.events_after(0).iter().map(|r| r.event());
+    let events: Vec<&Event> = all.filter(|e| e.project == project).collect();
     let after = |at: usize, kind: &str, key: &str, want: &Value| {
         let named = |e: &&Event| e.kind == kind && e.data.as_ref().is_some_and(|d| &d[key] == want);
         events[at + 1..].iter().any(named)
@@ -34,13 +41,18 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
         let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
         if event.kind == "main_move_started" && !after(at, "main_move_failed", "new", &data["new"]) {
             let units = data["units"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            out.newest_move = Some(text("new"));
             out.merged
                 .extend(units.map(|unit| (unit.to_string(), text("new"), text("old"))));
         }
         if event.kind == "snapshot_green" {
             out.last_green_head = event.commit.clone();
         }
-        if event.kind == "snapshot_red" && !after(at, "unit_rolled_back", "snapshot", &data["number"]) {
+        if event.kind == "snapshot_unreproduced" {
+            out.unreproduced.push(text("head"));
+        }
+        let resolved = |kind: &str| after(at, kind, "snapshot", &data["number"]);
+        if event.kind == "snapshot_red" && !resolved("unit_rolled_back") && !resolved("snapshot_unreproduced") {
             unresolved.extend(data["units"].as_array().into_iter().flatten().cloned());
             out.open_red = Some((*event).clone());
         }
@@ -53,8 +65,37 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
         .last_green_head
         .as_ref()
         .and_then(|head| out.merged.iter().rposition(|m| &m.1 == head));
-    out.since_green = out.merged[green_at.map_or(0, |at| at + 1)..].to_vec();
+    out.since_green = standing(&out.merged, &events, green_at.map_or(0, |at| at + 1));
     out
+}
+
+/// The merges from `from` on that no rollback took out, each with the reverts its tree still lacks (R-079).
+fn standing(merged: &[Merge], events: &[&Event], from: usize) -> Vec<(Merge, Vec<String>)> {
+    let back = events.iter().filter(|e| e.kind == "unit_rolled_back");
+    let rolled: Vec<&str> = back.filter_map(|e| e.unit.as_deref()).collect();
+    // The rolled-back unit whose revert the merge of `unit` is.
+    let reverted = |unit: &str| {
+        let guilty = unit.strip_suffix("-rollback")?;
+        rolled.iter().copied().find(|unit| *unit == guilty)
+    };
+    // The places of each guilty merge and of its revert merge.
+    let spans: Vec<(usize, usize)> = (merged.iter().enumerate())
+        .filter_map(|(to, merge)| {
+            let guilty = reverted(&merge.0)?;
+            Some((merged[..to].iter().rposition(|m| m.0 == guilty)?, to))
+        })
+        .collect();
+    let kept = |m: &Merge| !rolled.contains(&m.0.as_str()) && reverted(&m.0).is_none();
+    (merged.iter().enumerate().skip(from))
+        .filter(|(_, merge)| kept(merge))
+        .map(|(at, merge)| {
+            let lacking = spans.iter().filter(|(guilty, to)| *guilty < at && at < *to);
+            (
+                merge.clone(),
+                lacking.map(|(guilty, _)| merged[*guilty].1.clone()).collect(),
+            )
+        })
+        .collect()
 }
 
 /// The next snapshot number: the journal's largest plus one.
@@ -67,51 +108,70 @@ fn next_number(core: &Core) -> u64 {
         .map_or(1, |n| n + 1)
 }
 
-fn write(core: &mut Core, kind: &str, head: &str, data: Value) -> Result<(), CoreError> {
-    let mut event = draft_in("kapel", kind, Role::Program, None, data);
+fn write(core: &mut Core, project: &str, kind: &str, head: &str, data: Value) -> Result<(), CoreError> {
+    let mut event = draft_in(project, kind, Role::Program, None, data);
     event.commit = Some(head.to_string());
     core.record(event).map(drop)
 }
 
-pub fn snapshot_taken(core: &mut Core, head: &str, units: &[String]) -> Result<u64, CoreError> {
+pub fn snapshot_taken(core: &mut Core, project: &str, head: &str, units: &[String]) -> Result<u64, CoreError> {
     let number = next_number(core);
     let data = json!({"number": number, "head": head, "units": units});
-    write(core, "snapshot_taken", head, data).map(|()| number)
+    write(core, project, "snapshot_taken", head, data).map(|()| number)
 }
 
 pub fn snapshot_green(
     core: &mut Core,
+    project: &str,
     number: u64,
     head: &str,
     units: &[String],
     reused: bool,
 ) -> Result<(), CoreError> {
     let data = json!({"number": number, "head": head, "units": units, "reused": reused});
-    write(core, "snapshot_green", head, data)
+    write(core, project, "snapshot_green", head, data)
 }
 
-pub fn snapshot_red(core: &mut Core, number: u64, head: &str, units: &[String]) -> Result<(), CoreError> {
+pub fn snapshot_red(
+    core: &mut Core,
+    project: &str,
+    number: u64,
+    head: &str,
+    units: &[String],
+) -> Result<(), CoreError> {
     let data = json!({"number": number, "head": head, "units": units});
-    write(core, "snapshot_red", head, data)
+    write(core, project, "snapshot_red", head, data)
 }
 
-pub fn full_run_no_result(core: &mut Core, number: u64, head: &str, units: &[String]) -> Result<(), CoreError> {
+/// The bisection of the red snapshot found its whole range green: the red is resolved (R-079, R-064).
+pub fn snapshot_unreproduced(core: &mut Core, project: &str, number: u64, head: &str) -> Result<(), CoreError> {
+    let data = json!({"snapshot": number, "head": head});
+    write(core, project, "snapshot_unreproduced", head, data)
+}
+
+pub fn full_run_no_result(
+    core: &mut Core,
+    project: &str,
+    number: u64,
+    head: &str,
+    units: &[String],
+) -> Result<(), CoreError> {
     let data = json!({"number": number, "head": head, "units": units});
-    write(core, "full_run_no_result", head, data)
+    write(core, project, "full_run_no_result", head, data)
 }
 
-/// Takes ONE snapshot of all awaiting units, headed at the newest awaiting merge; nothing when none await,
+/// Takes ONE snapshot of all awaiting units, headed at the newest main move; nothing when none await,
 /// a red is open or a full run is going. The snapshot gets the journal's number and the tracker keeps it.
 pub fn take_snapshot(core: &mut Core, project: &str, tracker: &mut Tracker) -> Result<Option<u64>, CoreError> {
     let runs = fold(core, project);
-    let Some(head) = runs.awaiting.last().map(|m| m.1.clone()) else {
+    let Some(head) = runs.newest_move.filter(|_| !runs.awaiting.is_empty()) else {
         return Ok(None);
     };
     if runs.open_red.is_some() || tracker.running.is_some() {
         return Ok(None);
     }
     let merged_units: Vec<String> = runs.awaiting.into_iter().map(|m| m.0).collect();
-    let number = snapshot_taken(core, &head, &merged_units)?;
+    let number = snapshot_taken(core, project, &head, &merged_units)?;
     tracker.accumulated.clear();
     tracker.snapshots.push(Snapshot {
         number: u32::try_from(number).unwrap_or(u32::MAX),
@@ -151,6 +211,10 @@ mod tests {
         merges.iter().map(|m| m.0.as_str()).collect()
     }
 
+    fn since(runs: &FullRuns) -> Vec<&str> {
+        runs.since_green.iter().map(|(merge, _)| merge.0.as_str()).collect()
+    }
+
     #[test]
     fn failed_move_is_no_merge() -> R {
         let dir = TestDir::new("fullrun", "failed")?;
@@ -168,11 +232,11 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         merge(&mut core, "U-1", "m0", "m1")?;
         merge(&mut core, "U-2", "m1", "m2")?;
-        assert_eq!(units(&fold(&core, "kapel").since_green), ["U-1", "U-2"]);
-        snapshot_green(&mut core, 1, "m1", &["U-1".into()], false)?;
+        assert_eq!(since(&fold(&core, "kapel")), ["U-1", "U-2"]);
+        snapshot_green(&mut core, "kapel", 1, "m1", &["U-1".into()], false)?;
         let runs = fold(&core, "kapel");
         assert_eq!(runs.last_green_head.as_deref(), Some("m1"));
-        assert_eq!(units(&runs.since_green), ["U-2"]);
+        assert_eq!(since(&runs), ["U-2"]);
         Ok(())
     }
 
@@ -181,8 +245,8 @@ mod tests {
         let dir = TestDir::new("fullrun", "red")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         merge(&mut core, "U-1", "m0", "m1")?;
-        let number = snapshot_taken(&mut core, "m1", &["U-1".into()])?;
-        snapshot_red(&mut core, number, "m1", &["U-1".into()])?;
+        let number = snapshot_taken(&mut core, "kapel", "m1", &["U-1".into()])?;
+        snapshot_red(&mut core, "kapel", number, "m1", &["U-1".into()])?;
         merge(&mut core, "U-2", "m1", "m2")?;
         let open = fold(&core, "kapel").open_red.and_then(|e| e.data?["number"].as_u64());
         assert_eq!(open, Some(number));
@@ -217,10 +281,43 @@ mod tests {
         let mut tracker = Tracker::default();
         assert_eq!(take_snapshot(&mut core, "kapel", &mut tracker)?, None);
         merge(&mut core, "U-1", "m0", "m1")?;
-        snapshot_red(&mut core, 1, "m1", &["U-1".into()])?;
+        snapshot_red(&mut core, "kapel", 1, "m1", &["U-1".into()])?;
         merge(&mut core, "U-2", "m1", "m2")?;
         assert_eq!(take_snapshot(&mut core, "kapel", &mut tracker)?, None);
         assert!(tracker.snapshots.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_of_one_project_leaves_the_other_without_it() -> R {
+        let dir = TestDir::new("fullrun", "two-projects")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        for (project, unit) in [("one", "U-1"), ("two", "U-2")] {
+            let moved = json!({"units": [unit], "old": "m0", "new": "m1"});
+            core.record(draft_in(project, "main_move_started", Role::Program, None, moved))?;
+            let merged = json!({"status": UnitStatus::Merged});
+            core.record(draft_in(project, STATUS_KIND, Role::Program, Some(unit), merged))?;
+        }
+        let first = snapshot_taken(&mut core, "one", "m1", &["U-1".into()])?;
+        snapshot_red(&mut core, "one", first, "m1", &["U-1".into()])?;
+        let other = fold(&core, "two");
+        assert!(other.open_red.is_none());
+        assert_eq!(
+            (units(&other.merged), units(&other.awaiting)),
+            (vec!["U-2"], vec!["U-2"])
+        );
+        let second = take_snapshot(&mut core, "two", &mut Tracker::default())?;
+        assert_eq!(second, Some(first + 1));
+        snapshot_green(&mut core, "two", first + 1, "m1", &["U-2".into()], false)?;
+        let red = fold(&core, "one");
+        assert!(red.open_red.is_some() && red.last_green_head.is_none());
+        let failed = json!({"old": "m0", "new": "m1"});
+        core.record(draft_in("two", "main_move_failed", Role::Program, None, failed))?;
+        let rolled = json!({"snapshot": first});
+        core.record(draft_in("two", "unit_rolled_back", Role::Program, Some("U-1"), rolled))?;
+        let red = fold(&core, "one");
+        assert!(red.open_red.is_some());
+        assert_eq!(units(&red.merged), ["U-1"]);
         Ok(())
     }
 }

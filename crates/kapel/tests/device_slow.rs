@@ -90,11 +90,13 @@ fn turn(core: &mut Core, driver: &mut Driver) {
     std::thread::sleep(Duration::from_millis(50));
 }
 
-/// The kinds of the events of `device` after the first `from` events.
+/// The kinds of the events of `device` after the first `from` events, without the answers of the package
+/// check: the stand-in holds no package, and those are covered by `fleet_package.rs`.
 fn kinds(core: &Core, from: usize, device: &str) -> Vec<String> {
     let events = core.events_after(0).iter().skip(from).map(|r| r.event());
     let own = events.filter(|e| e.device.as_deref() == Some(device));
-    own.map(|e| e.kind.clone()).collect()
+    let kinds = own.map(|e| e.kind.clone());
+    kinds.filter(|kind| kind != "unit_withheld").collect()
 }
 
 #[test]
@@ -149,8 +151,10 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     while started.elapsed() < Duration::from_secs(4) {
         turn(&mut core, &mut driver);
     }
-    assert_eq!(calls(&dir.0, "ssh-a"), ["load", "probe"]);
-    assert_eq!(calls(&dir.0, "ssh-b"), ["probe"]);
+    // The device in the pool is asked for its load, a sign of life and the check of its card (R-062);
+    // every device of the fleet is asked for its package (R-083).
+    assert_eq!(calls(&dir.0, "ssh-a"), ["load", "probe", "probe", "probe"]);
+    assert_eq!(calls(&dir.0, "ssh-b"), ["probe", "probe"]);
     assert!(!loads.snapshot().contains_key("dev-a"));
     assert!(kinds(&core, before, "dev-a").is_empty() && kinds(&core, before, "dev-b").is_empty());
 

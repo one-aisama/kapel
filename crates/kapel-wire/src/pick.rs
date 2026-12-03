@@ -1,12 +1,14 @@
 //! Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039).
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
+use crate::refusals::record_refusal;
 use crate::skeletongate::awaits_skeleton;
 use crate::status::{MoveRecordError, record_move_in};
+use crate::waitslot;
 use kapel_core::core::{Core, CoreError};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{MoveProof, PlanFile, Refusal, RefusalKind, UsageReading, ready_units};
+use kapel_plan::{Condition, MoveProof, PlanFile, Refusal, RefusalKind, UsageReading, ready_units};
 use kapel_project::archiveeffects::gives_out;
 use kapel_project::systemuse::given_out_event;
 use std::collections::HashMap;
@@ -59,11 +61,30 @@ pub(crate) fn record_system(core: &mut Core, project: &str, unit: &str) -> Resul
     Ok(())
 }
 
+/// Journals `own_base` for every unit in the list that waits on an unfinished dependency (R-037).
+fn record_waiting(core: &mut Core, ctx: &LoopContext) -> Result<(), CoreError> {
+    let known = statuses(core, ctx.project);
+    for u in &ctx.plan.units {
+        if known.get(&u.id) != Some(&UnitStatus::InList) {
+            continue;
+        }
+        if let Some(d) = u.deps.iter().find(|d| known.get(*d) != Some(&UnitStatus::Done)) {
+            let refusal = Refusal {
+                kind: RefusalKind::Condition(Condition::OwnBase),
+                reason: format!("Unit {} depends on {d}, which is not done.", u.id),
+            };
+            record_refusal(core, ctx.project, &u.id, &[refusal])?;
+        }
+    }
+    Ok(())
+}
+
 /// Gives out the first ready unit in plan order that is not refused, at most one per call;
 /// a usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
 /// (R-091, R-039, R-110, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.project, ctx.plan)?;
+    waitslot::sync(core, ctx.project, ctx.plan)?;
     let mut picked = Picked {
         unit: None,
         refused: Vec::new(),
@@ -77,6 +98,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         picked.awaiting_skeleton = true;
         return Ok(picked);
     }
+    record_waiting(core, ctx)?;
     for id in ready {
         let result = give_out_next(
             core,
@@ -91,10 +113,12 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         match result {
             Ok(()) => {
                 record_system(core, ctx.project, id)?;
+                waitslot::sync(core, ctx.project, ctx.plan)?;
                 picked.unit = Some(id.to_string());
                 break;
             }
             Err(GiveOutError::Refused(refusals)) => {
+                record_refusal(core, ctx.project, id, &refusals)?;
                 let usage_stop = refusals.iter().any(|r| r.kind == RefusalKind::UsageThreshold);
                 picked.refused.push((id.to_string(), refusals));
                 if usage_stop {
@@ -136,6 +160,16 @@ mod tests {
         what = "w"
         deps = ["U-1"]
     "#;
+
+    /// The units and conditions of the journaled refusals.
+    fn journaled(core: &Core) -> Vec<(String, serde_json::Value)> {
+        core.events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .filter(|e| e.kind == "give_out_refused")
+            .filter_map(|e| Some((e.unit.clone()?, e.data.as_ref()?["conditions"].clone())))
+            .collect()
+    }
 
     #[test]
     fn enlisting_records_each_plan_unit_once() {
@@ -181,6 +215,7 @@ mod tests {
         let second = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         assert_eq!(second.unit, None);
         assert!(second.refused.is_empty());
+        assert_eq!(journaled(&core), [("U-2".to_string(), serde_json::json!(["own_base"]))]);
     }
 
     #[test]
@@ -242,6 +277,8 @@ mod tests {
         assert_eq!(refused, ["U-1"]);
         let reasons = &picked.refused[0].1;
         assert!(reasons.iter().all(|r| r.kind != RefusalKind::UsageThreshold));
+        let expected = ("U-1".to_string(), serde_json::json!(["requirement_link"]));
+        assert_eq!(journaled(&core), [expected]);
         assert_eq!(statuses(&core, "demo")["U-1"], UnitStatus::InList);
         assert_eq!(statuses(&core, "demo")["U-2"], UnitStatus::Running);
     }

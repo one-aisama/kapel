@@ -50,6 +50,21 @@ pub enum Action {
         project: String,
         system: String,
     },
+    /// What the system does at the usage threshold (R-039); `action` is `stop` or `hand_over`.
+    SetUsageAction {
+        system: String,
+        /// Sent as `at_threshold`: `action` is the tag of the line.
+        #[serde(rename = "at_threshold")]
+        action: String,
+    },
+    /// The model of a role of a system (R-013, R-106); `role` is `center`, `sub_center`, `executor`, `reviewer` or
+    /// `runner`.
+    SetRoleModel {
+        system: String,
+        role: String,
+        model: String,
+        why: String,
+    },
     WithdrawDevice {
         device: String,
     },
@@ -84,6 +99,11 @@ pub enum Action {
     CreateProject {
         project: NewProject,
     },
+    /// Starts a session that changes the named system, or creates a new one when `system` is `None` (R-011, R-136).
+    StartSystemSession {
+        system: Option<String>,
+        instruction: String,
+    },
     CreateFolder {
         device: String,
         path: String,
@@ -95,6 +115,30 @@ pub enum Action {
     AnswerStep {
         project: String,
         step: String,
+        target: String,
+        reply: Reply,
+    },
+    /// Starts a session of a project with the owner's parameters (R-004); `role`, `effort` and
+    /// `permissions` are their serde names.
+    NewSession {
+        project: String,
+        device: String,
+        folder: String,
+        role: String,
+        model: String,
+        effort: String,
+        permissions: String,
+        message: String,
+    },
+    /// Continues a closed session by its number (R-004).
+    ContinueSession {
+        number: String,
+        message: String,
+    },
+    /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
+    GiveWord {
+        project: String,
+        kind: String,
         target: String,
         reply: Reply,
     },
@@ -137,6 +181,16 @@ mod tests {
                 project: s(),
                 system: s(),
             },
+            Action::SetUsageAction {
+                system: s(),
+                action: s(),
+            },
+            Action::SetRoleModel {
+                system: s(),
+                role: s(),
+                model: s(),
+                why: s(),
+            },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
             Action::SetDevicePlaces { device: s(), places: 3 },
@@ -160,6 +214,14 @@ mod tests {
                 owner_word: None,
             },
             Action::CreateProject { project },
+            Action::StartSystemSession {
+                system: Some(s()),
+                instruction: s(),
+            },
+            Action::StartSystemSession {
+                system: None,
+                instruction: s(),
+            },
             Action::CreateFolder { device: s(), path: s() },
             Action::SetSetting { key: s(), value: s() },
             Action::AnswerStep {
@@ -167,6 +229,26 @@ mod tests {
                 step: s(),
                 target: s(),
                 reply: Reply::Yes { text: s() },
+            },
+            Action::NewSession {
+                project: s(),
+                device: s(),
+                folder: s(),
+                role: s(),
+                model: s(),
+                effort: s(),
+                permissions: s(),
+                message: s(),
+            },
+            Action::ContinueSession {
+                number: s(),
+                message: s(),
+            },
+            Action::GiveWord {
+                project: s(),
+                kind: s(),
+                target: s(),
+                reply: Reply::No { reason: s() },
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {

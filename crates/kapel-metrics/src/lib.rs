@@ -28,16 +28,23 @@ pub mod kind {
     pub const RUN_RETURNED: &str = "run_returned";
     /// Data field `state`: green, red or unknown (unknown means not checked).
     pub const MAIN_STATE: &str = "main_state";
-    /// Data field `result`: ok or failed; another value is skipped.
-    pub const RELEASE: &str = "release";
+    /// A full run of the main branch passed: the branch is green.
+    pub const SNAPSHOT_GREEN: &str = "snapshot_green";
+    /// A full run of the main branch failed: the branch is red.
+    pub const SNAPSHOT_RED: &str = "snapshot_red";
+    /// A merge moves the main branch; merges with no state at all mean the branch was not checked.
+    pub const MAIN_MOVE_STARTED: &str = "main_move_started";
+    pub const VERSION_RELEASED: &str = "version_released";
+    /// A release judged bad and rolled back.
+    pub const VERSION_RESTORED: &str = "version_restored";
     /// One 'did not help' mark set by the center; data `check` (check name) and `reason` (text, required).
     pub const CHECK_MARKED: &str = "check_marked";
     /// One trigger of a check; data `check`.
     pub const CHECK_TRIGGERED: &str = "check_triggered";
     /// Data field `change`: added, removed or changed; for added, an optional `parent`, a string or a list of strings.
     pub const PLAN_CHANGE: &str = "plan_change";
-    /// An event asking the owner; its `who.role` is not owner.
-    pub const OWNER_APPEAL: &str = "owner_appeal";
+    /// An appeal to the owner: an item added to the inbox, recorded with role program; its answer is another kind.
+    pub const OWNER_APPEAL: &str = "inbox_item_added";
     /// A guard refused an action; with the optional data `check` it also counts as a trigger of that check.
     pub const GUARD_TRIGGER: &str = "guard_trigger";
     /// Data field `tokens` (u64); the role is the event's `who.role`.

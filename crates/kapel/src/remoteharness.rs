@@ -1,6 +1,7 @@
 //! The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057).
 
 use crate::claudeargs::claude_flags;
+use crate::fleetharness::launch_review;
 use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
 use crate::remoteclone::{RemoteRepo, create};
@@ -25,14 +26,28 @@ impl Harness for RemoteHarness {
         self.local.unit_system(system);
     }
 
+    fn role_model(&mut self, model: Option<String>) {
+        self.local.role_model(model);
+    }
+
     fn replan(&mut self, plan: &PlanFile) {
         self.local.replan(plan);
     }
 
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         let mut request = self.local.request(role, unit)?;
-        request.session.device = self.remote.device.id.as_str().into();
-        request.session.folder = self.remote.folder(unit);
+        // A reviewer runs on the core, in its own clone (R-057).
+        if role == Role::Reviewer {
+            let folder = self
+                .local
+                .parts()
+                .units
+                .join(format!("review-{unit}-{}", request.number));
+            request.session.folder = folder.to_string_lossy().into_owned();
+        } else {
+            request.session.device = self.remote.device.id.as_str().into();
+            request.session.folder = self.remote.folder(unit);
+        }
         Ok(request)
     }
 
@@ -49,7 +64,7 @@ impl Harness for RemoteHarness {
     }
 }
 
-/// An executor's folder is made on the device, or reused for a rework; the reviewer launch is not built yet.
+/// An executor's folder is made on the device, or reused for a rework; a reviewer starts in a clone on the core.
 pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, started: &Started) -> Result<(), String> {
     let record = &started.record;
     let unit = local.take_asked(&record.number)?;
@@ -72,7 +87,7 @@ pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, start
             }
             executor_rules()
         }
-        (Role::Reviewer, Some(_)) => return Err("the launch of a remote reviewer is not built yet".into()),
+        (Role::Reviewer, Some(_)) => return launch_review(local, started, unit),
         (Role::Reviewer, None) => return Err(format!("there is no base of unit {unit}")),
         _ => return Err("a remote run starts executors and reviewers only".into()),
     };
@@ -218,6 +233,55 @@ mod tests {
         assert_eq!(core_git(&folder, &["rev-parse", "HEAD"])?, worked);
         assert_eq!(std::fs::read_to_string(folder.join("work.txt"))?, "unfinished");
         assert_eq!(harness.base("U-1"), Some(base));
+        Ok(())
+    }
+
+    #[test]
+    fn a_reviewer_is_asked_on_the_core_and_starts_in_a_clone_at_the_unit_branch() -> Outcome {
+        let (fixture, mut harness) = setup("review")?;
+        let repo = fixture.0.join("repo");
+        let base = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
+            .trim()
+            .to_string();
+        let units = harness.local.parts().units.clone();
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), &base)?;
+        // The handed-in branch is ahead of the main branch.
+        let identity = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@localhost",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        core_git(&repo, &["checkout", "-q", "-b", "unit/U-1"])?;
+        core_git(
+            &repo,
+            &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "work"]].concat(),
+        )?;
+        let tip = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
+            .trim()
+            .to_string();
+        core_git(&repo, &["checkout", "-q", "main"])?;
+        let request = harness.request(Role::Reviewer, "U-1")?;
+        let clone = units.join(format!("review-U-1-{}", request.number));
+        let session = &request.session;
+        assert_eq!(session.device, "local");
+        assert_eq!(std::path::Path::new(&session.folder), clone);
+        let (plan, parents) = (harness.local.parts().plan.clone(), harness.parents("U-1"));
+        let started = kapel_sessions::start_reviewer(request, "demo", "U-1", &plan, &parents, &base, &tip)
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let seen_file = fixture.0.join("claude.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        assert_eq!(seen.lines().next(), Some(clone.to_string_lossy().as_ref()));
+        let head = core_git(&clone, &["rev-parse", "HEAD"])?;
+        assert_eq!(String::from_utf8(head)?.trim(), tip);
         Ok(())
     }
 

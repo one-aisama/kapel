@@ -140,6 +140,7 @@ mod tests {
             .map(|&(name, heavy, timeout)| GateStep {
                 name: name.to_owned(),
                 run: format!("run {name}"),
+                list: None,
                 heavy,
                 windows: false,
                 timeout,
