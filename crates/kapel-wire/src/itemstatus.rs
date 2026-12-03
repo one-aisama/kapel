@@ -1,10 +1,15 @@
-//! Statuses of plan items, computed from their outcomes and the statuses of their units (R-040).
+//! Statuses of plan items, computed from their outcomes and unit statuses, recorded on change (R-040).
 
+use crate::base::draft_in;
 use crate::centerplan::with_cuts;
-use kapel_journal::{Recorded, State};
-use kapel_model::{ItemStatus, UnitStatus};
+use kapel_core::core::{Core, CoreError};
+use kapel_journal::{Event, Recorded, State};
+use kapel_model::{ItemStatus, Role, UnitStatus};
 use kapel_plan::{ItemOutcome, PlanFile};
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+const STATUS_KIND: &str = "item_status";
 
 /// The status of every item of the plan, with the center's cuts applied, in plan order.
 pub fn of(plan: &PlanFile, events: &[Recorded], project: &str) -> Vec<(String, ItemStatus)> {
@@ -41,12 +46,7 @@ fn from_units(units: &[Option<UnitStatus>]) -> ItemStatus {
 
 /// The status the latest withdraw or defer holds the item in, unless a later continue or cut_finer lifted it.
 fn set_by_outcome(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus> {
-    let newest_first = events.iter().rev().map(Recorded::event);
-    let own = newest_first.filter(|e| e.kind == "item_outcome" && e.project == project);
-    let mut outcomes = own.filter_map(|e| {
-        let data = e.data.as_ref().filter(|d| d["item"] == item)?;
-        ItemOutcome::deserialize(data.get("outcome")?).ok()
-    });
+    let mut outcomes = read_back::<ItemOutcome>(events, project, item, "item_outcome", "outcome");
     // An override says nothing about the status, so it neither sets nor lifts one.
     match outcomes.find(|o| *o != ItemOutcome::Override)? {
         ItemOutcome::Withdraw => Some(ItemStatus::Dropped),
@@ -55,16 +55,47 @@ fn set_by_outcome(events: &[Recorded], project: &str, item: &str) -> Option<Item
     }
 }
 
+/// The readable values of `key` in the item's events of one kind, newest first.
+fn read_back<'a, T: DeserializeOwned>(
+    events: &'a [Recorded],
+    project: &'a str,
+    item: &'a str,
+    kind: &'a str,
+    key: &'a str,
+) -> impl Iterator<Item = T> + 'a {
+    let newest_first = events.iter().rev().map(Recorded::event);
+    let own = move |e: &&Event| e.kind == kind && e.project == project;
+    newest_first.filter(own).filter_map(move |e| {
+        let data = e.data.as_ref().filter(|d| d["item"] == item)?;
+        T::deserialize(data.get(key)?).ok()
+    })
+}
+
+/// The last recorded status of the item; a status string outside the list of R-040 is not read.
+pub fn last(events: &[Recorded], project: &str, item: &str) -> Option<ItemStatus> {
+    read_back(events, project, item, STATUS_KIND, "status").next()
+}
+
+/// Records, in one batch, the status of each item whose computed status differs from the recorded one.
+pub fn record(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
+    core.batch(|core| {
+        for (item, status) in of(plan, core.events_after(0), project) {
+            if last(core.events_after(0), project, &item) != Some(status) {
+                let data = json!({"item": item, "status": status});
+                core.record(draft_in(project, STATUS_KIND, Role::Program, None, data))?;
+            }
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::draft_in;
     use crate::testdir::TestDir;
     use ItemStatus::{Coarse, Detailed, Done, Dropped, InProgress, Postponed};
-    use kapel_core::core::Core;
-    use kapel_model::Role;
     use kapel_plan::parse_plan;
-    use serde_json::{Value, json};
+    use serde_json::Value;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -154,6 +185,27 @@ mod tests {
         assert_eq!(last(&core), Some(Coarse));
         core.record(draft_in("p", "item_outcome", Role::Center, None, data))?;
         assert_eq!(last(&core), Some(Postponed));
+        Ok(())
+    }
+
+    #[test]
+    fn record_writes_only_changes_and_an_unknown_status_is_not_read() -> R {
+        let (_dir, mut core, plan) = setup("record")?;
+        let opened = core.events_after(0).len();
+        record(&mut core, "p", &plan)?;
+        record(&mut core, "p", &plan)?;
+        let written = &core.events_after(0)[opened..];
+        assert_eq!(written.len(), 2);
+        assert!(written.iter().all(|r| r.event().who.role == Role::Program));
+        let data = json!({"item": "P", "status": "finished"});
+        core.record(draft_in("p", STATUS_KIND, Role::Program, None, data))?;
+        assert_eq!(last(core.events_after(0), "p", "P"), Some(Detailed));
+        assert_eq!(last(core.events_after(0), "other", "P"), None);
+        unit_is(&mut core, "A", UnitStatus::Running)?;
+        record(&mut core, "p", &plan)?;
+        assert_eq!(last(core.events_after(0), "p", "P"), Some(InProgress));
+        // The opening events, two first records, the unknown one, the unit status and one change.
+        assert_eq!(core.events_after(0).len(), opened + 5);
         Ok(())
     }
 }

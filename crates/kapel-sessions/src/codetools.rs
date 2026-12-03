@@ -1,12 +1,19 @@
-//! The narrow code-reading tools of a session over one folder: file skeleton and code window (R-093).
+//! The narrow code-reading tools of a session over one folder: code map, file skeleton and code window (R-093).
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use kapel_code::narrow;
+use kapel_code::codemap::SourceFile;
+use kapel_code::{narrow, search};
 use serde_json::{Value, json};
 
 use crate::toolserver::{ToolSet, ToolSpec};
+
+const EXTENSIONS: [&str; 12] = [
+    "rs", "py", "js", "ts", "tsx", "go", "java", "c", "h", "cpp", "md", "toml",
+];
+const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_FILES: usize = 5000;
 
 /// The code-reading tools over the folder `root`; paths are relative to it.
 pub struct CodeTools {
@@ -18,6 +25,12 @@ impl ToolSet for CodeTools {
         let text = json!({"type": "string"});
         let number = json!({"type": "integer"});
         vec![
+            spec(
+                "code_map",
+                "Source files and their purpose",
+                json!({"query": text}),
+                &[],
+            ),
             spec(
                 "file_skeleton",
                 "Item lines of a file",
@@ -35,6 +48,7 @@ impl ToolSet for CodeTools {
 
     fn call(&mut self, name: &str, arguments: &Value) -> Result<String, String> {
         match name {
+            "code_map" => self.over_sources(|files| search::map_rows(files, arguments["query"].as_str())),
             "file_skeleton" => Ok(narrow::skeleton(&self.read(arguments)?)),
             "code_window" => narrow::window(
                 &self.read(arguments)?,
@@ -62,6 +76,48 @@ impl CodeTools {
         }
         fs::read_to_string(full).map_err(failed)
     }
+
+    /// The answer made from the source files, with a note when the walk was cut.
+    fn over_sources(&self, answer: impl FnOnce(&[SourceFile]) -> String) -> Result<String, String> {
+        let mut files = Vec::new();
+        let cut = walk(&self.root, "", &mut files).map_err(|e| format!("cannot list the folder: {e}"))?;
+        let mut text = answer(&files);
+        if cut {
+            text.push_str(&format!("(cut: only the first {MAX_FILES} source files were read)\n"));
+        }
+        Ok(text)
+    }
+}
+
+/// Adds the source files below `folder`, symlinks left out; true when the cap cut the walk.
+fn walk(folder: &Path, prefix: &str, files: &mut Vec<SourceFile>) -> std::io::Result<bool> {
+    let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = format!("{prefix}{name}");
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let skipped = name.starts_with('.') || name == "target" || name == "node_modules";
+            // An unreadable subfolder is left out, the rest of the walk goes on.
+            if !skipped && walk(&entry.path(), &format!("{path}/"), files).unwrap_or(false) {
+                return Ok(true);
+            }
+        } else if kind.is_file() && is_source(&entry.path()) && entry.metadata()?.len() <= MAX_BYTES {
+            if files.len() == MAX_FILES {
+                return Ok(true);
+            }
+            if let Ok(text) = fs::read_to_string(entry.path()) {
+                files.push(SourceFile { path, text });
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn is_source(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str());
+    extension.is_some_and(|e| EXTENSIONS.contains(&e))
 }
 
 fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> ToolSpec {
@@ -101,10 +157,12 @@ mod tests {
     }
 
     #[test]
-    fn the_two_tools_answer() {
+    fn the_three_tools_answer() {
         let mut set = tools("answer", &[("src/a.rs", "//! Rate limit.\nfn limit() {}\n")]);
         let names: Vec<String> = set.list().into_iter().map(|t| t.name).collect();
-        assert_eq!(names, ["file_skeleton", "code_window"]);
+        assert_eq!(names, ["code_map", "file_skeleton", "code_window"]);
+        let map = set.call("code_map", &json!({"query": "rate"}));
+        assert_eq!(map, Ok("| `src/a.rs` | Rate limit. |\n".into()));
         let skeleton = set.call("file_skeleton", &json!({"path": "src/a.rs"}));
         assert_eq!(skeleton, Ok("1: //! Rate limit.\n2: fn limit() {}\n".into()));
         let window = set.call("code_window", &json!({"path": "src/a.rs", "start": 2, "count": 1}));
@@ -128,5 +186,29 @@ mod tests {
                 assert!(answer.is_err_and(|e| e.contains("refused")), "{name} {path}");
             }
         }
+        let map = set.call("code_map", &json!({}));
+        assert_eq!(map, Ok("| `a.rs` | (no header) |\n".into()));
+    }
+
+    #[test]
+    fn the_walk_takes_only_small_source_files_outside_skipped_folders() {
+        let big = "x".repeat(1024 * 1024 + 1);
+        let files = [".git/a.rs", "target/b.rs", "node_modules/c.js", "d.bin", "e/f.md"];
+        let mut set = tools("walk", &files.map(|path| (path, "")));
+        fs::write(set.root.join("big.rs"), big).unwrap();
+        let map = set.call("code_map", &json!({}));
+        assert_eq!(map, Ok("| `e/f.md` | (no header) |\n".into()));
+    }
+
+    #[test]
+    fn a_cut_walk_says_so() {
+        let mut set = tools("cap", &[]);
+        fs::create_dir_all(&set.root).unwrap();
+        for number in 0..=MAX_FILES {
+            fs::write(set.root.join(format!("{number}.rs")), "").unwrap();
+        }
+        let map = set.call("code_map", &json!({})).unwrap();
+        assert_eq!(map.lines().count(), MAX_FILES + 1);
+        assert!(map.ends_with("(cut: only the first 5000 source files were read)\n"));
     }
 }
