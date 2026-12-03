@@ -20917,3 +20917,85 @@ files = ["crates/kapel-wire/src/owneritems.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-033, R-081. In owneritems.rs add the recording side: record_owner_item(core, plan, project, OwnerItem {base id, title, view flag, parent, remarks}, who) builds and checks the item with kapel_reqs::remark::place_item (as the center) in the wave of the plan, with the published versions from the journal (versions::channels_from_journal), and records one plan_change event (change added) whose data also holds title, wave and view, authored by the given role; the id is the first free one of base, base-2, ... that neither the plan file nor an earlier added plan change of the project has. A refusal records nothing. Tests: a recorded item with parent version:0.1.0 shows up in the effective plan; the id gets a suffix when taken; another project's changes do not take an id; a missing parent version is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: link actions wired from their places, and a review note
+
+[[unit]]
+id = "U-1858"
+item = "P-038"
+title = "TUI card of an archived project returns it"
+deps = []
+files = ["crates/kapel-tui/src/data/projects.rs", "crates/kapel-tui/src/sample/projects.rs", "crates/kapel-tui/src/pages/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125, R-127: ProjectsSource gains return_project (the default refuses as unavailable); the sample source returns an archived project to active; on the card of an archived project the key 'a' returns the project (no second press needed) and the hint says so, on another card it archives as before. Tests: an archived sample project comes back; the hint differs. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1859"
+item = "P-038"
+title = "TUI live return of an archived project"
+deps = ["U-1858", "U-1459"]
+files = ["crates/kapel-tui/src/live.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-125: in src/live.rs return_project sends the link action ReturnProject. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1860"
+item = "P-038"
+title = "TUI device page reconnects a withdrawn device"
+deps = []
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125: DeviceSource gains reconnect_device (the default refuses as unavailable); the sample source brings a withdrawn device back; on the page of a withdrawn device the key 'r' reconnects it and says so, the hint shows only there; on a connected device the key does nothing. Tests for both. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1861"
+item = "P-038"
+title = "TUI live reconnect of a device"
+deps = ["U-1860", "U-1457"]
+files = ["crates/kapel-tui/src/live/devices.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-125: in src/live/devices.rs reconnect_device sends the link action ReconnectDevice. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1862"
+item = "P-038"
+title = "TUI source of the interface settings"
+deps = ["U-1459"]
+files = ["crates/kapel-tui/src/data/settings.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/sample/settings.rs", "crates/kapel-tui/src/sample/mod.rs", "crates/kapel-tui/src/source.rs", "crates/kapel-tui/src/live.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: new area SettingsSource in src/data/settings.rs: settings() gives rows of key, value and choices; set_setting(key, value) (defaults: no rows, refused as unavailable). Register it in the areas list of src/source.rs, implement it for Live as the empty default in src/live.rs, and in the sample source with the settings language (ru, en) and notifications (on, off). Tests: the sample changes a value and refuses an unknown key or value. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1863"
+item = "P-038"
+title = "TUI settings window shows and changes the settings of the source"
+deps = ["U-1862"]
+files = ["crates/kapel-tui/src/pages/settings.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: in src/pages/settings.rs below the look section the rows of the source's settings (label by the setting key, value in the same choice form); left, right and Enter step to the next or previous choice and call set_setting; a refusal is said; a changed language also changes the interface language (src/text.rs). With no rows only the look section shows. Tests with the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1864"
+item = "P-038"
+title = "TUI live interface settings"
+deps = ["U-1862"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/settings.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """R-125: new src/live/settings.rs: Live reads settings() from Query::Settings and set_setting sends the link action SetSetting; move the empty impl out of src/live.rs. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1865"
+item = "P-038"
+title = "TUI neutral kind for other yes or no notices"
+deps = []
+files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-124: a review note: in src/live/notices.rs an item of kind other without options is shown with the security kind label and done message. Give it a neutral kind of its own in the notices data and page, still answered yes or no with the same fixed replies. Test. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
