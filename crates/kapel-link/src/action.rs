@@ -57,6 +57,14 @@ pub enum Action {
         #[serde(rename = "at_threshold")]
         action: String,
     },
+    /// The model of a role of a system (R-013, R-106); `role` is `center`, `sub_center`, `executor`, `reviewer` or
+    /// `runner`.
+    SetRoleModel {
+        system: String,
+        role: String,
+        model: String,
+        why: String,
+    },
     WithdrawDevice {
         device: String,
     },
@@ -152,6 +160,12 @@ mod tests {
             Action::SetUsageAction {
                 system: s(),
                 action: s(),
+            },
+            Action::SetRoleModel {
+                system: s(),
+                role: s(),
+                model: s(),
+                why: s(),
             },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
