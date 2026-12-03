@@ -18466,3 +18466,232 @@ files = ["crates/kapel/tests/page_attempt.rs"]
 size = 100
 check = "cargo test -p kapel --test page_attempt"
 what = """R-104 through the real program: new test crates/kapel/tests/page_attempt.rs in the style of tests/local_run.rs: `kapel serve --project` with a stand-in harness and a gate step that waits for a file; while it waits, Query::ProjectAttempt shows the current step and the running test and Query::ProjectRun the run; after the file appears the pages show the outcome; the data agree with the journal events."""
+
+# Item added by a sub-center for the center: SC-94 wiring: plan authority and waves
+[[item]]
+id = "P-055"
+title = "Plan authority, intake, item statuses and wave outcomes on the real path"
+parent = ["R-031", "R-032", "R-034", "R-040", "R-043", "R-044"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-055: SC-94 wiring: plan authority and waves
+
+[[unit]]
+id = "U-1625"
+item = "P-055"
+title = "Plan types serialize and name what a change affects"
+deps = []
+files = ["crates/kapel-plan/src/types.rs", "crates/kapel-plan/src/affects.rs", "crates/kapel-plan/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-plan"
+what = """R-031: kapel-plan types (PlanFile, Settings, Item, Unit, CutKind) also derive Serialize with the same field names parse_plan reads (items under `item`, units under `unit`). New module crates/kapel-plan/src/affects.rs: affects(plan, id) -> Vec<String>: for an item its parents and its unit ids; for a unit its item and the ids of units that depend on it; unknown id gives empty. Tests: a serialized plan parses back equal from TOML and from JSON; affects for an item, a unit with dependents, an unknown id."""
+
+[[unit]]
+id = "U-1626"
+item = "P-055"
+title = "A unit that waits for a slot is still a listed unit"
+deps = []
+files = ["crates/kapel-plan/src/tasks.rs", "crates/kapel-wire/src/centerwithdraw.rs"]
+size = 50
+check = "cargo test -p kapel-plan -p kapel-wire"
+what = """R-040, R-038: the status waits_slot is never produced yet; first make the readers treat it right. In kapel-plan tasks.rs task_list handles a unit in WaitsSlot exactly like InList (deps, file clash, capacity, Ready). In kapel-wire centerwithdraw.rs a unit in WaitsSlot has no open branch (like InList). Tests: a waits_slot unit becomes Ready when free and holds its file claim only as a ready one; withdrawing it records no branch_closed."""
+
+[[unit]]
+id = "U-1627"
+item = "P-055"
+title = "The program records which ready units wait for a slot"
+deps = ["U-1626"]
+files = ["crates/kapel-wire/src/waitslot.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/pick.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-040: new module crates/kapel-wire/src/waitslot.rs: sync(core, project, plan): from kapel_plan::task_list over the journal statuses, a unit in the list whose state is WaitsForPlace or WaitsForCapacity moves to WaitsSlot (record_move_in, role program), and a WaitsSlot unit whose state is Ready or BlockedByDeps moves back to InList. No record when nothing changes. pick.rs give_out_ready calls it after enlist and again after a unit is given out (so a unit that now waits for the same file is recorded). Tests on a real journal: two ready units sharing a file: after one is given out the other is waits_slot; when the first is done the second goes back and is given out; a second call records nothing."""
+
+[[unit]]
+id = "U-1628"
+item = "P-055"
+title = "A center change of the plan records what, why and what it affects"
+deps = ["U-1625", "U-1626"]
+files = ["crates/kapel-wire/src/plan.rs", "crates/kapel-wire/src/centercutapply.rs", "crates/kapel-wire/src/centerwithdraw.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-031: plan_change_event data is {change, item, parent} without a reason. record_plan_change (kapel-wire plan.rs) takes also why: &str (blank is refused with a new error variant, nothing recorded) and affects: &[String], and its data gets `why` and `affects`. Update its callers: centercutapply.rs passes the cut reason and kapel_plan::affects of the old unit (for the added parts: the item and the old unit); centerwithdraw.rs passes the withdraw reason and affects of the unit. Keep plan_change_event usable by planjournal.rs and versionanswer.rs: add why and affects there only if it costs no more than a line, otherwise add them in record_plan_change only. A change by a role other than center stays refused. Tests: the cut and the withdraw record the three fields; blank why refused; executor refused."""
+
+[[unit]]
+id = "U-1629"
+item = "P-055"
+title = "The records of the plan file hold the whole entry"
+deps = ["U-1628"]
+files = ["crates/kapel-wire/src/planjournal.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-031: planjournal.rs records only a digest per id, so the plan can not be rebuilt from the journal. Each added or changed event of record_plan_file also holds data.entry (the serialized Item or Unit), data.entry_kind (item or unit), data.why = "the plan file changed" and data.affects (kapel_plan::affects); a removed event holds why and affects too. The wave and settings are recorded as one plan_header event of the project {wave, settings} when they differ from the last plan_header (it is not counted as a plan_change). Old events without entry are recorded again once as changed. Tests: entries read back equal to the plan; a header change records one plan_header; a second call records nothing."""
+
+[[unit]]
+id = "U-1630"
+item = "P-055"
+title = "The plan is rebuilt from the journal"
+deps = ["U-1629"]
+files = ["crates/kapel-wire/src/planrebuild.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-031: new module crates/kapel-wire/src/planrebuild.rs: from_journal(events, project) -> Option<PlanFile> folds the plan_header and the plan_change events with source plan_file of the project: items and units in the order first added, a later entry replaces in place, removed drops it; None without a header. Also last_entry_of(events, project, id) giving the last recorded item with its units even if removed later (Item plus Vec<Unit>). Tests on a real journal through record_plan_file: rebuild equals the plan after add, change and removal; two projects do not mix; empty journal gives None."""
+
+[[unit]]
+id = "U-1631"
+item = "P-055"
+title = "Served program and pages work from the journal when the plan file is gone"
+deps = ["U-1630"]
+files = ["crates/kapel/src/projectfiles.rs", "crates/kapel/src/serve.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel/tests/plan_rebuild.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-pages"
+what = """R-031: the plan has no separate source of state. In crates/kapel/src/projectfiles.rs load_project gets a sibling that takes a fallback plan used only when the plan file does not exist (a file that does not parse stays an error). serve.rs build_with uses it with kapel_wire::planrebuild::from_journal of the core, and record_plan_file does not record removals for a rebuilt plan (nothing differs anyway). In kapel-pages backend.rs the ProjectStructure query falls back to from_journal when the live source has no plan. Test crates/kapel/tests/plan_rebuild.rs: build the driver once for a project, delete the plan file, build again on the same journal: it builds and the structure page shows the same parts and works."""
+
+[[unit]]
+id = "U-1632"
+item = "P-055"
+title = "A handed-in commit that changes the plan file is refused"
+deps = []
+files = ["crates/kapel/src/planguard.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "crates/kapel/tests/plan_guard.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-031 Check: a change of the plan with the executor role is refused. On the served path nothing stops a unit commit from editing the plan file. New module crates/kapel/src/planguard.rs: given the repository, base, commit and the project's plan path (project.plan, relative to the repository), tells whether the commit range changes that file (git diff --name-only; renames and deletion count). In feed.rs, where a hand-in read gives a commit (read_unit), a commit that changes the plan file is not handed in: record result_refused with data {unit, session, reason: "only the center changes the plan"} and treat the turn like a hand-in without commit (NoHandIn). For a remote unit run the check on the commit after it was fetched into the core repository. Tests: planguard on a real repository (changed, deleted, untouched); one test through serve::build_driver with a stand-in claude (new file crates/kapel/tests/plan_guard.rs, see tests/local_center.rs) where the executor edits the plan and the unit is not merged."""
+
+[[unit]]
+id = "U-1633"
+item = "P-055"
+title = "A plan item without a known parent is rejected with a record"
+deps = []
+files = ["crates/kapel-wire/src/planintake.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-032: validate_plan has no caller. New module crates/kapel-wire/src/planintake.rs: known_parents(events, project, requirements) = the requirement ids, version:<x.y.z> of every version_published event of the project and remark:<id> of every owner_remark event of the project with data.id; rejected(plan, known) = items that validate_plan reports as ItemWithoutParent or UnknownParent (and all of an item's parents unknown: an item with at least one known parent is kept), repeated until stable so that children of a rejected item are rejected; record(core, project, rejects) writes one plan_item_rejected event {item, reason: the issue text} per item and reason, never twice; accepted(plan, rejects) is the plan without these items and their units. Also linked(plan, known) = known plus the ids of accepted items whose parent chain reaches a known external parent, for the give-out link check. Tests: three items with a parent, without one and with an unknown one; the second call records nothing; a child item of an accepted item is linked."""
+
+[[unit]]
+id = "U-1634"
+item = "P-055"
+title = "The served loop builds from the accepted view of the plan"
+deps = ["U-1633"]
+files = ["crates/kapel-wire/src/planview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/tests/plan_intake.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-032: new module crates/kapel-wire/src/planview.rs: view(plan, events, project) = centerplan::with_cuts, then planintake accepted (rejections computed against known_parents of the requirement ids passed in); view returns the plan, the rejections and the linked ids. kapel drive.rs turn uses planview::view instead of with_cuts (keep the original loaded plan as the base, so that a view is always computed from base plan and journal, and replan only when the result differs), records the rejections and passes the linked ids as inputs.known_requirements of the give-out (keep the loaded requirement ids as the base). Small edit of drive.rs: other work changes it too. Test crates/kapel/tests/plan_intake.rs through serve::build_driver: an item without a parent gets one plan_item_rejected record and its unit is never given out, the other unit is."""
+
+[[unit]]
+id = "U-1635"
+item = "P-055"
+title = "Items marked duplicate by the center are merged by the program"
+deps = ["U-1634"]
+files = ["crates/kapel-wire/src/duplicate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-032: new module crates/kapel-wire/src/duplicate.rs: mark(core, project, plan, item, of, who, reason) only for Role::Center, both items in the plan and different, `of` not itself marked duplicate, reason not blank; records plan_item_duplicate {item, of, reason}, role center; refusals record nothing. merged(plan, events, project): for each mark in journal order the units of `item` move to `of`, the parents of `item` are added to `of` (no repeats, never itself), view is the OR, and `item` leaves the plan; children naming it as parent name `of`. planview::view applies merged after with_cuts. Tests: the three records of R-032 (accepted, rejected, merged), an executor can not mark."""
+
+[[unit]]
+id = "U-1636"
+item = "P-055"
+title = "The center can answer that an item is a duplicate"
+deps = ["U-1635", "U-1628"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-032: centeranswer.rs gets the decision `DECISION: duplicate` {"of":"P-2","reason":"..."} (both not blank, in ANSWER_FORMAT): the item of the case's unit duplicates item `of`. centerreply.rs carries it out in one batch: record_decision {outcome: duplicate, of, reason}, duplicate::mark as center, and the case unit is dropped (move to Dropped as center) since the kept item covers it; a refusal of mark is ApplyError::Refused. centerfacts.rs case_prompt lists the other items of the plan (id and title, one line each) so that the center can see a duplicate, and names the new decision in the preamble. Tests: answer parsed; applied on a real journal; unknown item refused with nothing recorded."""
+
+[[unit]]
+id = "U-1637"
+item = "P-055"
+title = "The program inspects that the plan is detailed near and coarse far"
+deps = ["U-1636"]
+files = ["crates/kapel-wire/src/outlinecheck.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-034: kapel_reqs::outline::inspect_outline has no caller. New module crates/kapel-wire/src/outlinecheck.rs: record(core, project, plan) writes one plan_outline_finding event {item, unit or units, finding: snake_case name, wave} for each finding of inspect_outline not yet recorded with the same data; lines(events, project, item) gives the findings of an item recorded for the latest wave as short text. planview or the drive turn records after the view is taken (one line where the rejections are recorded). centerfacts.rs adds the lines of the case unit's item to the case prompt. Units are still given out as before. Tests on a real journal: a far item with a unit and a near unit without a requirement link give findings once; the prompt holds them."""
+
+[[unit]]
+id = "U-1638"
+item = "P-055"
+title = "Statuses of plan items are computed and recorded"
+deps = []
+files = ["crates/kapel-wire/src/itemstatus.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-040: no plan item status exists on the real path. New module crates/kapel-wire/src/itemstatus.rs: of(plan, events, project) -> Vec<(item id, kapel_model::ItemStatus)>: the latest item_outcome event {item, outcome} of withdraw gives Dropped, defer gives Postponed (a later continue or cut_finer outcome lifts it); else Done when the item has units, every unit that is not Dropped is Done and at least one is Done; Dropped when all units are Dropped and none was replaced by a cut; InProgress when any unit has a status other than InList and WaitsSlot; Detailed when it has units; Coarse otherwise. record(core, project, plan) writes item_status {item, status} (role program) only on a change; last(events, project, item) reads it back, an unknown status string is not read. Tests: every status of the six; done never without all units done; second record writes nothing; a status string outside the list is rejected."""
+
+[[unit]]
+id = "U-1639"
+item = "P-055"
+title = "The served loop records item statuses"
+deps = ["U-1638", "U-1634"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/item_status.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-040: the drive turn calls kapel_wire::itemstatus::record for the current plan view after the signals of the turn are answered (one small line in drive.rs; errors printed once like the other records). Test crates/kapel/tests/item_status.rs through serve::build_driver with a stand-in claude (see tests/local_center.rs): the item goes detailed, in_progress and done, done only after the unit is done."""
+
+[[unit]]
+id = "U-1640"
+item = "P-055"
+title = "An outcome of a plan item is checked and recorded"
+deps = []
+files = ["crates/kapel-wire/src/itemoutcome.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044, R-045: kapel_plan::check_outcome has no caller. New module crates/kapel-wire/src/itemoutcome.rs: record(core, project, plan, ask {item, outcome: ItemOutcome, reason, new_title: Option}, who, session) checks check_outcome; owner_word is true when the journal holds an owner word that authorizes this change of this item of this project (kapel_word::authorize as centerwithdraw.rs owner_allows does; withdraw, override and defer need the word with the matching PlanChange; look at kapel_word for the protected action of each); override needs a non-blank new_title; records item_outcome {item, wave, outcome, reason, title (new), old_title}. A refusal records nothing. Tests: all five outcomes on a technical item; a view item without the word refused for withdraw, override, defer and accepted with it; override keeps the old wording."""
+
+[[unit]]
+id = "U-1641"
+item = "P-055"
+title = "Outcomes change what the loop builds"
+deps = ["U-1640", "U-1635", "U-1630", "U-1627"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs", "crates/kapel-wire/src/pick.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: new module crates/kapel-wire/src/outcomeview.rs: with_outcomes(plan, events, project): an item with an override outcome shows the latest new title (units keep theirs); items that have a withdraw, defer or override outcome and are missing from the plan are restored with their units from planrebuild::last_entry_of, so that a withdrawn or deferred item can not be deleted from the plan; held(events, project) = items whose latest outcome is defer or withdraw. planview::view applies with_outcomes; pick.rs give_out_ready skips ready units of held items. Tests on a real journal: a deferred item's unit is not given out until a continue outcome; a withdrawn item removed from the file is still in the view; override changes the title."""
+
+[[unit]]
+id = "U-1642"
+item = "P-055"
+title = "Decisions on a stuck unit record the outcome of its item"
+deps = ["U-1640", "U-1636"]
+files = ["crates/kapel-wire/src/centerreply.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-043 (when stuck), R-044: after the center's decision on a case is applied in centerreply.rs, record the outcome of the unit's item with kapel_wire itemoutcome (role center, session): rework gives continue, cut gives cut_finer; withdraw gives withdraw with the reason only when no other unit of the item is left undropped (centerwithdraw already checked the owner's word of a view item, use the same word). A duplicate or ask decision records none. The record is in the same batch where it is cheap, else right after. Tests: rework and the withdraw of the last unit record the outcome, the withdraw of one of two units does not."""
+
+[[unit]]
+id = "U-1643"
+item = "P-055"
+title = "The structure page shows withdrawn and deferred items with their reason"
+deps = ["U-1641", "U-1631", "U-1638"]
+files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/backend.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-044: kapel-pages structure.rs skips dropped units, so a withdrawn item vanishes from the pages. The backend builds Structure from planview::view of the live plan (so cuts, duplicates, outcomes apply). A part whose item is held (outcomeview::held, or itemstatus gives Dropped or Postponed) lists one work {id: item id, title: item title, a colon and the recorded reason, status: dropped or postponed} (no new link types). The reason comes from the latest item_outcome of the item. Tests on a real journal: a withdrawn and a deferred item are visible with the reason; an overridden item shows the new title."""
+
+[[unit]]
+id = "U-1644"
+item = "P-055"
+title = "The review of an ended wave: what the center must answer"
+deps = ["U-1521"]
+files = ["crates/kapel-wire/src/wavereview.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-043: when a wave ends the center rebuilds the near plan. New module crates/kapel-wire/src/wavereview.rs: pending(events, project) -> Option<{wave, seq, open items}>: the latest wave_ended of the project with a non-empty data.open_items that has no wave_reviewed or wave_review_gave_up event with that cause; stalled items are those with an item_stalled record for that wave; also an item whose count of ended waves listing it reaches settings.no_movement_waves of the plan. prompt(events, project, plan, review) -> the task text: each open item with title, owner's view, units and statuses, which ones are stalled and need an analysis, and the answer format `DECISION: wave` followed by {"items":[{"item","outcome": continue|cut_finer|override|withdraw|defer,"reason","analysis","title"}]}; state that withdraw, override and defer of an item with the owner's view need the owner's word. Tests on a real journal."""
+
+[[unit]]
+id = "U-1645"
+item = "P-055"
+title = "The answer of a wave review is checked and recorded"
+deps = ["U-1644", "U-1641", "U-1628"]
+files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-043: new module crates/kapel-wire/src/waveanswer.rs: apply(core, project, plan, session, review, text): parses the `DECISION: wave` answer of wavereview; every open item has exactly one outcome and no other item is named; a stalled item needs a non-blank analysis, recorded as stalled_analysis {item, wave, analysis}; each outcome goes through itemoutcome::record as center; withdraw also drops the item's units that are not done (withdraw::apply_withdraw as in centerwithdraw.rs; a running unit is left to its run's own end if it can not be dropped) and records the plan change. All in one batch with wave_reviewed {wave} caused by review.seq; any refusal records nothing and returns the reason. Tests: all five outcomes; a missing item, a missing analysis and a view item without the word refused."""
+
+[[unit]]
+id = "U-1646"
+item = "P-055"
+title = "The center desk holds the wave review"
+deps = ["U-1645"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/wave_review.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-043: kapel centerdesk.rs calls a center session only for unit cases. When no unit case is open and wavereview::pending gives a review, the desk launches a center session with its prompt (centerlaunch.rs: split the launch so that the prompt can be given), records center_called {case: wave, wave}, and at the turn's end applies waveanswer::apply; a refusal is sent back to the session once, a second one or a dropped session records wave_review_gave_up {wave, reason} caused by the review seq. Test crates/kapel/tests/wave_review.rs through serve::build_driver with a stand-in claude (see tests/local_center.rs): after a wave ends with an open item the journal gets item_outcome and wave_reviewed."""
