@@ -85,7 +85,7 @@ fn jobs_of_unit(link: &mut CoreLink) -> R<Vec<Job>> {
     let query = Query::ProjectJobs {
         project: "sample".into(),
     };
-    let Page::ProjectJobs(jobs) = link.page(&query)? else {
+    let Page::ProjectJobs(jobs) = link.page(&query).map_err(|e| format!("{e:?}"))? else {
         return Err("no jobs page".into());
     };
     let of_unit = jobs.active.into_iter().filter(|job| job.unit.as_deref() == Some("U-1"));
