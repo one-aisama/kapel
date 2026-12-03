@@ -348,12 +348,17 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        signals.extend(self.reviews.advance(core, &ctx, &mut |events, unit, commit| {
-            let (repo, units) = (parts.repo.clone(), parts.units.clone());
-            let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
-            let (unit, commit) = (unit.to_owned(), commit.to_owned());
-            spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
-        }));
+        let commands =
+            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        signals.extend(
+            self.reviews
+                .advance_reusing(core, &ctx, &commands, &mut |events, unit, commit| {
+                    let (repo, units) = (parts.repo.clone(), parts.units.clone());
+                    let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+                    let (unit, commit) = (unit.to_owned(), commit.to_owned());
+                    spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
+                }),
+        );
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));
