@@ -90,6 +90,7 @@ pub mod stepoutput;
 pub mod stop;
 mod subdesk;
 pub mod substop;
+mod suite;
 mod suitelist;
 mod suitetimes;
 pub mod systemprompt;
