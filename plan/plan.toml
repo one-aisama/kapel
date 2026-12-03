@@ -19804,7 +19804,7 @@ what = """R-005, R-002, R-015. In crates/kapel harness.rs: LocalHarness implemen
 id = "U-1753"
 item = "P-052"
 title = "serve: local sessions get the narrow code tools and the read limit"
-deps = ["U-1752", "U-1581", "U-1582", "U-1583"]
+deps = ["U-1752", "U-1803", "U-1582", "U-1583"]
 files = ["crates/kapel/src/harness.rs", "crates/kapel/src/serve.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -20313,3 +20313,35 @@ files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/liv
 size = 70
 check = "cargo test -p kapel-pages"
 what = """R-004. Add the Live hook start_session(core, project, parameters as the struct of sessionactions.rs, message) -> Result<u64, Refusal> defaulting to Unavailable("no live session host"), a function in sessionactions.rs that checks and calls it, and replace the NewSession placeholder arm in backend.rs. Test with a stand-in Live: the values arrive; a refused check reaches no hook."""
+
+# ---------- cut of U-1581 by the center: SC-90: over the size limit (204 added lines, limit 150). U-1581 dropped; its draft is on unit/U-1581.
+
+[[unit]]
+id = "U-1801"
+item = "P-052"
+title = "sessions: file skeleton and code window tools over a folder"
+deps = ["U-1698", "U-1579", "U-1580"]
+files = ["crates/kapel-sessions/src/codetools.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-093. codetools.rs in kapel-sessions (add the kapel-code dependency): CodeTools { root } implementing toolserver::ToolSet with the tools file_skeleton (path) and code_window (path, start, count); paths are relative to root; absolute paths, ".." and a path that resolves outside root (symlinks) are refused. Tests with a temp folder. code_map and code_search come in the next parts. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1802"
+item = "P-052"
+title = "sessions: the code map tool"
+deps = ["U-1801"]
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """R-093. Add to CodeTools the walk of the source files under root (hidden folders, target and node_modules skipped; common source extensions only; files over 1 MB skipped; at most 5000 files, and the answer says so when cut) and the tool code_map (optional query) over kapel_code search map_rows. Its tests. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1803"
+item = "P-052"
+title = "sessions: the combined search tool"
+deps = ["U-1802"]
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 50
+check = "cargo test -p kapel-sessions"
+what = """R-093. Add to CodeTools the tool code_search (query) over the walked files with kapel_code search, the answer listing path, line and text. Its test. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
