@@ -1,6 +1,7 @@
 //! The final text of a center session, parsed into its decision (R-043).
 
 use kapel_plan::Settings;
+use kapel_word::PlanChange;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +23,20 @@ DECISION: withdraw
 Ask the owner: 2 or 3 options; recommended is the index of one, from 0. With "withdraw_item":true (the question is whether to withdraw the item) both may be left out:
 DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
+Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
 "#;
+
+/// What an ask of the center is about (R-017).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum About {
+    #[default]
+    View,
+    Stack,
+    Money,
+    Risk,
+    SecurityLoosening,
+}
 
 /// One of the finer units that a cut puts in place of a unit (R-035).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +69,9 @@ pub enum Decision {
         question: String,
         options: Vec<String>,
         recommended: usize,
-        withdraw_item: bool,
+        about: About,
+        /// The proposed change of the unit's plan item (R-045).
+        change: Option<PlanChange>,
     },
 }
 
@@ -87,6 +103,9 @@ struct Ask {
     recommended: Option<usize>,
     #[serde(default)]
     withdraw_item: bool,
+    #[serde(default)]
+    about: About,
+    change: Option<PlanChange>,
 }
 
 /// Reads a first line `DECISION: <variant>` followed by one JSON object with that variant's fields.
@@ -154,7 +173,14 @@ fn whole(part: &Part) -> Result<(), String> {
 fn ask(body: Ask) -> Result<Decision, String> {
     let question = filled("question", body.question)?;
     let (options, recommended) = (body.options, body.recommended);
-    if !body.withdraw_item {
+    let change = match (body.withdraw_item, body.change) {
+        (true, Some(PlanChange::Defer | PlanChange::Override)) => {
+            return Err("withdraw_item true means change withdraw, but another change is given".to_string());
+        }
+        (true, _) => Some(PlanChange::Withdraw),
+        (false, change) => change,
+    };
+    if change.is_none() && body.about != About::SecurityLoosening {
         if !(2..=3).contains(&options.len()) || options.iter().any(|o| o.trim().is_empty()) {
             return Err("the options must be 2 or 3 non-blank texts".to_string());
         }
@@ -166,7 +192,8 @@ fn ask(body: Ask) -> Result<Decision, String> {
         question,
         options,
         recommended: recommended.unwrap_or(0),
-        withdraw_item: body.withdraw_item,
+        about: body.about,
+        change,
     })
 }
 
@@ -302,11 +329,13 @@ mod tests {
             ),
         ];
         for (fields, options, recommended, withdraw_item) in cases {
+            let change = withdraw_item.then_some(PlanChange::Withdraw);
             let want = Decision::Ask {
                 question: "which?".to_string(),
                 options: options.iter().map(|o| o.to_string()).collect(),
                 recommended,
-                withdraw_item,
+                about: About::View,
+                change,
             };
             assert_eq!(parse_decision(&asked(fields)), Ok(want), "{fields}");
         }
@@ -325,6 +354,9 @@ mod tests {
             (r#""options":["a","b"],"recommended":2"#, "recommended must"),
             (r#""options":["a","b"],"recommended":-1"#, "bad decision JSON"),
             (r#""withdraw_item":true,"note":"x""#, "bad decision JSON"),
+            (r#""withdraw_item":true,"change":"defer""#, "another change"),
+            (r#""about":"money""#, "2 or 3"),
+            (r#""about":"taste""#, "bad decision JSON"),
         ];
         for (fields, why) in cases {
             refused(&[&asked(fields)], why);
