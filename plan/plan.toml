@@ -20623,3 +20623,15 @@ files = ["crates/kapel-wire/src/subcenterreport.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-016: record in one batch, as the program, subcenter_report (session, items, reason, lines started, units done, units stuck or waiting) for each named live sub-center that has none; expose the project's reports that no later center_report_read names by its seq. Test: a report is recorded once, the capped item is offered again, a read report is no longer unread. Draft: the dropped unit's code is on branch unit/U-1731 (`git show unit/U-1731:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: shortest way to a window - command line without the shot options first
+
+[[unit]]
+id = "U-1830"
+item = "P-038"
+title = "TUI command line: run the interface"
+deps = ["U-1439"]
+files = ["crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: src/cli.rs: args(list) gives Run{sample, lang} from [--sample] [--lang ru|en]; an unknown argument or language is an error. main(args) -> Result<(), String>: parses, sets the language (see src/text.rs) and starts run of src/run.rs over the sample source with --sample, otherwise over the Offline source so no sample data is shown as real. The --shot option is not part of this unit (it is a later unit). Tests: argument parsing and the errors. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
