@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-/// What a turn message carries for the event log (no usage numbers).
+/// What a turn message carries for the event log (no token usage numbers).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Turn {
     /// An assistant or user message; `parent_tool_use_id` is set for subagent messages.
@@ -14,12 +14,14 @@ pub enum Turn {
         parent_tool_use_id: Option<String>,
     },
     CompactBoundary,
-    /// Limit event: kind, state and reset time.
+    /// Limit event: kind, state, reset time and used share.
     RateLimit {
         kind: String,
         status: String,
         /// Seconds since the Unix epoch; `None` when unknown.
         resets_at: Option<u64>,
+        /// Used share of the window in whole percent; `None` when unknown.
+        utilization_percent: Option<u32>,
     },
 }
 
@@ -37,6 +39,7 @@ pub fn parse_turn(v: &Value) -> Option<Turn> {
                 kind: st(info, "rateLimitType"),
                 status: st(info, "status"),
                 resets_at: crate::limit::reset_time(info),
+                utilization_percent: crate::limit::utilization_percent(info),
             })
         }
         (role @ ("assistant" | "user"), _) => {

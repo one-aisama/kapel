@@ -7,6 +7,7 @@ use crate::centerapply::{ApplyError, apply_rework, give_up};
 use crate::centerask::apply_ask;
 use crate::centercase::Case;
 use crate::centercutapply::apply_cut;
+use crate::centergap::{record_gaps, split_gaps};
 use crate::centerwithdraw::apply_center_withdraw;
 use kapel_core::core::Core;
 use kapel_model::Role;
@@ -49,8 +50,11 @@ pub fn handle_answer(
         return gave_up(core, &format!("the center's turn failed: {text}"));
     }
     let none = |applied: Result<(), ApplyError>| applied.map(|()| Vec::new());
-    let applied = parse_decision(text)
+    // The gaps of a well-formed answer are kept even when the rules then refuse its decision.
+    let applied = split_gaps(text)
+        .and_then(|(gaps, rest)| Ok((gaps, parse_decision(rest)?)))
         .map_err(ApplyError::Refused)
+        .and_then(|(gaps, decision)| record_gaps(core, project, session, &gaps).map(|()| decision))
         .and_then(|decision| match decision {
             Decision::Rework { note } => apply_rework(core, project, session, case, &note),
             Decision::Withdraw { reason } => none(apply_center_withdraw(core, project, session, plan, case, &reason)),
@@ -152,6 +156,17 @@ mod tests {
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, "hm");
         assert_eq!(got, Reply::GaveUp);
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gap_line_is_recorded_and_the_decision_applied() -> R {
+        let (_dir, mut core, plan, case) = stuck("gap", &[InList, Running])?;
+        let text = "GAP: {\"title\":\"no rule\",\"rule\":\"R-014\"}\nDECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(got, Reply::Done(_)));
+        let mut events = core.events_after(0).iter();
+        assert!(events.any(|r| r.event().kind == "plan_item_added"));
         Ok(())
     }
 

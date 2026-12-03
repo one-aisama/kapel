@@ -18251,7 +18251,7 @@ what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to
 id = "U-1603"
 item = "P-054"
 title = "Cost of a merged unit counts the tokens of the center and sub-centers"
-deps = ["U-1602"]
+deps = ["U-1773"]
 files = ["crates/kapel-metrics/src/cost.rs", "crates/kapel-wire/src/metricsreport.rs"]
 size = 70
 check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport"
@@ -19085,7 +19085,7 @@ what = """R-004 check: the Session page shows the given parameters. Add to the l
 id = "U-1684"
 item = "P-056"
 title = "Pages backend validates a new or continued session and hands it to the live host"
-deps = ["U-1683"]
+deps = ["U-1772"]
 files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -19311,7 +19311,7 @@ what = """R-133, R-068: new module othersystems.rs on top of systemsgate. OtherS
 id = "U-1706"
 item = "P-053"
 title = "The unit gate settles on every required system"
-deps = ["U-1705"]
+deps = ["U-1766"]
 files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/remoteserve.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -19787,3 +19787,235 @@ files = ["crates/kapel/src/remover.rs"]
 size = 65
 check = "cargo test -p kapel"
 what = """R-063, R-015: the Remover of crates/kapel/src/remover.rs also takes the RemoteRepo of each configured ssh device of the project (by device id, new takes it) and starts a remoteremove job for a due entry of such a device; an entry of a device that is not configured is left alone. Test with a stand-in ssh: an unreachable device is retried only after the setting unit_folder_retry_secs and then journaled once."""
+
+# ---------- units added by a sub-center for item P-052: SC-90: wire what a session gets into the served program
+
+[[unit]]
+id = "U-1752"
+item = "P-052"
+title = "serve: a local worker session gets the system, the plan and Kapel's tools"
+deps = ["U-1722", "U-1584", "U-1574"]
+files = ["crates/kapel/src/harness.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-002, R-015. In crates/kapel harness.rs: LocalHarness implements Harness::gift (keeps the gift for the next launch, taken once, also when the launch fails). start_in: the flags of the session are kapel_sessions startflags gift_args(gift, plan text, launch args) and the launch is Started::launch_with with SessionExtras holding PlanTools (SessionBrief: the unit, brief_of(plan, unit), the task text = the start prompt for an executor and reviewer) and the session's Notes, which also go into Launching.notes. An error of gift_args fails the launch. --setting-sources= stays. Tests with the stand-in claude of the module: an executor launch with a gift that has a rule text and a PreToolUse hook shows --append-system-prompt holding the rule and the unit's plan item, a --settings with the hook and autoMemoryEnabled false (exactly one --settings), and --mcp-config with the kapel server."""
+
+[[unit]]
+id = "U-1753"
+item = "P-052"
+title = "serve: local sessions get the narrow code tools and the read limit"
+deps = ["U-1752", "U-1581", "U-1582", "U-1583"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-093. In crates/kapel: the local launch (harness.rs start_in) adds CodeTools rooted at the session folder to the SessionExtras tools and sets the ReadGuard (limit_lines from the setting read_limit_lines, folder = session folder). LocalHarness gets the limit from the served settings (builder with_read_limit, default from the kapel-metrics DEFAULTS; serve.rs passes settings.get("read_limit_lines")). Test with a stand-in claude that sends a PreToolUse hook callback for Read of a long file in the unit folder: the journal gets read_refused through the feed or the notes of the launch hold it, and the answer is a deny; and a tools/list over mcp_message names code_map, file_skeleton, code_window and code_search."""
+
+[[unit]]
+id = "U-1754"
+item = "P-052"
+title = "serve: remote and fleet sessions get the system and the plan tools"
+deps = ["U-1753"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/harness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-002, R-003. FleetHarness and RemoteHarness implement Harness::gift by passing it to the LocalHarness. launch_remote (remoteharness.rs): on a device whose OS is not Windows the flags are gift_args(gift, brief_of(plan, unit), launch.args) and the rule gets PlanTools and Notes (no code tools and no read guard: the files are not on this device); on Windows no flags are added (the cmd launcher takes no quoted JSON) and a program event session_gift_skipped {session, reason} is noted through the Notes of the launch. Tests with the stand-in ssh: the remote claude sees --append-system-prompt and --mcp-config."""
+
+[[unit]]
+id = "U-1755"
+item = "P-052"
+title = "serve: center and creation sessions get the system, plan tools and code tools"
+deps = ["U-1753", "U-1722"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-093. centerlaunch.rs: the center launch computes systemgift::system_gift(events, system name, Role::Center), flags gift_args with brief_of(plan, None), the extras hold PlanTools (no unit), CodeTools of the folder, the read guard (limit from DEFAULTS read_limit_lines) and Notes. pagescreation.rs (local creation) and pagescreationssh.rs (not on Windows): gift of the new project's system and the plan tool with an empty plan; code tools and read guard only for the local one. Test: a launched center with a system that has a rule shows it in --append-system-prompt and has --mcp-config."""
+
+[[unit]]
+id = "U-1756"
+item = "P-052"
+title = "wire: an executor's question is a case for the center"
+deps = ["U-1574"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-006 (a question from an executor agent goes to the center). In kapel-wire: centercase.rs gets CaseKind::Question (name question): a unit of the plan with a journal event executor_question (data session, questions) of the project that has no later center_decision or center_gave_up with cause = its seq, whose session has no later session end, comes before the status cases (one case per unit). centerfacts.rs: the case prompt shows the questions and says to answer with DECISION: answer. executor_question and executor_question_answered are among the event kinds the center reads. Tests."""
+
+[[unit]]
+id = "U-1757"
+item = "P-052"
+title = "wire: the center's answer to a question"
+deps = ["U-1756"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerapply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-006. In kapel-wire centeranswer.rs add the variant DECISION: answer with {"text": non-blank} to Decision and ANSWER_FORMAT. centerreply.rs: for a case of kind Question only answer or ask is accepted (any other decision is refused with the usual one retry), and answer is accepted for no other kind; an accepted answer records the program event executor_question_answered {session: the asking session's number, answer} for the unit and the center_decision (outcome answer, cause = case seq). A given-up question case records executor_question_answered with the answer 'the center gave no answer; decide within your unit or end the turn'. Tests."""
+
+[[unit]]
+id = "U-1758"
+item = "P-052"
+title = "wire: a request without a rule signals the center to add one"
+deps = ["U-1757"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-006 (a request under no rule gets no, a journal record and a signal to the center). In kapel-wire: centercase.rs gets CaseKind::NoRule (name no_rule): the first journal event permission_no_rule {tool} of each tool of the project whose unit is in the plan and that has no center_decision or center_gave_up with cause = its seq; it comes after the other cases of the unit. centerfacts.rs: the prompt says which tool had no rule and asks for DECISION: answer with the rule the center proposes (allow or deny, why). centerreply.rs: for this kind only answer is accepted; it records the program event rule_proposed {tool, proposal}. Tests."""
+
+[[unit]]
+id = "U-1759"
+item = "P-052"
+title = "serve: the center's answer reaches the asking executor"
+deps = ["U-1757", "U-1584"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/sessionnotes.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-006. In crates/kapel: after the center's turn (centerdesk.rs turn_ended and dropped) every new executor_question_answered event is delivered to its live session with host.answer(session, OwnerReply::Deny("The center answers: <answer>")), after which the permission_answered record of that session is written as for other answered requests. When the project has no center role, the feed answers an executor_question at once with Deny("there is no center; decide within your unit or end the turn"). A session that has ended is left alone. Test with a stand-in executor that asks AskUserQuestion and a stand-in center: the executor gets the center's answer, no owner inbox or notification names the executor's question."""
+
+[[unit]]
+id = "U-1760"
+item = "P-052"
+title = "serve: end-to-end test of what a session gets and may do"
+deps = ["U-1753", "U-1759"]
+files = ["crates/kapel/tests/session_gift.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-006, R-015. A new integration test crates/kapel/tests/session_gift.rs running kapel serve --project with a stand-in claude (like the other tests there): the executor stand-in (1) calls the mcp tool task for a unit that is not its own: the answer is an error and the journal has task_refused; (2) asks can_use_tool for a tool with no rule: it is denied and the journal has permission_no_rule; (3) asks can_use_tool WebFetch: no answer is sent and the notifications page of the served core shows a permission item for the session; after the owner's allow through the client link the stand-in gets the allow. Keep it one test file; share helpers of tests that exist where possible."""
+
+# ---------- cut of U-1632 by the center: over size (177 lines, limit 150). U-1632 dropped; its draft is on unit/U-1632.
+
+[[unit]]
+id = "U-1761"
+item = "P-055"
+title = "Whether a commit range changes the plan file"
+deps = []
+files = ["crates/kapel/src/planguard.rs", "crates/kapel/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-031: new module planguard.rs: given the repository, base, commit and the project's plan path relative to the repository, tells whether the commit range changes that file (git diff --name-only --no-renames; deletion and rename count). Tests on a real repository: changed, deleted, untouched. The draft of the dropped unit is on branch unit/U-1632 (`git show unit/U-1632:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1762"
+item = "P-055"
+title = "The served feed refuses a hand-in that changes the plan file"
+deps = ["U-1761"]
+files = ["crates/kapel/src/planguard.rs", "crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-031 Check: a change of the plan with the executor role is refused. In feed.rs, where a hand-in read gives a commit (read_unit), run planguard on it in the core repository (a remote commit after it was fetched): a commit that changes project.plan records result_refused {unit, session, reason: "only the center changes the plan"} and gives NoHandIn instead of HandedIn; if the git check itself fails, record executor_gave_up and give NoHandIn. Keep the feed.rs edit small and put the logic into planguard.rs with a unit test of it. The draft of the dropped unit is on branch unit/U-1632 (`git show unit/U-1632:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1763"
+item = "P-055"
+title = "A served run never merges a unit that edits the plan"
+deps = ["U-1762"]
+files = ["crates/kapel/tests/plan_guard.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-031: end-to-end test through serve::build_driver with a stand-in claude (see tests/local_center.rs) where the executor commits a change of the plan file: the journal holds result_refused with the reason, no merge of the unit happens. Keep the test compact: at most 100 added lines. The draft of the dropped unit is on branch unit/U-1632 (`git show unit/U-1632:<path>`); take only this part."""
+
+# ---------- cut of U-1705 by the center: over the size limit: 222 lines. U-1705 dropped; its draft is on unit/U-1705.
+
+[[unit]]
+id = "U-1764"
+item = "P-053"
+title = "A required system with no device is asked for once"
+deps = ["U-1593"]
+files = ["crates/kapel/src/systemwait.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-133, R-068: new module systemwait.rs: a pub(crate) function that, for a handed-in unit waiting for a required system that no fleet device has, journals one run_waits (project, unit, data reason no device and the system) and records one inbox item of kind DeviceNeeded naming the system, both only once while the item waits (deduplicated through the journal, so also after a restart); and one that withdraws the item when the wait is over. Tests on a real journal: repeated calls leave one event and one item; after the withdrawal a new wait records again. Draft: the dropped unit's code is on branch unit/U-1705 (`git show unit/U-1705:crates/kapel/src/othersystems.rs`); take only this part."""
+
+[[unit]]
+id = "U-1765"
+item = "P-053"
+title = "The gate results of the other required systems are recorded as marks"
+deps = ["U-1764"]
+files = ["crates/kapel/src/othersystems.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-133: new module othersystems.rs on top of systemsgate and systemwait. OtherSystems holds the fleet and the running gates per (unit, commit); ready(core, ctx, unit, commit, required systems, local system, steps) -> bool: for each required system other than the local one that has no mark yet for this commit and environment key: with a fleet device of that system it spawns systemsgate::spawn_system_gate and, when the thread has ended, records the mark (kapel_wire::systemgate record_system_mark, Fingerprint of commit and environment version); without such a device it asks through systemwait and keeps returning false. True once every other system has its mark. One test with the stand-in ssh: a green mark is recorded and ready turns true. Rerunning a gate with no result is the next unit. Draft: the dropped unit's code is on branch unit/U-1705 (`git show unit/U-1705:crates/kapel/src/othersystems.rs`); take only this part."""
+
+[[unit]]
+id = "U-1766"
+item = "P-053"
+title = "A gate of another system with no result is run again"
+deps = ["U-1765"]
+files = ["crates/kapel/src/othersystems.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-133, R-064: in othersystems.rs a gate that ends with no result is not recorded at once: it is run again up to the setting device_loss_retries times for the same unit, commit and system, each retry journaled (unit, system, try), and after that the mark is recorded as it is. Tests with the stand-in ssh: a red step gives a red mark at once; a stand-in that gives no result once and then green ends green; a permanent no result is recorded after the limit. Draft: the dropped unit's code is on branch unit/U-1705 (`git show unit/U-1705:crates/kapel/src/othersystems.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-053: SC-91 scope H, third wave: long suites in parts
+
+[[unit]]
+id = "U-1767"
+item = "P-053"
+title = "A gate step may name how its tests are listed"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel/src/gatejob.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """R-071: Kapel cannot split a long suite because a gate step is one command. A [[gate]] step of the project file gets an optional key list: a command that prints one test name per line. A step with list must hold the placeholder {tests} in run, a step without list must not; both mistakes are refused with the step named. Add the field to the struct literals that need it (gatejob.rs tests). Nothing runs differently yet. Tests of the parsing and the refusals."""
+
+[[unit]]
+id = "U-1768"
+item = "P-053"
+title = "A listed suite is split into parts within the limit of the settings"
+deps = ["U-1767"]
+files = ["crates/kapel/src/suite.rs", "crates/kapel/src/runparts.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-071: new module suite.rs on top of runparts: for a gate step with a list command it runs that command as one gate step in the sandbox through the limiter (run_gate_report, its output redirected to a file in the gate folder), reads the test names (a name with a character other than letters, digits, and . _ : / - is refused), estimates each from a times file kept in the units folder (a test never timed counts as 10 seconds), splits them with runparts::parts_of and gives one Step per part named '<step> part <i>/<n>' whose run is the step's run with {tests} replaced by the names; each part records its duration into a file in the gate folder, and a function folds those durations into the times file (a part's time shared equally by its tests). A list that fails or gives no name leaves one never-run step so the gate is not green. The setting run_part_secs (default 120) becomes a built-in setting. Tests: a stand-in suite longer than the limit gives parts that each fit it; after the times are folded the next split follows them."""
+
+[[unit]]
+id = "U-1769"
+item = "P-053"
+title = "The unit gate runs a listed suite in its parts"
+deps = ["U-1768"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/suite.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-071: hook suite.rs into the gate of a handed-in commit: spawn_gate gets the suites of the project (step name, list, run) and the part limit of the settings, expands them inside its thread on the fresh clone before run_gate_report, and folds the part durations into the times file before the clone is removed. Each part is its own heavy step, so it takes the limiter by itself and a going part is never interrupted. Keep the hook in feed.rs small. Test with a real project folder and a stand-in limiter that logs its calls: a suite longer than the limit runs as more than one limiter call and the gate is green; a failing test makes it red."""
+
+[[unit]]
+id = "U-1770"
+item = "P-053"
+title = "The merge gate and the full run run a listed suite in its parts"
+deps = ["U-1769"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/suite.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-071: the merge gate (and the rollback gate through it) and the full run expand the suites of the project the same way as the unit gate, with one shared function of suite.rs, and fold the durations back. The reuse of an input that ran green (fullrunjob::reused) still compares the unexpanded step commands. Tests: a merge check of a project with a listed suite is green over its parts and red when one part fails."""
+
+# ---------- cut of U-1683 by the center: the new session details fields break a test literal in kapel-tui outside the unit's files. U-1683 dropped; its draft is on unit/U-1683.
+
+[[unit]]
+id = "U-1771"
+item = "P-056"
+title = "Client link: the actions new session and continue session"
+deps = ["U-1682"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 30
+check = "cargo test -p kapel-pages"
+what = """R-004. Add to the link Action::NewSession { project, device, folder, role, model, effort, permissions, message } and Action::ContinueSession { number, message } (role, effort and permissions are the serde names as text) with the round-trip test. Backend::act answers the two new actions with Refusal::Unavailable("not served yet") until a later unit."""
+
+[[unit]]
+id = "U-1772"
+item = "P-056"
+title = "The session page shows the role and the permissions of a session"
+deps = ["U-1771"]
+files = ["crates/kapel-link/src/projects.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/tree.rs", "crates/kapel-tui/src/live/sessions.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-004 check: the Session page shows the given parameters. Add role and permissions (String) to SessionDetails in projects.rs, update its test construction in page.rs, fill them in kapel-pages tree.rs from the record (serde names), and add the two fields to the test helper literal in kapel-tui live/sessions.rs and to any other construction the workspace build names. Tests: the details of a session on the sessions page carry both."""
+
+# ---------- cut of U-1602 by the center: the gate is red on a test outside the unit's files that still records the old kind. U-1602 dropped; its draft is on unit/U-1602.
+
+[[unit]]
+id = "U-1773"
+item = "P-054"
+title = "Owner appeals are counted from the inbox items, tests included"
+deps = ["U-1601"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport && cargo test -p kapel-pages"
+what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to the owner is an `inbox_item_added` event (role program). The kind constant OWNER_APPEAL of kapel-metrics becomes that kind; update the catalogue and reference tests that use the old literal, the metrics test of crates/kapel-pages/src/backend.rs included. Test: an item added through kapel_wire::inbox is counted once, its answer is not counted. Draft: the dropped unit's code is on branch unit/U-1602 (`git show unit/U-1602:<path>`); take it and add the missing test change."""

@@ -70,10 +70,14 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             kind,
             status,
             resets_at,
+            utilization_percent,
         }) => {
             let mut data = json!({"kind": kind, "status": status});
             if let (Some(t), Some(o)) = (resets_at, data.as_object_mut()) {
                 o.insert("resets_at".into(), json!(t));
+            }
+            if let (Some(p), Some(o)) = (utilization_percent, data.as_object_mut()) {
+                o.insert("percent".into(), json!(p));
             }
             vec![ev("rate_limit", data)]
         }
@@ -275,6 +279,19 @@ pub(crate) mod tests {
             assert_eq!(e.data["kind"], "k");
             assert_eq!(e.data["status"], "rejected");
         }
+    }
+
+    #[test]
+    fn rate_limit_carries_the_percent_only_when_known() {
+        let evs = kinds(&[
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "utilization": 0.98}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 0.11}}}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}),
+        ]);
+        assert_eq!(evs.len(), 3);
+        assert_eq!(evs[0].data["percent"], 98);
+        assert_eq!(evs[1].data["percent"], 11);
+        assert_eq!(evs[2].data.get("percent"), None);
     }
 
     #[test]

@@ -26,6 +26,10 @@ impl Harness for RemoteHarness {
         self.local.unit_system(system);
     }
 
+    fn role_model(&mut self, model: Option<String>) {
+        self.local.role_model(model);
+    }
+
     fn replan(&mut self, plan: &PlanFile) {
         self.local.replan(plan);
     }
