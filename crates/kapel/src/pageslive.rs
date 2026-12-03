@@ -13,11 +13,12 @@ use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_device::{DeviceCard, SshDevice};
+use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Folders, Machine, NewProject};
 use kapel_pages::live::{Job, Live};
 use kapel_plan::PlanFile;
+use kapel_project::projectfolders::project_folders;
 use kapel_sessions::{OwnerReply, Registry};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -106,14 +107,36 @@ impl HostLive {
         Box::new(move || here.and_then(|()| pagesfolders::list(&path)))
     }
 
+    /// The folders of `project` on ssh devices, each with whether the card of its device says windows.
+    fn far_folders(&self, events: &[Recorded], project: &str) -> Vec<(SshDevice, bool, String)> {
+        let cards = pagesdevices::cards(events, self.served_name());
+        let folders = project_folders(project, events).into_iter();
+        folders
+            .flat_map(|folders| std::iter::once(folders.primary).chain(folders.others))
+            .filter_map(|entry| {
+                let device = self.ssh_device(&entry.device)?.clone();
+                let windows = cards.iter().any(|card| card.id == device.id && card.os == Os::Windows);
+                Some((device, windows, entry.folder))
+            })
+            .collect()
+    }
+
     /// The listing of the outside sessions of `project`, filtered by the sessions of `events` as they are now.
     fn list_outside(&self, events: &[Recorded], project: &str) -> Job<Vec<String>> {
-        let (Some(listing), Some(folder)) = (&self.outside, self.folder(project)) else {
+        let Some(listing) = self.outside.clone() else {
             return Box::new(Vec::new);
         };
-        let (listing, folder) = (listing.clone(), folder.to_path_buf());
+        let folder = self.folder(project).map(Path::to_path_buf);
+        let far = self.far_folders(events, project);
         let registry = Registry::from_events(events);
-        Box::new(move || listing.lines(&folder, &registry))
+        Box::new(move || {
+            let local = folder.map(|folder| listing.lines(&folder, &registry));
+            let mut lines = local.unwrap_or_default();
+            for (device, windows, folder) in far {
+                lines.extend(listing.far_lines(&device, windows, &folder, &registry));
+            }
+            lines
+        })
     }
 
     /// Names the project the core serves and its folder, read anew at each use (R-127).
