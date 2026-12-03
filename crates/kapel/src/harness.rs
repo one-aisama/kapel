@@ -16,9 +16,11 @@ use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
+use kapel_sessions::{NewSession, Notes, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
+use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, SessionGift, brief_of, gift_args};
 use kapel_sessions::{center_rules, executor_rules, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,6 +90,8 @@ pub struct LocalHarness {
     unit_system: Option<String>,
     /// The system's model for the next worker request; None means the project file's model.
     role_model: Option<String>,
+    /// What the system gives the session of the next launch (R-005); a cell, as a start borrows the harness.
+    gift: Cell<Option<SessionGift>>,
     /// None until a run with requirements asks.
     facts: Option<Facts>,
 }
@@ -100,6 +104,7 @@ impl LocalHarness {
             asked: HashMap::new(),
             unit_system: None,
             role_model: None,
+            gift: Cell::new(None),
             facts: None,
         }
     }
@@ -169,6 +174,10 @@ impl Harness for LocalHarness {
         self.role_model = model;
     }
 
+    fn gift(&mut self, gift: SessionGift) {
+        self.gift.set(Some(gift));
+    }
+
     fn replan(&mut self, plan: &PlanFile) {
         self.parts.plan = plan.clone();
     }
@@ -200,8 +209,18 @@ impl Harness for LocalHarness {
 
     /// An executor's unit folder is made or reused here; a reviewer's must be there already.
     /// A sub-center gets its own folder, made here, and no write root.
-    /// A number is launched once: it is forgotten here, also when the launch fails.
+    /// A number is launched once and a gift serves one launch: both are forgotten, also when the launch fails.
     fn launch(&mut self, started: &Started) -> Result<(), String> {
+        let launched = self.launch_asked(started);
+        // A launch refused before the start has not taken the gift.
+        self.gift.set(None);
+        launched
+    }
+}
+
+impl LocalHarness {
+    /// Finds the folder and rules of the asked-for session and starts it.
+    fn launch_asked(&mut self, started: &Started) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
         let unknown = || format!("session {} was not asked for", record.number);
         let unit = self.asked.remove(&record.number).ok_or_else(unknown)?;
@@ -232,9 +251,7 @@ impl Harness for LocalHarness {
         };
         self.start_in(started, unit, &folder, rules)
     }
-}
 
-impl LocalHarness {
     /// Starts the session of `started` for `unit` on this device, in `folder`.
     pub(crate) fn start_in(
         &self,
@@ -244,19 +261,41 @@ impl LocalHarness {
         rules: Vec<PermRule>,
     ) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
-        let launch = started.launch(local_os(), rules).map_err(|e| e.to_string())?;
+        let gift = self.gift.take().unwrap_or_default();
+        let given = Some(unit.as_str()).filter(|unit| !unit.is_empty());
+        let plan = brief_of(&parts.plan, given);
+        let task = match record.role {
+            Role::Executor | Role::Reviewer => started.prompt.clone(),
+            _ => String::new(),
+        };
+        let notes = Notes::default();
+        let brief = SessionBrief {
+            unit: given.map(String::from),
+            plan: plan.clone(),
+            task,
+            notes: notes.clone(),
+        };
+        let extras = SessionExtras {
+            tools: vec![Box::new(PlanTools(brief))],
+            notes: notes.clone(),
+            read: None,
+        };
+        let launch = started
+            .launch_with(local_os(), rules, extras)
+            .map_err(|e| e.to_string())?;
+        let flags = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
             tag: Tag {
                 record: record.clone(),
                 unit,
             },
             program: "sh".into(),
-            args: claude_args(record, &parts.claude, folder, launch.args),
+            args: claude_args(record, &parts.claude, folder, flags),
             hooks: launch.hooks,
             rule: launch.rule,
             prompt: started.prompt.clone(),
             pin: parts.pin.clone(),
-            notes: Default::default(),
+            notes,
         })
     }
 }
@@ -264,7 +303,7 @@ impl LocalHarness {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use kapel_sessions::Effort;
+    use kapel_sessions::{Effort, SessionHook};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -460,6 +499,15 @@ cat > "$0.stdin"
         sh.args(["-c", write, "sh", script]).arg(&claude);
         assert!(sh.status()?.success());
         let mut harness = harness(&dir, &claude.to_string_lossy())?;
+        harness.gift(SessionGift {
+            prompt: "rule: test first".into(),
+            hooks: vec![SessionHook {
+                event: "PreToolUse".into(),
+                matcher: "Bash".into(),
+                command: "check-it".into(),
+            }],
+            agents: Vec::new(),
+        });
         let request = harness.request(Role::Executor, "U-1")?;
         let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
         let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -485,6 +533,21 @@ cat > "$0.stdin"
         for flag in ["--setting-sources=", "--settings"] {
             assert!(lines.contains(&flag), "{flag}: {seen}");
         }
+        let value = |flag: &str| lines.iter().skip_while(|line| **line != flag).nth(1).copied();
+        assert_eq!(lines.iter().filter(|line| **line == "--settings").count(), 1, "{seen}");
+        let settings: serde_json::Value = serde_json::from_str(value("--settings").ok_or("no settings")?)?;
+        assert_eq!(settings["autoMemoryEnabled"], false);
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "check-it");
+        // The system prompt has several lines: it runs from its flag to the next one.
+        let system = seen.split_once("--append-system-prompt\n").ok_or("no system prompt")?.1;
+        let system = system.split_once("\n--mcp-config\n").ok_or("no tools after it")?.0;
+        for text in ["rule: test first", "item P-001: Item"] {
+            assert!(system.contains(text), "{text}: {seen}");
+        }
+        assert!(
+            value("--mcp-config").is_some_and(|servers| servers.contains("\"kapel\"")),
+            "{seen}"
+        );
         let base = harness.base("U-1").ok_or("no base")?;
         std::fs::remove_file(&seen_file)?;
         let request = harness.request(Role::Reviewer, "U-1")?;
@@ -497,6 +560,7 @@ cat > "$0.stdin"
         let lines: Vec<&str> = seen.lines().collect();
         assert_eq!(lines.first().map(PathBuf::from), Some(folder));
         assert!(lines.windows(2).any(|pair| pair == ["--model", "model-b"]), "{seen}");
+        assert!(!seen.contains("rule: test first"), "the gift is taken once: {seen}");
         std::fs::remove_file(&seen_file)?;
         let text = format!("{PROJECT}roles.center = {{ model = \"model-c\", effort = \"low\" }}\n");
         harness.parts.project = kapel_project::localproject::parse_project(&text)?;
@@ -545,7 +609,9 @@ cat > "$0.stdin"
             let plan = &harness.parts.plan;
             let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, "b0", "c1")
                 .map_err(|refused| refused.error)?;
+            harness.gift(SessionGift::default());
             assert_eq!(harness.launch(&started), Err(error));
+            assert_eq!(harness.gift.take(), None);
             let again = format!("session {} was not asked for", started.record.number);
             assert_eq!(harness.launch(&started), Err(again));
         }
