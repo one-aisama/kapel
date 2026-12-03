@@ -128,7 +128,7 @@ pub fn with_ssh_desk(
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
 /// The desk measures the load of this device and of the ssh devices of the local config (R-067),
-/// and checks a vanished one of them again before it takes it back (R-062, R-063).
+/// checks the pooled ones again on a cadence, and a vanished one before it takes it back (R-062, R-063).
 fn with_device_desk(
     core: &mut Core,
     driver: Driver,
@@ -139,15 +139,16 @@ fn with_device_desk(
 ) -> Result<Driver, String> {
     let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
     let devices = driver.ssh_devices().to_vec();
-    let check = Rechecker {
-        devices: devices.clone(),
-        claude: "claude".to_string(),
-        project: name.to_owned(),
-        config: config_text.to_owned(),
+    let check = || {
+        Box::new(Rechecker {
+            devices: devices.clone(),
+            claude: "claude".to_string(),
+            project: name.to_owned(),
+            config: config_text.to_owned(),
+        })
     };
-    let mut desk = desk
-        .with_meter(Box::new(Meters { devices }))
-        .with_recheck(Box::new(check));
+    let mut desk = desk.with_recheck(check()).with_pool_check(check());
+    desk = desk.with_meter(Box::new(Meters { devices }));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
     }
