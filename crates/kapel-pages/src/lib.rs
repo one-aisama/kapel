@@ -4,6 +4,7 @@ pub mod answer;
 pub mod backend;
 pub mod card;
 pub mod connect;
+pub mod connectionactions;
 pub mod create;
 pub mod deviceactions;
 pub mod jobs;
