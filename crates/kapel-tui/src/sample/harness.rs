@@ -1,6 +1,7 @@
 //! Sample data of the harness.
 
 use super::Sample;
+use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::{HarnessLink, HarnessSource};
 use crate::text::t;
@@ -98,6 +99,9 @@ const CAPABILITIES: [&str; 8] = [
 /// The effort of every sample connection.
 const EFFORT: &str = "high";
 
+/// The device a new sample connection is installed on.
+const HOME_DEVICE: &str = "desk-linux";
+
 /// The parts of a row as owned strings.
 fn owned(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
@@ -136,6 +140,37 @@ impl HarnessSource for Sample {
         owned(&KINDS)
     }
 
+    /// The new link is the next account of the kind, on the first sample device.
+    fn connect_harness(&mut self, kind: &str) -> Result<(), Refusal> {
+        let found = ROWS.iter().find(|row| row.1 == kind);
+        let &(first, harness, _, model, _, version, ..) = found.ok_or(Refusal::NotFound)?;
+        let links = &mut self.harness.links;
+        let number = links.iter().filter(|l| l.harness == kind).count() + 1;
+        let prefix = first.trim_end_matches("-1");
+        links.push(HarnessLink {
+            id: format!("{prefix}-{number}"),
+            harness: harness.to_owned(),
+            account: format!("account {number}"),
+            model: model.to_owned(),
+            effort: EFFORT.to_owned(),
+            state: LinkState::Connected,
+            version: version.to_owned(),
+            devices: owned(&[HOME_DEVICE]),
+            projects: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn disconnect(&mut self, id: &str) -> Result<(), Refusal> {
+        let found = self.harness.links.iter_mut().find(|l| l.id == id);
+        let link = found.ok_or(Refusal::NotFound)?;
+        if link.state == LinkState::Disconnected {
+            return Err(Refusal::Already);
+        }
+        link.state = LinkState::Disconnected;
+        Ok(())
+    }
+
     /// A disconnected link has none of the capabilities; an unknown id has no list.
     fn capabilities(&self, id: &str) -> Vec<(String, bool)> {
         let Some(link) = self.harness.links.iter().find(|l| l.id == id) else {
@@ -161,5 +196,26 @@ mod tests {
         assert_eq!(found.len(), 8);
         assert!(found.iter().all(|(name, on)| *on && !name.starts_with("connect.")));
         assert!(sample.capabilities("unknown").is_empty());
+    }
+
+    #[test]
+    fn a_new_connection_gets_the_next_account() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.connect_harness("Codex"), Ok(()));
+        let links = sample.links();
+        let added = links.last().map(|l| (l.id.as_str(), l.label(), l.state));
+        let label = "Codex · account 3".to_owned();
+        assert_eq!(added, Some(("codex-3", label, LinkState::Connected)));
+        assert_eq!(sample.connect_harness("unknown"), Err(Refusal::NotFound));
+        assert_eq!(sample.links().len(), 7);
+    }
+
+    #[test]
+    fn disconnect_twice_is_already() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.disconnect("codex-1"), Ok(()));
+        assert!(sample.capabilities("codex-1").iter().all(|(_, on)| !on));
+        assert_eq!(sample.disconnect("codex-1"), Err(Refusal::Already));
+        assert_eq!(sample.disconnect("unknown"), Err(Refusal::NotFound));
     }
 }
