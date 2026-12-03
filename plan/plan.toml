@@ -16724,7 +16724,7 @@ what = """R-137, R-138: new src/live/other.rs: HarnessSource of Live from Query:
 id = "U-1459"
 item = "P-038"
 title = "TUI live new project"
-deps = ["U-1458", "U-1424"]
+deps = ["U-1948", "U-1424"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-tui"
@@ -21852,3 +21852,25 @@ files = ["crates/kapel/src/othersystems.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-133, R-064, review notes: when recording the mark of another system fails on a journal error the result is lost and the gate is not run again; and the count of retries ignores the environment version, so tries under an older version count against a new one. Keep the finished result until it is recorded, and count tries of the same environment version only. Tests."""
+
+# ---------- cut of U-1458 by the center: over the size limit (about 171 lines, limit 150). U-1458 dropped; its draft is on unit/U-1458.
+
+[[unit]]
+id = "U-1947"
+item = "P-038"
+title = "TUI live connections"
+deps = ["U-1932", "U-1412", "U-1418"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-137: new src/live/other.rs with the HarnessSource of Live (move the empty impl out of src/live.rs): the connections of the link and the actions it has for them, with tests of the mapping, the action, a refused link and a failed one with a stand-in Link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1948"
+item = "P-038"
+title = "TUI live systems"
+deps = ["U-1947"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs: the SystemsSource of Live (move the empty impl out of src/live.rs) from the system pages of the link with the actions it has, with tests of the mapping, the actions and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
