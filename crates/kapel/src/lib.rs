@@ -97,6 +97,7 @@ pub mod stepoutput;
 pub mod stop;
 mod subdesk;
 pub mod substop;
+mod subwake;
 mod suite;
 mod suitelist;
 mod suitetimes;
