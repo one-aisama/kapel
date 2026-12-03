@@ -93,6 +93,7 @@ pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
 mod subcenterhandoff;
+mod subcenterlines;
 mod subcenterstart;
 pub mod systemauthored;
 pub mod systemchecks;
