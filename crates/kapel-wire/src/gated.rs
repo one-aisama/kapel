@@ -3,6 +3,7 @@
 use crate::active::{ActiveKind, record_active_ended};
 use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, is_running};
+use crate::counteract::counteract;
 use crate::gatepath::{GateInput, settle_unit_gate};
 use crate::linestart::open_run;
 use crate::pick::LoopContext;
@@ -76,11 +77,11 @@ pub(crate) fn gated(
     record_system_mark(core, ctx.project, &mut store, input.unit, system, mark)?;
     let settled = settle_unit_gate(core, input, &store, ctx.settings, &ctx.plan.settings, verdict)?;
     let unit = input.unit.to_string();
-    Ok(if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
-        StepOutcome::Queued { unit }
-    } else {
-        StepOutcome::NeedsCenter { unit }
-    })
+    if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
+        return Ok(StepOutcome::Queued { unit });
+    }
+    counteract(core, ctx.project, &unit)?;
+    Ok(StepOutcome::NeedsCenter { unit })
 }
 
 #[cfg(test)]
@@ -98,6 +99,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::open_run;
     use crate::pick::LoopContext;
+    use crate::status::record_move_in;
     use crate::systemgate::RequiredSettingError;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
@@ -109,7 +111,7 @@ mod tests {
     use kapel_journal::State;
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, RunOutcome, UnitStatus};
-    use kapel_plan::{PlanFile, UsageReading, parse_plan};
+    use kapel_plan::{MoveProof, PlanFile, UsageReading, parse_plan};
     use kapel_runs::run::RunId;
     use serde_json::json;
     use std::error::Error;
@@ -330,6 +332,77 @@ mod tests {
         let again = run.send(green_linux(&repo, &base, &tip)?);
         assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(run.core.events_after(0).len(), recorded);
+        Ok(())
+    }
+
+    /// The data of the events of `kind`.
+    fn data_of(run: &GatedLoop, kind: &str) -> Vec<serde_json::Value> {
+        let events = run.core.events_after(0).iter().map(|r| r.event());
+        events
+            .filter(|e| e.kind == kind)
+            .filter_map(|e| e.data.clone())
+            .collect()
+    }
+
+    #[test]
+    fn red_gates_make_a_cut_due_once_and_then_leave_the_unit_stuck() -> Result<(), Box<dyn Error>> {
+        let repo = repository("gated-counter")?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+        let base = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+        let tip = commit(&repo)?;
+        let mut settings = Settings::default();
+        settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+        let mut run = GatedLoop::new("counter", settings)?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        // Three red gates reach the threshold, one without a result adds nothing, three more show no movement.
+        for (n, exit) in [Some(1), Some(1), Some(1), None, Some(1), Some(1), Some(1)]
+            .into_iter()
+            .enumerate()
+        {
+            if n > 0 {
+                // A gate without a result leaves the unit at the gate: the center's rework makes it running.
+                if n == 4 {
+                    let proof = MoveProof {
+                        merged: false,
+                        full_run_green: false,
+                    };
+                    record_move_in(&mut run.core, "demo", "U-1", UnitStatus::Running, Role::Program, &proof)
+                        .map_err(|e| format!("{e:?}"))?;
+                }
+                let rework = Signal::Rework { unit: "U-1".into() };
+                run.send(rework).map_err(|e| format!("{e:?}"))?;
+            }
+            let mut signal = green_linux(&repo, &base, &tip)?;
+            if let Signal::Gated {
+                gate,
+                env_version,
+                verdict,
+                ..
+            } = &mut signal
+            {
+                gate.steps[0].exit = exit;
+                // The gate without a result has its own fingerprint: the red marks of the others do not cover it.
+                if exit.is_none() {
+                    *env_version = "2".into();
+                    *verdict = reviewed(&tip, true)?;
+                }
+            }
+            run.send(signal).map_err(|e| format!("{e:?}"))?;
+            let due = data_of(&run, "cut_finer_due");
+            assert_eq!(due.len(), usize::from(n >= 2), "{n}");
+            assert!(due.iter().all(|d| d["failures"] == 3 && d["threshold"] == 3));
+            assert_eq!(data_of(&run, "unit_stuck").len(), usize::from(n == 6), "{n}");
+        }
+        assert_eq!(data_of(&run, "unit_stuck")[0]["reason"], "no_movement");
+        let events = run.core.events_after(0);
+        let cases = open_cases(events, "demo", &run.plan);
+        let [case] = cases.as_slice() else {
+            return Err(format!("not one case: {cases:?}").into());
+        };
+        assert_eq!(case.kind, CaseKind::Stuck);
+        let task = case_prompt(events, "demo", &run.plan, case, &[], "/code");
+        assert!(task.contains("\ncut_finer_due ") && task.contains("\nunit_stuck "));
         Ok(())
     }
 

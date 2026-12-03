@@ -1,6 +1,7 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
 use crate::counter::record_counter;
+use crate::counteract::counteract;
 use crate::gated::{end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
@@ -11,6 +12,7 @@ use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
 use crate::projectlife::{ProjectLifeError, leave_merge_queue};
 use crate::runevents::{record_codemap_built, record_merge_finished};
+use crate::settingslog::SettingsLogError;
 use crate::status::{MoveRecordError, record_move_in};
 use crate::subcenterstart::start_subcenter_step;
 use crate::systemgate::SystemLogError;
@@ -188,6 +190,8 @@ pub enum LoopError {
     /// The project is archived: a signal that would start a session records nothing (R-134).
     ProjectArchived(String),
     SystemLog(SystemLogError),
+    /// The journaled settings of the unit counter were not rebuilt.
+    Settings(SettingsLogError),
     GatePath(GatePathError),
     /// A unit of an archived project did not leave the merge queue (R-134).
     ProjectLife(ProjectLifeError),
@@ -202,6 +206,12 @@ impl From<ProjectLifeError> for LoopError {
 impl From<SystemLogError> for LoopError {
     fn from(e: SystemLogError) -> Self {
         Self::SystemLog(e)
+    }
+}
+
+impl From<SettingsLogError> for LoopError {
+    fn from(e: SettingsLogError) -> Self {
+        Self::Settings(e)
     }
 }
 
@@ -405,6 +415,7 @@ fn merge_failed(core: &mut Core, ctx: &LoopContext, failed: &Failed) -> Result<S
         };
         record_move_in(core, project, &unit, UnitStatus::Running, Role::Program, &proof)?;
     }
+    counteract(core, project, &unit)?;
     Ok(StepOutcome::NeedsCenter { unit })
 }
 
@@ -531,6 +542,7 @@ pub(crate) mod tests {
     use crate::centerfacts::case_prompt;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
+    use crate::settingslog::change_setting;
     use crate::status::status_event_in;
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
@@ -884,6 +896,17 @@ pub(crate) mod tests {
     fn a_failed_merge_calls_the_center_and_allows_a_rework() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("buildloop", "mergefailed")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
+        // The first failure of the unit reaches this threshold.
+        change_setting(
+            &mut core,
+            &mut Settings::default(),
+            "demo",
+            "stuck_red_attempts",
+            1,
+            "owner",
+            "w",
+            1,
+        )?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let inputs = GiveOutInputs {
             base_tip: Some("abc".into()),
@@ -947,6 +970,7 @@ pub(crate) mod tests {
         );
         let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
         assert!(kinds.contains(&"merge_failed"));
+        assert_eq!(kinds.iter().filter(|k| **k == "cut_finer_due").count(), 1);
         assert!(!kinds.contains(&"merge_finished"));
         let rework = Signal::Rework { unit: "U-1".into() };
         let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
