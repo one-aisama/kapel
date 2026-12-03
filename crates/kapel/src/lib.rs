@@ -20,6 +20,7 @@ pub mod drive;
 pub mod envcheck;
 pub mod fastjob;
 pub mod fastselect;
+pub mod fastverdict;
 pub mod feed;
 pub mod fleet;
 pub mod fleetharness;

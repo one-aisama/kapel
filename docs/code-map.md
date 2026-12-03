@@ -544,6 +544,7 @@
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053). |
 | `crates/kapel/src/fastselect.rs` | Runs the project's test selection on a change and names the test step to run (R-053). |
+| `crates/kapel/src/fastverdict.rs` | The record of ended fast checks and what follows them: hand in, or send a red back (R-050, R-052). |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/fleet.rs` | The fleet of a project: its connected ssh devices and their sign of life (R-060, R-061, R-063). |
 | `crates/kapel/src/fleetharness.rs` | The harness of a fleet: executors go where the placer picks, reviewers stay on the core (R-005, R-057, R-058). |
