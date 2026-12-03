@@ -195,6 +195,7 @@ impl LocalHarness {
             rule: launch.rule,
             prompt: started.prompt.clone(),
             pin: parts.pin.clone(),
+            notes: Default::default(),
         })
     }
 }

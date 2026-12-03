@@ -88,6 +88,7 @@ pub fn creation_launching_ssh(
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes: Default::default(),
     })
 }
 
