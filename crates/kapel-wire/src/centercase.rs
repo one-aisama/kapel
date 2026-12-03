@@ -16,6 +16,8 @@ pub enum CaseKind {
     MergeBlocked,
     Answered,
     Unclear,
+    /// A plan item without units: the case's unit field holds the item id (R-014).
+    Uncomposed,
 }
 
 impl CaseKind {
@@ -27,6 +29,7 @@ impl CaseKind {
             Self::MergeBlocked => "merge_blocked",
             Self::Answered => "answered",
             Self::Unclear => "unclear",
+            Self::Uncomposed => "uncomposed",
         }
     }
 }
