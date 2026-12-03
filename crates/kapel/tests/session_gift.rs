@@ -123,13 +123,18 @@ fn a_served_executor_gets_only_what_the_rules_give() -> R {
         waiting = item.map(|n| n.id.clone());
         waiting.as_ref().map(drop).ok_or_else(|| format!("{listed:?}"))
     })?;
+    // The item is up and the owner has said nothing: the WebFetch request must have no answer. The pause
+    // gives an answer sent together with the item the time to reach the session's file.
+    answers(&got, 2)?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let early = answers(&got, 2)?;
+    assert_eq!(early.len(), 2, "{early:?}");
     let allowed = link.act(&Action::Answer {
         notification: waiting.ok_or("no item")?,
         reply: Reply::Allow,
     });
     assert!(allowed.is_ok(), "{allowed:?}");
 
-    // The stand-in writes its answers in order: an answer sent before the owner's word would be the third.
     let answers = answers(&got, 3)?;
     let task = &answers[0]["response"]["response"]["mcp_response"]["result"];
     assert_eq!(task["isError"], true, "{task}");
