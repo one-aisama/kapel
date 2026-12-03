@@ -103,6 +103,13 @@ pub enum Action {
         target: String,
         reply: Reply,
     },
+    /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
+    GiveWord {
+        project: String,
+        kind: String,
+        target: String,
+        reply: Reply,
+    },
 }
 
 #[cfg(test)]
@@ -180,6 +187,12 @@ mod tests {
                 step: s(),
                 target: s(),
                 reply: Reply::Yes { text: s() },
+            },
+            Action::GiveWord {
+                project: s(),
+                kind: s(),
+                target: s(),
+                reply: Reply::No { reason: s() },
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {
