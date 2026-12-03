@@ -1,12 +1,12 @@
 //! The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127).
 
-use crate::live::Live;
+use crate::live::{Job, Live};
 use crate::{
     answer, card, connect, create, deviceactions, jobs, lifecycle, metrics, notices, projects, stepword, structure,
     systemactions, tree, tuisettings,
 };
 use kapel_core::core::Core;
-use kapel_core::pages::{Pages, Refusal};
+use kapel_core::pages::{Later, Pages, Refusal};
 use kapel_journal::Recorded;
 use kapel_link::{
     Action, DeviceRow, Done, Health, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings,
@@ -33,6 +33,10 @@ fn machine(row: DeviceRow) -> Machine {
     }
 }
 
+fn registered(events: &[Recorded], project: &str) -> bool {
+    registry(events).iter().any(|reg| reg.card.name == project)
+}
+
 impl<L: Live> Backend<L> {
     pub fn new(live: L) -> Self {
         Backend {
@@ -44,6 +48,39 @@ impl<L: Live> Backend<L> {
     fn with_outside(&mut self, events: &[Recorded], mut sessions: ProjectSessions) -> ProjectSessions {
         sessions.outside = self.live.outside(events, &sessions.project);
         sessions
+    }
+
+    fn with_outside_job(&mut self, events: &[Recorded], mut sessions: ProjectSessions) -> Option<Job<ProjectSessions>> {
+        let job = self.live.outside_job(events, &sessions.project)?;
+        Some(Box::new(move || {
+            sessions.outside = job();
+            sessions
+        }))
+    }
+
+    /// The slow rest of the page `q`; `None` when `page_at` answers it.
+    pub fn later_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Option<Later> {
+        let events = core.events_after(0);
+        match q {
+            Query::Folders { device, path } => {
+                let job = self.live.folders_job(device, path)?;
+                Some(Box::new(move || job().map(Page::Folders)))
+            }
+            Query::ProjectSessions { project } if registered(events, project) => {
+                let sessions = tree::project_sessions(events, project, now_ms);
+                let job = self.with_outside_job(events, sessions)?;
+                Some(Box::new(move || Ok(Page::ProjectSessions(job()))))
+            }
+            Query::Sessions => {
+                let all = tree::all_sessions(events, now_ms).into_iter();
+                let jobs = all.map(|s| self.with_outside_job(events, s));
+                let jobs: Vec<_> = jobs.collect::<Option<_>>()?;
+                Some(Box::new(move || {
+                    Ok(Page::Sessions(jobs.into_iter().map(|job| job()).collect()))
+                }))
+            }
+            _ => None,
+        }
     }
 
     pub fn page_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Result<Page, Refusal> {
@@ -59,7 +96,7 @@ impl<L: Live> Backend<L> {
             _ => None,
         };
         if let Some(name) = project
-            && !registry(events).iter().any(|reg| reg.card.name == name)
+            && !registered(events, name)
         {
             return Err(Refusal::Refused(format!("no project {name}")));
         }
@@ -138,6 +175,10 @@ impl<L: Live> Pages for Backend<L> {
         self.page_at(core, query, now_ms())
     }
 
+    fn page_later(&mut self, core: &mut Core, query: &Query) -> Option<Later> {
+        self.later_at(core, query, now_ms())
+    }
+
     fn act(&mut self, core: &mut Core, action: &Action) -> Result<Done, Refusal> {
         let live = &mut self.live;
         match action {
@@ -177,10 +218,12 @@ mod tests {
     use super::*;
     use crate::live::NoLive;
     use kapel_journal::KAPEL_WIDE;
-    use kapel_link::{MetricFigure, MetricLine};
+    use kapel_link::{Folders, MetricFigure, MetricLine};
     use kapel_metrics::MetricId;
     use serde_json::json;
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -345,6 +388,84 @@ mod tests {
             matches!(&all, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside == expected),
             "{all:?}"
         );
+        Ok(())
+    }
+
+    /// Answers folders and outside sessions both at once and as jobs, and counts the jobs that ran.
+    #[derive(Default)]
+    struct Deferred(Arc<AtomicUsize>);
+
+    fn listed(path: &str) -> Folders {
+        Folders {
+            path: path.to_string(),
+            entries: vec!["src".to_string()],
+        }
+    }
+
+    impl Live for Deferred {
+        fn folders(&mut self, _device: &str, path: &str) -> Result<Folders, Refusal> {
+            Ok(listed(path))
+        }
+
+        fn folders_job(&mut self, _device: &str, path: &str) -> Option<Job<Result<Folders, Refusal>>> {
+            let (ran, folders) = (self.0.clone(), listed(path));
+            Some(Box::new(move || {
+                ran.fetch_add(1, Ordering::SeqCst);
+                Ok(folders)
+            }))
+        }
+
+        fn outside(&mut self, _events: &[Recorded], project: &str) -> Vec<String> {
+            vec![format!("out of {project}")]
+        }
+
+        fn outside_job(&mut self, events: &[Recorded], project: &str) -> Option<Job<Vec<String>>> {
+            let (ran, names) = (self.0.clone(), self.outside(events, project));
+            Some(Box::new(move || {
+                ran.fetch_add(1, Ordering::SeqCst);
+                names
+            }))
+        }
+    }
+
+    #[test]
+    fn the_later_page_runs_the_jobs_and_equals_the_page_answered_at_once() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-later-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        for (project, number) in [("p", "1"), ("q", "2")] {
+            let data = json!({
+                "number": number, "device": "d", "folder": "f", "role": "center", "model": "m",
+                "effort": "low", "permissions": "default", "variant": "executor",
+                "system": {"name": "web", "package_version": "1"},
+            });
+            let who = json!({"role": "center", "session": number});
+            let event = json!({"seq": 0, "kind": "session_created", "project": project, "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let mut backend = Backend::new(Deferred::default());
+        let folders = Query::Folders {
+            device: "d".into(),
+            path: "/x".into(),
+        };
+        let one = Query::ProjectSessions { project: "p".into() };
+        for (query, jobs) in [(folders.clone(), 1), (one.clone(), 1), (Query::Sessions, 2)] {
+            let expected = backend.page_at(&core, &query, 5);
+            assert!(expected.is_ok(), "{expected:?}");
+            let before = backend.live.0.load(Ordering::SeqCst);
+            let later = backend.later_at(&core, &query, 5).ok_or("no later page")?;
+            assert_eq!(backend.live.0.load(Ordering::SeqCst), before);
+            assert_eq!(later(), expected);
+            assert_eq!(backend.live.0.load(Ordering::SeqCst), before + jobs);
+        }
+        assert!(backend.page_later(&mut core, &folders).is_some());
+        let unknown = Query::ProjectSessions { project: "nope".into() };
+        assert!(backend.page_later(&mut core, &unknown).is_none());
+        assert!(backend.page_later(&mut core, &Query::Projects).is_none());
+        for query in [folders, one, Query::Sessions] {
+            assert!(Backend::new(NoLive).page_later(&mut core, &query).is_none());
+        }
         Ok(())
     }
 
