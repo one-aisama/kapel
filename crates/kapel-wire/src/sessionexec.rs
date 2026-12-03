@@ -5,6 +5,7 @@ use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
 use crate::sessionconn::on_connection;
+use crate::systemgift::system_gift;
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
@@ -15,8 +16,8 @@ use kapel_project::systemuse::system_of_unit;
 use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::{
-    NewEvent, RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
-    start_subcenter,
+    NewEvent, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event, start_executor,
+    start_reviewer, start_subcenter,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -28,6 +29,9 @@ pub trait Harness {
 
     /// The model the unit's system holds for the role of the next worker request, if it holds one (R-013).
     fn role_model(&mut self, _model: Option<String>) {}
+
+    /// What the system gives the session of the next worker request, taken by the next launch (R-005).
+    fn gift(&mut self, _gift: SessionGift) {}
 
     /// The plan was replaced: later requests are about units of this one (R-031).
     fn replan(&mut self, _plan: &PlanFile) {}
@@ -100,12 +104,26 @@ impl<H: Harness> SessionExecutor<H> {
             return Ok(());
         };
         let reason = format!("unit {unit} must start under the system {required}, not {asked}");
+        Err(self.refusal(request, Some(unit), reason, events))
+    }
+
+    /// A refusal of the asked-for start, with its event if the request makes a session record.
+    fn refusal(&self, request: &WorkerRequest, unit: Option<&str>, reason: String, events: &[Recorded]) -> Rejected {
         let record = SessionRecord::new(request.session.clone(), request.system.clone(), request.number.clone());
         let event = record.ok().map(|mut record| {
             on_connection(&mut record, &self.project, events);
-            self.rejection_event(&record, Some(unit), &reason)
+            self.rejection_event(&record, unit, &reason)
         });
-        Err(Rejected { reason, event })
+        Rejected { reason, event }
+    }
+
+    /// Hands the harness what the request's system gives its session; refuses the start if that cannot be told.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn hand_gift(&mut self, request: &WorkerRequest, unit: Option<&str>, events: &[Recorded]) -> Result<(), Rejected> {
+        let gift = system_gift(events, &request.system.name, request.session.role);
+        let gift = gift.map_err(|reason| self.refusal(request, unit, reason, events))?;
+        self.harness.gift(gift);
+        Ok(())
     }
 
     /// The `session_start_rejected` event of a start refused for `reason`.
@@ -149,6 +167,7 @@ impl<H: Harness> SessionExecutor<H> {
         let commit = commit.ok_or_else(|| unrecorded(format!("unit {unit} has no handed-in commit")))?;
         let base = self.harness.base(unit).filter(|base| !base.trim().is_empty());
         let base = base.ok_or_else(|| unrecorded(format!("the base of unit {unit} is not known")))?;
+        self.hand_gift(&request, Some(unit), events)?;
         let mut started =
             start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, commit).map_err(|refused| {
                 Rejected {
@@ -175,6 +194,7 @@ impl<H: Harness> SessionExecutor<H> {
         events: &[Recorded],
     ) -> Result<(SessionRecord, Scope), Rejected> {
         let request = self.requested(Role::Center, "")?;
+        self.hand_gift(&request, None, events)?;
         let scope = Scope {
             owner: request.number.clone(),
             items: ask.items.clone(),
@@ -234,6 +254,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         self.tell_system(ModelRole::Executor, unit, events);
         let request = self.requested(Role::Executor, unit)?;
         self.under_unit_system(&request, unit, events)?;
+        self.hand_gift(&request, Some(unit), events)?;
         let status = State::from_events(events).status_in(&self.project, unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
         let mut started = start_executor(
@@ -328,6 +349,10 @@ pub(crate) mod tests {
     use kapel_project::systemuse::given_out_event;
     use kapel_runs::run::RunId;
     use kapel_sessions::{Effort, NewSession, Permissions, StartItem, SystemRef, WorkerInput};
+    use kapel_system::content::{ActionKind, Hook, Moment, Part};
+    use kapel_system::record::Author;
+    use kapel_system::store::SystemStore;
+    use kapel_system::system::System;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -344,9 +369,14 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         pub(crate) number: String,
         pub(crate) launched: Vec<String>,
         pub(crate) write_roots: usize,
+        pub(crate) gifts: Vec<SessionGift>,
     }
 
     impl Harness for StandIn {
+        fn gift(&mut self, gift: SessionGift) {
+            self.gifts.push(gift);
+        }
+
         fn request(&mut self, role: Role, _unit: &str) -> Result<WorkerRequest, String> {
             Ok(WorkerRequest {
                 session: NewSession {
@@ -415,6 +445,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
@@ -442,6 +473,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let proof = MoveProof {
@@ -488,6 +520,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
@@ -513,6 +546,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                 number: number.into(),
                 launched: Vec::new(),
                 write_roots: 0,
+                gifts: Vec::new(),
             };
             let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
             let refused = executor.admit("U-001", &[]).err().ok_or("admitted")?;
@@ -555,6 +589,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
@@ -622,6 +657,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan.clone(), rules, None);
         start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
@@ -686,6 +722,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
@@ -726,6 +763,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-2".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let findings = ["test a deleted".to_string(), "threshold b lowered".to_string()];
@@ -814,6 +852,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let cap = RunCap::new(1)?;
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, Some(cap));
@@ -944,6 +983,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(Following(stand_in, None, None, None), "p".into(), plan, rules, None);
         let admitted = executor.admit("U-001", core.events_after(0));
@@ -997,6 +1037,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let dir = TestDir::new("sessionexec", "replan")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -1025,6 +1066,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         let ask = SubcenterAsk {
@@ -1054,6 +1096,91 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     #[test]
+    fn the_rule_and_the_hook_of_the_system_are_given_to_the_executor_and_the_reviewer() -> R {
+        let dir = TestDir::new("sessionexec", "gift")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = |id: &str| Part {
+            id: id.into(),
+            description: "about".into(),
+            location: "rules".into(),
+            body: format!("body of {id}"),
+            roles: Vec::new(),
+        };
+        let hook = Hook {
+            part: part("guard"),
+            moment: Moment::BeforeAction,
+            action: ActionKind::RunCommand,
+            enabled: true,
+            class: Class::Quality,
+            topic: Topic::Other,
+        };
+        let system = System {
+            name: "sys".into(),
+            logic: "steps".into(),
+            steps: Vec::new(),
+            rules: vec![part("english")],
+            utilities: Vec::new(),
+            hooks: vec![hook],
+            watchers: Vec::new(),
+            counters: Vec::new(),
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: Vec::new(),
+                docs: Vec::new(),
+            },
+        };
+        let who = Who {
+            role: Role::Center,
+            session: Some("S-0".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let made = SystemStore::default().create(system, &author);
+        let seq = core.next_seq()?;
+        core.append(made.map_err(|e| format!("{e:?}"))?.into_event(seq, "kapel"))?;
+        let data = json!({"commit": "c1"});
+        core.record(crate::base::draft_in(
+            "p",
+            "result_handed_in",
+            Role::Executor,
+            Some("U-001"),
+            data,
+        ))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        reviewed.map_err(|refused| refused.reason)?;
+        assert_eq!(executor.harness.launched.len(), 2);
+        let [executor_gift, reviewer_gift] = executor.harness.gifts.as_slice() else {
+            return Err("not two gifts".into());
+        };
+        for gift in [executor_gift, reviewer_gift] {
+            assert!(gift.prompt.contains("body of english"));
+            let commands: Vec<_> = gift.hooks.iter().map(|h| h.command.as_str()).collect();
+            assert_eq!(commands, ["body of guard"]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_unit_running_in_another_project_is_not_admitted() -> R {
         let dir = TestDir::new("sessionexec", "shared-id")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -1071,6 +1198,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         assert!(executor.admit("U-001", core.events_after(0)).is_err());

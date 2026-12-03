@@ -75,6 +75,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             number: "S-2".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let mut executor = SessionExecutor::new(stand_in, "p".into(), plan.clone(), rules, None);
         let inputs = GiveOutInputs {

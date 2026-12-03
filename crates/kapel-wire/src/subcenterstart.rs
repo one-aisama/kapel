@@ -122,6 +122,7 @@ mod tests {
                 number: number.into(),
                 launched: Vec::new(),
                 write_roots: 0,
+                gifts: Vec::new(),
             };
             let mut executor = SessionExecutor::new(harness, "p".into(), plan.clone(), rules.clone(), None);
             let before = core.events_after(0).len();
