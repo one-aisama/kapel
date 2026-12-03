@@ -22,16 +22,22 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                 id: format!("inbox/{}", item.id),
                 project: item.project,
                 kind: match item.kind.as_str() {
-                    "view_question" | "center_question" | "stack_choice" => NotificationKind::Question,
+                    "view_question" | "center_question" | "stack_choice" | "plan_item_change" => {
+                        NotificationKind::Question
+                    }
                     "version_release" => NotificationKind::VersionRelease,
                     "security_loosening" | "security_permission" => NotificationKind::Security,
                     _ => NotificationKind::Other,
                 },
                 title: item.title,
                 session: None,
-                options: options.map_or_else(Vec::new, |o| {
-                    o.iter().filter_map(Value::as_str).map(String::from).collect()
-                }),
+                options: if item.kind == "plan_item_change" {
+                    vec!["Yes".into(), "No".into()]
+                } else {
+                    options.map_or_else(Vec::new, |o| {
+                        o.iter().filter_map(Value::as_str).map(String::from).collect()
+                    })
+                },
                 recommended: recommended.and_then(|n| u32::try_from(n).ok()),
                 questions: Vec::new(),
             }
