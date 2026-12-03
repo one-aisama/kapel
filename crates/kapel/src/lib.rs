@@ -88,6 +88,7 @@ pub mod stepoutput;
 pub mod stop;
 mod subdesk;
 pub mod substop;
+mod suitelist;
 pub mod systemprompt;
 pub mod systemsession;
 pub mod systemsgate;
