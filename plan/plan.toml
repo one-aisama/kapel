@@ -20178,7 +20178,7 @@ what = """Requirements R-050, R-052. New module fastjob.rs using stepoutput: the
 id = "U-1788"
 item = "P-051"
 title = "R-050/R-053: the fast job runs the selected tests and rebuilds the code reference"
-deps = ["U-1787"]
+deps = ["U-1812"]
 files = ["crates/kapel/src/fastjob.rs", "crates/kapel/Cargo.toml"]
 size = 95
 check = "cargo test -p kapel"
@@ -20421,3 +20421,25 @@ files = ["crates/kapel-link/src/limits.rs", "crates/kapel-link/src/action.rs", "
 size = 85
 check = "cargo test -p kapel-link && cargo test -p kapel-pages"
 what = """R-106: the owner has no way to see or change a numeric setting from the client. New module crates/kapel-link/src/limits.rs: LimitChange {was, became, who, why, at_ms}, LimitRow {name, value: u64, history: Vec<LimitChange>}; Query::ProjectLimits {project}, Page::ProjectLimits(Vec<LimitRow>), Action::SetLimit {project, name, value, why}. In crates/kapel-pages/src/backend.rs only add Action::SetLimit to the arm that answers not served yet (the next unit serves it). Round trip tests. Draft: the dropped unit's code is on branch unit/U-1611 (`git show unit/U-1611:<path>`); apply it on top of the current main, whose query and page lists have grown."""
+
+# ---------- cut of U-1787 by the center: over size (183 added lines, limit 150). U-1787 dropped; its draft is on unit/U-1787.
+
+[[unit]]
+id = "U-1811"
+item = "P-051"
+title = "R-050: what the fast checks of a commit are asked and which steps they list"
+deps = ["U-1786"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module fastjob.rs: the types FastAsk (repo, units folder, unit, base, commit, the project's fast checks, unit check, code_map, default timeout, limiter, project) and FastRun (the steps as a gate, the output of the first red step, limiter busy), and the function that lists the steps in order: after_edit steps, declared fast steps, then the unit's own check from the plan when not blank (its time limit is the longest declared one, else the default). No thread yet. Tests of the list and its order. Draft: the dropped unit's code is on branch unit/U-1787 (`git show unit/U-1787:crates/kapel/src/fastjob.rs`); take only this part."""
+
+[[unit]]
+id = "U-1812"
+item = "P-051"
+title = "R-050: the fast job runs the listed steps on a fresh clone"
+deps = ["U-1811"]
+files = ["crates/kapel/src/fastjob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. In fastjob.rs add spawn_fast, a thread like gatejob::spawn_gate on a fresh clone of exactly the commit under the units folder, never in the agent's folder, running the listed steps through stepoutput and stopping after the first that is not green: steps not run have no exit code, the output of the first red step is kept, a busy limiter or no clone is no result; the clone is removed. Tests with a temp repository: green, a red after-edit step stops the rest, a red unit check is red, an unknown commit is no result. Draft: the dropped unit's code is on branch unit/U-1787 (`git show unit/U-1787:crates/kapel/src/fastjob.rs`); take only this part."""
