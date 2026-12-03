@@ -1,17 +1,11 @@
 //! Sample data of the Processes page.
 
 use super::Sample;
+use crate::data::devices::{DeviceInfo, DeviceSource};
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::data::work::Background;
 
 use JobState::{Active, Done, Failed, Queued};
-
-/// Name, slots, memory used and total in GB, processor percent.
-const MACHINES: [(&str, usize, u32, u32, u32); 3] = [
-    ("desk-linux", 16, 31, 62, 22),
-    ("console-linux", 6, 9, 16, 41),
-    ("laptop-windows", 1, 7, 16, 12),
-];
 
 /// A sample job; the session that started it is named like the project.
 fn job(id: &str, project: &str, what: &str, device: &str, state: JobState, time: &str) -> Job {
@@ -53,20 +47,18 @@ impl Default for State {
 }
 
 impl ProcessSource for Sample {
+    /// The devices as the Processes page shows them.
     fn machines(&self) -> Vec<Machine> {
-        let machine = |&(name, slots, mem_used_gb, mem_total_gb, cpu_percent): &(&str, usize, u32, u32, u32)| {
-            let on = |j: &&Job| j.device == name && j.state == Active;
-            Machine {
-                name: name.to_owned(),
-                busy: self.processes.jobs.iter().filter(on).count(),
-                slots,
-                mem_used_gb,
-                mem_total_gb,
-                cpu_percent,
-                withdrawn: false,
-            }
+        let machine = |d: DeviceInfo| Machine {
+            name: d.name,
+            busy: d.busy,
+            slots: d.slots,
+            mem_used_gb: d.mem_used_gb,
+            mem_total_gb: d.mem_total_gb,
+            cpu_percent: d.cpu_percent,
+            withdrawn: d.withdrawn,
         };
-        MACHINES.iter().map(machine).collect()
+        self.devices().into_iter().map(machine).collect()
     }
 
     fn jobs(&self) -> Vec<Job> {
