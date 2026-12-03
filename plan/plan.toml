@@ -22427,3 +22427,35 @@ files = ["crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/shotlist.rs", "loc
 size = 60
 check = "cargo test -p kapel-tui"
 what = """R-129: src/cli.rs keeps its own short list of shots for --shot, while src/shotlist.rs holds the full list of the template: make --shot and --shot list use shotlist and drop the own list. Tests. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+# ---------- cut of U-1646 by the center: over size (241 lines, limit 150). U-1646 dropped; its draft is on unit/U-1646.
+
+[[unit]]
+id = "U-2001"
+item = "P-055"
+title = "A center session can be launched with its own prompt"
+deps = ["U-1950"]
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-043: split centerlaunch.rs: launch_center builds its prompt and calls a new pub(crate) launch_prompted(parts, events, (seq, unit), own_folder, connection, prompt) as in the draft. No behaviour change; the existing tests stay green. The next unit uses it for the wave review. The draft of the dropped unit is on branch unit/U-1646 (`git show unit/U-1646:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2002"
+item = "P-055"
+title = "The center desk calls the review of an ended wave"
+deps = ["U-2001"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-043: the center desk: when no unit case is open (also none owned by a sub-center) and wavereview::pending gives a review, it starts a center session with wavereview::prompt through launch_prompted (lines carry the unit "wave-N", so that a dropped session reaches the desk), records center_called {case: wave, wave, session} caused by the review seq, applies waveanswer::apply to the answer, sends a refusal back once, and records wave_review_gave_up {wave, reason} on a second refusal, an error turn, a dropped session or a failed launch. The test through the real program is the next unit. The draft of the dropped unit is on branch unit/U-1646 (`git show unit/U-1646:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2003"
+item = "P-055"
+title = "A served run reviews an ended wave with an open item"
+deps = ["U-2002"]
+files = ["crates/kapel/tests/wave_review.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-043: the test through the real program: crates/kapel/tests/wave_review.rs from the draft: serve::build_driver with a stand-in claude, a wave whose item stays open; the first answer is refused, the second is accepted; center_called and wave_reviewed are caused by wave_ended and the item outcome is recorded. Keep it compact (the draft's file is somewhat longer than this estimate). If the test shows a fault of the product code, fix it within the size limit and say so. The draft of the dropped unit is on branch unit/U-1646 (`git show unit/U-1646:<path>`); take only this part."""
