@@ -133,7 +133,7 @@ impl Process<'_> {
 }
 
 /// `units` with the closing zero; a zero inside is an error.
-fn wide(units: impl Iterator<Item = u16>) -> io::Result<Vec<u16>> {
+pub(crate) fn wide(units: impl Iterator<Item = u16>) -> io::Result<Vec<u16>> {
     let mut text: Vec<u16> = units.collect();
     if text.contains(&0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a text holds a zero"));

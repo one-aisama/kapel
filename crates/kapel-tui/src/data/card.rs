@@ -117,7 +117,8 @@ pub struct Link {
     pub model: String,
     pub effort: String,
     pub state: LinkState,
-    pub limit_percent: u32,
+    /// Used part of the limit; absent when the source does not know it.
+    pub limit_percent: Option<u32>,
 }
 
 /// The Information and Settings tabs of a project card.
@@ -128,8 +129,10 @@ pub struct CardInfo {
     pub tokens: Vec<TokenUse>,
     pub links: Vec<Link>,
     pub system: String,
-    pub sessions_total: u32,
-    pub jobs_total: u32,
+    /// Sessions of all time, when the source knows it.
+    pub sessions_total: Option<u32>,
+    /// Jobs of all time, when the source knows it.
+    pub jobs_total: Option<u32>,
 }
 
 /// What the project card reads and does.

@@ -25,6 +25,7 @@ use crate::fullrunjob::{full_steps, reused, spawn_full_run};
 use crate::mergejob::{MergeAsk, Ran, Settled};
 use crate::redbisect::spawn_bisect;
 use crate::rollbackjob::{settle_rollback, spawn_rollback};
+use crate::suite::Suites;
 use crate::wire_guard::record_full_crashes;
 
 /// A snapshot whose full run is going.
@@ -200,6 +201,7 @@ impl FullRunner {
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
             base: None,
             prepared: Default::default(),
+            suites: Suites::of(&parts.project, core.events_after(0)),
         };
         let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone());
         self.rolling = Some((unit, thread));
@@ -264,7 +266,18 @@ fn start(
     }
     let waited = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&waited);
-    let thread = spawn_full_run(repo, folder, head.clone(), Vec::new(), steps, limiter, project, flag);
+    let suites = Suites::of(&parts.project, core.events_after(0));
+    let thread = spawn_full_run(
+        repo,
+        folder,
+        head.clone(),
+        Vec::new(),
+        steps,
+        limiter,
+        project,
+        flag,
+        suites,
+    );
     Going {
         number,
         run,

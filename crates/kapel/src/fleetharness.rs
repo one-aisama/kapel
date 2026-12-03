@@ -3,7 +3,6 @@
 use crate::harness::LocalHarness;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
-use crate::remoteenv;
 use crate::remoteharness::launch_remote;
 use crate::unitdirs;
 use kapel_gate::reviewtask::ParentText;
@@ -81,16 +80,12 @@ impl FleetHarness {
     }
 
     /// Starts an executor on the ssh device it was placed on, or on this one.
-    fn launch_placed(&mut self, started: &Started, remote: Option<&RemoteRepo>) -> Result<(), String> {
+    fn launch_placed(&mut self, started: &Started, remote: Option<&Arc<RemoteRepo>>) -> Result<(), String> {
         let Some(remote) = remote else {
             return self.local.launch(started);
         };
-        if let Err(error) = remoteenv::ensure(remote, &self.local.parts().project) {
-            // A number is launched once, also when the launch fails.
-            drop(self.local.take_asked(&started.record.number));
-            return Err(error);
-        }
-        launch_remote(&mut self.local, remote, started)
+        let project = self.local.parts().project.clone();
+        launch_remote(&mut self.local, remote, started, Some(project))
     }
 }
 
@@ -169,7 +164,7 @@ impl FleetHarness {
         let Some((unit, remote)) = self.placed.remove(number) else {
             return self.local.launch(started);
         };
-        self.launch_placed(started, remote.as_deref())?;
+        self.launch_placed(started, remote.as_ref())?;
         self.on_ssh.insert(unit, remote.is_some());
         Ok(())
     }
@@ -180,9 +175,11 @@ impl FleetHarness {
 mod tests {
     use super::*;
     use crate::harness::tests::{Dir, harness};
+    use crate::host::Seen;
     use crate::placer::Offer;
     use crate::remoteclone::core_git;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use crate::remoteenv;
     use crate::remotehandin::read_remote_hand_in;
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::Os;
@@ -194,7 +191,16 @@ mod tests {
 
     /// A fleet of the stand-in ssh device `dev-a`; the placer is offered the device `offered` only.
     fn setup(name: &str, offered: Option<&str>) -> Result<(Fixture, FleetHarness), Box<dyn std::error::Error>> {
-        let fixture = Fixture::new(name, LOCAL_SH);
+        setup_over(name, offered, LOCAL_SH)
+    }
+
+    /// [`setup`] with this body of the stand-in ssh.
+    fn setup_over(
+        name: &str,
+        offered: Option<&str>,
+        ssh: &str,
+    ) -> Result<(Fixture, FleetHarness), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new(name, ssh);
         fixture.commit();
         core_git(&fixture.0.join("repo"), &["branch", "-M", "main"])?;
         let claude = fixture.0.join("claude");
@@ -231,8 +237,8 @@ mod tests {
         Ok((fixture, FleetHarness::new(local, fleet, placer)))
     }
 
-    /// Starts an executor of U-1, checks where it was asked for and where the stand-in claude ran.
-    fn runs_on(fixture: &Fixture, harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
+    /// Asks for an executor of U-1, checks where it was asked for, and launches it.
+    fn launched(harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
         let request = harness.request(Role::Executor, "U-1")?;
         let session = &request.session;
         assert_eq!((session.device.as_str(), session.folder.as_str()), (device, folder));
@@ -242,11 +248,17 @@ mod tests {
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
+        Ok(())
+    }
+
+    /// [`launched`], then checks where the stand-in claude ran.
+    fn runs_on(fixture: &Fixture, harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
+        launched(harness, device, folder)?;
         assert_eq!(seen(fixture)?, folder);
         Ok(())
     }
 
-    /// The folder the stand-in claude ran in, the first line it writes.
+    /// The folder the stand-in claude ran in, once the prepared session has started it and it has written it.
     fn seen(fixture: &Fixture) -> Result<String, std::io::Error> {
         let seen_file = fixture.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -268,6 +280,32 @@ mod tests {
             assert!(words.lines().any(|line| line == flag), "{flag}: {words}");
         }
         assert!(remoteenv::installed(&remote)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_launch_returns_while_ssh_blocks_and_an_unreachable_device_ends_the_session_with_the_reason() -> Outcome {
+        // Blocked while the file `block` lies beside it (about ten seconds at most), then unreachable.
+        let ssh = r#"n=0; while [ -e "${0%/*}/block" ] && [ $n -lt 1000 ]; do n=$((n+1)); sleep 0.01; done
+            echo 'no route' >&2; exit 255"#;
+        let (fixture, mut harness) = setup_over("fleet-down", Some("dev-a"), ssh)?;
+        std::fs::write(fixture.0.join("block"), "")?;
+        let folder = harness.fleet["dev-a"].folder("U-1");
+        let before = Instant::now();
+        launched(&mut harness, "dev-a", &folder)?;
+        assert!(before.elapsed() < Duration::from_secs(5));
+        std::fs::remove_file(fixture.0.join("block"))?;
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        while events.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            events = host.drain();
+        }
+        let reason = "the device is unreachable: no route";
+        assert!(matches!(&events[..], [event] if matches!(&event.seen, Seen::Closed(Some(e)) if e == reason)));
+        assert!(!fixture.0.join("claude.seen").exists());
+        assert_eq!(harness.base("U-1"), None);
         Ok(())
     }
 

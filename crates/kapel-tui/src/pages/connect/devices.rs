@@ -21,12 +21,17 @@ fn row_of(device: &DeviceInfo) -> Row {
     } else {
         ("connect.state_online", theme::bright())
     };
-    let (used, total) = (device.mem_used_gb.to_string(), device.mem_total_gb.to_string());
+    let places = device.busy.zip(device.slots);
+    let places = places.map(|(busy, slots)| format!("{busy} / {slots}"));
+    let memory = device.mem_used_gb.zip(device.mem_total_gb).map(|(used, total)| {
+        let (used, total) = (used.to_string(), total.to_string());
+        fill("connect.memory", &[("used", &used), ("total", &total)])
+    });
     item(vec![
         c(&device.name),
         c(&device.os),
-        c(format!("{} / {}", device.busy, device.slots)),
-        c(fill("connect.memory", &[("used", &used), ("total", &total)])),
+        c(places.unwrap_or_default()),
+        c(memory.unwrap_or_default()),
         cs(t(state), style),
     ])
     .t(&table())
@@ -100,7 +105,7 @@ mod tests {
     #[test]
     fn rows_show_every_device_and_end_with_the_new_one() {
         let mut app = page();
-        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(1));
+        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(Some(1)));
         let rows = texts(&app);
         let names: Vec<_> = rows.iter().map(|cells| cells[0].clone()).collect();
         let new = t("connect.new_device");
@@ -109,6 +114,14 @@ mod tests {
         let online = t("connect.state_online");
         assert_eq!(rows[0], ["desk-linux", "Linux", "2 / 16", &memory, &online]);
         assert_eq!(rows[2].last(), Some(&t("connect.state_withdrawn")));
+    }
+
+    #[test]
+    fn unknown_figures_stay_empty() {
+        let mut device = page().source.devices().remove(0);
+        (device.slots, device.mem_total_gb) = (None, None);
+        let cells = row_of(&device).cells;
+        assert!(cells[2].text.is_empty() && cells[3].text.is_empty());
     }
 
     #[test]

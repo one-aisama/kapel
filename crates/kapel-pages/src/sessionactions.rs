@@ -1,4 +1,4 @@
-//! The owner's continuation of a closed session, validated for the live host (R-004).
+//! The owner's new session and continuation of a closed one, validated for the live host (R-004).
 
 use crate::backend::registered;
 use crate::live::Live;
@@ -81,6 +81,13 @@ pub fn check(events: &[Recorded], texts: Texts<'_>) -> Result<Parameters, Refusa
     Ok(parameters)
 }
 
+/// Starts a new session with the owner's parameters and message.
+pub fn start(core: &mut Core, live: &mut impl Live, texts: Texts<'_>) -> Result<Done, Refusal> {
+    let parameters = check(core.events_after(0), texts)?;
+    let seq = live.start_session(core, texts.project, parameters, texts.message)?;
+    Ok(Done { seq: Some(seq) })
+}
+
 /// Continues the closed session `number` with the owner's message.
 pub fn resume(core: &mut Core, live: &mut impl Live, number: &str, message: &str) -> Result<Done, Refusal> {
     not_blank("message", message)?;
@@ -100,6 +107,7 @@ pub fn resume(core: &mut Core, live: &mut impl Live, number: &str, message: &str
 mod tests {
     use super::*;
     use crate::backend::Backend;
+    use crate::live::NoLive;
     use kapel_core::pages::Pages;
     use kapel_link::Action;
     use kapel_sessions::SessionRecord;
@@ -109,12 +117,17 @@ mod tests {
 
     /// Keeps what the hook was handed.
     #[derive(Default)]
-    struct Host(Vec<(String, String, String)>);
+    struct Host(Vec<(String, String, String)>, Vec<(String, Parameters, String)>);
 
     impl Live for Host {
         fn continue_session(&mut self, _: &mut Core, project: &str, c: SessionRecord, m: &str) -> Result<u64, Refusal> {
             self.0.push((project.into(), c.number, m.into()));
             Ok(42)
+        }
+
+        fn start_session(&mut self, _: &mut Core, project: &str, p: Parameters, m: &str) -> Result<u64, Refusal> {
+            self.1.push((project.into(), p, m.into()));
+            Ok(43)
         }
     }
 
@@ -229,6 +242,39 @@ mod tests {
             assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
         }
         assert_eq!(backend.live.0.len(), 1);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_session_reaches_the_hook_and_a_refused_one_does_not() -> R {
+        let (dir, mut core) = core_with_project("startsession")?;
+        let new = |device: &str| Action::NewSession {
+            project: "p".into(),
+            device: device.into(),
+            folder: "f".into(),
+            role: "reviewer".into(),
+            model: "m".into(),
+            effort: "max".into(),
+            permissions: "plan".into(),
+            message: "go".into(),
+        };
+        let mut backend = Backend::new(Host::default());
+        assert_eq!(backend.act(&mut core, &new("d")), Ok(Done { seq: Some(43) }));
+        let expected = Parameters {
+            device: "d".into(),
+            folder: "f".into(),
+            role: Role::Reviewer,
+            model: "m".into(),
+            effort: Effort::Max,
+            permissions: Permissions::Plan,
+        };
+        assert_eq!(backend.live.1, [("p".into(), expected, "go".into())]);
+        let refused = backend.act(&mut core, &new(" "));
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        assert_eq!(backend.live.1.len(), 1);
+        let unserved = Backend::new(NoLive).act(&mut core, &new("d"));
+        assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

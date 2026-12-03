@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use kapel_link::{Link, Query};
 
+use crate::linkcache::LinkCache;
 use crate::live::Live;
 use crate::run::run;
 use crate::sample::Sample;
@@ -92,7 +93,7 @@ fn shot_text(id: &str, width: u16, height: u16) -> Result<String, String> {
 /// A live source over the link when a core answers on it; the offline source otherwise and without a link.
 pub fn source(link: Option<impl Link + 'static>) -> Box<dyn Source> {
     match link.map(|mut link| (link.page(&Query::Health).is_ok(), link)) {
-        Some((true, link)) => Box::new(Live::new(Box::new(link))),
+        Some((true, link)) => Box::new(Live::new(Box::new(LinkCache::new(link)))),
         _ => Box::new(Offline),
     }
 }
