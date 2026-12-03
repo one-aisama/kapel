@@ -4,10 +4,15 @@ use crate::MetricValue;
 use kapel_model::Role;
 use std::collections::BTreeSet;
 
-/// One token report: the unit it belongs to, who spent the tokens, and how many.
+/// A unit of one project: (project, unit id).
+type UnitKey = (String, String);
+
+/// One token report: the project and unit it belongs to, who spent the tokens, and how many.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenRecord {
-    pub unit: String,
+    pub project: String,
+    /// None for the work of a session that is on no unit.
+    pub unit: Option<String>,
     pub role: Role,
     pub tokens: u64,
     /// The session number the report came from, when known.
@@ -49,13 +54,18 @@ impl UnitCost {
     }
 }
 
-/// Sums the tokens of merged units only; a center record of a session in `subcenters` counts as sub-center.
-pub fn unit_cost(records: &[TokenRecord], merged: &BTreeSet<String>, subcenters: &BTreeSet<String>) -> UnitCost {
+/// Sums the tokens of merged units, and as overhead the center records with no unit of a project that has a merged
+/// unit; a center record of a session in `subcenters` counts as sub-center.
+pub fn unit_cost(records: &[TokenRecord], merged: &BTreeSet<UnitKey>, subcenters: &BTreeSet<String>) -> UnitCost {
     let mut cost = UnitCost {
         merged_units: merged.len() as u64,
         ..UnitCost::default()
     };
-    for rec in records.iter().filter(|r| merged.contains(&r.unit)) {
+    let counted = |r: &&TokenRecord| match &r.unit {
+        Some(unit) => merged.contains(&(r.project.clone(), unit.clone())),
+        None => r.role == Role::Center && merged.iter().any(|(project, _)| *project == r.project),
+    };
+    for rec in records.iter().filter(counted) {
         let is_sub = rec.session.as_ref().is_some_and(|s| subcenters.contains(s));
         let slot = match rec.role {
             Role::Center if is_sub => &mut cost.sub_center,
@@ -70,7 +80,7 @@ pub fn unit_cost(records: &[TokenRecord], merged: &BTreeSet<String>, subcenters:
 }
 
 /// The share of finished runs whose unit is not merged.
-pub fn unmerged_run_share(finished_units: &[String], merged: &BTreeSet<String>) -> MetricValue {
+pub fn unmerged_run_share<K: Ord>(finished_units: &[K], merged: &BTreeSet<K>) -> MetricValue {
     let whole = finished_units.len() as u64;
     if whole == 0 {
         return MetricValue::NoData;
@@ -85,15 +95,20 @@ mod tests {
 
     fn rec(unit: &str, role: Role, tokens: u64) -> TokenRecord {
         TokenRecord {
-            unit: unit.to_string(),
+            project: "p".to_string(),
+            unit: Some(unit.to_string()),
             role,
             tokens,
             session: None,
         }
     }
 
-    fn set(units: &[&str]) -> BTreeSet<String> {
-        units.iter().map(|u| u.to_string()).collect()
+    fn set(units: &[&str]) -> BTreeSet<UnitKey> {
+        units.iter().map(|u| ("p".to_string(), u.to_string())).collect()
+    }
+
+    fn set_of(sessions: &[&str]) -> BTreeSet<String> {
+        sessions.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
@@ -105,7 +120,7 @@ mod tests {
             rec("U-2", Role::Reviewer, 200),
             rec("U-2", Role::Program, 10),
         ];
-        let cost = unit_cost(&records, &set(&["U-1", "U-2"]), &set(&[]));
+        let cost = unit_cost(&records, &set(&["U-1", "U-2"]), &BTreeSet::new());
         assert_eq!(cost.per_merged_unit(CostRole::Center), Some(50.0));
         assert_eq!(cost.per_merged_unit(CostRole::Executor), Some(2000.0));
         assert_eq!(cost.per_merged_unit(CostRole::Reviewer), Some(100.0));
@@ -115,7 +130,7 @@ mod tests {
     #[test]
     fn unmerged_tokens_are_not_counted() {
         let records = [rec("U-1", Role::Executor, 10), rec("U-9", Role::Executor, 500)];
-        let cost = unit_cost(&records, &set(&["U-1"]), &set(&[]));
+        let cost = unit_cost(&records, &set(&["U-1"]), &BTreeSet::new());
         assert_eq!(cost.executor, 10);
     }
 
@@ -130,21 +145,41 @@ mod tests {
             ..rec("U-1", Role::Center, 5)
         };
         let records = [sub, other, rec("U-1", Role::Center, 3)];
-        let cost = unit_cost(&records, &set(&["U-1"]), &set(&["7"]));
+        let cost = unit_cost(&records, &set(&["U-1"]), &set_of(&["7"]));
         assert_eq!(cost.sub_center, 40);
         assert_eq!(cost.center, 8);
         assert_eq!(cost.per_merged_unit(CostRole::SubCenter), Some(40.0));
     }
 
     #[test]
+    fn center_records_with_no_unit_are_overhead_of_a_project_with_merged_units() {
+        let free = |project: &str, role, tokens, session: &str| TokenRecord {
+            project: project.to_string(),
+            unit: None,
+            session: Some(session.to_string()),
+            ..rec("", role, tokens)
+        };
+        let records = [
+            free("p", Role::Center, 30, "1"),
+            free("p", Role::Center, 8, "7"),
+            free("p", Role::Executor, 500, "2"),
+            free("q", Role::Center, 900, "3"),
+        ];
+        let cost = unit_cost(&records, &set(&["U-1", "U-2"]), &set_of(&["7"]));
+        assert_eq!(cost.per_merged_unit(CostRole::Center), Some(15.0));
+        assert_eq!(cost.per_merged_unit(CostRole::SubCenter), Some(4.0));
+        assert_eq!(cost.executor, 0);
+    }
+
+    #[test]
     fn no_merged_unit_gives_none() {
-        let cost = unit_cost(&[rec("U-1", Role::Center, 5)], &set(&[]), &set(&[]));
+        let cost = unit_cost(&[rec("U-1", Role::Center, 5)], &set(&[]), &BTreeSet::new());
         assert_eq!(cost.per_merged_unit(CostRole::Center), None);
     }
 
     #[test]
     fn one_unmerged_run_in_four() {
-        let runs: Vec<String> = ["U-1", "U-1", "U-2", "U-3"].iter().map(|u| u.to_string()).collect();
+        let runs = ["U-1", "U-1", "U-2", "U-3"].map(|u| ("p".to_string(), u.to_string()));
         let value = unmerged_run_share(&runs, &set(&["U-1", "U-2"]));
         assert_eq!(value, MetricValue::Share { part: 1, whole: 4 });
         assert_eq!(unmerged_run_share(&[], &set(&[])), MetricValue::NoData);
