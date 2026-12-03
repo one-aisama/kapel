@@ -100,7 +100,7 @@ impl PageImpl for State {
         let card = app.source.card_info(name);
         rows.extend(token_rows(&card.map(|i| i.tokens).unwrap_or_default()));
         let found = app.source.projects().into_iter().find(|p| p.name == *name);
-        let main_green = found.map(|p| p.main_green);
+        let main_green = found.and_then(|p| p.main_green);
         let parts = app.source.structure(name).parts;
         rows.extend(project_rows(main_green, &parts, &app.source.jobs(), name));
         View {

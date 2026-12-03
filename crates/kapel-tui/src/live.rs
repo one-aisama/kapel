@@ -51,8 +51,8 @@ fn project_row(row: kapel_link::ProjectRow) -> ProjectRow {
         name: row.name,
         system: row.system.unwrap_or_default(),
         sessions: row.active_sessions as usize,
-        // The link does not carry the main branch: it is never claimed green.
-        main_green: false,
+        // The link does not carry the main branch.
+        main_green: None,
         state: if row.archived {
             ProjectState::Archived
         } else {
@@ -144,7 +144,7 @@ mod tests {
             name: name.to_owned(),
             system: system.to_owned(),
             sessions: 3,
-            main_green: false,
+            main_green: None,
             state,
         };
         let expected = [

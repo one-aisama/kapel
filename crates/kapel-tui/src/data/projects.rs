@@ -17,7 +17,8 @@ pub struct ProjectRow {
     pub system: String,
     /// The number of live sessions.
     pub sessions: usize,
-    pub main_green: bool,
+    /// Whether the main branch is green; `None` when the source does not know.
+    pub main_green: Option<bool>,
     pub state: ProjectState,
 }
 

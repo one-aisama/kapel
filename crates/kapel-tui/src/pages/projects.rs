@@ -28,10 +28,10 @@ fn row_of(project: &ProjectRow) -> Row {
         ProjectState::Creating => ("projects.state_creating", theme::bright()),
         ProjectState::Archived => ("projects.state_archived", theme::dim()),
     };
-    let main = if project.main_green {
-        "projects.main_green"
-    } else {
-        "projects.main_red"
+    let main = match project.main_green {
+        Some(true) => t("projects.main_green"),
+        Some(false) => t("projects.main_red"),
+        None => String::new(),
     };
     let name_style = match project.state {
         ProjectState::Archived => theme::dim(),
@@ -41,7 +41,7 @@ fn row_of(project: &ProjectRow) -> Row {
         cs(&project.name, name_style),
         c(&project.system),
         c(project.sessions.to_string()),
-        c(t(main)),
+        c(main),
         cs(t(state), style),
     ])
     .t(&table())

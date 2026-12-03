@@ -24,7 +24,7 @@ impl Default for State {
             name: name.to_owned(),
             system: system.to_owned(),
             sessions: 0,
-            main_green,
+            main_green: Some(main_green),
             state: ProjectState::Active,
         });
         Self {
@@ -71,7 +71,11 @@ mod tests {
             .collect();
         assert_eq!(
             counts,
-            [("shop-bot", 7, true), ("crm-sync", 1, true), ("kapel", 2, false)]
+            [
+                ("shop-bot", 7, Some(true)),
+                ("crm-sync", 1, Some(true)),
+                ("kapel", 2, Some(false))
+            ]
         );
     }
 
