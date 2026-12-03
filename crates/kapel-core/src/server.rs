@@ -4,7 +4,7 @@ use crate::channel::{self, UnixListener, UnixStream};
 use crate::codec::encode_line;
 use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
-use crate::handler::{Answer, Session, answer_line, later_lines, pending_events};
+use crate::handler::{Answer, Session, answer_line, finish_lines, later_lines, pending_events};
 use crate::pages::{NoPages, Pages};
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
@@ -78,10 +78,14 @@ fn serve_client(
             answer = answer_line(&mut core, &mut session, text, pages.as_mut());
             line.clear();
         }
-        // A slow page runs here, with both locks released.
+        // A slow page or the slow part of an action runs here, with both locks released.
         let mut lines = match answer {
             Answer::Now(lines) => lines,
             Answer::Later(later) => later_lines(later),
+            Answer::ActLater(slow) => {
+                let finish = slow();
+                finish_lines(&mut *core.lock().map_err(busy)?, finish)
+            }
         };
         lines.extend(
             pending_events(&*core.lock().map_err(busy)?, &mut session)
@@ -211,8 +215,8 @@ mod tests {
     use super::*;
     use crate::core::TmpDir;
     use crate::failures::guard_crashed;
-    use crate::pages::{Later, Refusal};
-    use crate::protocol::Request;
+    use crate::pages::{ActLater, Later, Refusal};
+    use crate::protocol::{Request, Response};
     use kapel_link::{Action, Done, Page, Query};
     use std::sync::mpsc::{Receiver, Sender, channel as queue};
     use std::thread::JoinHandle;
@@ -499,8 +503,20 @@ mod tests {
         finish(live)
     }
 
-    /// Its projects page is slow: it reports that it runs and waits for the release. Other pages are answered at once.
+    /// Its projects page and its actions are slow: the first of them reports that it runs and waits for the release.
+    /// Other pages are answered at once.
     struct Slow(Sender<()>, Option<Receiver<()>>);
+
+    impl Slow {
+        fn waiting(&mut self) -> Option<impl FnOnce() -> Result<(), Refusal> + Send + use<>> {
+            let (running, release) = (self.0.clone(), self.1.take()?);
+            Some(move || {
+                let failed = |e: &dyn std::fmt::Display| Refusal::Refused(e.to_string());
+                running.send(()).map_err(|e| failed(&e))?;
+                release.recv_timeout(WAIT).map_err(|e| failed(&e))
+            })
+        }
+    }
 
     impl Pages for Slow {
         fn page(&mut self, _core: &mut Core, _query: &Query) -> Result<Page, Refusal> {
@@ -515,18 +531,28 @@ mod tests {
             if *query != Query::Projects {
                 return None;
             }
-            let (running, release) = (self.0.clone(), self.1.take()?);
+            let wait = self.waiting()?;
+            Some(Box::new(move || wait().map(|()| Page::Projects(Vec::new()))))
+        }
+
+        fn act_later(&mut self, _core: &mut Core, _action: &Action) -> Option<ActLater> {
+            let wait = self.waiting()?;
             Some(Box::new(move || {
-                let failed = |e: &dyn std::fmt::Display| Refusal::Refused(e.to_string());
-                running.send(()).map_err(|e| failed(&e))?;
-                release.recv_timeout(WAIT).map_err(|e| failed(&e))?;
-                Ok(Page::Projects(Vec::new()))
+                let waited = wait();
+                Box::new(move |core: &mut Core| {
+                    waited?;
+                    let recorded = core.record(guard_crashed("finish", None));
+                    let recorded = recorded.map_err(|e| Refusal::Refused(e.to_string()))?;
+                    Ok(Done {
+                        seq: Some(recorded.event().seq),
+                    })
+                })
             }))
         }
     }
 
-    #[test]
-    fn a_slow_page_holds_neither_the_ticks_nor_other_clients() -> R {
+    /// While `slow` waits on a `Slow` hook, ticks run and other clients are answered; returns its reply after the release.
+    fn served_beside(name: &str, slow: &Request) -> Result<String, Box<dyn std::error::Error>> {
         let ((running, runs), (release, released)) = (queue(), queue());
         let (sent, ticks) = queue();
         let tick = move |_: &mut Core| {
@@ -535,11 +561,11 @@ mod tests {
         };
         let pages = Box::new(Slow(running, Some(released)));
         let every = Duration::from_millis(30);
-        let live = start_with("slow", move |c, s, t| serve_pages(c, s, t, every, tick, pages))?;
-        let projects = serde_json::to_string(&Request::Page { query: Query::Projects })?;
+        let live = start_with(name, move |c, s, t| serve_pages(c, s, t, every, tick, pages))?;
+        let slow = serde_json::to_string(slow)?;
         let other = serde_json::to_string(&Request::Page { query: Query::Sessions })?;
         let socket = live.1.clone();
-        let slow = std::thread::spawn(move || request(&socket, &projects, WAIT));
+        let slow = std::thread::spawn(move || request(&socket, &slow, WAIT));
         runs.recv_timeout(WAIT)?;
         while ticks.try_recv().is_ok() {}
         ticks.recv_timeout(WAIT)?;
@@ -549,7 +575,23 @@ mod tests {
         assert!(!slow.is_finished());
         release.send(())?;
         let lines = slow.join().map_err(|_| "client panicked")??;
-        assert!(lines.len() == 2 && lines[1].contains("\"projects\""), "{lines:?}");
-        finish(live)
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        finish(live)?;
+        Ok(lines[1].clone())
+    }
+
+    #[test]
+    fn a_slow_page_holds_neither_the_ticks_nor_other_clients() -> R {
+        let reply = served_beside("slow", &Request::Page { query: Query::Projects })?;
+        assert!(reply.contains("\"projects\""), "{reply}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_slow_action_holds_neither_the_ticks_nor_other_clients() -> R {
+        let action = Action::ArchiveProject { project: "p".into() };
+        let reply = served_beside("slowact", &Request::Act { action })?;
+        assert_eq!(reply, encode_line(&Response::Done { seq: Some(2) })?.trim_end());
+        Ok(())
     }
 }
