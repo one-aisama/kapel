@@ -21724,3 +21724,15 @@ files = ["crates/kapel/src/mergestack.rs"]
 size = 100
 check = "cargo test -p kapel merge"
 what = """Requirements R-074, R-075, R-041. In crates/kapel/src/mergestack.rs fill starts queued units while fewer than window_size(...) (kapel_wire::mergewindow; free capacity = the available parallelism of the machine) run and a further queued unit is not held and not running; the next one starts on top of the prepared commit of the previous one (MergeAsk base and prepared), only after that commit is set. They settle strictly in order; when one does not move main, every merge on top of it is dropped without any record and those units are merged again without it. A red open snapshot starts nothing. Test in mergestack.rs on a real repository, as in the draft: three queued units whose second is red: the first and third merge, only the second gets merge_failed; with a slow step two merges are seen running at once."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused import in the harness tests
+
+[[unit]]
+id = "U-1935"
+item = "P-052"
+title = "kapel tests: the session hook import of the local harness compiles on Windows"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 8
+check = "cargo test -p kapel"
+what = """R-005. The Windows lint of main is red: in crates/kapel/src/harness.rs, mod tests, `use kapel_sessions::{Effort, SessionHook};` gives `error: unused import: SessionHook` on Windows, because SessionHook (brought by U-1752) is used only inside a #[cfg(unix)] test. Fix it so the import exists only where it is used: import SessionHook inside that unix test (or with its own #[cfg(unix)] use line); keep Effort imported for all systems. Do not add allow attributes and do not switch any test off. Also check the rest of this test module for any other import, helper or constant that only #[cfg(unix)] or linux-only tests use and gate it the same way. No behaviour change."""
