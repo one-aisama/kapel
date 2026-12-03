@@ -30,6 +30,7 @@ pub mod deviceplaces;
 pub mod devicewithdraw;
 pub mod diffcheck;
 pub mod duplicate;
+pub mod editfork;
 pub mod envjournal;
 pub mod envlife;
 pub mod envsessions;
