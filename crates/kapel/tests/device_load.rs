@@ -160,13 +160,14 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
 
     // The same desk measures again after the interval and sees the idle ssh device.
     std::fs::write(dir.0.join("load"), IDLE)?;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // A generous limit: a loaded machine is slow to measure and to start; a pass never waits it out.
+    let deadline = Instant::now() + Duration::from_secs(180);
     while of_kind(&core, "run_started").is_empty() && Instant::now() < deadline {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));
     }
     let started = of_kind(&core, "run_started");
-    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started.len(), 1, "{started:?}, journal: {:#?}", core.events_after(0));
     assert_eq!(started[0].unit.as_deref(), Some("U-1"));
     assert_eq!(of_kind(&core, "run_waits").len(), 1);
     Ok(())

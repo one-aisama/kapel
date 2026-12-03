@@ -1,15 +1,16 @@
 //! The owner's answer on a version releases it or adds a correction plan item (R-081).
 
 use crate::base::draft_in;
-use crate::plan::plan_change_event;
+use crate::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
 use crate::release::{ReleaseAnswer, ReleaseError, release_version};
 use crate::versions::{ROLLBACK_ASKED, VersionsError, channels_from_journal, pending_rollbacks};
 use kapel_core::core::{Core, CoreError};
 use kapel_merge::ownerno::NoOnStable;
 use kapel_merge::version::Version;
-use kapel_metrics::kind::PLAN_CHANGE;
 use kapel_model::Role;
+use kapel_plan::PlanFile;
 use kapel_reqs::releaselog::latest_version_word;
+use kapel_reqs::remark::Parent;
 use kapel_word::Verdict;
 use serde_json::json;
 
@@ -40,6 +41,7 @@ pub enum Answered {
 pub enum AnswerVersionError {
     Versions(VersionsError),
     Release(ReleaseError),
+    Item(OwnerItemError),
     Core(CoreError),
 }
 
@@ -49,34 +51,15 @@ impl From<CoreError> for AnswerVersionError {
     }
 }
 
-/// The first of `fix-<version>`, `fix-<version>-2`, ... that no plan change of the project added yet.
-fn free_item(core: &Core, project: &str, version: Version) -> String {
-    let added = |item: &str| {
-        core.events_after(0).iter().map(|r| r.event()).any(|e| {
-            let data = e.data.as_ref();
-            let same = data.and_then(|d| d.get("item")).and_then(|i| i.as_str()) == Some(item);
-            e.kind == PLAN_CHANGE && e.project == project && same
-        })
-    };
-    let base = format!("fix-{version}");
-    let mut item = base.clone();
-    for n in 2.. {
-        if !added(&item) {
-            break;
-        }
-        item = format!("{base}-{n}");
-    }
-    item
-}
-
 /// Applies the owner's recorded word on `version`: a yes releases it; a no keeps it in fast and adds the
-/// correction item with the version as parent (R-081). A no on a stable version follows `on_no` (R-082):
+/// correction item to `plan` in its wave, with the version as parent (R-081). A no on a stable version follows `on_no` (R-082):
 /// without a setting only the event `version_no_setting_missing` is recorded; the rollback asks for the
 /// previous stable version when `version` is the latest stable one, and a no while it is pending records
 /// nothing. All records of one answer are one batch.
 /// Without the word nothing changes and nothing is recorded.
 pub fn answer_version(
     core: &mut Core,
+    plan: &PlanFile,
     project: &str,
     version: Version,
     on_no: Option<NoOnStable>,
@@ -94,7 +77,6 @@ pub fn answer_version(
     {
         return Ok(Answered::RollbackAsked { bad, restored });
     }
-    let item = free_item(core, project, version);
     core.batch(|core| {
         let answer = release_version(core, project, &mut channels, &version).map_err(AnswerVersionError::Release)?;
         let reason = match answer {
@@ -119,8 +101,16 @@ pub fn answer_version(
                 return Ok(Answered::RollbackAsked { bad: version, restored });
             }
         }
-        let parent = [version.to_string()];
-        core.record(plan_change_event(project, "added", &item, &parent, Role::Program))?;
+        let (base, title) = (format!("fix-{version}"), format!("Correct version {version}: {reason}"));
+        let new = OwnerItem {
+            base: &base,
+            title: &title,
+            view: true,
+            parent: Parent::Version(version),
+            remarks: &[],
+        };
+        let added = record_owner_item(core, plan, project, new, Role::Program).map_err(AnswerVersionError::Item)?;
+        let item = added.id;
         Ok(Answered::Corrected { version, item, reason })
     })
 }
@@ -128,11 +118,13 @@ pub fn answer_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::centerplan::with_cuts;
     use crate::testdir::TestDir;
     use crate::versions::publish_version;
     use crate::word::record_word;
+    use kapel_metrics::kind::PLAN_CHANGE;
+    use kapel_plan::{Item, parse_plan};
     use kapel_word::{OwnerWord, Subject, WordKind};
-    use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -163,6 +155,22 @@ mod tests {
         Ok(record_word(core, &word)?)
     }
 
+    fn plan() -> Result<PlanFile, Box<dyn std::error::Error>> {
+        parse_plan("wave=3\n").map_err(|e| format!("{e:?}").into())
+    }
+
+    /// The correction item of version `number` as the effective plan holds it.
+    fn correction(number: &str, reason: &str) -> Item {
+        Item {
+            id: format!("fix-{number}"),
+            title: format!("Correct version {number}: {reason}"),
+            parent: vec![format!("version:{number}")],
+            wave: 3,
+            unclear: false,
+            view: true,
+        }
+    }
+
     fn plan_events(core: &Core) -> Vec<serde_json::Value> {
         let all = core.events_after(0).iter().map(|r| r.event());
         all.filter(|e| e.kind == PLAN_CHANGE)
@@ -174,7 +182,7 @@ mod tests {
     fn no_word_is_refused_and_records_nothing() -> R {
         let (_dir, mut core, v) = setup("noword")?;
         let events = core.events_after(0).len();
-        let outcome = answer_version(&mut core, "p", v, None);
+        let outcome = answer_version(&mut core, &plan()?, "p", v, None);
         assert!(matches!(
             outcome,
             Err(AnswerVersionError::Release(ReleaseError::Refused(_)))
@@ -187,7 +195,7 @@ mod tests {
     fn yes_releases() -> R {
         let (_dir, mut core, v) = setup("yes")?;
         say(&mut core, v, Verdict::Yes, None)?;
-        assert!(matches!(answer_version(&mut core, "p", v, None), Ok(Answered::Released(r)) if r == v));
+        assert!(matches!(answer_version(&mut core, &plan()?, "p", v, None), Ok(Answered::Released(r)) if r == v));
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!(channels.stable, [v]);
         assert!(plan_events(&core).is_empty());
@@ -198,17 +206,21 @@ mod tests {
     fn no_keeps_the_version_in_fast_and_adds_the_item_with_the_version_as_parent() -> R {
         let (_dir, mut core, v) = setup("no")?;
         say(&mut core, v, Verdict::No, Some("broken"))?;
-        let outcome = answer_version(&mut core, "p", v, None);
+        let outcome = answer_version(&mut core, &plan()?, "p", v, None);
         let item = "fix-0.1.0".to_string();
         let reason = "broken".to_string();
         assert!(matches!(outcome, Ok(a) if a == Answered::Corrected { version: v, item, reason }));
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!((channels.fast.as_slice(), channels.stable.len()), (&[v][..], 0));
-        let want = json!({"change": "added", "item": "fix-0.1.0", "parent": ["0.1.0"]});
-        assert_eq!(plan_events(&core), [want]);
-        say(&mut core, v, Verdict::No, Some("again"))?;
-        let again = answer_version(&mut core, "p", v, None);
-        assert!(matches!(again, Ok(Answered::Corrected { item, .. }) if item == "fix-0.1.0-2"));
+        let first = correction("0.1.0", "broken");
+        let view = with_cuts(&plan()?, core.events_after(0), "p");
+        assert_eq!(view.items, std::slice::from_ref(&first));
+        let other = publish_version(&mut core, "p", "bbb")?;
+        say(&mut core, other, Verdict::No, Some("slow"))?;
+        let again = answer_version(&mut core, &plan()?, "p", other, None);
+        assert!(matches!(again, Ok(Answered::Corrected { item, .. }) if item == "fix-0.1.1"));
+        let view = with_cuts(&plan()?, core.events_after(0), "p");
+        assert_eq!(view.items, [first, correction("0.1.1", "slow")]);
         Ok(())
     }
 
@@ -221,10 +233,10 @@ mod tests {
         let second = publish_version(&mut core, "p", "bbb")?;
         for v in [first, second] {
             say(&mut core, v, Verdict::Yes, None)?;
-            answer_version(&mut core, "p", v, None).map_err(|e| format!("{e:?}"))?;
+            answer_version(&mut core, &plan()?, "p", v, None).map_err(|e| format!("{e:?}"))?;
         }
         say(&mut core, second, Verdict::No, Some("bad"))?;
-        let answer = answer_version(&mut core, "p", second, on_no).map_err(|e| format!("{e:?}"))?;
+        let answer = answer_version(&mut core, &plan()?, "p", second, on_no).map_err(|e| format!("{e:?}"))?;
         Ok((core, answer, dir))
     }
 
@@ -243,7 +255,7 @@ mod tests {
         assert_eq!(answer, want);
         say(&mut core, v(1), Verdict::No, Some("still bad"))?;
         let events = core.events_after(0).len();
-        let again = answer_version(&mut core, "p", v(1), Some(NoOnStable::Rollback));
+        let again = answer_version(&mut core, &plan()?, "p", v(1), Some(NoOnStable::Rollback));
         assert!(matches!(again, Ok(a) if a == want));
         assert_eq!(core.events_after(0).len(), events);
         let channels = channels_from_journal(core.events_after(0), "p")?;
@@ -258,8 +270,8 @@ mod tests {
         assert!(matches!(answer, Answered::Corrected { ref item, .. } if item == "fix-0.1.1"));
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!(channels.stable.len(), 2);
-        let want = json!({"change": "added", "item": "fix-0.1.1", "parent": ["0.1.1"]});
-        assert_eq!(plan_events(&core), [want]);
+        let view = with_cuts(&plan()?, core.events_after(0), "p");
+        assert_eq!(view.items, [correction("0.1.1", "bad")]);
         Ok(())
     }
 

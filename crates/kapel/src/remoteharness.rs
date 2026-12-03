@@ -13,7 +13,7 @@ use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_runs::run::Requirements;
-use kapel_sessions::{Started, WorkerRequest, executor_rules};
+use kapel_sessions::{Started, WorkerRequest, executor_rules, guard_main};
 use kapel_wire::sessionexec::Harness;
 use std::sync::Arc;
 
@@ -121,7 +121,8 @@ pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, start
         record: record.clone(),
         unit,
     };
-    let (hooks, rule, prompt, pin) = (launch.hooks, launch.rule, started.prompt.clone(), parts.pin.clone());
+    let rule = guard_main(parts.project.main_branch.clone(), launch.rule);
+    let (hooks, prompt, pin) = (launch.hooks, started.prompt.clone(), parts.pin.clone());
     parts.host.launch(Launching {
         tag,
         program,
