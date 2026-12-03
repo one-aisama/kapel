@@ -16739,3 +16739,95 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/tests/tui_live.rs", "crates/k
 size = 100
 check = "cargo test -p kapel"
 what = """R-010, R-103, R-125: in the tui subcommand of crates/kapel, when a core answers on the default socket the interface gets a Live source over kapel_core::client::CoreLink, otherwise the Offline source; the sample flag stays as it is. kapel_tui::cli::main takes the source to use from its caller. Keep the edit in main.rs minimal. Test in crates/kapel/tests/tui_live.rs against a real served core: the projects page and the health of the core are read through the source, and without a core the source is Offline. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+# ---------- units added by a sub-center for item P-037: SC-74e: pages creation, ssh devices, load figures, slow queries off the core
+
+[[unit]]
+id = "U-1461"
+item = "P-037"
+title = "Pages creation records connections and folders"
+deps = []
+files = ["crates/kapel-pages/src/create.rs", "crates/kapel/tests/page_create.rs"]
+size = 100
+check = "cargo test -p kapel-pages -p kapel"
+what = """Creating a project through the pages (create.rs) must record project_connections_set and project_folders_set like the program's own registration (kapel-wire newprojectrecord::create_project), in the same batch as the registration, the system switch and project_created (R-140, R-142). Center decision: the connection records added by the owner (kapel_system::connection::Connections, event connection_added) are the truth. Check the chosen connections (primary first, then the extra ones) with the same check kapel-project set_connections uses (check_list against the record names, or set_connections itself), not against environment names. choices() offers one ConnectionRow per added connection record whose harness environment is connected (name = record name, projects = projects whose connections list it, open_sessions = open sessions that name it), and create refuses a chosen record whose harness environment is not connected (R-138 keeps its effect). The folders are the primary device with the folder plus the extra devices; build the events with set_connections and folders_event; refuse (Refusal::Refused, nothing journaled) an unknown or repeated connection and a repeated or blank device or folder. The connect page and project settings keep their environment rows. Update the tests of create.rs (add connection records; the extra device must differ from the primary) and the test crates/kapel/tests/page_create.rs (add a connection record before serving and create with its name). Test that both events are journaled and read back with project_connections and project_folders."""
+
+[[unit]]
+id = "U-1462"
+item = "P-037"
+title = "Core runs a slow page query off its turn"
+deps = []
+files = ["crates/kapel-core/src/pages.rs", "crates/kapel-core/src/handler.rs", "crates/kapel-core/src/server.rs"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """A page query must not hold the core while a slow command runs. Add to the Pages trait (pages.rs) a method page_later(core, query) -> Option<Later>, default None, where Later is a boxed FnOnce() -> Result<Page, Refusal> + Send. The handler offers a way to answer a line either now or later (only for a greeted page request whose hook gives a Later); existing handle/respond functions keep their behaviour. In the server loop (server.rs) a Later answer is run after both the core lock and the pages lock are released; its response is then sent to the client, followed by pending events as before. Test through a served socket: a hook whose Later blocks on a channel; while it blocks, the tick keeps running and a second client gets answers to state and to another page; releasing the channel gives the first client its page."""
+
+[[unit]]
+id = "U-1463"
+item = "P-037"
+title = "Backend defers folder and outside queries"
+deps = ["U-1462"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """Add to the Live trait (live.rs) two methods with default None: folders_job(device, path) -> Option<Job<Result<Folders, Refusal>>> and outside_job(events, project) -> Option<Job<Vec<String>>>, with Job<T> a boxed FnOnce() -> T + Send that owns all it needs. Backend implements Pages::page_later of the core: for the folders query it returns the folders job as a page; for the project sessions and all sessions pages it folds the journal at once and returns a later page that fills the outside lists from the jobs; when the hook gives no job, or the project is unknown, it returns None so the query is answered as before. Test with a stand-in hook that the returned closure runs the jobs and gives the same page as page_at would."""
+
+[[unit]]
+id = "U-1464"
+item = "P-037"
+title = "Desk shares the measured device loads"
+deps = []
+files = ["crates/kapel/src/devload.rs", "crates/kapel/src/devdesk.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Add to devload.rs a cloneable shared handle of the measured loads (device id -> kapel_device Load) and let LoadBeat tell which devices had a good last measurement (a failed one is stored as fully loaded for placing, but is not a figure to show). The device desk (devdesk.rs) writes into the handle after each load tick only the loads of in-pool devices whose last measurement succeeded (a device that failed, vanished or was withdrawn is removed) and gives out a clone of the handle. Test with a stand-in meter: a good measurement appears, a failed one and a withdrawn device do not."""
+
+[[unit]]
+id = "U-1465"
+item = "P-037"
+title = "Processes page shows memory used and processor"
+deps = ["U-1464"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/pagesdevices.rs", "crates/kapel/tests/page_loads.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """The Processes page reads the figures of the device desk's load meter (R-120). The driver keeps the shared loads handle of the desk given to with_desk (drive.rs); serve::pages hands it to HostLive (pageslive.rs); pagesdevices::machines fills memory_used_mb from the measured load and cpu_percent as busy cores of the card cores, and memory_total_mb and these figures for the local device too when its card is the full one (the short local card holds placeholders, os_version local: keep its figures absent). places stays absent: nothing in Kapel counts the places of a device. busy stays the running runs. A figure without a good measurement stays absent. Test through the served program in a new test file crates/kapel/tests/page_loads.rs or in pagesdevices.rs: a driver with a desk and a stand-in meter, after a turn the Processes page shows the memory used and processor of the device."""
+
+[[unit]]
+id = "U-1466"
+item = "P-037"
+title = "Served core browses folders and lists outside off its turn"
+deps = ["U-1463", "U-1465"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/pagesoutside.rs", "crates/kapel/tests/page_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """HostLive (pageslive.rs) implements Live::folders_job and Live::outside_job of kapel-pages, so the ssh folder browser and the outside listing run off the core's turn; folders and outside stay and give the same results by running the job. The outside listing (pagesoutside.rs) is shared by an Arc so a job owns it, and filters with a registry taken from the events when the job is built. Test through a served core in a new test file crates/kapel/tests/page_slow.rs: a stand-in ssh that waits for a marker file; while its folder query is pending, a second client gets another page answered; after the marker the folder query answers."""
+
+[[unit]]
+id = "U-1467"
+item = "P-037"
+title = "Outside sessions of ssh devices"
+deps = ["U-1466"]
+files = ["crates/kapel/src/pagesoutside.rs", "crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """The sessions started outside Kapel are listed on ssh devices too (R-009). For a project whose journaled folders (kapel_project::projectfolders::project_folders) name an ssh device of the local config, run the harness listing claude agents --json on that device over ssh with the same 5 second limit and keeping (sh script on linux and macOS, the plain command on a device whose card says windows), filter by the project folder on that device (compare path parts, either slash) and without Kapel's own sessions; each such line ends with the device id. The local listing stays as it is. Errors are printed once and hold nothing ssh printed (no address, user or key). It runs in the same outside job, off the core's turn. Test with a stand-in ssh that runs its last argument in the local sh and a stand-in claude, plus an unreachable device that gives nothing."""
+
+[[unit]]
+id = "U-1468"
+item = "P-037"
+title = "Creation session on an ssh linux device"
+deps = ["U-1467", "U-1461"]
+files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """A creation session also starts when the new project's primary device is an ssh device of the local config (R-142, R-005). Split pagescreation.rs so building the start of the center session is shared and the local checks stay local; put the remote start in a new module pagescreationssh.rs: refuse with a reason when the folder is not an existing folder on the device (bounded ssh check, nothing ssh printed in the reason), build the launch with started.launch for the device system and center_rules, the flags with claudeargs::claude_flags and the command with remotelaunch::linux_launch in the primary folder, launch it on the host and record it like the local one (close it when it cannot be recorded). HostLive::start_creation_session picks the local or the ssh start by the device; a device that is neither is refused. A windows device is refused with a reason in this unit. Test with a stand-in ssh that runs its last argument in the local sh and a stand-in claude that notes its folder and prompt."""
+
+[[unit]]
+id = "U-1469"
+item = "P-037"
+title = "Creation session on an ssh windows device"
+deps = ["U-1468"]
+files = ["crates/kapel/src/pagescreationssh.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """The ssh creation start (pagescreationssh.rs) also serves a device whose card says windows: check that the primary folder exists with a bounded powershell command, write the launcher text with remotelaunch::launcher_text for the program claude, upload and run it with remotelaunch::windows_launch under the device root folder, with a file name built from the session number. Refuse with a reason what cannot be quoted. Test with a stand-in ssh that records the commands and the uploaded launcher."""
