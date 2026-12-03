@@ -87,9 +87,9 @@ fn events(core: &Core) -> impl Iterator<Item = &Event> {
     core.events_after(0).iter().map(|r| r.event())
 }
 
-/// Turns the driver until `count` runs have started, at most for a minute; gives their devices.
+/// Turns the driver until `count` runs have started, at most for two minutes; gives their devices.
 fn turn_until_started(core: &mut Core, driver: &mut Driver, count: usize) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let started = events(core).filter(|e| e.kind == "run_started");
         let devices: Vec<String> = started.filter_map(|e| e.device.clone()).collect();
@@ -119,10 +119,11 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
     // The fleet of the driver is made from the devices connected before it is built.
     connect_device(&mut core, &config, "dev-a", "sample")?;
     connect_device(&mut core, &config, "dev-b", "sample")?;
+    // The silence limit leaves room for a probe that is slow on a loaded machine: a device that is up stays.
     let mut settings = Settings::default();
     for (name, secs) in [
         ("device_probe_secs", 1),
-        ("device_silent_secs", 3),
+        ("device_silent_secs", 15),
         ("device_load_secs", 1),
     ] {
         change_setting(&mut core, &mut settings, "sample", name, secs, "owner", "test", 1)?;

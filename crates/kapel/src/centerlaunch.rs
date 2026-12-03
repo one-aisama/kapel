@@ -7,19 +7,22 @@ use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
 use kapel_device::Os;
+use kapel_gate::reviewtask::ParentText;
 use kapel_journal::Recorded;
 use kapel_metrics::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
+use kapel_reqs::doc::Heading;
 use kapel_sessions::hardguard::{Launch, ReadGuard};
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{CodeTools, NewSession, Notes, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
 use kapel_sessions::{center_rules, guard_main, start_center};
-use kapel_wire::centercase::Case;
+use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
+use kapel_wire::centerplan::with_cuts;
 use kapel_wire::systemgift::system_gift;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,8 +39,8 @@ pub struct CenterParts {
     pub pin: Option<Pin>,
 }
 
-/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one;
-/// `extra` follows the prompt of the case.
+/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one,
+/// else (always for an uncomposed case) in its own; `extra` follows the prompt of the case.
 pub fn launch_center(
     parts: &CenterParts,
     events: &[Recorded],
@@ -50,12 +53,17 @@ pub fn launch_center(
     let setting = setting.ok_or("the project has no setting for the center role")?;
     let number = next_name(&format!("center-{}", case.seq), events);
     let mut folder = parts.units.join(&case.unit);
-    if !folder.is_dir() {
+    let uncomposed = case.kind == CaseKind::Uncomposed;
+    if uncomposed || !folder.is_dir() {
         folder = parts.units.join(&number);
         std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
     let shown = folder.to_string_lossy().into_owned();
-    let parents = unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+    let parents = if uncomposed {
+        item_parents(parts, events, &case.unit)
+    } else {
+        unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+    };
     let mut prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
     if let Some(extra) = extra {
         prompt = format!("{prompt}\n{extra}");
@@ -136,12 +144,26 @@ pub(crate) fn gifted_launch(
     Ok((launch, notes))
 }
 
+/// The texts of the parent requirements of an item without units; a gap item is only in the journal.
+fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<ParentText> {
+    let view = with_cuts(&parts.plan, events, &parts.project.name);
+    let blocks = kapel_reqs::doc::parse(&parts.requirements);
+    let text_of = |id: &String| {
+        let block = blocks.iter().find(
+            |block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == *id),
+        )?;
+        let (id, text) = (id.clone(), block.text.clone());
+        Some(ParentText { id, text })
+    };
+    let found = view.items.iter().filter(|entry| entry.id == item);
+    found.flat_map(|entry| &entry.parent).filter_map(text_of).collect()
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
-    use kapel_wire::centercase::CaseKind;
     use std::time::{Duration, Instant};
 
     const PROJECT: &str = r#"

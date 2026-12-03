@@ -19055,7 +19055,7 @@ what = """R-101: whatever starts has an end, including broke off; a unit has a t
 id = "U-1681"
 item = "P-056"
 title = "kapel serve breaks off a silent session"
-deps = ["U-1680"]
+deps = ["U-1940"]
 files = ["crates/kapel/src/silent.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/silent_session.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -21702,3 +21702,91 @@ files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs",
 size = 80
 check = "cargo test -p kapel-tui"
 what = """R-120: in src/live/devices.rs: the DeviceSource of Live (move the empty impl out of src/live.rs): devices from Query::Devices and withdraw_device sending Action::WithdrawDevice; tests of both and of a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1517 by the center: over size (215 added lines, limit 150). U-1517 dropped; its draft is on unit/U-1517.
+
+[[unit]]
+id = "U-1933"
+item = "P-048"
+title = "The running merges of a project move into a merge stack"
+deps = ["U-1516"]
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Requirement R-074, R-041. New module crates/kapel/src/mergestack.rs with Running and MergeStack (a queue of running merges, the first one next to move the main branch) as in the draft: step settles the first finished merge, journals run_waits, holds or retries, and clears the stack when the first one does not move main; fill starts one queued unit only while the stack is empty (the check window comes in the next part, so no window_size and no base here, base stays None). crates/kapel/src/feed.rs uses it in merges() and drops the fields and code that moved, as in the draft. Adapt the existing feed.rs tests that read the old fields; keep them as strict. Not in this part: the window and the new stack test."""
+
+[[unit]]
+id = "U-1934"
+item = "P-048"
+title = "The merge queue checks a window of changes together"
+deps = ["U-1933"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Requirements R-074, R-075, R-041. In crates/kapel/src/mergestack.rs fill starts queued units while fewer than window_size(...) (kapel_wire::mergewindow; free capacity = the available parallelism of the machine) run and a further queued unit is not held and not running; the next one starts on top of the prepared commit of the previous one (MergeAsk base and prepared), only after that commit is set. They settle strictly in order; when one does not move main, every merge on top of it is dropped without any record and those units are merged again without it. A red open snapshot starts nothing. Test in mergestack.rs on a real repository, as in the draft: three queued units whose second is red: the first and third merge, only the second gets merge_failed; with a slow step two merges are seen running at once."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused import in the harness tests
+
+[[unit]]
+id = "U-1935"
+item = "P-052"
+title = "kapel tests: the session hook import of the local harness compiles on Windows"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 8
+check = "cargo test -p kapel"
+what = """R-005. The Windows lint of main is red: in crates/kapel/src/harness.rs, mod tests, `use kapel_sessions::{Effort, SessionHook};` gives `error: unused import: SessionHook` on Windows, because SessionHook (brought by U-1752) is used only inside a #[cfg(unix)] test. Fix it so the import exists only where it is used: import SessionHook inside that unix test (or with its own #[cfg(unix)] use line); keep Effort imported for all systems. Do not add allow attributes and do not switch any test off. Also check the rest of this test module for any other import, helper or constant that only #[cfg(unix)] or linux-only tests use and gate it the same way. No behaviour change."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: found by running the program against a live core
+
+[[unit]]
+id = "U-1936"
+item = "P-038"
+title = "TUI run loop handles every waiting event before it draws"
+deps = []
+files = ["crates/kapel-tui/src/run.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-129: found by running the program against a served core: every frame asks the core and the loop in src/run.rs takes one event per frame, so typed text trails far behind. After the poll, handle all events that are already waiting, then draw once; stop reading when the app wants to quit. Test the draining part without a terminal (events from a stand-in reader). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1937"
+item = "P-038"
+title = "TUI live link keeps answers for a moment"
+deps = []
+files = ["crates/kapel-tui/src/linkcache.rs", "crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-129: found by running the program against a served core: one frame sends the same queries many times, each waiting for a turn of the core, and typing 30 characters takes about ten seconds. New src/linkcache.rs: a Link wrapper that keeps the answer of each query (errors too) for 500 ms and forgets all of them after any action; the clock is injectable for tests. src/cli.rs wraps the link of the Live source in it. Tests with a stand-in Link: a repeated query is sent once, again after the time has passed and after an action. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1938"
+item = "P-038"
+title = "TUI card information does not show figures the link lacks"
+deps = []
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/pages/card/info.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/cardinfo.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-127: found by running the program against a served core: the information tab shows a connection limit of 0 percent and zero sessions and jobs of all time, while the link carries neither. Make the limit of a connection and the two totals optional in src/data/card.rs; the page shows a dash and no bar for an absent figure; the live source gives them absent, the sample source as before. Tests. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1680 by the center: over the size limit. U-1680 dropped; its draft is on unit/U-1680.
+
+[[unit]]
+id = "U-1939"
+item = "P-056"
+title = "kapel-wire: the sessions that went silent past a threshold"
+deps = ["U-1923"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-101: whatever starts has an end. Add the setting session_silent_secs (default 1800; 0 switches the check off) to kapel-metrics settings.rs. New module crates/kapel-wire/src/silence.rs: last_movement(events, project, unit) -> the journal time of the latest event of the unit; silent(events, project, now_ms) -> for every session of the project in state working (not waiting for an answer or a permission, not terminal) whose latest event with that session is older than the setting of the project and has no session_broke_off yet: {session, unit, silent_ms, last_movement_ms}. Tests with a real journal and a passed now: below and above the threshold, a waiting session is never silent, 0 switches off."""
+
+[[unit]]
+id = "U-1940"
+item = "P-056"
+title = "kapel-wire: a session that went silent is recorded as broken off"
+deps = ["U-1939"]
+files = ["crates/kapel-wire/src/silence.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-101. In silence.rs add record_broke_off(core, project, silent entry): writes session_broke_off {session, silent_secs, last_movement_ms} by the program on the unit. Test: recorded once (after it silent() no longer lists the session) and the unit's last movement is not older than the record."""
