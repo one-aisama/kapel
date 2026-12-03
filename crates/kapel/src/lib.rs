@@ -44,6 +44,7 @@ pub mod pageslive;
 pub mod pagesoutside;
 pub mod pagessshfolders;
 pub mod placer;
+pub mod planguard;
 pub mod poolcheck;
 pub mod projectfiles;
 pub mod queued;
