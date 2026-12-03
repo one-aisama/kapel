@@ -45,10 +45,10 @@ impl Default for State {
                 amount: "1300k".to_owned(),
             }],
             links: vec![
-                link("claude-main", "Claude Code · main", LinkState::Connected, 42),
-                link("claude-spare", "Claude Code · spare", LinkState::LimitUsed, 100),
-                link("codex-main", "Codex · main", LinkState::NoLogin, 0),
-                link("grok-main", "Grok · main", LinkState::Disconnected, 0),
+                link("claude-3", "Claude Code · account 3", LinkState::Connected, 42),
+                link("claude-1", "Claude Code · account 1", LinkState::LimitUsed, 100),
+                link("codex-2", "Codex · account 2", LinkState::NoLogin, 0),
+                link("grok-1", "Grok Build · account 1", LinkState::Disconnected, 0),
             ],
             system: "Standard build".to_owned(),
             sessions_total: 12,
@@ -56,7 +56,7 @@ impl Default for State {
         };
         let crm = CardInfo {
             folders: vec![folder("console-linux", "/work/crm-sync", true)],
-            links: vec![link("codex-main", "Codex · main", LinkState::NoLogin, 0)],
+            links: vec![link("codex-1", "Codex · account 1", LinkState::NoLogin, 0)],
             ..shop.clone()
         };
         Self {
@@ -100,6 +100,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::data::card::CardSource;
+    use crate::data::harness::HarnessSource;
     use crate::sample::Sample;
 
     #[test]
@@ -107,12 +108,24 @@ mod tests {
         let mut sample = Sample::default();
         let mut seen = Vec::new();
         for _ in 0..3 {
-            assert_eq!(sample.cycle_link_model("shop-bot", "claude-main"), Ok(()));
+            assert_eq!(sample.cycle_link_model("shop-bot", "claude-3"), Ok(()));
             seen.push(sample.card_info("shop-bot").map(|i| i.links[0].model.clone()));
         }
         assert_eq!(seen, ["sonnet", "haiku", "opus"].map(|m| Some(m.to_owned())));
-        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-main"), Ok(()));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-3"), Ok(()));
         assert_eq!(sample.cycle_link_effort("shop-bot", "nope"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn every_card_connection_is_a_sample_connection() {
+        let sample = Sample::default();
+        let known: Vec<_> = sample.links().iter().map(|l| (l.id.clone(), l.label())).collect();
+        let infos = &sample.card.info.infos;
+        assert!(infos.values().all(|i| !i.links.is_empty()));
+        for link in infos.values().flat_map(|i| &i.links) {
+            let pair = (link.id.clone(), link.label.clone());
+            assert!(known.contains(&pair), "{pair:?}");
+        }
     }
 
     #[test]
