@@ -122,6 +122,7 @@ mod tests {
         GateStep {
             name: run.to_owned(),
             run: run.to_owned(),
+            list: None,
             heavy: false,
             windows: false,
             timeout: 30,
