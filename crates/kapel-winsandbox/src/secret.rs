@@ -14,11 +14,13 @@ use crate::sid::Local;
 pub struct Password(Vec<u16>);
 
 impl Password {
+    /// A password of a test, made without data protection.
+    #[cfg(test)]
+    pub(crate) fn of_test(text: &str) -> Password {
+        Password(text.encode_utf16().chain([0]).collect())
+    }
+
     /// The units of the password and their terminating NUL.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only the logon start of this crate, a later unit, reads it")
-    )]
     pub(crate) fn wide(&self) -> &[u16] {
         &self.0
     }
