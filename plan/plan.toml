@@ -16647,3 +16647,95 @@ files = ["crates/kapel/src/fleetharness.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-005, R-063, R-115. In fleetharness.rs launch of a session placed on an ssh device: first the environment package is ensured there (remoteenv::ensure with the local harness's project; its error refuses the start and the number is forgotten), then remoteharness::launch_remote; remove the refusal. Test over the stand-in ssh and stand-in claude: a pick of the ssh device launches there and the package is installed; a pick of local launches locally. Draft: the dropped unit's code is on branch unit/U-1346 (`git show unit/U-1346:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73c: live data source of the TUI over the client link (center request)
+
+[[unit]]
+id = "U-1452"
+item = "P-038"
+title = "TUI live source over the client link: projects"
+deps = []
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/lib.rs", "crates/kapel-tui/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-125: new src/live.rs: struct Live that holds a boxed kapel_link::Link (in a RefCell, since sources read through &self) and implements every area trait of src/source.rs, so it is a Source; ProjectsSource reads Query::Projects and archive_project sends Action::ArchiveProject; the other areas keep their defaults. Add the module in src/lib.rs and the dependency kapel-link. Tests with a stand-in Link: rows mapped, refused action gives a Refusal, a transport error gives no rows. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1453"
+item = "P-038"
+title = "TUI top line shows the journal write fault"
+deps = ["U-1452"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/screen/top.rs", "crates/kapel-tui/src/live.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-103: a method of the work source journal_fault() -> Option<String> (default none); the top line shows a 'journal write failure' signal while it is some; Live reads it from Query::Health. Tests: the signal shows with a fault and not without; Live maps the health page. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1454"
+item = "P-038"
+title = "TUI live notifications and answers"
+deps = ["U-1453"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/notices.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-124: new src/live/notices.rs: NoticeSource of Live reads Query::Notifications into notices (kind, options, target: the session when given, else the project) and answer_notice sends Action::Answer with the reply that fits the kind (a choice for a question with options, yes or no for the others). Tests with a stand-in Link: mapping and the sent replies. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1455"
+item = "P-038"
+title = "TUI live sessions"
+deps = ["U-1454"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/sessions.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-126: new src/live/sessions.rs: SessionsSource of Live reads Query::Sessions into session rows: the tree of active sessions with parents, the finished ones with how they ended, the outside ones; context in thousands of tokens or absent. Tests with a stand-in Link: tree, finished and outside mapping. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1456"
+item = "P-038"
+title = "TUI live project card: structure, information and settings"
+deps = ["U-1455"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-127: new src/live/card.rs: CardSource of Live: structure from Query::ProjectStructure, card information from Query::ProjectInfo and ProjectSettings, set_project_system sends Action::SwitchSystem. Methods the link has no action for keep the Unavailable default. Tests with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1457"
+item = "P-038"
+title = "TUI live processes and devices"
+deps = ["U-1456", "U-1403"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-120: new src/live/devices.rs: ProcessSource of Live from Query::Processes (machines, jobs and their journal) and DeviceSource from Query::Devices with withdraw_device sending Action::WithdrawDevice. Tests with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1458"
+item = "P-038"
+title = "TUI live connections and systems"
+deps = ["U-1457", "U-1412", "U-1418"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-137, R-138: new src/live/other.rs: HarnessSource of Live from Query::Connections with connect and disconnect through Action::ConnectEnvironment and DisconnectEnvironment, SystemsSource from Query::Systems with copy and archive through Action::CopySystem and ArchiveSystem. Tests with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1459"
+item = "P-038"
+title = "TUI live new project"
+deps = ["U-1458", "U-1424"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-142: new src/live/newproject.rs: NewProjectSource of Live: folders from Query::Folders, create_folder through Action::CreateFolder, create_project through Action::CreateProject. Tests with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1460"
+item = "P-038"
+title = "kapel tui uses the running core"
+deps = ["U-1459", "U-973"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/tests/tui_live.rs", "crates/kapel-tui/src/cli.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-103, R-125: in the tui subcommand of crates/kapel, when a core answers on the default socket the interface gets a Live source over kapel_core::client::CoreLink, otherwise the Offline source; the sample flag stays as it is. kapel_tui::cli::main takes the source to use from its caller. Keep the edit in main.rs minimal. Test in crates/kapel/tests/tui_live.rs against a real served core: the projects page and the health of the core are read through the source, and without a core the source is Offline. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
