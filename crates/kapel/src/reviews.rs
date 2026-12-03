@@ -51,6 +51,10 @@ pub struct ReviewCtx<'a> {
 pub type SpawnGate<'a> =
     dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>, Sender<String>) -> JoinHandle<GateRun> + 'a;
 
+/// A [`SpawnGate`] of a test whose gate tells no step names.
+#[cfg(test)]
+type SilentSpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>) -> JoinHandle<GateRun> + 'a;
+
 /// The name and command of each step the gate of a unit would run now.
 pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<(String, String)> + 'a;
 
@@ -165,12 +169,7 @@ impl Reviews {
     }
 
     #[cfg(test)]
-    pub(crate) fn advance(
-        &mut self,
-        core: &mut Core,
-        ctx: &ReviewCtx,
-        spawn: &mut dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>) -> JoinHandle<GateRun>,
-    ) -> Vec<Signal> {
+    pub(crate) fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SilentSpawnGate<'_>) -> Vec<Signal> {
         let mut spawn = |events: &[Recorded], unit: &str, commit: &str, cancel, _| spawn(events, unit, commit, cancel);
         self.advance_reusing(core, ctx, &|_, _| Vec::new(), &|_, _, _| Vec::new(), &mut spawn)
     }
