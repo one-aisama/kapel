@@ -31,13 +31,16 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 "#;
 
 /// The role comes from the --model argument; the first executor session ends without a commit,
-/// the center says rework with a note, and the second executor session sees the note and commits.
+/// the sub-center of the item escalates the stuck unit, the center says rework with a note, and the second
+/// executor session sees the note and commits.
 const CLAUDE: &str = r#"#!/bin/sh
 model="$*"
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    case "$line" in *'You are a sub-center'*) sub=1 ;; esac
     case "$model" in
-        *c1*) answer='DECISION: rework\n{\"note\": \"commit the work\"}' ;;
+        *c1*) answer='DECISION: rework\n{\"note\": \"commit the work\"}'
+            [ -z "$sub" ] || answer='left to the center' ;;
         *)
             case "$line" in
                 *VERDICT*) answer='VERDICT: pass\nfine' ;;

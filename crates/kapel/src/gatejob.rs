@@ -13,6 +13,8 @@ use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
+use crate::suite::Suites;
+
 /// The project's gate steps, then the unit's own check when it is not blank.
 /// The unit check gets the longest declared time, or `default_timeout_secs` when none is declared.
 pub fn gate_steps(project: &LocalProject, unit_check: &str, default_timeout_secs: u64) -> Vec<Step> {
@@ -91,13 +93,15 @@ pub fn spawn_gate(
     project: String,
     cancel: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
-    spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, None)
+    let suites = Suites::default();
+    spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, None, suites)
 }
 
 /// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
-/// just before it starts (R-104). The channel closes when the gate thread ends.
+/// just before it starts (R-104). The channel closes when the gate thread ends. Each of the
+/// `suites` among the steps runs in parts, and their times are kept in `units` (R-071).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
-pub fn spawn_gate_telling(
+pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
     units: PathBuf,
     unit: String,
@@ -107,6 +111,7 @@ pub fn spawn_gate_telling(
     project: String,
     cancel: Arc<AtomicBool>,
     started: Option<Sender<String>>,
+    suites: Suites,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -125,8 +130,10 @@ pub fn spawn_gate_telling(
             project: Some(project),
             ..Sandbox::default()
         };
+        let steps = suites.expand(steps, &folder, &units, &limiter, &sandbox, &mut false);
         let (cancel, started) = (Some(&*cancel), started.as_ref());
         let run = run_gate_telling(&folder, &steps, &limiter, &sandbox, cancel, started);
+        suites.keep_times(&folder, &units);
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));
         run
@@ -336,6 +343,55 @@ mod tests {
         let temp = Temp::new("unknown")?;
         let outcome = temp.gate("no-such-commit").map(|gate| gate.outcome());
         assert!(matches!(outcome, Ok(RunOutcome::NoResult)), "{outcome:?}");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_suite_longer_than_the_limit_runs_in_parts_through_the_limiter() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("suite")?;
+        let mut project = project(&[("test", true, 60)])?;
+        project.gate[0].list = Some("cat tests".to_owned());
+        project.gate[0].run = "ls {tests}".to_owned();
+        let (units, log) = (temp.0.join("units"), temp.0.join("calls"));
+        let script = format!("echo call >> '{}'; exec \"$@\"", log.display());
+        let limiter = Limiter {
+            prefix: ["sh", "-c", &script, "limiter"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        std::fs::create_dir_all(&units)?;
+        for (tests, want) in [
+            ("a.txt\ntests\n", RunOutcome::Green),
+            ("a.txt\nmissing\n", RunOutcome::Red),
+        ] {
+            std::fs::write(temp.0.join("repo/tests"), tests)?;
+            temp.git(&["add", "tests"])?;
+            temp.git(&["commit", "-q", "-m", "tests"])?;
+            // Two tests of a hundred seconds do not fit one part of the default limit.
+            std::fs::write(units.join("suite.times"), "a.txt 100\ntests 100\nmissing 100\n")?;
+            std::fs::write(&log, "")?;
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                units.clone(),
+                "U-1".to_owned(),
+                temp.git(&["rev-parse", "HEAD"])?,
+                gate_steps(&project, "", 60),
+                limiter.clone(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::of(&project, &[]),
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            assert_eq!(gate.outcome(), want);
+            let names: Vec<&str> = gate.steps.iter().map(|step| step.name.as_str()).collect();
+            assert_eq!(names, ["test part 1/2", "test part 2/2"]);
+            // The list command and each of the two parts took the limiter by itself.
+            assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 3);
+            let times = std::fs::read_to_string(units.join("suite.times"))?;
+            assert!(times.contains("a.txt 1\n"), "{times}");
+            assert_eq!(std::fs::read_dir(&units)?.count(), 1);
+        }
         Ok(())
     }
 }

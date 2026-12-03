@@ -9,6 +9,7 @@ use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
 use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::UnixStream;
+use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 #[cfg(unix)]
 use kapel_core::peer::MARKER;
@@ -408,13 +409,16 @@ fn main() {
             device_connect(j, s, &id, &project)
         }),
         Command::Relay => relay().map_or(1, |()| 0),
-        Command::Tui(list) => kapel_tui::cli::main(&list).map_or_else(
-            |e| {
-                eprintln!("kapel tui: {e}");
-                1
-            },
-            |()| 0,
-        ),
+        Command::Tui(list) => {
+            let link = default_socket.map(|socket| CoreLink::new(socket, Duration::from_secs(5)));
+            kapel_tui::cli::main(&list, kapel_tui::cli::source(link)).map_or_else(
+                |e| {
+                    eprintln!("kapel tui: {e}");
+                    1
+                },
+                |()| 0,
+            )
+        }
         Command::Stop { socket } => match socket.or(default_socket) {
             Some(socket) => stop(&socket, &mut std::io::stdout()),
             None => {
