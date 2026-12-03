@@ -7,10 +7,11 @@ use kapel_metrics::kind;
 use kapel_runs::device::{DeviceView, Fit, fit};
 use kapel_runs::run::Requirements;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// What the desk offers: the devices, their cards and running runs, and the devices each unit should avoid.
+/// What the desk offers: the devices, their cards and running runs, the devices each unit should avoid and the
+/// devices that get no line.
 #[derive(Default)]
 pub struct Offer {
     pub views: Vec<DeviceView>,
@@ -18,13 +19,16 @@ pub struct Offer {
     pub running: BTreeMap<String, usize>,
     pub avoid: BTreeMap<String, Vec<String>>,
     pub min_free_cpu: u8,
+    /// R-083: the devices whose package check does not pass.
+    pub blocked: BTreeSet<String>,
 }
 
 impl Offer {
-    /// R-067: the devices that admit the project and can take a run right now.
+    /// R-067, R-083: the devices that are not blocked, admit the project and can take a run right now.
     fn fitting<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a String> {
         let views = self.views.iter().filter(move |view| {
-            self.cards.get(&view.name).is_some_and(|card| admits(card, project))
+            !self.blocked.contains(&view.name)
+                && self.cards.get(&view.name).is_some_and(|card| admits(card, project))
                 && fit(&Requirements::default(), view, self.min_free_cpu) == Fit::Fits
         });
         views.map(|view| &view.name)
