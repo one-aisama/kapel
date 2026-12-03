@@ -249,6 +249,8 @@ impl Feed for LocalFeed {
         let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
         signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
+        let (repo, host) = (&parts.repo, &parts.host);
+        crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {
