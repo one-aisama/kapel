@@ -207,6 +207,12 @@ impl Live for HostLive {
         pagesfolders::create(path)
     }
 
+    fn create_folder_job(&mut self, device: &str, path: &str) -> Option<Job<Result<(), Refusal>>> {
+        let far = self.ssh_device(device)?.clone();
+        let path = path.to_string();
+        Some(Box::new(move || pagessshfolders::create(&far, &path)))
+    }
+
     fn start_creation_session(&mut self, core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
         let Some(parts) = &self.creation else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
