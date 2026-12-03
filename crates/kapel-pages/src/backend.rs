@@ -2,17 +2,17 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, jobs, journalpage, lifecycle, limits, mergepage,
-    metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage, tree,
-    tuisettings, usageaction,
+    answer, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage, lifecycle, limits,
+    mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage,
+    tree, tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectSessions,
-    ProjectSettings, Query,
+    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectInfo,
+    ProjectSessions, ProjectSettings, Query,
 };
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
@@ -122,7 +122,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectSettings { project }
             | Query::ProjectMetrics { project }
             | Query::ProjectLimits { project }
-            | Query::ProjectMerge { project } => Some(project.as_str()),
+            | Query::ProjectMerge { project }
+            | Query::ProjectEnvironment { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -144,7 +145,10 @@ impl<L: Live> Backend<L> {
                 Page::ProjectStructure(structure::structure(&plan, p, events))
             }
             (Query::ProjectJobs { .. }, Some(p)) => Page::ProjectJobs(jobs::jobs(events, Some(p))),
-            (Query::ProjectInfo { .. }, Some(p)) => Page::ProjectInfo(card::project_info(events, p, now_ms)),
+            (Query::ProjectInfo { .. }, Some(p)) => Page::ProjectInfo(ProjectInfo {
+                repository: self.live.repository(p),
+                ..card::project_info(events, p, now_ms)
+            }),
             (Query::ProjectSettings { .. }, Some(p)) => {
                 let systems = connect::systems(events).map_err(Refusal::Refused)?;
                 Page::ProjectSettings(ProjectSettings {
@@ -160,6 +164,9 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
+            (Query::ProjectEnvironment { .. }, Some(p)) => {
+                Page::ProjectEnvironment(envpage::section(events, p, &mut self.live).map_err(Refusal::Refused)?)
+            }
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
