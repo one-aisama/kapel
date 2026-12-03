@@ -13,6 +13,7 @@ pub mod openrequest;
 pub mod outside;
 pub mod overview;
 pub mod params;
+pub mod plantools;
 pub mod record;
 pub mod registry;
 pub mod rolemodel;
@@ -54,6 +55,7 @@ pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, ans
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use overview::{Overview, SessionRow, session_rows, sessions_by_state};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
+pub use plantools::{PlanTools, SessionBrief};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
