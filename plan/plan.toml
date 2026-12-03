@@ -16694,7 +16694,7 @@ what = """R-126: new src/live/sessions.rs: SessionsSource of Live reads Query::S
 id = "U-1456"
 item = "P-038"
 title = "TUI live project card: structure, information and settings"
-deps = ["U-1455"]
+deps = ["U-1478"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16909,3 +16909,25 @@ files = ["crates/kapel/src/remoteserve.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-060, R-063. Review note: no test checks which sign of life serve gives the desk (remoteserve::desk_alive). Add a Linux test in remoteserve.rs, test only: a driver built by serve::build_driver for a project with a connected ssh device of the config (a stand-in ssh program of the table's ssh key that exits 0, or 255 while a marker file exists) gives an alive check that follows the stand-in for that device and holds `local` alive; a driver built without a connected ssh device gives one for which that ssh device is not alive. The patterns of serve.rs tests (sample project, device_added card) serve as the setup."""
+
+# ---------- cut of U-1455 by the center: over the size limit (about 165 lines, limit 150). U-1455 dropped; its draft is on unit/U-1455.
+
+[[unit]]
+id = "U-1477"
+item = "P-038"
+title = "TUI live sessions: the active tree"
+deps = ["U-1473"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/sessions.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-126: new src/live/sessions.rs: the sessions of SessionsSource of Live read Query::Sessions: the tree of active sessions with parents (a root is central), state, device, folder, model, effort, context in thousands of tokens or absent. Finished and outside sessions come in the next unit. Test with a stand-in Link: the tree mapping, a failed query gives none. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values)."""
+
+[[unit]]
+id = "U-1478"
+item = "P-038"
+title = "TUI live sessions: finished and outside"
+deps = ["U-1477"]
+files = ["crates/kapel-tui/src/live/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """R-126: in src/live/sessions.rs: the finished sessions of Query::Sessions with how they ended (the link's words finished, error and dropped shown as locale texts, another word as it is) and the outside sessions. Test with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values)."""
