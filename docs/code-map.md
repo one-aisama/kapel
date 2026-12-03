@@ -171,6 +171,7 @@
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
 | `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
 | `crates/kapel-pages/src/usageaction.rs` | The owner's choice of what a system does at the usage threshold (R-039). |
+| `crates/kapel-pages/src/withdrawunit.rs` | The owner's withdrawal of a unit: runs cancelled, queue left, branch closed, plan change recorded (R-047, R-021). |
 | `crates/kapel-plan/src/affects.rs` | What a change of a plan item or unit affects (R-031). |
 | `crates/kapel-plan/src/cutcheck.rs` | Cut check: refuses a cut when a part is estimated above the cut target. |
 | `crates/kapel-plan/src/giveout.rs` | Give-out check: the conditions a unit must meet before it is given out (R-037). |
