@@ -18660,7 +18660,7 @@ what = """R-043 (when stuck), R-044: after the center's decision on a case is ap
 id = "U-1643"
 item = "P-055"
 title = "The structure page shows withdrawn and deferred items with their reason"
-deps = ["U-1641", "U-1631", "U-1749"]
+deps = ["U-1882", "U-1631", "U-1749"]
 files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -18680,7 +18680,7 @@ what = """R-043: when a wave ends the center rebuilds the near plan. New module 
 id = "U-1645"
 item = "P-055"
 title = "The answer of a wave review is checked and recorded"
-deps = ["U-1814", "U-1641", "U-1628"]
+deps = ["U-1814", "U-1882", "U-1628"]
 files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -19045,7 +19045,7 @@ what = """R-141 check: with two stand-in connections the first reports its limit
 id = "U-1680"
 item = "P-056"
 title = "kapel-wire: sessions that went silent past a threshold"
-deps = ["U-1679"]
+deps = ["U-1923"]
 files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -21144,3 +21144,463 @@ files = ["crates/kapel/src/feed.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """Requirements R-050, R-052. Hook FastDesk into LocalFeed in feed.rs: a field; in turn_ended of an executor forget the session's old job first, and when fast.start accepts the read commit, return and keep the session open; call advance in signals() before reviews.advance. Without [fast] nothing changes. Keep the edit small. Draft: the dropped unit's code is on branch unit/U-1566 (`git diff main...unit/U-1566 -- crates/kapel/src/feed.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused mut in a sessions test
+
+[[unit]]
+id = "U-1879"
+item = "P-052"
+title = "kapel-sessions tests: no unused mut on Windows in the code tools path test"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 10
+check = "cargo test -p kapel-sessions"
+what = """R-133. Main does not compile on Windows: in crates/kapel-sessions/src/codetools.rs the test paths_leaving_the_folder_are_refused (brought by U-1801) declares `let mut paths` that is changed only inside a cfg(unix) block, so other systems report an unused mut, an error with warnings denied. Restructure so the variable needs no mut where nothing is added, for example by binding the list without mut and shadowing it with the extended list inside the cfg(unix) part, or use cfg_attr(not(unix), allow(unused_mut, reason = ...)). The test keeps checking the same paths on every system, the symbolic link included on unix. Read the rest of that test module for other code that would warn or not compile on Windows. Nothing else changes."""
+
+# ---------- cut of U-1641 by the center: over size (158 lines, limit 150). U-1641 dropped; its draft is on unit/U-1641.
+
+[[unit]]
+id = "U-1880"
+item = "P-055"
+title = "An overridden item shows its new title in the plan view"
+deps = ["U-1640", "U-1784", "U-1630", "U-1627"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: new module outcomeview.rs with with_outcomes(plan, events, project): an item with an override outcome shows the latest new title (units keep theirs). planview::view applies it after with_cuts. Test: two overrides, the latest title shows; another project is untouched. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1881"
+item = "P-055"
+title = "A withdrawn or deferred item can not be deleted from the plan"
+deps = ["U-1880"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/planview.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-044: in outcomeview::with_outcomes: items that have a withdraw, defer or override outcome and are missing from the plan are restored with their units from planrebuild::last_entry_of (cuts apply to the restored units too, see the draft's planview). Test: a withdrawn item removed from the file is still in the view. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1882"
+item = "P-055"
+title = "Units of deferred and withdrawn items are not given out"
+deps = ["U-1881"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/pick.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: in outcomeview.rs: held(events, project) = items whose latest outcome is defer or withdraw. pick.rs give_out_ready leaves the not yet started units of held items out, so that they neither start nor claim files (waitslot sync too). Test: a deferred item's unit is not given out until a continue outcome, and a unit sharing a file with it is. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-047: SC-81d: live Windows device check, defects 4, 9, 10 and the loosened removal test
+
+[[unit]]
+id = "U-1883"
+item = "P-047"
+title = "A remote executor session that ends before its result is a broken connection"
+deps = []
+files = ["crates/kapel/src/lostfeed.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/remoteserve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064. In crates/kapel/src/lostfeed.rs the function cut_off no longer asks any sign of life: when a session of an executor on a device other than local ends before its result (Seen::Closed, the feed's dropped path), its open run is returned as a broken connection (lostline::broken_connection), also when the device answers again, so settle_lost closes it with no result and the unit is retried within device_loss_retries. No ssh call is made in the turn. A reviewer and a local session stay as now. A session rejected by the version pin (Seen::Rejected) is not a broken connection: the device has just answered with a line, so it stays counted (NoHandIn). Remove LocalFeed::with_alive and the alive field if nothing else needs them (crates/kapel/src/remoteserve.rs calls it) and update the tests of lostfeed.rs: dropped remote executor with a device that answers or not is retried; rejected one gives NoHandIn."""
+
+[[unit]]
+id = "U-1884"
+item = "P-047"
+title = "End to end: a cut ssh session on an answering device is retried with no result"
+deps = ["U-1883"]
+files = ["crates/kapel/tests/session_cut.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064. New test file crates/kapel/tests/session_cut.rs through the real program (serve::build_with with a pinned stand-in ssh device and serve::with_ssh_desk, the way tests/serve_device.rs does it): the first executor session ends without a result (the stand-in claude exits after reading the prompt) while the stand-in ssh keeps answering; assert the journal has run_returned with cause device_lost, the run finished with outcome no result, a second executor session is started and the unit gets done and is never stuck. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1885"
+item = "P-047"
+title = "Hand-in reads that run off the core's turn, one per device"
+deps = []
+files = ["crates/kapel/src/handinjobs.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058. New module crates/kapel/src/handinjobs.rs built on offturn::Pending: HandInJobs::ask(session_number, device, job: Box<dyn FnOnce() -> Result<kapel_wire::unitclone::HandInRead, String> + Send>) queues the read; at most one job per device runs at a time, the others wait in order of asking; reading(session_number) tells whether one is queued or running; finished() -> Vec<(String, Result<HandInRead, String>)> never blocks, returns ended reads by session number (a panicked job gives an Err) and starts the next waiting one of that device. Tests with jobs that wait on a channel, every wait with a time limit."""
+
+[[unit]]
+id = "U-1886"
+item = "P-047"
+title = "The feed reads a remote hand-in off the core's turn"
+deps = ["U-1884", "U-1885"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058, R-064. In crates/kapel/src/feed.rs, when an executor turn ends and its hand-in is read from an ssh device (remotefeed::source gives Some), the read (remotefeed::read_unit with owned values) goes to handinjobs::HandInJobs by the session's device instead of running in turn_ended; a later call of signals takes the finished read and goes on exactly as now (turns::executor_turn with the text and error flag of that turn, plan refusal, report check, signals, nudge, close). A local read stays in place. A result of a session stopped by the owner or already finished meanwhile (lost device) is discarded. A session that closes while its read is pending is not treated as dropped at once: when the read gives a commit or an unclear question it counts; otherwise the session is handled as ended before its result. Move the continuation into a new module if feed.rs would grow much. Keep the tests short: one with a stand-in ssh that blocks the read until released (signals returns meanwhile, afterwards the hand-in signal comes); the broader end-to-end case is the next unit."""
+
+[[unit]]
+id = "U-1887"
+item = "P-047"
+title = "End to end: the core keeps serving while a remote hand-in is read"
+deps = ["U-1886"]
+files = ["crates/kapel/tests/handin_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-072. New test file crates/kapel/tests/handin_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk, as tests/serve_device.rs): the stand-in ssh blocks the git calls of the hand-in read (ls-remote on the unit folder) until a release file appears; driver turns keep returning while it blocks, only one such call is waiting, and after release the unit is handed in, reviewed and done. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1888"
+item = "P-047"
+title = "Session lines drained in one turn are journaled in one batch"
+deps = ["U-1887"]
+files = ["crates/kapel/src/linebatch.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-098, R-099. Each journal write is synced to disk, and the feed writes the events of every session line one by one, so a chatty session makes one sync per event inside the core's turn. New module crates/kapel/src/linebatch.rs: a buffer of events that flush(core) records in one core.batch (one write, one sync, order kept; empty buffer writes nothing). In crates/kapel/src/feed.rs the events of map_incoming are put into the buffer and flushed before anything else reads or writes the core or acts on a session (a result line's handling, any other kind of host event, the end of the drain). Nothing is dropped and no event stays unsynced when the turn releases the core. Test: several lines drained in one signals call stand in the journal file as one batch (every line but the last carries more)."""
+
+[[unit]]
+id = "U-1889"
+item = "P-047"
+title = "The sign of life of an ssh device is one cheap command"
+deps = []
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/tests/device_beat.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063. In crates/kapel/src/devbeat.rs SshAlive (alive and job) no longer runs probe_over_ssh, a full inventory of many ssh connections: it runs one command over ssh that works in sh, cmd and PowerShell (echo of a fixed word) with a time limit, and the device is alive when it ends with exit code 0. The inventory stays where the device is connected and checked again. Tests: a counted stand-in ssh gets exactly one call per sign of life, an unreachable one (exit 255) is not alive; through serve::with_ssh_desk one beat of a pooled device makes exactly that one call for the sign of life. Adjust existing stand-ins only where they must answer the new command."""
+
+[[unit]]
+id = "U-1890"
+item = "P-047"
+title = "kapel status tells a busy core from one that is not running"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-010, R-125. In crates/kapel/src/main.rs the command status first tries to connect (kapel_core::channel::connect, as crates/kapel/src/stop.rs does): no connection prints kapel core is not running with exit code 3 as now; a core that accepts the connection but gives no state within the time limit prints kapel core is busy and exits with code 4. The time limit is a parameter so that the test does not wait long. Test: a core served with kapel_core::server::serve_ticking whose tick waits on a channel gives busy and 4; after release its units are printed; no socket gives not running and 3."""
+
+[[unit]]
+id = "U-1891"
+item = "P-047"
+title = "The session host can prepare a session off the turn, one preparation per device"
+deps = []
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010. In crates/kapel/src/host.rs a new method Host::launch_prepared(launching, device, prepare: Box<dyn FnOnce() -> Result<(String, Vec<String>), String> + Send>) returns at once; the session task (new module crates/kapel/src/hostprep.rs) runs prepare on a blocking thread, at most one preparation per device at a time (a per-device async lock held until the job itself ends), then starts the session with the program and arguments it returned, exactly as a launched one. A failed or panicked preparation, or a start that fails, gives Seen::Closed with the reason; a Close command received while it waits or prepares gives Seen::Closed(None), the session is never started and a job still waiting for the device is not run. Tests with jobs that wait on a channel, every wait with a time limit."""
+
+[[unit]]
+id = "U-1892"
+item = "P-047"
+title = "Launching a line on an ssh device leaves the core's turn"
+deps = ["U-1891", "U-1883"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/fleetharness.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-064. In crates/kapel/src/remoteharness.rs launch_remote does only local work in the turn and passes the ssh work to Host::launch_prepared with the device id: probing or creating the unit folder (remoteclone::create), writing the base file, and the upload of the windows launcher (remotelaunch::windows_launch) before it gives program and arguments. The job owns its values (take the remote repository as an Arc). A failure there now ends the session before its result, so the feed returns the run as a broken connection and retries it. Update the tests of remoteharness.rs and callers (crates/kapel/src/fleetharness.rs) so they wait, with a time limit, for the prepared folder; add a test that launch returns while the stand-in ssh is blocked."""
+
+[[unit]]
+id = "U-1893"
+item = "P-047"
+title = "The package install of a fleet line launch leaves the core's turn"
+deps = ["U-1892"]
+files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-010, R-083. In crates/kapel/src/fleetharness.rs launch_placed calls remoteenv::ensure in the turn before launch_remote. Move it into the preparation job of the launch (crates/kapel/src/remoteharness.rs launch_remote takes the project when the package must be ensured first); a failed install fails the preparation with its reason and no session starts. Update the tests: an unreachable device no longer fails the launch call, the session ends with the reason; launch returns while the stand-in ssh blocks."""
+
+[[unit]]
+id = "U-1894"
+item = "P-047"
+title = "End to end: the core keeps serving while a line starts on an ssh device"
+deps = ["U-1893"]
+files = ["crates/kapel/tests/line_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-064. New test file crates/kapel/tests/line_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk, as tests/serve_device.rs): the stand-in ssh blocks the creation of the unit folder until a release file appears; driver turns keep returning while it blocks; after release the session starts and the unit gets done. A second case: the creation fails once (exit 255); the run finishes with no result, the journal holds the reason, the unit is retried and gets done. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1895"
+item = "P-047"
+title = "The package check of the pinned ssh device leaves the core's turn"
+deps = []
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/devdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-083, R-037. With serve --device the driver asks remoteenv::driver_check, an ssh call, inside the turn. In crates/kapel/src/serve.rs with_ssh_desk gives the desk a FleetPackages of the one session device (repository from fleet::fleet of the local config, project file read from the served folder) and removes the driver's environment gate for it (crates/kapel/src/drive.rs gets a method that drops the gate and takes the version as checked; no always-passing gate, it would withdraw the notifications). In crates/kapel/src/devdesk.rs the desk holds every line while the session device is among the blocked packages, also before the first answer. Test: a blocked or not yet answered package holds the start, a good answer lets it go."""
+
+[[unit]]
+id = "U-1896"
+item = "P-047"
+title = "End to end: the core keeps serving while the pinned device's package is checked"
+deps = ["U-1895"]
+files = ["crates/kapel/tests/package_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-083. New test file crates/kapel/tests/package_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk): the stand-in ssh blocks the reads of the installed package until a release file appears (the build's own install runs before the block is set); turns keep returning and no unit starts while it blocks, no second check piles up, after release the unit starts. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1897"
+item = "P-047"
+title = "The removal retry test counts ssh calls exactly again, with a stand-in clock"
+deps = ["U-1895"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/unit_cleanup.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-015, R-063. The test crates/kapel/tests/unit_cleanup.rs was loosened: the exact count of ssh calls was removed and one count of failures of 2 became at least 2, because under load a turn can outlast the retry time. Give crates/kapel/src/drive.rs a way to set the clock (seconds) the driver hands to Remover::tick, the system clock by default; the test uses a stand-in clock it moves itself: while the clock stands, exactly 2 failed calls however many turns run; moved to one second before the retry time nothing is called; moved past it exactly the 2 retries; at the end exactly 4 calls and 2 failures. No wall-clock assertion remains; every wait has a time limit."""
+
+# ---------- units added by a sub-center for item P-053: SC-106: defects of the live check on a Windows device
+
+[[unit]]
+id = "U-1898"
+item = "P-053"
+title = "A connected device is pinned to the bare Claude Code version of its probed line"
+deps = []
+files = ["crates/kapel-device/src/probecard.rs", "crates/kapel/src/remoteconnect.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-062, R-008. Live check on a real Windows device: with no claude_version in the local config every ssh device is rejected with 'Claude Code is not the pinned version', because remoteconnect::judge uses the whole probed line (version plus the product name in brackets) as the pin and kapel_device confirm::has_version compares single words. Cut the bare version out of the probed line before it becomes the pin (make bare_version of probecard.rs public and use it in judge; the recheck shares judge). A configured claude_version still wins. Make the stand-in answer like a real device: the version line is `2.1.334 (Claude Code)`. Test that fails today: connect without claude_version a stand-in that prints that line is confirmed. Update the other tests of remoteconnect.rs to the same line."""
+
+[[unit]]
+id = "U-1899"
+item = "P-053"
+title = "A file is written to and removed from an ssh device"
+deps = []
+files = ["crates/kapel/src/remotefile.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-005, R-061. New module crates/kapel/src/remotefile.rs: put(remote: &RemoteRepo, path, bytes) writes binary bytes from ssh stdin into the file path on the device, remove(remote, path) removes it (a missing file is fine). Linux: a sh script through kapel_device::linux_script and quote_sh (cat > file; rm -f --). Windows: powershell -NoProfile -Command with the standard input stream copied into a created file ([Console]::OpenStandardInput() CopyTo, then Dispose) and Remove-Item -LiteralPath; a path that cmd or PowerShell cannot take in quotes is refused (same character set as windows_removal in remoteremove.rs; a single quote is doubled). An unreachable device gives the same wording as sshrun errors ('the device is unreachable: ...'). Tests: through the local-sh stand-in of remoteclone::tests (LOCAL_SH) bytes with zero and CRLF arrive unchanged and the file is removed; the Windows command text is checked with a capturing stand-in. Add the module to lib.rs."""
+
+[[unit]]
+id = "U-1900"
+item = "P-053"
+title = "The base bundle goes to the device as a file"
+deps = ["U-1899"]
+files = ["crates/kapel/src/remoteclone.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-005, R-015. Live check on a real Windows device: git there cannot read a bundle from standard input ('git bundle unbundle -' gives "could not open '-'"), so no unit folder can be made. In remoteclone::create write the bundle with remotefile::put to a file inside the judge repository (outside the agent's write root), run git -C <judge> bundle unbundle <that file>, and remove the file afterwards, also when the unbundle fails. No git version check. Test that fails today: a stand-in device whose git refuses `bundle unbundle -` with that message and exit code 1 (for example a git shim on the PATH of the stand-in shell that otherwise runs the real git) still gets the unit folder at base, and no bundle file is left; also after a failing unbundle. Keep the existing tests. Change only what this needs in remoteclone.rs."""
+
+[[unit]]
+id = "U-1901"
+item = "P-053"
+title = "Device stand-ins print the version line a real device prints"
+deps = ["U-1898"]
+files = ["crates/kapel/src/fleet.rs", "crates/kapel/src/localdevices.rs", "crates/kapel/src/recheck.rs", "crates/kapel/src/remoteserve.rs", "crates/kapel/tests/serve_fleet.rs", "crates/kapel/tests/serve_device.rs", "crates/kapel/tests/serve_systems.rs", "crates/kapel/tests/device_return.rs", "crates/kapel/tests/device_load.rs", "crates/kapel/tests/device_slow.rs", "crates/kapel/tests/device_recheck_pool.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-062. The stand-in devices of the tests answer claude_version=2.1.0 without the product name, which hid a rejected real device. Make every stand-in ssh answer of crates/kapel (src/fleet.rs, src/localdevices.rs, src/recheck.rs, src/remoteserve.rs and the files under crates/kapel/tests that answer claude_version) print the line as a real device does, for example `2.1.0 (Claude Code)`, quoted for sh. Fix assertions only where they compare that line; report (do not hide) a failure that shows a product fault."""
+
+[[unit]]
+id = "U-1902"
+item = "P-053"
+title = "A remote executor session that ends before its result is a broken connection"
+deps = []
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/lostfeed.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-064, R-063. Live check: the ssh child of a running executor was killed while the device still answered; lostfeed::cut_off says false for a device that is alive, the feed sends NoHandIn and the unit is stuck. A session of an executor on a device other than local that ended (dropped) before its turn did is a broken connection whether or not the device answers: record it with lostline::broken_connection (no probe in the turn for this case), so that the lost-line settling gives the run no result and retries the unit within device_loss_retries. A session rejected by the pin, a reviewer, a local session and a session Kapel or the owner closed behave as today. Test that fails today: an executor session on a remote device that answers and ends without a result gives a run_returned event and a no_result run, not NoHandIn; adjust the existing lostfeed test table accordingly. Another sub-center moves the launch off the turn in lostfeed.rs: touch only what this needs."""
+
+[[unit]]
+id = "U-1903"
+item = "P-053"
+title = "serve --device does not declare the core's own machine vanished"
+deps = []
+files = ["crates/kapel/src/serve.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-063, R-062. Live check: with serve --device the local device is declared vanished after 120 s, because serve.rs with_ssh_desk gives the device desk the SshAlive sign of life, which does not know 'local'. Give it the fleet's sign of life (fleet::FleetAlive around SshAlive, which counts local as alive). Test that fails today: after with_ssh_desk, desk turns past device_silent_secs (or the sign of life it gets) keep local in the pool."""
+
+[[unit]]
+id = "U-1904"
+item = "P-053"
+title = "Sessions are started without the PowerShell tool"
+deps = []
+files = ["crates/kapel/src/claudeargs.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-006, R-057, R-016. Live check on Windows: Claude Code offers a PowerShell tool and every use is denied with 'no rule for tool PowerShell'. The write guard judges Bash command lines and cannot judge PowerShell commands as strictly, so the tool is taken out of the session: claude_flags (crates/kapel/src/claudeargs.rs) bans PowerShell with --disallowedTools for every role; a reviewer keeps its write tool ban in the same list. Check that pagescreationssh and remote launches get it through claude_flags, and that the Windows launcher text accepts the flag. Test that fails today: the flags of executor, center and reviewer ban PowerShell."""
+
+[[unit]]
+id = "U-1905"
+item = "P-053"
+title = "The folder browser lists the folders of a Windows ssh device"
+deps = []
+files = ["crates/kapel/src/pagessshfolderswin.rs", "crates/kapel/src/pagessshfolders.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-142. Live check: the folder browser refuses every Windows path with 'the path is not absolute', because pagessshfolders.rs needs a leading slash and its scripts are sh. A device whose configured root starts with a drive letter (a drive letter, a colon, then a slash or a backslash) is a Windows one. New module crates/kapel/src/pagessshfolderswin.rs: list(device, path) with PowerShell (Get-ChildItem -LiteralPath, directories only, hidden ones too, one name per line, UTF-8 output), the same exit codes and refusals as the Linux form, an empty path means the root, a path that is not drive-absolute is refused, a path that cannot be quoted for cmd is refused. pagessshfolders::list dispatches to it. Errors never hold what ssh printed. Test that fails today: with a capturing stand-in that answers like a Windows device (CRLF lines) listing C:/work gives the sorted names."""
+
+[[unit]]
+id = "U-1906"
+item = "P-053"
+title = "The folder browser creates a folder on a Windows ssh device"
+deps = ["U-1905"]
+files = ["crates/kapel/src/pagessshfolderswin.rs", "crates/kapel/src/pagessshfolders.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-142. In crates/kapel/src/pagessshfolderswin.rs add create(device, path) with PowerShell and the same refusals as the Linux create (not absolute, bad name, parent missing or not a folder, name taken), and let pagessshfolders::create dispatch to it for a Windows device. Test that fails today with a capturing stand-in."""
+
+[[unit]]
+id = "U-1907"
+item = "P-053"
+title = "The journal tells whether a device has room for a unit's run"
+deps = []
+files = ["crates/kapel-wire/src/deviceroom.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-064, R-067, R-115, R-120. New module crates/kapel-wire/src/deviceroom.rs with pure functions over the journal: places(events, device) -> Option<u32>: the owner's setting (deviceplaces::places_set), else the cores recorded by the latest device_added of the device that records them; none or zero gives no limit. running_runs(events, device) -> usize: runs of all projects with run_started on the device and no later run_finished or run_returned. came_back_from(events, project, unit, device) -> bool: a run of the unit was returned from the device (run_returned with data.run of a run queued for the unit) and the device has no device_confirmed since. has_room(events, project, unit, device) -> bool joins them: not came back and running below places. Tests for each on a real journal."""
+
+[[unit]]
+id = "U-1908"
+item = "P-053"
+title = "A start that fails for an infrastructure reason is retried within a bound"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-064, R-015, R-099. Live check: any failed start (the device unreachable, a git command failing) leaves the unit stuck at once and the journal holds no reason. In kapel-wire linestart::launch, when Executor::start fails: one batch records run_returned for the device the start was aimed at when it is not local (device_event with data run and cause start_failed; add Executor::target(unit) -> Option<String>, default None, which SessionExecutor answers from its admitted start, asked before start), a program event start_failed with the run, the device and the reason, and the run finished with no result. While the unit's failed starts (start_failed events) plus its runs returned as device_lost are not more than the setting device_loss_retries of the project, the unit stays running and unit_orphaned is recorded, so the resume gives it out again; after that it becomes stuck as today. Refused admissions and refused requirements stay as today. The attempt counter of the unit does not grow. Tests that fail today: the first failed start leaves the unit running and orphaned with the reason journaled, the start after the last retry leaves it stuck; update the existing tests that expect stuck after one failure."""
+
+[[unit]]
+id = "U-1909"
+item = "P-053"
+title = "A run waits while its only device has no room for it, and a waiting run is not forced"
+deps = ["U-1907", "U-1908", "U-1901"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/remoteserve.rs"]
+size = 95
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-064, R-067, R-068, R-115. (1) linestart::start_waiting returns LineStart::Waiting(run), writing nothing, while executor.must_wait(unit) holds. (2) Add Executor::sole_device() -> Option<String>, default None; SessionExecutor holds it, set by a builder with_sole_device(name). In start_line and start_waiting, when there is a sole device and deviceroom::has_room(events, project, unit, device) is false the run is only queued (start_line) or stays waiting (start_waiting); nothing is admitted. So a retry is never launched on the device that was just lost until it is confirmed again, and a device takes at most as many runs as its places. (3) In crates/kapel/src/remoteserve.rs wire, the pinned device and a serve with no fleet set their sole device (the pinned id, else local). Tests that fail today: a unit returned from the sole device queues and does not start until device_confirmed; with places 1 and one running run the next waits."""
+
+[[unit]]
+id = "U-1910"
+item = "P-053"
+title = "A device a run came back from is checked again soon and confirmed"
+deps = []
+files = ["crates/kapel/src/poolcheck.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062, R-063, R-064. A run returned from a device that still answers (a dropped connection, a failed start) leaves the unit avoiding that device until device_confirmed, but a device that stayed in the pool is never confirmed again. In crates/kapel/src/poolcheck.rs: an in-pool device other than local with a run_returned event after its last device_confirmed is due for a check 30 seconds after its previous check started (a constant of that file), and at once if it was not checked yet; the first such check starts no sooner than 30 seconds after the return is first seen. When that check passes record device_added with the card data and device_confirmed (as devreturn does); when it fails record nothing and try again later (the vanish rule and the regular check stay as they are). Tests that fail today with a journal and a stand-in Recheck, in place and as a job."""
+
+[[unit]]
+id = "U-1911"
+item = "P-053"
+title = "The placer never gives a unit back to the device it came back from"
+deps = ["U-1909", "U-1910"]
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/fleetharness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-064, R-115. Live check: the retry of a lost run went back to the device just lost, because the placer offers an avoided device as last resort. In crates/kapel/src/placer.rs an avoided device is never fitting for that unit: pick leaves it out, and add must_hold(project, unit, needs) -> bool: some device would fit if nothing was avoided, but none fits now. fleetharness::must_wait(unit, needs) is true when nothing can be taken for the unit and either the needs are not the default (as today) or must_hold. A unit so held waits in the run list; it starts on another device that fits or after the lost one is confirmed again. Rewrite the placer test of the last-resort rule; add a fleet test that fails today: with one device which the unit came back from, the unit waits and no start is refused."""
+
+[[unit]]
+id = "U-1912"
+item = "P-053"
+title = "A device with no free place is passed over"
+deps = ["U-1911", "U-1703"]
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/devdesk.rs", "crates/kapel/src/fleetharness.rs"]
+size = 85
+check = "cargo test -p kapel"
+what = """R-067, R-068, R-120. A device takes at most as many runs at once as its places (kapel_wire::deviceroom::places: the owner's setting, else the cores of its card; no core count gives no limit). Offer gets the places per device (absent means no limit), filled by devdesk publish from the journal; Placer fitting leaves out a device whose running runs reach its places (pick counts its own picks), and must_hold counts such a device as one that would fit. Test that fails today: two picks over a device of one place give the second to another device, or refuse it when there is none; the fleet harness then says the unit must wait."""
+
+[[unit]]
+id = "U-1913"
+item = "P-053"
+title = "The device desk shows a full device as busy and lets the line queue"
+deps = ["U-1912"]
+files = ["crates/kapel/src/devdesk.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-067, R-068, R-137. In crates/kapel/src/devdesk.rs: in the views of the desk a device whose running runs reach its places (kapel_wire::deviceroom::places) is busy, so a waiting run is not startable there and its wait is journaled with the reason busy; a new line is not held back by the verdict only because every fitting device is full (the line is given out and its run queues, so the Processes page can show it), while the other reasons of unplaceable hold as today. Test that fails today on a real journal: a one-core device with one running run, a queued run is noted busy and not startable until the first finishes."""
+
+[[unit]]
+id = "U-1914"
+item = "P-053"
+title = "The driver passes over a waiting run that must still wait"
+deps = ["U-1703", "U-1909"]
+files = ["crates/kapel/src/drive.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-067, R-068. The driver starts at most one waiting run per turn. When linestart::start_waiting answers Waiting (the unit still must wait), the driver tries the next startable run in order instead of ending there; it still launches at most one. Test that fails today at driver level: the first startable run must wait and the second starts in the same turn."""
+
+[[unit]]
+id = "U-1915"
+item = "P-053"
+title = "A waiting job carries the reason it waits"
+deps = []
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/jobs.rs", "crates/kapel-tui/src/sample/processes.rs"]
+size = 70
+check = "cargo test -p kapel-pages -p kapel-link -p kapel-tui"
+what = """R-120, R-137. kapel-link Job gets an optional field waits (serde default, absent when none): kapel-pages jobs fills it from the latest run_waits event of the run (data reason) while the run waits and clears it when the run starts. Update the constructors (jobs.rs, kapel-tui sample processes). Test that fails today: a queued run with a run_waits busy event shows waits busy; after run_started it shows none."""
+
+[[unit]]
+id = "U-1916"
+item = "P-053"
+title = "The Processes page shows why a job waits"
+deps = ["U-1915"]
+files = ["crates/kapel-tui/src/pages"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-120, R-137. In the TUI Processes page (and the Jobs tab if it shares the row) a waiting job shows its reason next to the waiting state, for example `waiting: busy`; a job without a reason looks as today. Find the row in crates/kapel-tui/src/pages. Test that fails today on the drawn text."""
+
+[[unit]]
+id = "U-1917"
+item = "P-053"
+title = "An ssh device table may pin its own Claude Code version"
+deps = []
+files = ["crates/kapel-device/src/sshconfig.rs", "crates/kapel-device/src/sshkeys.rs", "crates/kapel-device/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-device"
+what = """R-008, R-062, R-106. A [[ssh_device]] table of the local config may hold claude_version = "x.y.z" (a non-empty string, otherwise refused like other bad keys, without quoting the value). Accept the key in the ssh device parser of kapel-device and add pub fn device_claude_version(config_text, device_id) -> Result<Option<String>, ConfigError>. Do not add a field to SshDevice. Tests: read, absent, wrong type refused; a table with the key parses (fails today)."""
+
+[[unit]]
+id = "U-1918"
+item = "P-053"
+title = "A device is judged by its own pin"
+deps = ["U-1898", "U-1917"]
+files = ["crates/kapel/src/remoteconnect.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-008, R-062. remoteconnect::judge pins a device by its own claude_version of its [[ssh_device]] table (kapel_device::device_claude_version), else the global claude_version of the local config, else the bare probed version. The local device keeps the global pin or the probed version. The recheck shares judge. Test that fails today: global pin of another version plus a device pin equal to the probed version confirms the device."""
+
+[[unit]]
+id = "U-1919"
+item = "P-053"
+title = "A session on an ssh device is pinned to the version of that device"
+deps = ["U-1918", "U-1903"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/serve.rs"]
+size = 85
+check = "cargo test -p kapel"
+what = """R-008, R-005. Live check: core and device run different Claude Code versions and cannot work together, because one pin serves all sessions (HarnessParts.pin). A session launched on an ssh device is pinned to the claude version that the device card in the journal records for it (the card was confirmed against that device's pin), keeping the required capabilities; with no recorded version the global pin stays. Sessions on the core (reviewer, center) keep the core's pin: the global claude_version, else the probed local version; a pinned serve (--device) must not apply the device's version to them. Carry the per-device versions in LocalHarness through a setter (do not add fields to HarnessParts or Pin literals), set in serve.rs build_with from devcard::cards_from_events, and use it in remoteharness::launch_remote. Test that fails today: core pin 2.1.335, device card 2.1.334, the remote executor launches with pin 2.1.334 and the core reviewer with 2.1.335."""
+
+[[unit]]
+id = "U-1920"
+item = "P-053"
+title = "A refused reviewer names the true reason"
+deps = ["U-1902"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-008, R-057. Live check: a reviewer rejected by the version pin leaves the unit stuck with 'the reviewer gave no readable verdict'. When the feed handles a rejected reviewer session, the failure of the review names the rejection (version mismatch with pinned and seen version, or the missing capabilities) instead. A reviewer that ran and gave no readable verdict keeps today's words. Test that fails today at feed or reviews level."""
+
+[[unit]]
+id = "U-1921"
+item = "P-053"
+title = "A pinned device serve gives the gates their device"
+deps = ["U-1909", "U-1920"]
+files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-077, R-053, R-005. By reading the code of the live check: serve --device with a required Windows system asks for a device although the pinned one is Windows, because only LocalFeed::with_fleet gives the gates their devices (reviews.set_fleet) and remoteserve::wire uses with_remote alone for a pinned device. Give the gates the pinned device too (the hand-in is still read from the pinned repository). Test that fails today: through wire with a pinned Windows stand-in and a required windows system the system gate finds the device instead of asking for one."""
+
+# ---------- cut of U-1679 by the center: over the size limit. U-1679 dropped; its draft is on unit/U-1679.
+
+[[unit]]
+id = "U-1922"
+item = "P-056"
+title = "The desk hands an open center call over when its connection runs out"
+deps = ["U-1678"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-141. centerdesk.rs advance: while a call is open, if kapel_wire::centerturn::center_turn says Start (the open session's connection is limited) close that host session, forget the call, record session_dropped with reason connection limit and launch the successor for the same case with the hand-over text, linked to the open one; if it says Wait close it and leave the case open without recording a give-up. The late Closed event of the old session must not give up the new call. Take the product code of the draft only; the end-to-end test is the next unit."""
+
+[[unit]]
+id = "U-1923"
+item = "P-056"
+title = "Served program: the central session moves to the next connection when its limit runs out"
+deps = ["U-1922"]
+files = ["crates/kapel/tests/center_rotation.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-141 check: with two stand-in connections the first reports its limit reached; a central session starts on the second, the first is finished and the journal links the two. New test crates/kapel/tests/center_rotation.rs through build_driver with a stand-in claude that keeps the first center turn open after printing a rejected rate_limit_event: the second central session is created on the second connection, the first is dropped, center_handover links them. Keep the file within the limit."""

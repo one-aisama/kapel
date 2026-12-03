@@ -1,8 +1,9 @@
-//! The live project card: the structure of a project from the link (R-127).
+//! The live project card: the structure of a project and the choice of its system (R-127).
 
-use kapel_link::{Page, Part, Query};
+use kapel_link::{Action, Page, Part, Query};
 
 use super::Live;
+use crate::data::Refusal;
 use crate::data::card::{CardSource, Section, Structure, Work, WorkState};
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
@@ -50,11 +51,27 @@ impl CardSource for Live {
             done: finished.map(|work| (date(work.at_ms), work.name)).collect(),
         }
     }
+
+    fn systems_to_choose(&self) -> Vec<(String, String)> {
+        let Some(Page::Systems(rows)) = self.page(&Query::Systems) else {
+            return Vec::new();
+        };
+        // The link does not carry the description of a system.
+        let open = rows.into_iter().filter(|row| !row.archived);
+        open.map(|row| (row.name, String::new())).collect()
+    }
+
+    fn set_project_system(&mut self, project: &str, system: &str) -> Result<(), Refusal> {
+        self.act(&Action::SwitchSystem {
+            project: project.to_owned(),
+            system: system.to_owned(),
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, FinishedWork, LinkError, PartState};
+    use kapel_link::{Done, FinishedWork, LinkError, PartState, SystemRow};
 
     use super::super::tests::live;
     use super::*;
@@ -94,5 +111,32 @@ mod tests {
         };
         let (failed, _) = live(Err(error.clone()), Err(error));
         assert_eq!(failed.structure("p"), Structure::default());
+    }
+
+    #[test]
+    fn open_systems_are_offered_and_the_choice_is_sent() {
+        let row = |name: &str, archived| SystemRow {
+            name: name.to_owned(),
+            archived,
+            projects: Vec::new(),
+            copied_from: None,
+        };
+        let page = Page::Systems(vec![row("a", false), row("old", true), row("b", false)]);
+        let (mut source, sent) = live(Ok(page), Ok(Done { seq: None }));
+        let open = ["a", "b"].map(|name| (name.to_owned(), String::new()));
+        assert_eq!(source.systems_to_choose(), open);
+        assert_eq!(source.set_project_system("p", "b"), Ok(()));
+        let (project, system) = ("p".to_owned(), "b".to_owned());
+        assert_eq!(*sent.borrow(), [Action::SwitchSystem { project, system }]);
+    }
+
+    #[test]
+    fn a_failed_link_offers_no_system_and_refuses_the_choice() {
+        let error = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (mut source, _) = live(Err(error.clone()), Err(error));
+        assert!(source.systems_to_choose().is_empty());
+        assert_eq!(source.set_project_system("p", "b"), Err(Refusal::Unavailable));
     }
 }
