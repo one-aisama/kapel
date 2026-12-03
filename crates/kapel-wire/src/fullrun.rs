@@ -18,6 +18,8 @@ pub struct FullRuns {
     pub last_green_head: Option<String>,
     pub since_green: Vec<Merge>,
     pub open_red: Option<Event>,
+    /// The commit of the newest main move that did not fail, a revert merge of a rollback included.
+    pub newest_move: Option<String>,
 }
 
 /// Folds the project's events of the journal into its merges and the state of its full runs.
@@ -35,6 +37,7 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
         let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
         if event.kind == "main_move_started" && !after(at, "main_move_failed", "new", &data["new"]) {
             let units = data["units"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            out.newest_move = Some(text("new"));
             out.merged
                 .extend(units.map(|unit| (unit.to_string(), text("new"), text("old"))));
         }
@@ -114,11 +117,11 @@ pub fn full_run_no_result(
     write(core, project, "full_run_no_result", head, data)
 }
 
-/// Takes ONE snapshot of all awaiting units, headed at the newest awaiting merge; nothing when none await,
+/// Takes ONE snapshot of all awaiting units, headed at the newest main move; nothing when none await,
 /// a red is open or a full run is going. The snapshot gets the journal's number and the tracker keeps it.
 pub fn take_snapshot(core: &mut Core, project: &str, tracker: &mut Tracker) -> Result<Option<u64>, CoreError> {
     let runs = fold(core, project);
-    let Some(head) = runs.awaiting.last().map(|m| m.1.clone()) else {
+    let Some(head) = runs.newest_move.filter(|_| !runs.awaiting.is_empty()) else {
         return Ok(None);
     };
     if runs.open_red.is_some() || tracker.running.is_some() {
