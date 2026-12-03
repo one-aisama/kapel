@@ -6,6 +6,7 @@ use crate::devprobe::probe_this_device;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::placer::lacks;
+use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
 use kapel_device::{Os, ProbeError, probe_plan};
@@ -79,7 +80,8 @@ pub struct HarnessParts {
 /// Asks for the executor and reviewer sessions of a local run.
 pub struct LocalHarness {
     parts: HarnessParts,
-    next_number: u64,
+    /// The first number the journal had free when this harness was built.
+    first_free: u64,
     /// Session number -> the unit it was requested for.
     asked: HashMap<String, String>,
     /// The system of the next worker request's unit; None means the project name.
@@ -91,10 +93,10 @@ pub struct LocalHarness {
 }
 
 impl LocalHarness {
-    pub fn new(parts: HarnessParts, next_number: u64) -> LocalHarness {
+    pub fn new(parts: HarnessParts, first_free: u64) -> LocalHarness {
         LocalHarness {
             parts,
-            next_number,
+            first_free,
             asked: HashMap::new(),
             unit_system: None,
             role_model: None,
@@ -131,8 +133,7 @@ impl LocalHarness {
             Role::Center if unit.is_empty() => project.roles.center.as_ref().unwrap_or(&project.roles.executor),
             _ => return Err(ROLES.into()),
         };
-        let number = self.next_number.to_string();
-        self.next_number += 1;
+        let number = next_number(self.first_free).to_string();
         let folder = match role {
             Role::Center => self.sub_folder(&number),
             _ => self.parts.units.join(unit),
@@ -352,13 +353,16 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let dir = temp("request");
         let mut harness = harness(&dir, "claude")?;
         assert!(harness.worker_request(Role::Center, "U-1").is_err());
-        for (role, number, model, effort) in [
-            (Role::Executor, "7", "model-a", Effort::Medium),
-            (Role::Reviewer, "8", "model-b", Effort::High),
+        let mut last = 6;
+        for (role, model, effort) in [
+            (Role::Executor, "model-a", Effort::Medium),
+            (Role::Reviewer, "model-b", Effort::High),
         ] {
             let got = harness.worker_request(role, "U-1")?;
             let session = got.session;
-            assert_eq!(got.number, number);
+            let number: u64 = got.number.parse()?;
+            assert!(number > last, "{number} after {last}");
+            last = number;
             assert_eq!(
                 (session.role, session.model.as_str(), session.effort),
                 (role, model, effort)
@@ -373,6 +377,17 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             assert_eq!(got.inputs, [WorkerInput::Task]);
             assert_eq!(got.items, [StartItem::Rules]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn two_harnesses_over_one_journal_give_distinct_numbers() -> Outcome {
+        let dir = temp("two");
+        let (mut one, mut two) = (harness(&dir, "claude")?, harness(&dir, "claude")?);
+        let first: u64 = one.request(Role::Executor, "U-1")?.number.parse()?;
+        let second: u64 = two.request(Role::Executor, "U-2")?.number.parse()?;
+        let third: u64 = one.request(Role::Reviewer, "U-1")?.number.parse()?;
+        assert!(7 <= first && first < second && second < third);
         Ok(())
     }
 
@@ -406,10 +421,14 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         assert_eq!((session.model.as_str(), session.effort), ("model-a", Effort::Medium));
         let text = format!("{PROJECT}roles.center = {{ model = \"model-c\", effort = \"low\" }}\n");
         harness.parts.project = kapel_project::localproject::parse_project(&text)?;
-        let session = harness.request(Role::Center, "")?.session;
+        let got = harness.request(Role::Center, "")?;
+        let session = got.session;
         assert_eq!((session.model.as_str(), session.effort), ("model-c", Effort::Low));
         assert_eq!((session.role, session.device.as_str()), (Role::Center, "local"));
-        assert_eq!(PathBuf::from(session.folder), dir.0.join("units").join("sub-8"));
+        assert_eq!(
+            PathBuf::from(session.folder),
+            dir.0.join("units").join(format!("sub-{}", got.number))
+        );
         Ok(())
     }
 
@@ -516,10 +535,10 @@ cat > "$0.stdin"
         let parents = harness.parents("U-1");
         let asked = harness.request(Role::Reviewer, "U-1")?;
         let mut unasked = asked.clone();
-        unasked.number = "99".into();
+        unasked.number = "unasked".into();
         let folder = dir.0.join("units").join("U-1");
         for (request, error) in [
-            (unasked, "session 99 was not asked for".to_string()),
+            (unasked, "session unasked was not asked for".to_string()),
             (asked, format!("there is no unit folder {}", folder.display())),
         ] {
             let plan = &harness.parts.plan;

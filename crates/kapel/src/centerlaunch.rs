@@ -3,6 +3,7 @@
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
 use kapel_journal::Recorded;
@@ -34,7 +35,7 @@ pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &Case) -> R
     let project = &parts.project;
     let setting = project.roles.center.as_ref();
     let setting = setting.ok_or("the project has no setting for the center role")?;
-    let number = format!("center-{}", case.seq);
+    let number = next_name(&format!("center-{}", case.seq), events);
     let mut folder = parts.units.join(&case.unit);
     if !folder.is_dir() {
         folder = parts.units.join(&number);
@@ -144,7 +145,8 @@ cat > /dev/null
         let text = format!("{PROJECT}[roles.center]\n{center}\n");
         parts.project = kapel_project::localproject::parse_project(&text)?;
         let record = launch_center(&parts, &[], &case)?;
-        assert_eq!((record.number.as_str(), record.role), ("center-4", Role::Center));
+        assert!(record.number.starts_with("center-4"), "{}", record.number);
+        assert_eq!(record.role, Role::Center);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
