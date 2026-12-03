@@ -1,17 +1,21 @@
-//! The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052).
+//! The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
+use kapel_code::mapfs::{MapState, rebuild_map};
+use kapel_gate::selection::Selection;
 use kapel_gate::steps::Gate;
 use kapel_project::fastchecks::FastChecks;
+use kapel_project::localproject::GateStep;
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::unitclone::create_unit_folder;
 
-use crate::stepoutput::run_step;
+use crate::fastselect::{select_tests, test_step};
+use crate::stepoutput::{StepOutput, run_step};
 
 /// What the fast checks of one commit are run from.
 #[derive(Debug, Clone)]
@@ -42,7 +46,25 @@ pub struct FastRun {
     pub limiter_busy: bool,
 }
 
-/// Runs the listed steps on a fresh clone of exactly the commit under `units`, never in the
+enum Part<'a> {
+    Command(Step),
+    /// With the wider command.
+    Tests(&'a GateStep),
+    CodeMap(&'a str),
+}
+
+impl Part<'_> {
+    /// The planned name; the test step takes the name of the command it then runs.
+    fn name(&self) -> &str {
+        match self {
+            Part::Command(step) => &step.name,
+            Part::Tests(wider) => &wider.name,
+            Part::CodeMap(_) => "code reference",
+        }
+    }
+}
+
+/// Runs the listed steps, the tests and the code reference on a fresh clone of exactly the commit under `units`, never in the
 /// agent's folder, and removes the clone. They stop after the first step that is not green.
 /// A clone that cannot be made gives no result.
 pub fn spawn_fast(ask: FastAsk) -> JoinHandle<FastRun> {
@@ -51,9 +73,12 @@ pub fn spawn_fast(ask: FastAsk) -> JoinHandle<FastRun> {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("fast-{}-{}-{number}", ask.unit, std::process::id());
         let folder = ask.units.join(name);
-        let steps = fast_steps(&ask);
+        let commands = fast_steps(&ask).into_iter().map(Part::Command);
+        let tests = ask.checks.wider.iter().map(Part::Tests);
+        let map = ask.code_map.as_deref().map(Part::CodeMap);
+        let parts: Vec<Part> = commands.chain(tests).chain(map).collect();
         let mut run = FastRun {
-            gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+            gate: Gate::planned(parts.iter().map(Part::name)),
             red_output: None,
             limiter_busy: false,
         };
@@ -65,8 +90,16 @@ pub fn spawn_fast(ask: FastAsk) -> JoinHandle<FastRun> {
             project: Some(ask.project.clone()),
             ..Sandbox::default()
         };
-        for (step, result) in steps.into_iter().zip(&mut run.gate.steps) {
-            let ended = run_step(&folder, step, &ask.limiter, &sandbox);
+        for (part, result) in parts.into_iter().zip(&mut run.gate.steps) {
+            let ended = match part {
+                Part::Command(step) => run_step(&folder, step, &ask.limiter, &sandbox),
+                Part::Tests(wider) => {
+                    let step = tests_step(&folder, &ask, wider, &sandbox);
+                    result.name.clone_from(&step.name);
+                    run_step(&folder, step, &ask.limiter, &sandbox)
+                }
+                Part::CodeMap(map) => code_reference(&folder, map),
+            };
             result.exit = ended.exit;
             run.limiter_busy = ended.limiter_busy;
             if ended.exit != Some(0) {
@@ -103,10 +136,40 @@ pub fn fast_steps(ask: &FastAsk) -> Vec<Step> {
     steps
 }
 
+/// The tests selected from the change; the wider command without a select command.
+fn tests_step(folder: &Path, ask: &FastAsk, wider: &GateStep, sandbox: &Sandbox) -> Step {
+    let selection = ask.checks.select.as_ref().map_or(Selection::Empty, |select| {
+        select_tests(folder, &ask.base, &ask.commit, select, &ask.limiter, sandbox)
+    });
+    let selected = ask.checks.selected.as_ref().unwrap_or(wider);
+    test_step(&selection, selected, wider)
+}
+
+/// Rebuilds the code map in the clone; red when that fails.
+fn code_reference(folder: &Path, map: &str) -> StepOutput {
+    let path = folder.join(map);
+    // This runs outside the sandbox: a linked folder of the commit must not lead the write away.
+    let parent = path.parent().map(fs::canonicalize);
+    let inside = matches!(
+        (parent, fs::canonicalize(folder)),
+        (Some(Ok(parent)), Ok(root)) if parent.starts_with(&root)
+    );
+    let failed = match inside.then(|| rebuild_map(folder, &path)) {
+        Some(Ok(MapState::Fresh)) => None,
+        Some(Ok(state)) => Some(format!("{state:?}")),
+        Some(Err(error)) => Some(error.to_string()),
+        None => Some("the folder of the code map is not inside the clone".to_owned()),
+    };
+    StepOutput {
+        exit: Some(i32::from(failed.is_some())),
+        limiter_busy: false,
+        output: failed,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_project::localproject::GateStep;
 
     fn step(name: &str, timeout: u64) -> GateStep {
         GateStep {
@@ -257,6 +320,34 @@ mod tests {
             let run = fast(&ask)?;
             assert_eq!(run.gate.outcome(), RunOutcome::Red);
             assert_eq!(exits(&run)[2], ("unit check", Some(3)));
+            Ok(())
+        }
+
+        #[test]
+        fn an_empty_selection_runs_the_wider_command() -> io::Result<()> {
+            let dir = TestDir::new("kapel-fastjob", "wider")?;
+            let mut ask = repo_ask(&dir)?;
+            ask.base = "HEAD".to_owned();
+            ask.checks.select = Some(running("select", "true"));
+            ask.checks.selected = Some(running("selected", "true"));
+            ask.checks.wider = Some(running("wider", "exit 4"));
+            let run = fast(&ask)?;
+            assert_eq!(exits(&run)[3..], [("wider", Some(4))]);
+            Ok(())
+        }
+
+        #[test]
+        fn a_failing_rebuild_of_the_code_map_is_red() -> io::Result<()> {
+            let dir = TestDir::new("kapel-fastjob", "map")?;
+            let mut ask = repo_ask(&dir)?;
+            // A folder cannot be replaced by the map; the other path leaves the clone.
+            for (map, exit) in [("map.md", 0), (".git", 1), ("../map.md", 1)] {
+                ask.code_map = Some(map.to_owned());
+                let run = fast(&ask)?;
+                assert_eq!(exits(&run)[3..], [("code reference", Some(exit))], "{map}");
+                assert_eq!(run.red_output.is_some(), exit != 0, "{map}");
+            }
+            assert!(!dir.join("units/map.md").exists());
             Ok(())
         }
 
