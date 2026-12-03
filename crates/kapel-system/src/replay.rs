@@ -224,6 +224,7 @@ mod tests {
                 description: "d".into(),
                 location: "l".into(),
                 body: "b".into(),
+                roles: Vec::new(),
             },
             moment: Moment::AfterAction,
             action: ActionKind::ChangeFile,

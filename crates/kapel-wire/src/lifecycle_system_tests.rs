@@ -74,6 +74,7 @@ fn journal(dir: &TestDir) -> Fallible<Core> {
             description: "Keeps units small".into(),
             location: "rules/small".into(),
             body: format!("{name} rule"),
+            roles: Vec::new(),
         };
         let system = System {
             name: name.into(),

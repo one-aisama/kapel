@@ -163,6 +163,7 @@ pub(crate) mod tests {
             description: "d".into(),
             location: "l".into(),
             body: "b".into(),
+            roles: Vec::new(),
         }
     }
 

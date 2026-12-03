@@ -175,6 +175,7 @@ pub(crate) mod tests {
                 description: "Scans changed files".into(),
                 location: "hooks/scan".into(),
                 body: "scan".into(),
+                roles: Vec::new(),
             },
             moment: Moment::AfterAction,
             action: ActionKind::ChangeFile,

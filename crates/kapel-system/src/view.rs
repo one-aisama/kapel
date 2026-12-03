@@ -209,6 +209,7 @@ mod tests {
             description: format!("about {id}"),
             location: format!("at/{id}"),
             body: "b".into(),
+            roles: Vec::new(),
         }
     }
 
