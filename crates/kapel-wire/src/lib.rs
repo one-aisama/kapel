@@ -31,6 +31,7 @@ pub mod envjournal;
 pub mod envlife;
 pub mod envsessions;
 pub mod failure;
+pub mod fixplan;
 pub mod freshtree;
 pub mod fullrun;
 mod gated;
