@@ -20635,3 +20635,35 @@ files = ["crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/lib.rs", "docs/cod
 size = 60
 check = "cargo test -p kapel-tui"
 what = """R-120, R-125: src/cli.rs: args(list) gives Run{sample, lang} from [--sample] [--lang ru|en]; an unknown argument or language is an error. main(args) -> Result<(), String>: parses, sets the language (see src/text.rs) and starts run of src/run.rs over the sample source with --sample, otherwise over the Offline source so no sample data is shown as real. The --shot option is not part of this unit (it is a later unit). Tests: argument parsing and the errors. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+# ---------- units added by a sub-center for item P-054: sc93: journal entries lack fields R-100 asks for
+
+[[unit]]
+id = "U-1831"
+item = "P-054"
+title = "A handed-in result names its commit and the reviewer session its unit"
+deps = []
+files = ["crates/kapel-wire/src/handin.rs", "crates/kapel-wire/src/weakreview.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100: through the served program an accepted hand-in keeps its commit only in data, and the reviewer's session_created event has no unit, so it is missing from the unit's journal. In crates/kapel-wire/src/handin.rs set the event's commit to the handed-in commit when it is accepted, and record the reviewer session with record_created_for for that unit. Do the same for a reviewer recorded in crates/kapel-wire/src/weakreview.rs if its unit is known there. Check every reader of session_created that filters by unit and make it filter by role where a reviewer must not be taken for the executor; report a reader outside these files instead of editing it. Tests."""
+
+[[unit]]
+id = "U-1832"
+item = "P-054"
+title = "A review verdict names the reviewer session, harness and model"
+deps = ["U-1831"]
+files = ["crates/kapel-wire/src/gateresult.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-100: review_verdict has role reviewer but no session, harness or model. In record_review (crates/kapel-wire/src/gateresult.rs) take them, with the device and package version, from the latest session_created event of role reviewer for that project and unit; with none they stay empty. Test with two reviewer sessions and with none."""
+
+[[unit]]
+id = "U-1833"
+item = "P-054"
+title = "Gate and merge entries name the device they ran on"
+deps = ["U-1832", "U-1618"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel-wire/src/gateresult.rs", "crates/kapel-wire/src/merge.rs"]
+size = 80
+check = "cargo test -p kapel-wire && cargo test -p kapel reviews"
+what = """R-100: unit_gate_ran, gate_result and merged carry no device. Set the device on unit_gate_ran (crates/kapel/src/reviews.rs), gate_result (crates/kapel-wire/src/gateresult.rs) and merged (crates/kapel-wire/src/merge.rs) to the name the program already gives the device these steps run on (the same name session events carry for a local session); do not invent one for a step whose device is not known. Tests."""
