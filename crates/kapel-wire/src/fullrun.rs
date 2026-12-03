@@ -20,6 +20,8 @@ pub struct FullRuns {
     /// with the guilty merge commits it holds that were reverted after it, in the order of the reverts.
     pub since_green: Vec<(Merge, Vec<String>)>,
     pub open_red: Option<Event>,
+    /// The heads of the red snapshots that did not reproduce: each head is let through only once.
+    pub unreproduced: Vec<String>,
     /// The commit of the newest main move that did not fail, a revert merge of a rollback included.
     pub newest_move: Option<String>,
 }
@@ -46,7 +48,11 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
         if event.kind == "snapshot_green" {
             out.last_green_head = event.commit.clone();
         }
-        if event.kind == "snapshot_red" && !after(at, "unit_rolled_back", "snapshot", &data["number"]) {
+        if event.kind == "snapshot_unreproduced" {
+            out.unreproduced.push(text("head"));
+        }
+        let resolved = |kind: &str| after(at, kind, "snapshot", &data["number"]);
+        if event.kind == "snapshot_red" && !resolved("unit_rolled_back") && !resolved("snapshot_unreproduced") {
             unresolved.extend(data["units"].as_array().into_iter().flatten().cloned());
             out.open_red = Some((*event).clone());
         }
@@ -135,6 +141,12 @@ pub fn snapshot_red(
 ) -> Result<(), CoreError> {
     let data = json!({"number": number, "head": head, "units": units});
     write(core, project, "snapshot_red", head, data)
+}
+
+/// The bisection of the red snapshot found its whole range green: the red is resolved (R-079, R-064).
+pub fn snapshot_unreproduced(core: &mut Core, project: &str, number: u64, head: &str) -> Result<(), CoreError> {
+    let data = json!({"snapshot": number, "head": head});
+    write(core, project, "snapshot_unreproduced", head, data)
 }
 
 pub fn full_run_no_result(
