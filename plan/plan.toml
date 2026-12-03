@@ -18921,3 +18921,262 @@ files = ["crates/kapel/tests/red_full_run.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """R-079: extend the existing end-to-end test crates/kapel/tests/red_full_run.rs (no new test file, no copied setup): after fix_unit_needed the driver keeps turning until the fix unit (id <rolled back unit>-fix) has a status beyond the list (it is given out) and no center case is open for the rolled-back unit. Adjust the stand-in claude only as far as needed. Fix product code only if the test shows the real path does not give it out."""
+
+# Item added by a sub-center for the center: SC-95 scope C2: session life, connections, usage limits and silence on the real path
+[[item]]
+id = "P-056"
+title = "Session life, connections, usage limits and silence on the real path"
+parent = ["R-004", "R-038", "R-039", "R-101", "R-140", "R-141"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-056: SC-95 scope C2: session life, connections, usage limits and silence on the real path
+
+[[unit]]
+id = "U-1669"
+item = "P-056"
+title = "kapel-wire: what a system does at the usage threshold, set by the owner"
+deps = []
+files = ["crates/kapel-wire/src/usageaction.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-039: what happens at the usage threshold is set by the project's system. New module crates/kapel-wire/src/usageaction.rs: enum AtThreshold { Stop, HandOver } with machine names stop and hand_over. set_usage_action(core, system, action, who) refuses any role but the owner, a system unknown to the store folded from the journal (kapel_wire::systemword::systems_from_journal) or an archived one, and records system_usage_action_set {system, action} under KAPEL_WIDE. usage_action(events, project) -> AtThreshold: the latest record for the project's current system (kapel_project::projectsystem::current_system), Stop when there is none or no current system. Tests: default is stop; set and read; the latest wins; a switch of the project's system follows the new system; a refusal records nothing."""
+
+[[unit]]
+id = "U-1670"
+item = "P-056"
+title = "Owner action that sets what a system does at the usage threshold"
+deps = ["U-1669"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/usageaction.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-039. Add Action::SetUsageAction { system, action } (action is the text stop or hand_over) to the client link and its round-trip test. New pages module crates/kapel-pages/src/usageaction.rs handles it: parses the action, refuses any other text, calls kapel_wire::usageaction::set_usage_action as the owner, answers Done with the seq of the record. Keep the hook in backend.rs one arm. Test through Backend::act: the record is written and read back by usage_action; a bad text and an unknown system are refused and record nothing."""
+
+[[unit]]
+id = "U-1671"
+item = "P-056"
+title = "The rate limit reading carries how much of the window is used"
+deps = ["U-1670"]
+files = ["crates/kapel-claude/src/limit.rs", "crates/kapel-claude/src/turn.rs", "crates/kapel-sessions/src/stream.rs", "crates/kapel-wire/src/centerrotation_tests.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-039: the real usage meter. A rate_limit_event line carries utilization as a fraction, at the top level of rate_limit_info or per window under unifiedWindows.<name>.utilization (see the samples in kapel-claude). In kapel-claude turn.rs add utilization_percent: Option<u32> to Turn::RateLimit (the largest of those fractions times 100, rounded down; None when absent or not a non-negative number), with a pure function in limit.rs. In kapel-sessions stream.rs the rate_limit event data gets percent when known. Update every construction of the variant. Tests: both sample shapes, the absent and bad value, the event data."""
+
+[[unit]]
+id = "U-1672"
+item = "P-056"
+title = "kapel-wire: the usage of each connection read from the journal"
+deps = ["U-1671"]
+files = ["crates/kapel-wire/src/usagemeter.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-039, R-141. New module crates/kapel-wire/src/usagemeter.rs. connection_percent(events, connection, now_secs) -> Option<u32>: 100 when kapel_wire::connlimit::limited_connections holds it; else the largest percent of the latest rate_limit reading of each kind of the connections with the same (harness, login), ignoring a reading whose resets_at is past, and a reading without resets_at older than the latest core_started; None when there is none. project_percent(events, project, now_secs, assumed: Option<u32>) -> Option<u32>: None when the project lists no connections; with usageaction::usage_action Stop the percent of the primary connection, with HandOver the smallest percent over the listed connections; a connection without a reading counts as assumed, else 0. Tests with stand-in readings of two connections on two logins: a rejection counts only against its own login; stop follows the primary; hand over follows the freest; an expired reading is ignored."""
+
+[[unit]]
+id = "U-1673"
+item = "P-056"
+title = "kapel serve reads the usage of the project's connections"
+deps = ["U-1672"]
+files = ["crates/kapel/src/usage.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-039, R-140: today a rejection on any connection counts as 100 percent for the whole project. In crates/kapel/src/usage.rs usage_reading: when kapel_wire::usagemeter::project_percent gives a value for the project, that is the reading; otherwise (the project lists no connection) the behaviour stays as it is. Tests: with two listed connections on different logins and the secondary one rejected the reading stays low under stop; with the primary rejected it is 100 under stop and low under hand over; without a listing the old tests hold."""
+
+[[unit]]
+id = "U-1674"
+item = "P-056"
+title = "With hand over a new session goes to a connection that still has usage"
+deps = ["U-1673"]
+files = ["crates/kapel-wire/src/sessionconn.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-039: with the system set to hand over, the next unit goes to the other connected account. In kapel-wire sessionconn.rs connection_for: when usageaction::usage_action of the project is HandOver, take the first connection of the project on the device (primary, then listed order) whose usagemeter::connection_percent is below the usage_stop_percent setting of the project (settingslog::settings_from_events; a connection without a reading is free); if none is below, the old choice. With Stop nothing changes. The time is the system clock in seconds. Tests: a rejected primary gives the second connection under hand over and the primary under stop; a reading of 99 percent counts as used up; after the reset the primary comes back."""
+
+[[unit]]
+id = "U-1675"
+item = "P-056"
+title = "The usage threshold event becomes an item of the owner's notifications"
+deps = ["U-1674"]
+files = ["crates/kapel-word/src/inbox_kind.rs", "crates/kapel-word/src/inbox.rs", "crates/kapel-wire/src/usagenotice.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-039 (the events usage_stop and waiting_notice are written and never read by anything the owner sees). Add the inbox kind UsageThreshold (machine name usage_threshold, label usage threshold) to kapel-word inbox_kind.rs and every exhaustive use of the kinds (an item of this kind gets the option Seen and its answer is a plain word like a center question). New module crates/kapel-wire/src/usagenotice.rs: sync(core, project, now_secs, reading_percent): when the project lists connections, for each listed connection whose usagemeter::connection_percent is at or above the usage_stop_percent setting keep one waiting item with id usage-<project>-<connection>-<seq of the record that first raised it>, its title naming the connection and what happens (stop: no new work is given out; hand over: work goes to another connection, or waits when none is free); withdraw it when the connection falls below. Without a listing do the same for one item from reading_percent. An answered item is not raised again for the same episode (record usage_episode_over when it falls below, and raise only after that or the first time). Tests: raised once over several calls, withdrawn on recovery, raised again in a new episode, not re-raised after an answer."""
+
+[[unit]]
+id = "U-1676"
+item = "P-056"
+title = "Served program: the usage threshold stops give-out and reaches the notifications"
+deps = ["U-1675"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/usage_threshold.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-039. In crates/kapel/src/feed.rs reading() call kapel_wire::usagenotice::sync for the project with the reading (one small hook; an error is printed). New test crates/kapel/tests/usage_threshold.rs through the real build_driver and a stand-in claude, following the style of tests/page_connection.rs and local_center.rs: a project whose primary connection has a journaled rejected rate limit and the default action stop gives out no unit and the Notifications page lists the usage item; with the system set to hand over and a second listed connection on another login, a unit is given out and its session record names the second connection."""
+
+[[unit]]
+id = "U-1677"
+item = "P-056"
+title = "Sub-centers are stopped at a safe point when usage reaches the threshold"
+deps = ["U-1676"]
+files = ["crates/kapel-wire/src/substop.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/substop.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-039, R-016: the stop plan lists running sub-centers but serve passes an empty list and nothing stops them. New module crates/kapel-wire/src/substop.rs: running(events, project) -> the numbers of the open sessions (state not terminal) with role center and a started_by; idle(events, project) -> those of them with no entry of kapel_wire::active::active_now started by them. In crates/kapel/src/drive.rs turn give the loop context running(...) of this turn instead of the fixed list. New module crates/kapel/src/substop.rs: apply(core, project, host, reading_percent, stop_percent): at or above the threshold, for each idle sub-center close its host session once and record subcenter_stopped {session, percent}; one with active work is left until that work ends. Call it from drive.rs turn when the driver has a host. Tests on a real journal: only an idle sub-center is stopped, the busy one after its line ends, below the threshold none."""
+
+[[unit]]
+id = "U-1678"
+item = "P-056"
+title = "The center desk takes the central session's connection from the project"
+deps = ["U-1677"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/centerdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-141, R-140: center sessions name no connection and the hand-over library has no caller. centerlaunch.rs launch_center: take the connection name (Option) and an extra prompt text; the record gets the connection. centerdesk.rs advance: ask kapel_wire::centerturn::center_turn(events, project, now in seconds). NoConnection: as today, with the usage gate. Wait: call nobody. Start { connection, after }: launch on that connection (the project-wide usage gate does not apply, the turn already excludes limited connections), and record the session with kapel_wire::centerhandover::start_next_center(core, project, record, after number) instead of record_created; when after names another connection, append kapel_wire::handovertext::handover_text of it to the prompt. Keep is the open call and changes nothing. A failure to record closes the host session. Tests with the stand-in claude: two sequential cases are linked by center_handover; with the primary limited the call runs on the second connection and its prompt holds the hand-over text."""
+
+[[unit]]
+id = "U-1679"
+item = "P-056"
+title = "A central session whose connection runs out is followed by one on the next connection"
+deps = ["U-1678"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/tests/center_rotation.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-141 check: with two stand-in connections the first reports its limit reached; a central session starts on the second, the first is finished and the journal links the two. centerdesk.rs advance: while a call is open, if center_turn says Start (the open session's connection is limited) close that host session, forget the call and launch the successor for the same case with the hand-over text, linked to the open one; if it says Wait close it and leave the case open without recording a give-up. The late Closed event of the old session must not give up the new call. New test crates/kapel/tests/center_rotation.rs through build_driver with a stand-in claude that keeps the first center turn open after printing a rejected rate_limit_event: the second central session is created on the second connection, the first is dropped, center_handover links them."""
+
+[[unit]]
+id = "U-1680"
+item = "P-056"
+title = "kapel-wire: sessions that went silent past a threshold"
+deps = ["U-1679"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/silence.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-101: whatever starts has an end, including broke off; a unit has a time of last movement. Add the setting session_silent_secs (default 1800; 0 switches the check off) to kapel-metrics settings.rs. New module crates/kapel-wire/src/silence.rs: last_movement(events, project, unit) -> the journal time of the latest event of the unit; silent(events, project, now_ms) -> for every session of the project in state working (not waiting for an answer or a permission, not terminal) whose latest event with that session is older than the setting of the project and has no session_broke_off yet: {session, unit, silent_ms, last_movement_ms}; record_broke_off(core, project, that) writes session_broke_off {session, silent_secs, last_movement_ms} by the program on the unit. Tests with a real journal and a passed now: below and above the threshold, a waiting session is never silent, 0 switches off, recorded once."""
+
+[[unit]]
+id = "U-1681"
+item = "P-056"
+title = "kapel serve breaks off a silent session"
+deps = ["U-1680"]
+files = ["crates/kapel/src/silent.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/silent_session.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-101 check: break off a session; after the threshold the journal has an entry broke off and the unit's last movement is up to date. New module crates/kapel/src/silent.rs: sweep(core, project, host, now_ms): for each result of kapel_wire::silence::silent record it with record_broke_off and close the host session, so the existing Closed handling drops the session and returns its unit; call it from feed.rs signals before draining the host (one line). New test crates/kapel/tests/silent_session.rs through build_driver with a stand-in claude that prints init and then nothing, and session_silent_secs set to 1 in the journal: session_broke_off appears, then session_dropped, and the unit is given back to the loop (no_hand_in handling)."""
+
+[[unit]]
+id = "U-1682"
+item = "P-056"
+title = "kapel-sessions: the start of a session the owner creates, and its permission mode"
+deps = []
+files = ["crates/kapel-sessions/src/startowner.rs", "crates/kapel-sessions/src/params.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """R-004: the owner creates a session by device, project folder, role, model, effort and permissions; the system comes from the project. New module crates/kapel-sessions/src/startowner.rs: start_owner(request: WorkerRequest, project, prompt) -> Result<Started, Box<Refused>> for the roles center, executor and reviewer (admit with the session's own role and an empty unit; any other role is refused); an executor gets its folder as write root, center and reviewer get none; a blank prompt is refused. owner_rules(role) gives center_rules, executor_rules or reviewer_rules. A refusal event must not carry a unit. Add Permissions::flag() in params.rs giving default, acceptEdits, plan, bypassPermissions. Tests for each role, the refusals and the flags."""
+
+[[unit]]
+id = "U-1683"
+item = "P-056"
+title = "Client link: new session and continue session, and the session page shows role and permissions"
+deps = ["U-1682"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-link/src/projects.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/tree.rs", "crates/kapel-pages/src/backend.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-004 check: the Session page shows the given parameters. Add to the link Action::NewSession { project, device, folder, role, model, effort, permissions, message } and Action::ContinueSession { number, message } (role, effort and permissions are the serde names as text) with the round-trip test. Add role and permissions (String) to SessionDetails in projects.rs, update its test construction in the link, and fill them in kapel-pages tree.rs from the record. Backend::act answers the two new actions with Refusal::Unavailable("not served yet") until the next unit. Tests: the details of a session on the sessions page carry both."""
+
+[[unit]]
+id = "U-1684"
+item = "P-056"
+title = "Pages backend validates a new or continued session and hands it to the live host"
+deps = ["U-1683"]
+files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-004. New module crates/kapel-pages/src/sessionactions.rs and two Live hooks: start_session(core, project, record parameters as a struct defined in sessionactions, message) -> Result<u64, Refusal> and continue_session(core, project, closed: SessionRecord, message) -> Result<u64, Refusal> (the u64 is the seq of the session_created record), both defaulting to Unavailable("no live session host"). Validation: the project is registered and not archived; device, folder, model and message are not blank; role is center, executor or reviewer; effort and permissions parse by their serde names; continue: the number is a session of the registry whose state is terminal (an open one is refused) and its project is not archived. Replace the placeholder arms in backend.rs with calls of this module. Tests with a stand-in Live: the call arrives with the values; each refusal reaches no hook."""
+
+[[unit]]
+id = "U-1685"
+item = "P-056"
+title = "kapel: launch a session the owner creates"
+deps = ["U-1684"]
+files = ["crates/kapel/src/ownersession.rs", "crates/kapel/src/claudeargs.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004. New module crates/kapel/src/ownersession.rs (see pagescreation.rs: CreationParts, launch_recorded): launch_owner(parts, core, project, parameters, message) on this device only (another device is refused here): number owner-<next journal seq>, folder must exist as a directory, system name = the project's current system (else the project name) with the package version of its registration; start with kapel_sessions::start_owner, connection through kapel_wire::sessionconn::on_connection, launch with owner_rules and claude_args; the first prompt is the message. claude_flags in claudeargs.rs must use the permission mode of the record (Permissions::flag) instead of the fixed default. Tests with a stand-in claude that writes its arguments: the flags carry model, effort and permission mode, the record is journaled; a missing folder and another device are refused and journal no session."""
+
+[[unit]]
+id = "U-1686"
+item = "P-056"
+title = "kapel: continue a closed session by its number"
+deps = ["U-1685"]
+files = ["crates/kapel/src/ownersession.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-004: the owner continues a closed session by its number and its history is in place. In ownersession.rs add continue_owner(parts, core, project, closed: SessionRecord, message): record = SessionRecord::resume with number owner-<next journal seq>, same parameters and connection; the harness session id of the closed one (data harness_session of its latest session_init in the journal) is passed to claude as --resume <id>; with none the continuation is refused and journals no session. Same rules and launch as launch_owner. Tests with the stand-in: the arguments carry --resume and the old id, the new record names the old one in resumes; the refusal."""
+
+[[unit]]
+id = "U-1687"
+item = "P-056"
+title = "kapel serve answers the owner's new and continued session"
+deps = ["U-1686"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004. pageslive.rs implements the Live hooks start_session and continue_session with ownersession (it has CreationParts; without them Unavailable; a project this core does not serve is Unavailable). feed.rs: when a session of no unit whose number starts with owner- prints its turn result, close its host session and mark it finished, so it ends without a session_dropped (small hook). Tests: the hooks journal the session; a feed turn with a stand-in that prints a result closes it with no session_dropped."""
+
+[[unit]]
+id = "U-1688"
+item = "P-056"
+title = "Served program: the owner creates and continues a session over the client link"
+deps = ["U-1687"]
+files = ["crates/kapel/tests/page_session.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004 check: create a session with each of the parameters, continue a closed one by number; the Session page shows the parameters and the closed session stays in the journal of finished sessions. New test crates/kapel/tests/page_session.rs through the real socket of a served core (as tests/page_connection.rs) with a stand-in claude that prints init and a result: NewSession, then the project sessions page shows it finished with its role, model, effort and permissions; ContinueSession on it starts a second one that resumes it, and both stay listed as finished."""
+
+[[unit]]
+id = "U-1689"
+item = "P-056"
+title = "kapel: an owner session on an ssh device"
+deps = ["U-1688"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-004: the owner specifies the device. New module crates/kapel/src/ownersessionssh.rs following pagescreationssh.rs: for a device that is an ssh device of the local config, check the folder on the device and launch the owner session (new or continued) over ssh; pageslive.rs routes by device (local or one of its ssh devices, any other refused). The slow part must not run while the core is locked if pagescreationssh shows how; otherwise run it in place and say so in the module header. Tests with the stand-in ssh used by the creation session tests."""
+
+[[unit]]
+id = "U-1690"
+item = "P-056"
+title = "kapel serve runs a session under the login of its connection"
+deps = ["U-1689"]
+files = ["crates/kapel/src/localconfig.rs", "crates/kapel/src/host.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-140: the connection of a session is only a label, nothing selects the login. The local machine config gets a table [connection_dirs]: connection name -> the Claude Code config folder of that login on this device. localconfig.rs: connection_dirs(config_text) -> map (a wrong type is an error). host.rs: Host::with_connection_dirs(map) stores it; launch of a session whose record connection is in the map and whose program is not ssh runs it as env CLAUDE_CONFIG_DIR=<folder> <program> <args>; others unchanged. serve.rs passes the map (small hook). Tests: a stand-in session on a mapped connection sees the variable, an unmapped one does not; the config parsing."""
+
+[[unit]]
+id = "U-1691"
+item = "P-056"
+title = "A remote session runs under the login of its connection"
+deps = ["U-1690"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/remotelaunch.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/ownersessionssh.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-140: the same selection for ssh devices. The folder of [connection_dirs] is a path on the device of the connection. host.rs exposes the folder of a connection name; remotelaunch.rs takes it and sets CLAUDE_CONFIG_DIR inside the remote command, quoted like the other values there, for Linux and for Windows devices; remoteharness.rs and pagescreationssh.rs (and ownersessionssh.rs) pass the folder for the record's connection. Tests of the built command line for both systems, with and without a folder."""
+
+[[unit]]
+id = "U-1692"
+item = "P-056"
+title = "Owner action that changes the connections of a project"
+deps = ["U-1691"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/connectionactions.rs", "crates/kapel-pages/src/backend.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-140: after creation nothing can change a project's connections or primary one. Add Action::SetProjectConnections { project, connections, primary } to the client link and its round-trip test; handle it in kapel-pages connectionactions.rs with kapel_wire::connectionlife::set_project_connections as the owner (unknown project, unknown connection, repeated name, empty list and a primary outside the list are refused and record nothing); one arm in backend.rs. Test through Backend::act, and that the project information page then shows the new list and primary."""
+
+[[unit]]
+id = "U-1693"
+item = "P-056"
+title = "Served program: three logins and a second harness listed, a project changes its primary connection"
+deps = ["U-1692"]
+files = ["crates/kapel/tests/page_project_connections.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-140 check through the real socket. New test crates/kapel/tests/page_project_connections.rs (as tests/page_connection.rs): add three claude_code connections with different logins on the local device and, directly in the journal through kapel_wire::connectionlife, one of a second harness; the Connections page lists all four; SetProjectConnections names two and a primary; after the next unit is given out with a stand-in claude, its session_created event and its session events name the primary connection, and the stand-in saw the CLAUDE_CONFIG_DIR of that connection from the local config."""
