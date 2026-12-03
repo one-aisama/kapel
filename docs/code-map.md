@@ -590,6 +590,7 @@
 | `crates/kapel/src/mergestack.rs` | The running merges of one project, in queue order: the first one is next to move main (R-074, R-041). |
 | `crates/kapel/src/offturn.rs` | Keyed background jobs for work that must not run in the core's turn (R-010, R-072). |
 | `crates/kapel/src/othersystems.rs` | The gate results of the other required systems, recorded as marks of a handed-in commit (R-133, R-068). |
+| `crates/kapel/src/ownersession.rs` | The session the owner creates: its checks and its launch on this device (R-004). |
 | `crates/kapel/src/ownerstops.rs` | What an owner action stopped and the run must stop too: sessions and queued units (R-134). |
 | `crates/kapel/src/pagescreation.rs` | The creation session of a new project: its start, what is refused, and its launch (R-142). |
 | `crates/kapel/src/pagescreationssh.rs` | The creation session of a new project on an ssh device: its folder check and its launch over ssh (R-142, R-005). |

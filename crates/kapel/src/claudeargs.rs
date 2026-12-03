@@ -37,7 +37,7 @@ pub(crate) fn claude_flags(record: &SessionRecord, extra: Vec<String>) -> Vec<St
         "--permission-prompt-tool",
         "stdio",
         "--permission-mode",
-        "default",
+        record.permissions.flag(),
         "--setting-sources=",
     ]
     .map(String::from)
