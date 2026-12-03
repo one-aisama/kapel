@@ -118,6 +118,23 @@ pub enum Action {
         target: String,
         reply: Reply,
     },
+    /// Starts a session of a project with the owner's parameters (R-004); `role`, `effort` and
+    /// `permissions` are their serde names.
+    NewSession {
+        project: String,
+        device: String,
+        folder: String,
+        role: String,
+        model: String,
+        effort: String,
+        permissions: String,
+        message: String,
+    },
+    /// Continues a closed session by its number (R-004).
+    ContinueSession {
+        number: String,
+        message: String,
+    },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
         project: String,
@@ -212,6 +229,20 @@ mod tests {
                 step: s(),
                 target: s(),
                 reply: Reply::Yes { text: s() },
+            },
+            Action::NewSession {
+                project: s(),
+                device: s(),
+                folder: s(),
+                role: s(),
+                model: s(),
+                effort: s(),
+                permissions: s(),
+                message: s(),
+            },
+            Action::ContinueSession {
+                number: s(),
+                message: s(),
             },
             Action::GiveWord {
                 project: s(),
