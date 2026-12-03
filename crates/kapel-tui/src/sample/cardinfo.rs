@@ -26,7 +26,7 @@ impl Default for State {
             model: "opus".to_owned(),
             effort: "medium".to_owned(),
             state,
-            limit_percent,
+            limit_percent: Some(limit_percent),
         };
         let folder = |device: &str, dir: &str, primary| Folder {
             device: device.to_owned(),
@@ -51,8 +51,8 @@ impl Default for State {
                 link("grok-1", "Grok Build · account 1", LinkState::Disconnected, 0),
             ],
             system: "Standard build".to_owned(),
-            sessions_total: 12,
-            jobs_total: 40,
+            sessions_total: Some(12),
+            jobs_total: Some(40),
         };
         let crm = CardInfo {
             folders: vec![folder("console-linux", "/work/crm-sync", true)],

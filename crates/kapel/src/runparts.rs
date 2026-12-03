@@ -7,11 +7,11 @@ use kapel_runs::parts::{Part, TestCost, split};
 use kapel_runs::run::{RunId, RunKind};
 
 const LIMIT_SETTING: &str = "run_part_secs";
-const DEFAULT_PART_SECS: u64 = 120;
 
 /// The part-length limit in seconds as set; a zero is returned as it is and refused by `parts_of`.
 pub fn limit_secs(settings: &Settings) -> u64 {
-    settings.get(LIMIT_SETTING).unwrap_or(DEFAULT_PART_SECS)
+    let built_in = || Settings::default_of(LIMIT_SETTING);
+    settings.get(LIMIT_SETTING).or_else(built_in).unwrap_or_default()
 }
 
 /// Splits the suite into parts within the limit of the settings.

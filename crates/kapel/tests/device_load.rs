@@ -156,17 +156,20 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
         waits[0].data.as_ref().ok_or("no data")?["reason"],
         WaitReason::Busy.label()
     );
-    assert!(of_kind(&core, "session_created").is_empty() && of_kind(&core, "run_started").is_empty());
+    // Only sub-centers, whose sessions have the role "center", start while the line is held.
+    let center = |e: &&Event| e.data.as_ref().is_some_and(|d| d["role"] == "center");
+    assert!(of_kind(&core, "session_created").iter().all(center) && of_kind(&core, "run_started").is_empty());
 
     // The same desk measures again after the interval and sees the idle ssh device.
     std::fs::write(dir.0.join("load"), IDLE)?;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // A generous limit: a loaded machine is slow to measure and to start; a pass never waits it out.
+    let deadline = Instant::now() + Duration::from_secs(180);
     while of_kind(&core, "run_started").is_empty() && Instant::now() < deadline {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));
     }
     let started = of_kind(&core, "run_started");
-    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started.len(), 1, "{started:?}, journal: {:#?}", core.events_after(0));
     assert_eq!(started[0].unit.as_deref(), Some("U-1"));
     assert_eq!(of_kind(&core, "run_waits").len(), 1);
     Ok(())

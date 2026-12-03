@@ -5,17 +5,20 @@
 
 pub use crate::sessiontask::{HostEvent, Launching, Seen, Tag};
 
+use crate::hostprep::{Prepare, run_prepared};
 use crate::sessiontask::{Asked, Command, Reply, run};
 use kapel_link::Ask;
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 const ENDED: &str = "the session host thread has ended";
 
-/// What the host thread is asked to do: start a session, or command the one with this number.
+/// What the host thread is asked to do: start a session, prepare one on a device first,
+/// or command the one with this number.
 enum Order {
     Launch(Box<Launching>, Reply),
+    Prepared(Box<Launching>, String, Prepare),
     To(String, Command),
 }
 
@@ -62,6 +65,13 @@ impl Host {
         let order = Order::Launch(Box::new(l), reply);
         self.orders.send(order).map_err(|_| ENDED.to_string())?;
         answer.recv().map_err(|_| ENDED.to_string())?
+    }
+
+    /// Starts a session after `prepare` has given its program and arguments, and returns at
+    /// once; one preparation per device runs at a time. A failure shows as a Closed event.
+    pub fn launch_prepared(&self, l: Launching, device: &str, prepare: Prepare) -> Result<(), String> {
+        let order = Order::Prepared(Box::new(l), device.into(), prepare);
+        self.orders.send(order).map_err(|_| ENDED.to_string())
     }
 
     /// Sends a user message to a session; only between its turns (after a result line).
@@ -111,6 +121,8 @@ impl Host {
 /// and a dropped session kills its process.
 async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEvent>, asked: Asked) {
     let mut sessions = Sessions::new();
+    // The preparation locks, by device.
+    let mut devices = HashMap::new();
     while let Some(order) = orders.recv().await {
         drop_ended(&mut sessions);
         match order {
@@ -118,6 +130,12 @@ async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEven
                 let (commands, received) = unbounded_channel();
                 sessions.insert(l.tag.record.number.clone(), commands);
                 tokio::spawn(run(*l, reply, received, seen.clone(), asked.clone()));
+            }
+            Order::Prepared(l, device, prepare) => {
+                let (commands, received) = unbounded_channel();
+                sessions.insert(l.tag.record.number.clone(), commands);
+                let lock = Arc::clone(devices.entry(device).or_default());
+                tokio::spawn(run_prepared(*l, lock, prepare, received, seen.clone(), asked.clone()));
             }
             Order::To(number, command) => {
                 if let Some(session) = sessions.get(&number) {

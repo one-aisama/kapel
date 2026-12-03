@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ConnectionRow, DeviceRow, EnvironmentSection, Folders, Health, Jobs, JournalPage, LimitRow, MergeSection,
-    MetricLine, NewProjectChoices, Notification, Processes, ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings,
-    ProjectState, SettingRow, Structure, SystemPage, SystemRow,
+    AttemptPage, ConnectionRow, DeviceRow, EnvironmentSection, Folders, Health, Jobs, JournalPage, LimitRow,
+    MergeSection, MetricLine, NewProjectChoices, Notification, Processes, ProjectInfo, ProjectRow, ProjectSessions,
+    ProjectSettings, ProjectState, RunPage, SettingRow, Structure, SystemPage, SystemRow,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -23,6 +23,8 @@ pub enum Page {
     ProjectLimits(Vec<LimitRow>),
     ProjectMerge(MergeSection),
     ProjectEnvironment(EnvironmentSection),
+    ProjectAttempt(AttemptPage),
+    ProjectRun(RunPage),
     Sessions(Vec<ProjectSessions>),
     Processes(Processes),
     Devices(Vec<DeviceRow>),

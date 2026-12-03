@@ -1,5 +1,6 @@
 //! The folder browser of an ssh device as the pages ask for it: list and create folders over ssh (R-142).
 
+use crate::pagessshfolderswin;
 use kapel_core::pages::Refusal;
 use kapel_device::{SshDevice, SshRunError, linux_script, quote_sh, run};
 use kapel_link::Folders;
@@ -9,14 +10,14 @@ use std::time::Duration;
 /// How long one folder command may take.
 const LIMIT: Duration = Duration::from_secs(30);
 
-fn refused(error: FolderError) -> Refusal {
+pub(crate) fn refused(error: FolderError) -> Refusal {
     Refusal::Refused(error.to_string())
 }
 
-/// Runs the sh `script` on `device` and gives its stdout.
+/// Runs `command` on `device` and gives its stdout.
 /// No reason holds what ssh or the device printed: that may name the address, the user or the key.
-fn on_device(device: &SshDevice, script: &str) -> Result<Vec<u8>, Refusal> {
-    let output = run(&device.target, &linux_script(script), b"", LIMIT).map_err(|error| {
+pub(crate) fn on_device(device: &SshDevice, command: &str) -> Result<Vec<u8>, Refusal> {
+    let output = run(&device.target, command, b"", LIMIT).map_err(|error| {
         let why = match error {
             SshRunError::Unreachable(_) => "it is unreachable".to_string(),
             other => other.to_string(),
@@ -40,6 +41,10 @@ fn existing(path: &str) -> String {
 
 /// The sorted direct subfolders of `path`; an empty path means the root folder of the device config.
 pub fn list(device: &SshDevice, path: &str) -> Result<Folders, Refusal> {
+    // A root that starts with a drive letter marks a Windows device.
+    if pagessshfolderswin::drive_absolute(&device.root) {
+        return pagessshfolderswin::list(device, path);
+    }
     let path = if path.is_empty() { &device.root } else { path };
     if !path.starts_with('/') {
         return Err(refused(FolderError::NotAbsolute));
@@ -47,7 +52,7 @@ pub fn list(device: &SshDevice, path: &str) -> Result<Folders, Refusal> {
     let script = existing(path)
         + &format!("cd {} && ls . >/dev/null || exit 5; ", quote_sh(path))
         + r#"for f in * .*; do case $f in .|..) ;; *) if [ -d "$f" ]; then printf '%s\0' "$f"; fi ;; esac; done"#;
-    let stdout = on_device(device, &script)?;
+    let stdout = on_device(device, &linux_script(&script))?;
     // Names that are not UTF-8 are left out, as on this device.
     let names = stdout.split(|byte| *byte == 0).filter(|name| !name.is_empty());
     let mut entries: Vec<String> = names.filter_map(|name| String::from_utf8(name.to_vec()).ok()).collect();
@@ -60,6 +65,9 @@ pub fn list(device: &SshDevice, path: &str) -> Result<Folders, Refusal> {
 
 /// Creates the folder named by the full path `path`; its parent must exist.
 pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
+    if pagessshfolderswin::drive_absolute(&device.root) {
+        return pagessshfolderswin::create(device, path);
+    }
     if !path.starts_with('/') {
         return Err(refused(FolderError::NotAbsolute));
     }
@@ -70,7 +78,7 @@ pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
     let parent = if parent.is_empty() { "/" } else { parent };
     let path = quote_sh(path);
     let script = existing(parent) + &format!("[ -e {path} ] && exit 6; mkdir {path} || exit 5");
-    on_device(device, &script).map(drop)
+    on_device(device, &linux_script(&script)).map(drop)
 }
 
 #[cfg(all(test, unix))]
