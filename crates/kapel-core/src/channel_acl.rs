@@ -17,15 +17,43 @@ pub fn restrict_to_user(path: &std::path::Path) -> std::io::Result<()> {
 fn restrict(path: &std::path::Path, step: Option<&str>) -> std::io::Result<()> {
     let row = system_tool("whoami.exe", ["/user", "/fo", "csv", "/nh"])?;
     let sid = parse_sid(&row).ok_or_else(|| std::io::Error::other("whoami.exe gave no SID"))?;
+    if let Some(step) = step {
+        return replace_entries(path, &[sid, step]);
+    }
     // `/inheritance:r` keeps explicit entries of others; `/reset` first leaves only inherited ones, which it removes.
     system_tool("icacls.exe", [path.as_os_str(), "/reset".as_ref()])?;
-    let grants: Vec<String> = std::iter::once(sid)
-        .chain(step)
-        .map(|sid| format!("*{sid}:F"))
-        .collect();
-    let mut args = vec![path.as_os_str(), "/inheritance:r".as_ref(), "/grant:r".as_ref()];
-    args.extend(grants.iter().map(std::ffi::OsStr::new));
+    let grant = format!("*{sid}:F");
+    let args = [
+        path.as_os_str(),
+        "/inheritance:r".as_ref(),
+        "/grant:r".as_ref(),
+        grant.as_ref(),
+    ];
     system_tool("icacls.exe", args).map(drop)
+}
+
+/// Replaces the whole access list of `path` with full access for `sids`, nothing inherited, in one call.
+/// `icacls /grant` refuses a SID that names no account (error 1332), as a step's synthetic SID does; `/restore`
+/// takes it from a list in SDDL. The list is a new file in the user's temporary folder, so nobody else can edit it.
+#[cfg(windows)]
+fn replace_entries(path: &std::path::Path, sids: &[&str]) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = std::path::absolute(path)?;
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(std::ffi::OsStr::to_str)) else {
+        return Err(std::io::Error::other("the path names no file in a folder"));
+    };
+    let entries: String = sids.iter().map(|sid| format!("(A;;FA;;;{sid})")).collect();
+    let text = format!("{name}\r\nD:P{entries}\r\n");
+    let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let unique = getrandom::u64().map_err(std::io::Error::other)?;
+    let list = std::env::temp_dir().join(format!("kapel-acl-{unique:016x}.sddl"));
+    let mut file = std::fs::File::create_new(&list)?;
+    let written = file.write_all(&bytes);
+    drop(file);
+    let args = [folder.as_os_str(), "/restore".as_ref(), list.as_os_str()];
+    let restored = written.and_then(|()| system_tool("icacls.exe", args).map(drop));
+    let removed = std::fs::remove_file(&list);
+    restored.and(removed)
 }
 
 /// `value` if it is a synthetic SID of a step's run: `S-1-5-21-1801547884-A-B-C` with A, B and C numbers that fit u32.
@@ -243,6 +271,17 @@ mod tests {
             assert_eq!(sorted(entries(&path)?), sorted(vec![own_entry()?, full(&sample)]));
             std::fs::write(&path, "more")?;
             assert_eq!(std::fs::read_to_string(&path)?, "more");
+            Ok(())
+        }
+
+        /// A step's SID takes another way to the list than the user alone; it drops explicit entries of others too.
+        #[test]
+        fn an_explicit_entry_of_others_is_dropped_with_a_step_sid() -> R {
+            let (_dir, path) = file("explicit-step")?;
+            let sample = run_sid().unwrap_or_else(|| "S-1-5-21-1801547884-1-2-3".to_owned());
+            icacls(&path, "/grant", "*S-1-1-0:F")?;
+            restrict(&path, Some(&sample))?;
+            assert_eq!(sorted(entries(&path)?), sorted(vec![own_entry()?, full(&sample)]));
             Ok(())
         }
 
