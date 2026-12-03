@@ -2,9 +2,10 @@
 
 use crate::app::App;
 use crate::data::processes::{Job, JobState, Machine};
+use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item};
 use crate::draw::view::{View, hints};
-use crate::pages::{PageImpl, Win};
+use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
 
@@ -65,6 +66,13 @@ fn job_cells(job: &Job) -> Vec<Cell> {
     vec![c(&job.what), c(&job.project), c(&job.device), c(&job.time), state]
 }
 
+/// The running then waiting jobs and merges: the order of their selectable rows.
+fn live_jobs(jobs: &[Job]) -> Vec<&Job> {
+    let mut live: Vec<&Job> = jobs.iter().filter(|j| j.state.live()).collect();
+    live.sort_by_key(|j| j.state != JobState::Active);
+    live
+}
+
 /// The running then waiting jobs and merges, then the journal of finished and failed ones.
 fn job_rows(jobs: &[Job]) -> Vec<Row> {
     let names = [
@@ -77,13 +85,18 @@ fn job_rows(jobs: &[Job]) -> Vec<Row> {
     .map(t);
     let columns = cols(&job_table(), &names.each_ref().map(String::as_str));
     let mut rows = vec![blank(), head(t("processes.head_jobs")), columns];
-    let mut live: Vec<&Job> = jobs.iter().filter(|j| j.state.live()).collect();
-    live.sort_by_key(|j| j.state != JobState::Active);
-    rows.extend(live.into_iter().map(|j| item(job_cells(j)).t(&job_table())));
+    rows.extend(live_jobs(jobs).into_iter().map(|j| item(job_cells(j)).t(&job_table())));
     rows.extend([blank(), head(t("processes.head_journal"))]);
     let finished = jobs.iter().filter(|j| !j.state.live());
     rows.extend(finished.map(|j| info(job_cells(j)).t(&job_table())));
     rows
+}
+
+/// The id of the unfinished session of the live job at this place.
+fn session_of(jobs: &[Job], sessions: &[SessionInfo], index: usize) -> Option<String> {
+    let id = live_jobs(jobs).get(index)?.session.as_deref()?;
+    let found = sessions.iter().find(|s| s.id == id && s.state != SessionState::Done);
+    found.map(|s| s.id.clone())
 }
 
 /// The page.
@@ -99,8 +112,25 @@ impl PageImpl for Processes {
         rows.extend(job_rows(&app.source.jobs()));
         View {
             rows,
-            hints: hints(&[("Esc", &t("processes.hint_close"))]),
+            hints: hints(&[
+                ("↑↓", &t("processes.hint_select")),
+                ("Enter", &t("processes.hint_open")),
+                ("Esc", &t("processes.hint_close")),
+            ]),
             ..View::default()
+        }
+    }
+
+    /// The machines come first among the selectable rows, then the live jobs.
+    fn enter(&self, app: &mut App, win: &Win) {
+        let mut machines = app.source.machines();
+        if win.sel < machines.len() {
+            app.open(Page::Device(machines.swap_remove(win.sel).name));
+            return;
+        }
+        let index = win.sel - machines.len();
+        if let Some(id) = session_of(&app.source.jobs(), &app.source.sessions(), index) {
+            app.open_session(&id);
         }
     }
 }
@@ -108,9 +138,11 @@ impl PageImpl for Processes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::sessions::Place;
+    use crate::data::sessions::tests::session;
     use crate::draw::rows::Kind;
-    use crate::pages::Page;
-    use crate::shot::sample_app;
+    use crate::shot::{press, sample_app};
+    use ratatui::crossterm::event::KeyCode;
 
     #[test]
     fn every_machine_is_a_row_with_its_load_and_state() {
@@ -178,5 +210,36 @@ mod tests {
         let active = JobState::Active.label();
         let expected = vec!["cart tests", "shop-bot", "desk-linux", "4 min", &active];
         assert_eq!(cells, Some(expected));
+    }
+
+    #[test]
+    fn enter_on_a_machine_opens_its_device_page() {
+        let mut app = sample_app();
+        app.go(Page::Processes);
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        let device = Page::Device("console-linux".to_owned());
+        assert_eq!(app.win().map(|w| &w.page), Some(&device));
+        press(&mut app, &[KeyCode::Esc]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Processes));
+    }
+
+    #[test]
+    fn enter_on_a_job_opens_its_live_session() {
+        let mut app = sample_app();
+        app.go(Page::Processes);
+        press(&mut app, &[KeyCode::Down; 6]);
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(app.stack.is_empty());
+        assert_eq!(app.session.as_deref(), Some("crm-sync"));
+    }
+
+    #[test]
+    fn a_finished_session_is_not_opened() {
+        let jobs = sample_app().source.jobs();
+        let mut own = session("shop-bot", Place::Central, None);
+        let found = session_of(&jobs, std::slice::from_ref(&own), 0);
+        assert_eq!(found.as_deref(), Some("shop-bot"));
+        own.state = SessionState::Done;
+        assert_eq!(session_of(&jobs, &[own], 0), None);
     }
 }
