@@ -301,6 +301,7 @@
 | `crates/kapel-system/src/system.rs` | A system: an environment package plus a plan template and the other parts, with validation (R-011, R-012, R-084). |
 | `crates/kapel-system/src/view.rs` | The parts of a system listed for display, each with a description and a storage location (R-084). |
 | `crates/kapel-tui/src/app.rs` | The state of the interface: what the pages read and change (R-120, R-121). |
+| `crates/kapel-tui/src/cli.rs` | The command line of the interface: its arguments, then a printed shot or the terminal run (R-129). |
 | `crates/kapel-tui/src/data/card.rs` | Data and actions of the project card (R-125, R-127). |
 | `crates/kapel-tui/src/data/devices.rs` | Data and actions of the devices (R-125). |
 | `crates/kapel-tui/src/data/harness.rs` | Data and actions of the harness (R-125). |
