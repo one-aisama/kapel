@@ -52,6 +52,7 @@ while read -r line; do
     case "$line" in
         *VERDICT*) answer='VERDICT: pass\nfine' ;;
         *)
+            pwd > "$0.cwd"
             echo b > b.txt && git add -A &&
                 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || exit 1
             answer=done ;;
@@ -128,7 +129,9 @@ fn a_unit_on_an_ssh_device_is_reviewed_on_the_core_and_merged() -> R {
     assert_eq!(devices_of("executor"), [Some("dev-a")], "{kinds:#?}");
     assert_eq!(devices_of("reviewer"), [Some("local")], "{kinds:#?}");
     // The work was done in the folder of the device and reached the main branch of the core repository.
-    assert!(dir.0.join("root/sample/U-1/b.txt").is_file());
+    // The folder itself may be gone already: a merged unit's folders are removed.
+    let worked_in = std::fs::read_to_string(dir.0.join("stand-claude.cwd"))?;
+    assert!(worked_in.trim_end().ends_with("/root/sample/U-1"), "{worked_in}");
     let mut git = Command::new("git");
     git.arg("-C").arg(dir.0.join("repo"));
     assert!(git.args(["cat-file", "-e", "main:b.txt"]).status()?.success());
