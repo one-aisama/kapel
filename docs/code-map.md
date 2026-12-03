@@ -471,6 +471,7 @@
 | `crates/kapel-wire/src/status.rs` | Plan status moves recorded in the journal. |
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
 | `crates/kapel-wire/src/subcenterhandoff.rs` | What a sub-center starts with: the main center session it hangs under and its hand-over text (R-014, R-016). |
+| `crates/kapel-wire/src/subcenterlines.rs` | Lines of a sub-center's item: the live sub-center a unit's line and its sessions are bound to, up to its cap (R-016). |
 | `crates/kapel-wire/src/subcenterstart.rs` | The loop's start of a sub-center: its scope is checked against the journalled ones and recorded (R-016). |
 | `crates/kapel-wire/src/systemauthored.rs` | A system file written by a session is applied to the journal with that session as author (R-011, R-136). |
 | `crates/kapel-wire/src/systemchecks.rs` | The checks of the system a unit works under, for the gate to run (R-135, R-084, R-053). |
