@@ -258,7 +258,8 @@ pub fn build_with(
     let ids = loaded.rules.rules().iter().zip(&loaded.places);
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
-    let harness = LocalHarness::new(parts, next);
+    let read_limit = settings.get("read_limit_lines");
+    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
     let remote = remote.map(Arc::new);
     let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
     let env_check = match &remote {

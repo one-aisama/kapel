@@ -421,6 +421,7 @@
 | `crates/kapel-wire/src/creationstart.rs` | The creation session of a new project starts in the primary folder on the primary connection (R-142, R-140). |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/deviceplaces.rs` | The owner's setting of how many runs a device is shown to have room for (R-120, R-099). |
+| `crates/kapel-wire/src/deviceroom.rs` | Whether the journal shows that a device has room for a unit's run (R-064, R-067, R-115, R-120). |
 | `crates/kapel-wire/src/devicewithdraw.rs` | The owner's withdrawal of a device is journaled and applied (R-137, R-099, R-124). |
 | `crates/kapel-wire/src/diffcheck.rs` | The gate counts the added code lines of a unified diff, checks size and formatting, and keeps its facts against the report (R-035, R-058, R-099). |
 | `crates/kapel-wire/src/duplicate.rs` | Duplicate plan items: the center marks one, and the program merges the two by the mark (R-032). |
@@ -460,6 +461,7 @@
 | `crates/kapel-wire/src/metricsreport.rs` | Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105). |
 | `crates/kapel-wire/src/newprojectrecord.rs` | A finished new-project draft recorded in one batch, for now only its registration by the owner (R-142). |
 | `crates/kapel-wire/src/outcomeview.rs` | Overridden items of the plan under their new titles, from the journalled outcomes (R-043, R-044). |
+| `crates/kapel-wire/src/outlinecheck.rs` | Records whether the plan is detailed for the near wave only and gives the findings as text (R-034). |
 | `crates/kapel-wire/src/owneritems.rs` | Plan items the program adds from the owner's input, recorded as plan changes and read back (R-033, R-081, R-031). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
@@ -562,6 +564,7 @@
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit as an entry of the common run list (R-065). |
 | `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
+| `crates/kapel/src/handinjobs.rs` | Hand-in reads run off the core's turn, one at a time per device (R-010, R-058). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
@@ -596,6 +599,7 @@
 | `crates/kapel/src/remoteconnect.rs` | Connects an ssh device: probe, admission of the project and the card in the journal (R-061, R-062, R-073). |
 | `crates/kapel/src/remoteenv.rs` | The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061). |
 | `crates/kapel/src/remotefeed.rs` | Reads the hand-in of an executor, from the local unit folder or from a remote one (R-058, R-005). |
+| `crates/kapel/src/remotefile.rs` | A file written to and removed from an ssh device (R-005, R-061). |
 | `crates/kapel/src/remotehandin.rs` | Reads the tip of a remote unit folder in the judge repository (R-058, R-077, R-015). |
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |

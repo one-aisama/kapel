@@ -421,6 +421,9 @@ impl Driver {
         if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
             eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
         }
+        if let Err(e) = kapel_wire::outlinecheck::record(core, &self.project, &view.plan) {
+            eprintln!("kapel serve: a plan outline finding is not recorded: {e:?}");
+        }
         self.inputs.known_requirements = view.linked;
         let mut cut = view.plan;
         // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
