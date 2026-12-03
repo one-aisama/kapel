@@ -84,6 +84,8 @@ fn outside(index: usize, line: String, project: &str) -> SessionInfo {
         folder: String::new(),
         model: String::new(),
         effort: String::new(),
+        role: String::new(),
+        permissions: String::new(),
         parent: None,
     };
     let id = format!("outside/{project}/{index}");
