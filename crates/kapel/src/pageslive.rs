@@ -1,5 +1,6 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
 
+use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation};
@@ -44,6 +45,8 @@ pub struct HostLive {
     creation: Option<Arc<CreationParts>>,
     /// The harness listing of the outside sessions; without it none are known.
     outside: Option<OutsideListing>,
+    /// The loads the device desk measures; without them no device shows a load.
+    loads: MeasuredLoads,
 }
 
 impl HostLive {
@@ -55,6 +58,7 @@ impl HostLive {
             stops: None,
             creation: None,
             outside: None,
+            loads: MeasuredLoads::default(),
         }
     }
 
@@ -79,6 +83,12 @@ impl HostLive {
     /// Has the sessions outside Kapel listed by the program `claude` (R-009).
     pub fn with_outside(mut self, claude: PathBuf) -> HostLive {
         self.outside = Some(OutsideListing::new(claude));
+        self
+    }
+
+    /// Shows the measured loads of the devices on the processes page (R-120).
+    pub fn with_loads(mut self, loads: MeasuredLoads) -> HostLive {
+        self.loads = loads;
         self
     }
 
@@ -129,7 +139,7 @@ impl Live for HostLive {
     }
 
     fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
-        pagesdevices::machines(events, self.served_name())
+        pagesdevices::machines(events, self.served_name(), &self.loads.snapshot())
     }
 
     fn device_cards(&mut self, events: &[Recorded]) -> Vec<DeviceCard> {
