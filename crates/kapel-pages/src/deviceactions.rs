@@ -1,4 +1,4 @@
-//! The owner's withdraw and reconnect of a device, connect and disconnect of an environment (R-137, R-138).
+//! The owner's withdraw, reconnect and places of a device, connect and disconnect of an environment (R-120, R-137, R-138).
 
 use crate::live::Live;
 use kapel_core::core::Core;
@@ -7,6 +7,7 @@ use kapel_device::DeviceId;
 use kapel_link::Done;
 use kapel_runs::list::RunList;
 use kapel_wire::device::{ReconnectError, rebuild_pool, reconnect_device};
+use kapel_wire::deviceplaces::{DevicePlacesError, set_places};
 use kapel_wire::devicewithdraw::{DeviceWithdrawError, withdraw_device};
 use kapel_wire::envjournal::disconnect_from_journal;
 use kapel_wire::envlife::{EnvLifeError, connect_environment};
@@ -54,6 +55,16 @@ pub fn reconnect(core: &mut Core, live: &mut dyn Live, device: &str, now_ms: u64
         other => Refusal::Refused(other.to_string()),
     })?;
     Ok(done(core, "device_reconnected", Some(device)))
+}
+
+/// Sets how many runs the device is shown to have room for.
+pub fn places(core: &mut Core, device: &str, places: u32) -> Result<Done, Refusal> {
+    let id = device_id(device)?;
+    set_places(core, &id, places).map_err(|e| match e {
+        DevicePlacesError::Core(e) => Refusal::Unavailable(e.to_string()),
+        other => Refusal::Refused(other.to_string()),
+    })?;
+    Ok(done(core, "device_places_set", Some(device)))
 }
 
 fn env_refusal(error: EnvLifeError) -> Refusal {
