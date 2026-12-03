@@ -463,6 +463,9 @@ impl Driver {
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        if let Err(e) = kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
+            eprintln!("kapel serve: an item status is not recorded: {e}");
+        }
         let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         if !held && self.unchanged != seen(core) {
             let next = step(core, &ctx, executor, reading, Signal::Next);
@@ -831,7 +834,8 @@ mod tests {
         assert_eq!(turn(), ("[]".to_string(), 0));
         let started = turn().0;
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#));
-        assert_eq!(turn(), ("[Ok([Idle])]".to_string(), 0));
+        // The one record is the item's new status after the start.
+        assert_eq!(turn(), ("[Ok([Idle])]".to_string(), 1));
         assert_eq!(turn(), ("[]".to_string(), 0));
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "usage_stop").count(), 1);
