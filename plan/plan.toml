@@ -17494,7 +17494,7 @@ what = """R-011, R-136, R-005. New module systemsession.rs (see pagescreation.rs
 id = "U-1532"
 item = "P-049"
 title = "kapel serve: the end of a system session saves the written system"
-deps = ["U-1531"]
+deps = ["U-1806"]
 files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -20345,3 +20345,35 @@ files = ["crates/kapel-sessions/src/codetools.rs"]
 size = 50
 check = "cargo test -p kapel-sessions"
 what = """R-093. Add to CodeTools the tool code_search (query) over the walked files with kapel_code search, the answer listing path, line and text. Its test. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
+
+# ---------- cut of U-1531 by the center: SC-88: over the size limit (214 added lines, limit 150). U-1531 dropped; its draft is on unit/U-1531.
+
+[[unit]]
+id = "U-1804"
+item = "P-049"
+title = "kapel: the prompt of the session that writes a system"
+deps = ["U-1782", "U-1529"]
+files = ["crates/kapel/src/systemprompt.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-011, R-136, R-005. New module systemprompt.rs: `pub(crate) const FILE = "system.json"` and `pub fn system_prompt(change: bool, instruction: &str) -> Result<String, String>`: the instruction; write the whole system as JSON to system.json in the session folder and end the turn; for a change edit the existing file and keep the name; guards and checks cannot be removed and security ones change only by the owner's word; it ends with an example of the JSON shape, produced by serializing a small sample System in code, the part field roles included. kapel-system becomes a normal dependency of the kapel crate. Test: the prompt holds the instruction and the file name and its example parses back as a valid System. Draft: the dropped unit's code is on branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
+
+[[unit]]
+id = "U-1805"
+item = "P-049"
+title = "kapel: launch the session that writes a new system"
+deps = ["U-1804"]
+files = ["crates/kapel/src/systemsession.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-005. New module systemsession.rs (see pagescreation.rs: CreationParts, launch_recorded, claude_args): `pub fn launch_system_session(parts, core, workshop: &Path, system: Option<&str>, instruction) -> Result<u64, String>`: records kapel_wire::systemauthored::request_event, number = session_number(seq), makes workshop/<number>, starts with kapel_sessions::start_system_author (device local, that folder, model and effort of parts, system ref name "new" version "0", inputs Task, items Rules), prompt crate::systemprompt::system_prompt, launches with author_rules, records the session under KAPEL_WIDE; returns the request seq. In this part Some(system) is refused before anything is recorded (the next unit). Test with a stand-in claude script as in pagescreation.rs: the session runs in the folder, its record is journaled, the prompt holds the instruction. Draft: branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
+
+[[unit]]
+id = "U-1806"
+item = "P-049"
+title = "kapel: a session changes a stored system, and a failed launch is recorded"
+deps = ["U-1805"]
+files = ["crates/kapel/src/systemsession.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-136, R-099. In systemsession.rs launch_system_session with Some(name): an unknown name is refused before anything is recorded; the stored system is written as pretty JSON into <folder>/system.json before the launch, the system ref is its name and version, the prompt is the change one. Any failure after the request was recorded records `system_session_failed` {session, reason} (project KAPEL_WIDE, who program) and returns the error. Tests: a change writes the current system into the folder; a failed launch is recorded. Draft: branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
