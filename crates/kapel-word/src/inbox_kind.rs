@@ -1,4 +1,4 @@
-//! Closed list of the nine kinds of inbox items that need the owner (R-017).
+//! Closed list of the ten kinds of inbox items that need the owner (R-017).
 
 use serde::{Deserialize, Serialize};
 
@@ -24,11 +24,13 @@ pub enum InboxKind {
     DeviceNeeded,
     /// Message about a rollback.
     RollbackMessage,
+    /// The usage of a connection reached its threshold (R-039).
+    UsageThreshold,
 }
 
 impl InboxKind {
     /// All kinds, in a fixed order.
-    pub fn all() -> [InboxKind; 9] {
+    pub fn all() -> [InboxKind; 10] {
         [
             Self::ViewQuestion,
             Self::VersionRelease,
@@ -39,6 +41,7 @@ impl InboxKind {
             Self::CenterQuestion,
             Self::DeviceNeeded,
             Self::RollbackMessage,
+            Self::UsageThreshold,
         ]
     }
 
@@ -54,6 +57,7 @@ impl InboxKind {
             Self::CenterQuestion => "center question",
             Self::DeviceNeeded => "device needed",
             Self::RollbackMessage => "rollback message",
+            Self::UsageThreshold => "usage threshold",
         }
     }
 
@@ -69,6 +73,7 @@ impl InboxKind {
             Self::CenterQuestion => "center_question",
             Self::DeviceNeeded => "device_needed",
             Self::RollbackMessage => "rollback_message",
+            Self::UsageThreshold => "usage_threshold",
         }
     }
 }
@@ -79,9 +84,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn all_has_nine_distinct() {
+    fn all_has_ten_distinct() {
         let set: HashSet<_> = InboxKind::all().into_iter().collect();
-        assert_eq!(set.len(), 9);
+        assert_eq!(set.len(), 10);
     }
 
     #[test]
@@ -101,7 +106,7 @@ mod tests {
     #[test]
     fn labels_unique_and_non_empty() {
         let labels: HashSet<_> = InboxKind::all().into_iter().map(InboxKind::label).collect();
-        assert_eq!(labels.len(), 9);
+        assert_eq!(labels.len(), 10);
         assert!(labels.iter().all(|l| !l.is_empty()));
     }
 

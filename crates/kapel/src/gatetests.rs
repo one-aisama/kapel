@@ -69,7 +69,7 @@ mod tests {
                 ours.map(entry).collect::<Vec<_>>()
             };
             while found(&core).len() < 2 {
-                reviews.advance_reusing(&mut core, &ctx, &commands, &mut |_, _, _, _| {
+                reviews.advance_reusing(&mut core, &ctx, &commands, &|_, _, _| Vec::new(), &mut |_, _, _, _| {
                     let gate = Gate { steps: steps.clone() };
                     std::thread::spawn(|| GateRun {
                         gate,

@@ -192,6 +192,36 @@ class Repo(unittest.TestCase):
         self.assertEqual(journal.unit_status("U-003"), "done")
         self.assertEqual(open("a.txt").read(), "a")
 
+    def test_one_of_several_rides_again_until_a_second_red_batch(self):
+        journal.append("merge_suspect", unit="U-001", heads=["a", "b"], points=1)
+        self.assertEqual(merge.suspects(), set())
+        journal.append("merge_suspect", unit="U-002", heads=["b", "c"], points=1)
+        self.assertEqual(merge.suspects(), {"b"})
+        journal.append("merge_suspect", unit="U-003", heads=["d"], points=2)
+        self.assertEqual(merge.suspects(), {"b", "d"})
+
+    def test_merge_commit_carries_formatted_code(self):
+        os.makedirs("src", exist_ok=True)
+        open("Cargo.toml", "w").write('[package]\nname = "t"\nversion = "0.1.0"\nedition = "2021"\n')
+        for f, text in (("src/lib.rs", "mod a;\n"), ("src/a.rs", ""), ("src/b.rs", "")):
+            open(f, "w").write(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", "crate")
+        self.approved("U-001", "src/lib.rs", "mod b;\nmod a;\n")
+        with mock.patch.object(gate, "run", return_value=("green", [])):
+            outcome, why = merge.run("U-001")
+        self.assertEqual(outcome, "green", why)
+        self.assertEqual(open("src/lib.rs").read(), "mod a;\nmod b;\n")
+        self.assertEqual(git("log", "-1", "--format=%s"), "Merge U-001")
+        self.assertEqual(len(git("log", "-1", "--format=%P").split()), 2)
+
+    def test_merge_leaves_out_only_checks_the_full_run_repeats(self):
+        for c in ("cargo test -p a", "cargo test -p a -p b name", "cargo test -p a --test view", "cargo test -p a --lib stop"):
+            self.assertTrue(merge.repeated(c), c)
+        for c in ("cargo build -p a --examples", "cargo test -p a -- --ignored", "cargo test -p a --features x", "python3 x.py",
+                  "cargo test -p a --test view && python3 x.py"):
+            self.assertFalse(merge.repeated(c), c)
+
     def test_red_batch_falls_back_to_the_unit_alone(self):
         self.approved("U-001", "a.txt", "a")
         self.approved("U-002", "b.txt", "b")
@@ -209,6 +239,12 @@ class Repo(unittest.TestCase):
         self.assertEqual(journal.unit_status("U-002"), "running")
         self.assertFalse(os.path.exists("b.txt"))
         self.assertEqual(journal.read("merge_batch")[0]["outcome"], "red")
+        # the unit that broke the batch does not ride in the next one
+        self.approved("U-003", "c.txt", "c")
+        with mock.patch.object(gate, "run", side_effect=red_with_b) as g:
+            outcome, why = merge.run("U-003")
+        self.assertEqual((outcome, g.call_count), ("green", 1), why)
+        self.assertEqual(journal.unit_status("U-002"), "running")
 
     def test_gate_red_on_uncommitted_changes(self):
         open("dirty.txt", "w").write("x")

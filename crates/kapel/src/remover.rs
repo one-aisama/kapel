@@ -24,6 +24,8 @@ struct Track {
     not_before: u64,
     /// The failure printed last.
     reason: String,
+    /// Removed folder names not journaled yet; empty when none.
+    removed: Vec<String>,
 }
 
 /// Removes the folders of the finished units of a project, on the core and on its ssh devices.
@@ -54,8 +56,6 @@ impl Remover {
         now_secs: u64,
     ) -> Result<(), CoreError> {
         let retry = settings.get("unit_folder_retry_secs").unwrap_or(300);
-        // A failed write is returned only after every ended job is taken in: none stays running.
-        let mut journaled = Ok(());
         for (key, done) in self.pending.finished() {
             let Some(track) = self.tracks.get_mut(&key) else {
                 continue;
@@ -64,11 +64,7 @@ impl Remover {
             let Removal { unit, device } = &track.removal;
             match done.unwrap_or_else(|| Err("the removal job gave no result".to_string())) {
                 Ok(folders) if folders.is_empty() => track.not_before = u64::MAX,
-                Ok(folders) => {
-                    let event = removed_event(project, unit, device, &folders);
-                    journaled = journaled.and(core.record(event).map(|_| ()));
-                    self.tracks.remove(&key);
-                }
+                Ok(folders) => track.removed = folders,
                 Err(reason) => {
                     track.not_before = now_secs.saturating_add(retry);
                     if track.reason != reason {
@@ -78,6 +74,20 @@ impl Remover {
                 }
             }
         }
+        // A result stays until it is written; the error is returned only after every one is tried,
+        // and the early return keeps any new job from starting meanwhile.
+        let mut journaled = Ok(());
+        self.tracks.retain(|_, track| {
+            if track.removed.is_empty() {
+                return true;
+            }
+            let Removal { unit, device } = &track.removal;
+            let event = removed_event(project, unit, device, &track.removed);
+            let written = core.record(event).map(|_| ());
+            let kept = written.is_err();
+            journaled = std::mem::replace(&mut journaled, Ok(())).and(written);
+            kept
+        });
         journaled?;
         let due: BTreeMap<String, Removal> = due(core.events_after(0), project)
             .into_iter()
@@ -106,6 +116,7 @@ impl Remover {
                     running: false,
                     not_before: 0,
                     reason: String::new(),
+                    removed: Vec::new(),
                 });
                 track.running = true;
             }
@@ -172,6 +183,28 @@ mod tests {
         settle(&mut restarted, &mut core, &settings, 20)?;
         assert!(restarted.tracks.is_empty());
         assert_eq!(core.events_after(0).len(), events);
+        Ok(())
+    }
+
+    #[test]
+    fn a_removal_whose_record_fails_is_journaled_on_a_later_tick() -> R {
+        let dir = TestDir::new("kapel-remover", "refused")?;
+        let units = dir.join("units");
+        std::fs::create_dir_all(units.join("U-1"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        merged(&mut core)?;
+        let settings = Settings::default();
+        let mut remover = Remover::new(units, BTreeMap::new());
+        remover.tick(&mut core, "proj-a", &settings, 10)?;
+        core.fail_journal_for_tests("disk full");
+        assert!(settle(&mut remover, &mut core, &settings, 10).is_err());
+        assert!(remover.tick(&mut core, "proj-a", &settings, 1000).is_err());
+        assert!(!remover.tracks.values().any(|track| track.running));
+        core.retry_journal()?;
+        settle(&mut remover, &mut core, &settings, 1001)?;
+        let expected = (Some("local".to_string()), Some(json!({"folders": ["U-1"]})));
+        assert_eq!(removed(&core), [expected]);
+        assert!(remover.tracks.is_empty());
         Ok(())
     }
 

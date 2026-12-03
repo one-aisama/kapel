@@ -19,6 +19,7 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_runs::device::DeviceView;
+use kapel_runs::run::Requirements;
 use kapel_wire::inbox::waiting_from_events;
 use kapel_word::{Inbox, InboxItem};
 use std::collections::BTreeMap;
@@ -208,7 +209,7 @@ impl DeviceDesk {
 
     /// R-067, R-072: why a new line, which has no run yet, waits when the placer has no device for it.
     fn unplaceable(&self) -> Option<WaitReason> {
-        if self.placer.as_ref()?.can_take(&self.project) {
+        if self.placer.as_ref()?.can_take(&self.project, &Requirements::default()) {
             return None;
         }
         let pool = &self.pool.pool;
@@ -519,8 +520,8 @@ mod tests {
         let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
         let mut desk = desk.with_placer(placer.clone());
         assert_eq!(desk.tick(&mut core, &Settings::default(), LATE)?, Verdict::Free);
-        assert_eq!(placer.pick("p", "U-2")?, "a");
-        assert_eq!(placer.pick("p", "U-9")?, "b");
+        assert_eq!(placer.pick("p", "U-2", &Requirements::default())?, "a");
+        assert_eq!(placer.pick("p", "U-9", &Requirements::default())?, "b");
         Ok(())
     }
 

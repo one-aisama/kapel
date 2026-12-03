@@ -2,8 +2,8 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, ownerword,
-    projects, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
+    answer, card, connect, connectionactions, create, deviceactions, jobs, journalpage, lifecycle, limits, metrics,
+    notices, ownerword, projects, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -17,6 +17,7 @@ use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
 use kapel_wire::deviceplaces::places_set;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::systemword::systems_from_journal;
 
 /// Answers the page queries of the client link.
@@ -118,7 +119,9 @@ impl<L: Live> Backend<L> {
             | Query::ProjectJobs { project }
             | Query::ProjectInfo { project }
             | Query::ProjectSettings { project }
-            | Query::ProjectMetrics { project } => Some(project.as_str()),
+            | Query::ProjectMetrics { project }
+            | Query::ProjectLimits { project } => Some(project.as_str()),
+            Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
         if let Some(name) = project
@@ -133,7 +136,8 @@ impl<L: Live> Backend<L> {
                 Page::ProjectSessions(self.with_outside(events, tree::project_sessions(events, p, now_ms)))
             }
             (Query::ProjectStructure { .. }, Some(p)) => {
-                let plan = self.live.plan(p);
+                // Without a live plan the journal's own records of it are the plan (R-031).
+                let plan = self.live.plan(p).or_else(|| from_journal(events, p));
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 Page::ProjectStructure(structure::structure(&plan, p, events))
             }
@@ -151,6 +155,10 @@ impl<L: Live> Backend<L> {
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
                 Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
+            }
+            (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
+            (Query::Journal { unit, before_seq, .. }, p) => {
+                Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
             (Query::Sessions, _) => {
                 let all = tree::all_sessions(events, now_ms);
@@ -303,6 +311,12 @@ impl<L: Live> Pages for Backend<L> {
                     .map_err(|_| Refusal::Refused(format!("unknown step {step}")))?;
                 stepword::answer_step(core, project, parsed, target, reply, now_ms())
             }
+            Action::SetLimit {
+                project,
+                name,
+                value,
+                why,
+            } => limits::change(core, project, name, *value, why, now_ms()),
             Action::NewSession { .. } | Action::ContinueSession { .. } => {
                 Err(Refusal::Unavailable("not served yet".to_string()))
             }

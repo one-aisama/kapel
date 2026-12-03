@@ -4,14 +4,13 @@ use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::plan::record_plan_change;
 use crate::status::MoveRecordError;
-use crate::withdraw::{WithdrawApplyError, apply_withdraw};
+use crate::withdraw::WithdrawApplyError;
+use crate::withdrawfacts::withdraw_from_journal;
 use crate::word::words_from_events;
 use kapel_core::core::Core;
-use kapel_journal::{Recorded, State};
-use kapel_merge::queue::Queue;
-use kapel_model::{Role, UnitStatus};
-use kapel_plan::{PlanFile, WithdrawFacts};
-use kapel_runs::list::RunList;
+use kapel_journal::Recorded;
+use kapel_model::Role;
+use kapel_plan::PlanFile;
 use kapel_word::{ProtectedAction, Subject, authorize};
 use serde_json::json;
 
@@ -37,19 +36,10 @@ pub fn apply_center_withdraw(
         )));
     }
     core.batch(|core| {
-        let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "withdraw", "reason": reason});
         // Before the move, so a stuck unit still gets its analysis.
         record_decision(core, project, session, case, data)?;
-        let facts = WithdrawFacts {
-            unit: unit.to_string(),
-            status,
-            run_ids: Vec::new(),
-            in_merge_queue: status == Some(UnitStatus::InMergeQueue),
-            branch_open: !matches!(status, None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)),
-        };
-        let (mut runs, mut queue) = (RunList::default(), Queue::new(""));
-        let applied = apply_withdraw(core, project, &mut runs, &mut queue, &facts, Role::Center, reason);
+        let applied = withdraw_from_journal(core, project, unit, Role::Center, reason);
         applied.map_err(|e| match e {
             WithdrawApplyError::Plan(_) | WithdrawApplyError::Move(MoveRecordError::Move(_)) => {
                 ApplyError::Refused(format!("{e:?}"))
@@ -88,7 +78,8 @@ mod tests {
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::word::word_event;
-    use kapel_journal::{Event, KAPEL_WIDE};
+    use kapel_journal::{Event, KAPEL_WIDE, State};
+    use kapel_model::UnitStatus;
     use kapel_plan::{MoveProof, parse_plan};
     use kapel_word::{OwnerWord, PlanChange, Verdict, WordKind};
 

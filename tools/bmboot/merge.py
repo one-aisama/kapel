@@ -2,15 +2,16 @@
 a passing verdict on that same commit gets in. The merge and the full gate run in a separate merge worktree; main moves
 only by a fast-forward to a merged commit whose full gate is green (done = merged and the full run is green). An
 interrupted merge leaves main untouched.
-Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 4), merges them
+Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved units (setting, default 6), merges them
 one after another after X (a unit that conflicts is left out) and runs one full gate on the batch tip. A red batch
 leaves main untouched and X is merged again alone, so X gets its own outcome as before; the others stay running."""
 import os
+import re
 import subprocess
 
 from . import codemap, gate, journal, plan, store
 
-BATCH_SIZE = 4
+BATCH_SIZE = 6  # 4 while the queue was about 15 units long (2026-12-03)
 
 
 def git(*a, check=True, cwd=None):
@@ -31,16 +32,27 @@ def not_approved(head):
     return None
 
 
+def suspects():
+    """Heads that ride in no batch any more: 2 points. The only other unit of a red batch, or a unit red alone, gets 2
+    at once; one of several gets 1, so a second red batch puts it out and the innocent ones keep riding (5 units of one
+    red batch had to land one by one, 2026-12-03). Such a unit still lands by its own merge; a new commit clears it."""
+    points = {}
+    for e in journal.read("merge_suspect"):
+        for h in e["heads"]:
+            points[h] = points.get(h, 0) + e.get("points", 2 if len(e["heads"]) == 1 else 1)
+    return {h for h, n in points.items() if n >= 2}
+
+
 def candidates(unit, n):
     """Up to n other running units whose branch head is approved and not yet in main."""
-    out = []
+    out, suspect = [], suspects()
     for u, st in journal.statuses().items():
         if len(out) >= n:
             break
         if u == unit or st != "running":
             continue
         head = head_of(u)
-        if head and not not_approved(head) and subprocess.run(
+        if head and head not in suspect and not not_approved(head) and subprocess.run(
                 ["git", "merge-base", "--is-ancestor", head, "main"], capture_output=True).returncode:
             out.append(u)
     return out
@@ -62,7 +74,13 @@ def run(unit, tries=18, batch_size=None):
     extra = candidates(unit, n - 1)
     outcome, why = attempt(unit, extra, root, tries)
     if outcome == "batch_red":
+        heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
+        if outcome in ("green", "red"):
+            sure = outcome == "green" and len(heads) == 1  # green alone: the others broke the batch
+            journal.append("merge_suspect", unit=unit, heads=heads, points=2 if sure else 1)
+        if outcome == "red":
+            journal.append("merge_suspect", unit=unit, heads=[head], points=2)
     return outcome, why
 
 
@@ -86,11 +104,8 @@ def attempt(unit, extra, root, tries):
                 journal.append("merge", unit=unit, outcome="red", cause="conflict with main", commit=head_of(unit))
                 return "red", "conflict with main: for the center"
         tip = git("rev-parse", "HEAD")
-        if len(merged) == 1:
-            outcome, _ = gate.run(unit, who="program", tries=tries)
-        else:
-            checks = list(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c))
-            outcome, _ = gate.run(unit, who="program", tries=tries, check=" && ".join(checks), size=False)
+        checks = " && ".join(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c and not repeated(c)))
+        outcome, _ = gate.run(unit, who="program", tries=tries, check=checks, size=len(merged) == 1)
     finally:
         os.chdir(here)
     if outcome != "green":
@@ -114,6 +129,13 @@ def attempt(unit, extra, root, tries):
     return "green", f"done: {tip[:10]}{also}"
 
 
+def repeated(check):
+    """True for a unit check that the full run of the merge runs anyway: `cargo test -p <crate>` with a name filter, one
+    test file (--test) or the library tests (--lib). The unit's own gate ran it on the branch head, so a missing test
+    file is found there. One such check in a batch repeated the tests of all its units (212 s of a 7-minute merge)."""
+    return gate.covered_by_workspace_tests(re.sub(r" --(?:lib|test [A-Za-z0-9_-]+)(?= |$)", "", check))
+
+
 def merge_one(unit):
     """Merge the unit's branch into the current worktree as its own commit. False (and nothing merged) on a conflict
     that is not only in generated files."""
@@ -122,6 +144,12 @@ def merge_one(unit):
                       capture_output=True).returncode and not regenerate_conflicts():
         git("merge", "--abort", check=False)
         return False
+    # Two units that add `mod` lines to one lib.rs merge without a conflict but out of rustfmt's order: a good unit was
+    # red on the format step alone (7 times in a day, 2026-12-03). The merge commit itself carries the formatted text.
+    if os.path.exists("Cargo.toml") and git("rev-parse", "-q", "--verify", "HEAD^2", check=False):
+        subprocess.run(["cargo", "fmt", "--all"], capture_output=True, env=gate.ENV)
+        if git("status", "--porcelain", "--untracked-files=no"):
+            git("commit", "-q", "-a", "--amend", "--no-edit", "--no-verify")
     return True
 
 
