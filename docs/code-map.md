@@ -332,6 +332,7 @@
 | `crates/kapel-tui/src/keys.rs` | Keys of the interface: the global ones and those of the open window (R-121). |
 | `crates/kapel-tui/src/layout.rs` | The Russian keyboard layout: its letters read as the Latin characters of the same keys (R-128). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
+| `crates/kapel-tui/src/linkcache.rs` | A link that keeps the answer of each query for a moment, so that one frame asks the core only once (R-129). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
 | `crates/kapel-tui/src/live/devices.rs` | The live Processes page: the machines of the link with their load (R-120). |
