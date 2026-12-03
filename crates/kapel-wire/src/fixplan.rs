@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn a_needed_fix_follows_its_unit_and_takes_over_its_dependents() -> R {
         let events = [needed_for("other", "A", "A-fix"), needed_for("kapel", "B", "B-fix")];
-        let (_dir, core) = journal("added", &events)?;
+        let (_dir, mut core) = journal("added", &events)?;
         let view = with_fixes(&plan()?, core.events_after(0), "kapel");
         assert_eq!(shape(&view), ["A:", "B:A", "B-fix:A", "C:B-fix"]);
         let (old, fix) = (&view.units[1], &view.units[2]);
@@ -125,21 +125,16 @@ mod tests {
         assert_eq!(fix.title, "Fix: t");
         assert!(fix.what.starts_with("w ") && fix.what.contains("rolled back after a red full run"));
         assert_eq!(with_fixes(&view, core.events_after(0), "kapel"), view, "applying twice");
-        Ok(())
-    }
-
-    #[test]
-    fn a_cut_fix_is_not_added_again() -> R {
         let part = json!({"title": "p", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
         let cut = json!({"outcome": "cut", "ids": ["B-fix-1", "B-fix-2"], "parts": [part.clone(), part]});
-        let events = [
-            needed_for("kapel", "B", "B-fix"),
-            ("kapel", "center_decision", "B-fix", cut),
-        ];
-        let (_dir, core) = journal("cut", &events)?;
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("B-fix"), cut))?;
         let view = with_fixes(&plan()?, core.events_after(0), "kapel");
         assert_eq!(shape(&view), ["A:", "B:A", "B-fix-1:A", "B-fix-2:B-fix-1", "C:B-fix-2"]);
-        assert_eq!(with_fixes(&view, core.events_after(0), "kapel"), view, "applying twice");
+        assert_eq!(
+            with_fixes(&view, core.events_after(0), "kapel"),
+            view,
+            "the cut fix twice"
+        );
         Ok(())
     }
 
