@@ -3,6 +3,7 @@
 use crate::centeranswer::{Part, check_cut};
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::{Case, CaseKind};
+use crate::centerplan::with_cuts;
 use crate::plan::record_plan_change;
 use kapel_core::core::Core;
 use kapel_journal::State;
@@ -25,7 +26,8 @@ pub fn apply_compose(
     }
     check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
     let item = case.unit.as_str();
-    if !plan.items.iter().any(|i| i.id == item) {
+    let view = with_cuts(plan, core.events_after(0), project);
+    if !view.items.iter().any(|i| i.id == item) {
         return Err(ApplyError::Refused(format!("item {item} is not in the plan")));
     }
     core.batch(|core| {
@@ -48,6 +50,7 @@ pub fn apply_compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_journal::Recorded;
@@ -109,6 +112,10 @@ mod tests {
             (&data["outcome"], &data["ids"]),
             (&json!("compose"), &json!(["P-1-2", "P-1-4"]))
         );
+        let data = json!({"id": "G", "title": "gap"});
+        core.record(draft_in("web", "plan_item_added", Role::Center, None, data))?;
+        case.unit = "G".to_string();
+        assert_eq!(apply_compose(&mut core, "web", "s-1", &plan, &case, &[part(1)]), Ok(()));
         Ok(())
     }
 }

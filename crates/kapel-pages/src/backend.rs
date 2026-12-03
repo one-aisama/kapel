@@ -2,9 +2,9 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, jobs, journalpage, lifecycle, limits, metrics,
-    notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
-    usageaction,
+    answer, card, connect, connectionactions, create, deviceactions, jobs, journalpage, lifecycle, limits, mergepage,
+    metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage, tree,
+    tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -121,7 +121,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectInfo { project }
             | Query::ProjectSettings { project }
             | Query::ProjectMetrics { project }
-            | Query::ProjectLimits { project } => Some(project.as_str()),
+            | Query::ProjectLimits { project }
+            | Query::ProjectMerge { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -158,6 +159,7 @@ impl<L: Live> Backend<L> {
                 Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
             }
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
+            (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
@@ -417,6 +419,8 @@ mod tests {
             0,
         );
         assert!(matches!(structure, Err(Refusal::Unavailable(_))));
+        let merge = backend.page_at(&core, &Query::ProjectMerge { project: "p".into() }, 0);
+        assert!(matches!(merge, Ok(Page::ProjectMerge(_))), "{merge:?}");
         put(&mut core, "device_retired", Some("d1"), json!({}))?;
         let item = json!({"id": "i1", "project": "p", "kind": "version_release", "title": "t", "options": ["a"], "recommended": 0});
         put(&mut core, "inbox_item_added", None, item)?;
