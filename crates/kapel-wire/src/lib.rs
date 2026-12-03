@@ -65,6 +65,7 @@ pub mod pick;
 pub mod plan;
 pub mod planintake;
 pub mod planjournal;
+pub mod planview;
 pub mod projectlife;
 pub mod reconcile;
 mod refusals;

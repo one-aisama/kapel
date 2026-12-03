@@ -168,7 +168,12 @@ fn withdraw_items(core: &mut Core, project: &str, device: &str) {
 
 /// Drives the build loop of one project, one scheduled turn at a time.
 pub struct Driver {
+    /// The view of `base` the loop builds from.
     plan: PlanFile,
+    /// The plan as loaded; every view is computed from it and the journal (R-031).
+    base: PlanFile,
+    /// The requirement ids as loaded.
+    requirements: Vec<String>,
     project: String,
     inputs: GiveOutInputs,
     settings: Settings,
@@ -213,6 +218,8 @@ impl Driver {
         feed: Box<dyn Feed>,
     ) -> Self {
         Self {
+            base: plan.clone(),
+            requirements: inputs.known_requirements.clone(),
             plan,
             project,
             inputs,
@@ -375,8 +382,20 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let signals = self.feed.signals(core);
-        let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
-        let cut = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
+        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
+            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
+        }
+        self.inputs.known_requirements = view.linked;
+        let mut cut = view.plan;
+        // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
+        loop {
+            let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+            if fixed == cut {
+                break;
+            }
+            cut = fixed;
+        }
         if cut != self.plan {
             self.executor.replan(&cut);
             self.feed.replan(&cut);
