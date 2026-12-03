@@ -20465,3 +20465,45 @@ files = ["crates/kapel-wire/src/wavereview.rs"]
 size = 75
 check = "cargo test -p kapel-wire"
 what = """R-043: in wavereview.rs: prompt(events, project, plan, review) -> the task text for the center: each open item with title, owner's view, units and statuses, which ones are stalled and need an analysis, and the answer format `DECISION: wave` followed by {"items":[{"item","outcome": continue|cut_finer|override|withdraw|defer,"reason","analysis","title"}]}; state that withdraw, override and defer of an item with the owner's view need the owner's word. A test of the text. The draft of the dropped unit is on branch unit/U-1644 (`git show unit/U-1644:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-047: SC-81c: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-1815"
+item = "P-047"
+title = "A removal whose journal record fails is recorded on a later tick"
+deps = []
+files = ["crates/kapel/src/remover.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-015, R-077: review note. In crates/kapel/src/remover.rs, when writing the unit_folders_removed event fails after a successful removal, the removed names must not be lost: today the track is dropped or the next attempt finds nothing, so the removal is never journaled. Keep the result and record it on a later tick (no new removal job for that entry meanwhile); the error is still returned to the caller. Test it with a journal that refuses a write if the crate's tests have a way to make one; otherwise test the kept result directly. Keep the edit within about 30 lines."""
+
+[[unit]]
+id = "U-1816"
+item = "P-047"
+title = "Tests of the keyed background jobs wait with a time limit"
+deps = ["U-1815"]
+files = ["crates/kapel/src/offturn.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-072: review note. The tests of crates/kapel/src/offturn.rs wait in unbounded yield loops; give every wait a time limit that fails the test with a message. Test code only."""
+
+[[unit]]
+id = "U-1817"
+item = "P-047"
+title = "Test: a load measurement that fails off the turn counts as full load"
+deps = []
+files = ["crates/kapel/src/devload.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-067: review note. Add to the tests of crates/kapel/src/devload.rs one test: a stand-in Meter whose job gives None leaves the device fully loaded and not good after a later tick takes the result. Wait with a time limit. Test code only, at most 30 lines."""
+
+[[unit]]
+id = "U-1818"
+item = "P-047"
+title = "Test of the off-turn probe tells an answer from a timed out wait"
+deps = ["U-1817"]
+files = ["crates/kapel/src/devbeat.rs"]
+size = 15
+check = "cargo test -p kapel"
+what = """R-062: review note. In crates/kapel/src/devbeat.rs the final assertion of the off-turn probe test would also pass if its wait loop timed out with the probe still running; assert that the probe is no longer running (or that the wait did not time out) before the last sign of life is checked. Test code only, at most 30 lines."""
