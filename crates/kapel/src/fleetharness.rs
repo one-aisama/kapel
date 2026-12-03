@@ -81,7 +81,7 @@ impl FleetHarness {
     }
 
     /// Starts an executor on the ssh device it was placed on, or on this one.
-    fn launch_placed(&mut self, started: &Started, remote: Option<&RemoteRepo>) -> Result<(), String> {
+    fn launch_placed(&mut self, started: &Started, remote: Option<&Arc<RemoteRepo>>) -> Result<(), String> {
         let Some(remote) = remote else {
             return self.local.launch(started);
         };
@@ -169,7 +169,7 @@ impl FleetHarness {
         let Some((unit, remote)) = self.placed.remove(number) else {
             return self.local.launch(started);
         };
-        self.launch_placed(started, remote.as_deref())?;
+        self.launch_placed(started, remote.as_ref())?;
         self.on_ssh.insert(unit, remote.is_some());
         Ok(())
     }
@@ -246,7 +246,7 @@ mod tests {
         Ok(())
     }
 
-    /// The folder the stand-in claude ran in, the first line it writes.
+    /// The folder the stand-in claude ran in, once the prepared session has started it and it has written it.
     fn seen(fixture: &Fixture) -> Result<String, std::io::Error> {
         let seen_file = fixture.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
