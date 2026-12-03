@@ -65,6 +65,7 @@ pub mod remoteclone;
 pub mod remoteconnect;
 pub mod remoteenv;
 pub mod remotefeed;
+pub mod remotefile;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
