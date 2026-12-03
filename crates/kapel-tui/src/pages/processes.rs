@@ -1,8 +1,8 @@
-//! The processes page: the machines with their busy places, memory, processor and state (R-120).
+//! The processes page: the machines with their load, the live jobs and merges, the journal (R-120).
 
 use crate::app::App;
-use crate::data::processes::Machine;
-use crate::draw::rows::{Align, Row, Table, c, cols, cs, head, item};
+use crate::data::processes::{Job, JobState, Machine};
+use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
 use crate::text::{fill, t};
@@ -49,6 +49,43 @@ fn rows_of(machines: &[Machine]) -> Vec<Row> {
     rows
 }
 
+/// The project, the machine and the time between the job and its state.
+fn job_table() -> Table {
+    let mids = [(10, Align::Left), (14, Align::Left), (6, Align::Right)];
+    Table::new(&[], &mids, 10)
+}
+
+fn job_cells(job: &Job) -> Vec<Cell> {
+    let style = match job.state {
+        JobState::Active | JobState::Failed => theme::bright(),
+        JobState::Queued => theme::text(),
+        JobState::Done => theme::dim(),
+    };
+    let state = cs(job.state.label(), style);
+    vec![c(&job.what), c(&job.project), c(&job.device), c(&job.time), state]
+}
+
+/// The running then waiting jobs and merges, then the journal of finished and failed ones.
+fn job_rows(jobs: &[Job]) -> Vec<Row> {
+    let names = [
+        "processes.col_job",
+        "processes.col_project",
+        "processes.col_machine",
+        "processes.col_time",
+        "processes.col_state",
+    ]
+    .map(t);
+    let columns = cols(&job_table(), &names.each_ref().map(String::as_str));
+    let mut rows = vec![blank(), head(t("processes.head_jobs")), columns];
+    let mut live: Vec<&Job> = jobs.iter().filter(|j| j.state.live()).collect();
+    live.sort_by_key(|j| j.state != JobState::Active);
+    rows.extend(live.into_iter().map(|j| item(job_cells(j)).t(&job_table())));
+    rows.extend([blank(), head(t("processes.head_journal"))]);
+    let finished = jobs.iter().filter(|j| !j.state.live());
+    rows.extend(finished.map(|j| info(job_cells(j)).t(&job_table())));
+    rows
+}
+
 /// The page.
 pub struct Processes;
 
@@ -58,8 +95,10 @@ impl PageImpl for Processes {
     }
 
     fn view(&self, app: &App, _win: &Win) -> View {
+        let mut rows = rows_of(&app.source.machines());
+        rows.extend(job_rows(&app.source.jobs()));
         View {
-            rows: rows_of(&app.source.machines()),
+            rows,
             hints: hints(&[("Esc", &t("processes.hint_close"))]),
             ..View::default()
         }
@@ -76,7 +115,7 @@ mod tests {
     #[test]
     fn every_machine_is_a_row_with_its_load_and_state() {
         let app = sample_app();
-        let rows = Processes.view(&app, &Win::new(Page::Processes)).rows;
+        let rows = rows_of(&app.source.machines());
         let items = rows.iter().filter(|r| r.kind == Kind::Item);
         let cells: Vec<Vec<&str>> = items
             .map(|r| r.cells.iter().map(|c| c.text.as_str()).collect())
@@ -97,5 +136,47 @@ mod tests {
         let withdrawn = Some(t("processes.state_withdrawn"));
         let first = rows_of(&machines).into_iter().find(|r| r.kind == Kind::Item);
         assert_eq!(first.and_then(|r| r.state().map(|c| c.text.clone())), withdrawn);
+    }
+
+    #[test]
+    fn live_jobs_stand_below_the_machines_and_finished_ones_in_the_journal() {
+        let app = sample_app();
+        let rows = Processes.view(&app, &Win::new(Page::Processes)).rows;
+        let journal = t("processes.head_journal");
+        let split = rows
+            .iter()
+            .position(|r| r.kind == Kind::Head && r.cells[0].text == journal);
+        let (above, below) = rows.split_at(split.unwrap_or(0));
+        let names = |rows: &[Row], kind| -> Vec<String> {
+            let own = rows.iter().filter(|r| r.kind == kind);
+            own.map(|r| format!("{} {}", r.cells[1].text, r.cells[0].text))
+                .collect()
+        };
+        assert_eq!(
+            names(above, Kind::Item)[3..],
+            [
+                "shop-bot cart tests",
+                "shop-bot return check",
+                "shop-bot merge fix-cart into main",
+                "crm-sync import tests",
+                "shop-bot full test suite",
+                "shop-bot payment check",
+                "crm-sync full test suite",
+            ]
+        );
+        assert_eq!(
+            names(below, Kind::Info),
+            [
+                "shop-bot build of main",
+                "shop-bot payment tests",
+                "crm-sync build of main"
+            ]
+        );
+        assert!(names(below, Kind::Item).is_empty());
+        let first = above.iter().filter(|r| r.kind == Kind::Item).nth(3);
+        let cells: Option<Vec<&str>> = first.map(|r| r.cells.iter().map(|c| c.text.as_str()).collect());
+        let active = JobState::Active.label();
+        let expected = vec!["cart tests", "shop-bot", "desk-linux", "4 min", &active];
+        assert_eq!(cells, Some(expected));
     }
 }
