@@ -3,6 +3,7 @@
 pub mod assigned;
 pub mod bashguard;
 pub mod capcheck;
+pub mod codetools;
 pub mod decision;
 pub mod folderrule;
 pub mod guarded;
@@ -43,6 +44,7 @@ pub(crate) const HARNESS: &str = "claude-code";
 pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
 pub use bashguard::{BashRefused, check_command_on};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
+pub use codetools::CodeTools;
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };
@@ -55,7 +57,7 @@ pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, ans
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use overview::{Overview, SessionRow, session_rows, sessions_by_state};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
-pub use plantools::{PlanTools, SessionBrief};
+pub use plantools::{PlanTools, SessionBrief, brief_of};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
