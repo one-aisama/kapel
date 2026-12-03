@@ -5,6 +5,7 @@ pub mod data;
 pub mod draw;
 pub mod keys;
 pub mod layout;
+pub mod live;
 pub mod mouse;
 pub mod pages;
 pub mod sample;

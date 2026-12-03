@@ -790,6 +790,7 @@ dependencies = [
 name = "kapel-tui"
 version = "0.1.0"
 dependencies = [
+ "kapel-link",
  "ratatui",
  "toml",
 ]
