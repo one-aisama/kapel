@@ -2,7 +2,9 @@
 
 use crate::active::{ActiveKind, record_active_started};
 use crate::buildloop::SubcenterAsk;
-use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
+use crate::runevents::{
+    next_run_id, record_run_finished, record_run_queued_with, record_run_refused, record_run_started,
+};
 use crate::session::record_created_for;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
@@ -10,7 +12,7 @@ use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Requirements, RunId, RunKind};
 use kapel_sessions::{NewEvent, Scope, SessionRecord};
 
 /// The executor session that was launched and the device it runs on.
@@ -29,6 +31,11 @@ pub struct Rejected {
 
 /// Launches the executor session of a unit; the error is the reason it did not start.
 pub trait Executor {
+    /// The kind and requirements of the unit's run; the error is why the run is refused (R-065, R-069).
+    fn needs(&self, _unit: &str) -> Result<(RunKind, Requirements), String> {
+        Ok((RunKind::Short, Requirements::default()))
+    }
+
     /// Every check that can refuse the start, run before anything is launched; `Some` is the starting session.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn admit(&mut self, _unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
@@ -94,7 +101,8 @@ impl From<CoreError> for StartLineError {
     }
 }
 
-/// Starts the line of a running unit and refuses any other one (R-091). A started line is recorded as active with its
+/// Starts the line of a running unit and refuses any other one (R-091). A run whose requirements are refused is only
+/// recorded as refused and leaves the unit stuck (R-069). A started line is recorded as active with its
 /// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck. A start that is
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
 /// and what a failed or refused start writes, is each one all-or-nothing batch (R-099).
@@ -107,6 +115,16 @@ pub fn start_line(
     if State::from_events(core.events_after(0)).status_in(project, unit) != Some(UnitStatus::Running) {
         return Err(StartLineError::NotRunning(unit.to_string()));
     }
+    let (run_kind, needs) = match executor.needs(unit) {
+        Ok(needs) => needs,
+        Err(reason) => {
+            let run = next_run_id(core.events_after(0));
+            return Ok(core.batch(|core| {
+                record_run_refused(core, project, run, unit, &reason)?;
+                leave_stuck(core, project, unit, reason)
+            })?);
+        }
+    };
     let admitted = match executor.admit(unit, core.events_after(0)) {
         Ok(Some(by)) if by.trim().is_empty() => Err(Rejected {
             reason: "an active item needs the session that started it".into(),
@@ -127,7 +145,7 @@ pub fn start_line(
         }
     };
     let run = next_run_id(core.events_after(0));
-    record_run_queued(core, project, run, unit)?;
+    record_run_queued_with(core, project, run, unit, run_kind, &needs)?;
     match executor.start(unit) {
         Ok(ExecutorStart { session, device }) => {
             let own = session.started_by.as_deref().filter(|by| !by.trim().is_empty());
