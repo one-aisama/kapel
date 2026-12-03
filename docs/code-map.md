@@ -351,7 +351,7 @@
 | `crates/kapel-tui/src/pages/connect/harnesses.rs` | The IDE tab of the connect page: the harness connections and the row to add one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/device.rs` | The device page: the details of a device and the jobs on it (R-120, R-122). |
 | `crates/kapel-tui/src/pages/device_new.rs` | The new device form and the check of the device it describes (R-125). |
-| `crates/kapel-tui/src/pages/folders.rs` | The state of the folder browser state. |
+| `crates/kapel-tui/src/pages/folders.rs` | The folder browser of the new project: the folders of the target device (R-142). |
 | `crates/kapel-tui/src/pages/harness.rs` | The harness page: the details of a connection and the capabilities checked at connect (R-125). |
 | `crates/kapel-tui/src/pages/harness_new.rs` | The new connection page: the harnesses with their account counts; Enter adds an account (R-125). |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
@@ -397,6 +397,7 @@
 | `crates/kapel-tui/src/tree.rs` | The sessions of a project as a tree (R-126). |
 | `crates/kapel-winsandbox/src/attrs.rs` | The standard handles of a new process and the attribute list that names what it inherits and its job (R-077, R-133). |
 | `crates/kapel-winsandbox/src/cmdline.rs` | The command line and the environment block of a Windows process, built in plain Rust on every system (R-077, R-133). |
+| `crates/kapel-winsandbox/src/desktop.rs` | The private desktop of a step: a new desktop with its own access list, closed on drop (R-077, R-133). |
 | `crates/kapel-winsandbox/src/job.rs` | The Job Object of a step: closing it kills every process in it, and no process can break away (R-077, R-133). |
 | `crates/kapel-winsandbox/src/lib.rs` | Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133). |
 | `crates/kapel-winsandbox/src/sid.rs` | Windows security identifiers: owned, made from text or read from the process token, and written back as text. |
@@ -636,7 +637,7 @@
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
-| `crates/kapel/src/subdesk.rs` | The sub-center desk: starts a sub-center for the next scope of the queue and stops the ended ones (R-016, R-039). |
+| `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
 | `crates/kapel/src/suite.rs` | A listed suite as gate steps, one per part within the limit of the settings (R-071). |
 | `crates/kapel/src/suitelist.rs` | The test names that the list command of a gate step prints (R-071). |

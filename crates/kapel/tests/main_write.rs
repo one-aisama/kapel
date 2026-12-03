@@ -35,6 +35,7 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 const CLAUDE: &str = r#"#!/bin/sh
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    case "$PWD" in */U-1) ;; *) continue ;; esac
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","capabilities":[]}'
     case "$line" in
         *VERDICT*) answer='VERDICT: pass\nfine' ;;

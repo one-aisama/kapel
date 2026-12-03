@@ -199,11 +199,17 @@ pub fn build_with(
     let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
-        file,
+        mut file,
         plan,
         requirements,
         units,
     } = files;
+    // Every project has a center: without its own setting it takes the executor's (R-014, R-018).
+    let center = file
+        .roles
+        .center
+        .get_or_insert_with(|| file.roles.executor.clone())
+        .clone();
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
@@ -230,26 +236,23 @@ pub fn build_with(
     let host = Arc::new(Host::new()?);
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
-    let desk = file.roles.center.is_some().then(|| {
-        let parts = CenterParts {
-            repo: repo.clone(),
-            units: units.clone(),
-            project: file.clone(),
-            plan: plan.clone(),
-            requirements: requirements.clone(),
-            claude: claude.clone(),
-            host: host.clone(),
-            pin: pin.clone(),
-        };
-        CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
-    });
-    // The creation session of a new project is a center; without that role it takes the executor's setting.
-    let setting = file.roles.center.as_ref().unwrap_or(&file.roles.executor);
+    let desk_parts = CenterParts {
+        repo: repo.clone(),
+        units: units.clone(),
+        project: file.clone(),
+        plan: plan.clone(),
+        requirements: requirements.clone(),
+        claude: claude.clone(),
+        host: host.clone(),
+        pin: pin.clone(),
+    };
+    let desk = CenterDesk::new(desk_parts, u32::try_from(stop).unwrap_or(99));
+    // The creation session of a new project is a center.
     let creation = CreationParts {
         host: host.clone(),
         claude: claude.clone(),
-        model: setting.model.clone(),
-        effort: setting.effort,
+        model: center.model,
+        effort: center.effort,
         pin: pin.clone(),
     };
     let parts = HarnessParts {
@@ -292,10 +295,7 @@ pub fn build_with(
         limiter,
         assumed,
     });
-    feed = feed.with_rules(known);
-    if let Some(desk) = desk {
-        feed = feed.with_center(desk);
-    }
+    feed = feed.with_rules(known).with_center(desk);
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -352,6 +352,8 @@ fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
+    use kapel_model::UnitStatus;
+    use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -443,6 +445,53 @@ what = "w"
             "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
         core.record(kapel_wire::device::device_event("device_added", &id, card))?;
         assert!(build_driver(&mut core, options())?.places());
+        Ok(())
+    }
+
+    /// A stand-in claude: every message is answered with a rework decision.
+    const CENTER: &str = r#"#!/bin/sh
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    echo '{"type":"system","subtype":"init","session_id":"s","model":"model-a","capabilities":[]}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: rework\n{\"note\": \"again\"}"}'
+done
+"#;
+
+    #[test]
+    fn a_stuck_unit_of_a_project_without_a_center_role_is_answered_by_the_center() -> Outcome {
+        let (dir, repo) = sample("nocenter")?;
+        let claude = dir.0.join("claude");
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        assert!(sh.args(["-c", write, "sh", CENTER]).arg(&claude).status()?.success());
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: claude.to_string_lossy().into_owned(),
+        };
+        let mut driver = build_driver(&mut core, options)?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
+            kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let has = |core: &Core, kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !has(&core, "stuck_analysis") && Instant::now() < deadline {
+            driver.turn(&mut core);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let events = core.events_after(0);
+        assert!(
+            has(&core, "center_called") && has(&core, "stuck_analysis"),
+            "{events:#?}"
+        );
+        assert!(!has(&core, "inbox_item_added"), "{events:#?}");
         Ok(())
     }
 

@@ -127,7 +127,9 @@ fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
         waits[0].data.as_ref().ok_or("no data")?["reason"],
         WaitReason::Busy.label()
     );
-    assert!(of_kind(&core, "session_created").is_empty() && of_kind(&core, "run_started").is_empty());
+    // Only sub-centers, whose sessions have the role "center", start while the line is held.
+    let center = |e: &&Event| e.data.as_ref().is_some_and(|d| d["role"] == "center");
+    assert!(of_kind(&core, "session_created").iter().all(center) && of_kind(&core, "run_started").is_empty());
 
     // The load is gone: the driver is served again with a desk that measures none.
     drop(driver);
