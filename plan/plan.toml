@@ -22355,3 +22355,75 @@ files = ["crates/kapel-pages/src/attemptpage.rs", "crates/kapel-pages/src/backen
 size = 90
 check = "cargo test -p kapel-pages"
 what = """R-104: new module crates/kapel-pages/src/attemptpage.rs: the Attempt page of a unit from attemptfold plus the unit's runs (queued, running, finished, cancelled, with outcome) and status; an unknown unit or project is refused. Hook Query::ProjectAttempt into crates/kapel-pages/src/backend.rs with the project check. Test through the backend. Draft: branch unit/U-1620, crates/kapel-pages/src/attemptpage.rs and backend.rs; take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: review notes and the full shot list
+
+[[unit]]
+id = "U-1994"
+item = "P-038"
+title = "TUI mouse wheel on a window without rows to step over"
+deps = []
+files = ["crates/kapel-tui/src/mouse.rs"]
+size = 30
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/mouse.rs the wheel computes rows minus 1, which fails if an open window has no row to step over: make it do nothing then. Test. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+[[unit]]
+id = "U-1995"
+item = "P-038"
+title = "TUI new project name ignores keys with Ctrl"
+deps = []
+files = ["crates/kapel-tui/src/pages/newproject.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-142: on the name step of src/pages/newproject.rs a Ctrl combination with no global meaning adds the bare letter to the name: ignore keys with Ctrl or Alt. Tests for it, for the skip of a withdrawn device and for the hints of a step. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+[[unit]]
+id = "U-1996"
+item = "P-038"
+title = "TUI live devices that are not in the pool are not shown as online"
+deps = []
+files = ["crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/pages/connect.rs", "crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: in src/live/devices.rs only the state retired is told apart, so devices the link reports as checking or vanished show as online: carry their state and show it with its own locale text on the connect and device pages. Tests. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+[[unit]]
+id = "U-1997"
+item = "P-038"
+title = "TUI sessions journal says how a session ended"
+deps = []
+files = ["crates/kapel-tui/src/pages/sessions.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-126: the journal of src/pages/sessions.rs shows the generic done state although a finished session carries how it ended: show that text in the state column. Test. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+[[unit]]
+id = "U-1998"
+item = "P-038"
+title = "TUI sessions search draws the tree branches of the shown rows"
+deps = ["U-1997"]
+files = ["crates/kapel-tui/src/pages/sessions.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-126: in src/pages/sessions.rs the branch marks are worked out before a search filters the tree, so the last shown sibling can keep the mark of a following one: work them out for the shown rows. Test. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+[[unit]]
+id = "U-1999"
+item = "P-038"
+title = "TUI sample connection states and projects agree"
+deps = []
+files = ["crates/kapel-tui/src/sample/cardinfo.rs", "crates/kapel-tui/src/sample/harness.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-140: the sample card information and the sample connections disagree on the state of two connections and on which projects use a connection: make src/sample/cardinfo.rs follow src/sample/harness.rs. Test. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
+
+[[unit]]
+id = "U-2000"
+item = "P-038"
+title = "TUI shot option offers the whole shot list"
+deps = []
+files = ["crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/shotlist.rs", "locales/tui/common.ru.toml", "locales/tui/common.en.toml"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-129: src/cli.rs keeps its own short list of shots for --shot, while src/shotlist.rs holds the full list of the template: make --shot and --shot list use shotlist and drop the own list. Tests. A review note (R-051). Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names."""
