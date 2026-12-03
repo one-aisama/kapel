@@ -827,7 +827,8 @@ mod tests {
         assert_eq!(turn(), ("[]".to_string(), 0));
         let started = turn().0;
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#));
-        assert_eq!(turn(), ("[Ok([Idle])]".to_string(), 0));
+        // The one record is the item's new status after the start.
+        assert_eq!(turn(), ("[Ok([Idle])]".to_string(), 1));
         assert_eq!(turn(), ("[]".to_string(), 0));
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "usage_stop").count(), 1);
