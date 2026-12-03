@@ -17079,3 +17079,105 @@ files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/pagescreationssh.rs"
 size = 100
 check = "cargo test -p kapel"
 what = """R-142, R-005, R-010: HostLive implements creation_job for an ssh device: the folder check (windows check or linux listing), the building of the launch and the windows launcher upload (pagescreationssh::creation_launching_ssh on a copy of the events) run inside the job; the returned finish only does launch_recorded with the core locked (the launch spawns the local ssh client and does not wait for the device). This device keeps the synchronous way. Test through the served program with a stand-in ssh that blocks until released: while CreateProject for the ssh device waits, the core answers another client; after release the session is recorded; an unreachable device leaves the project created with creation_session_failed. Existing tests of the ssh creation keep passing."""
+
+# ---------- units added by a sub-center for item P-047: SC-81c: slow ssh work of the device desk off the core's turn; removal of unit folders
+
+[[unit]]
+id = "U-1493"
+item = "P-047"
+title = "Keyed background jobs for work that must not run in the core's turn"
+deps = []
+files = ["crates/kapel/src/offturn.rs", "crates/kapel/src/lib.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-010, R-072: new module crates/kapel/src/offturn.rs. Pending<T: Send + 'static> keeps at most one running job per string key: start(key, job: Box<dyn FnOnce() -> T + Send>) -> bool (false while one of that key runs; the job runs on its own thread), is_running(key), finished() -> Vec<(String, Option<T>)> returns and forgets the jobs that have ended, None for one that panicked; never blocks. Tests with jobs that wait on a channel: a blocked job is not in finished, a second start of its key is refused, after release its value arrives once, a panic gives None."""
+
+[[unit]]
+id = "U-1494"
+item = "P-047"
+title = "Sign of life probes over ssh run off the core's turn"
+deps = ["U-1493"]
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/src/fleet.rs", "crates/kapel/src/devdesk.rs", "crates/kapel/tests"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063, R-010: the trait Alive in crates/kapel/src/devbeat.rs gets job(&mut self, device) -> Option<Box<dyn FnOnce() -> bool + Send>> (default None: alive is asked in place, as stand-ins and the local device are). SshAlive gives a job for a configured ssh device, FleetAlive (fleet.rs) passes it on and gives none for local. Beater keeps an offturn::Pending: each tick it first records the heartbeat of every finished probe that succeeded (at the current now; a device unknown or changed meanwhile is simply what the pool says now), then starts the due ones, never two for one device. So that a restart does not declare a device lost before its first answer, a device whose first probe of this process is still running gets an in-memory sign of life if it is not vanished. Test: with a stand-in Alive whose job blocks on a channel, a tick returns while it runs, the answer is recorded on a later tick, no second probe starts meanwhile, and a device with an old last sign is not swept while its first probe runs. Adapt existing tests that relied on an ssh answer within one tick (tick until it arrives, with a time limit). If the desk (devdesk.rs) needs no change, leave it."""
+
+[[unit]]
+id = "U-1495"
+item = "P-047"
+title = "Load measurements over ssh run off the core's turn"
+deps = ["U-1494"]
+files = ["crates/kapel/src/devload.rs", "crates/kapel/tests"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-067, R-072, R-010: the trait Meter in crates/kapel/src/devload.rs gets job(&mut self, card) -> Option<Box<dyn FnOnce() -> Option<Load> + Send>> (default None: measure in place, as stand-ins and this machine are). Meters gives a job for a configured ssh device. LoadBeat keeps an offturn::Pending: each tick first applies the finished measurements of devices still in the pool (success: load stored and good; failure: full load, not good, as today), then starts the due ones, never two per device. While the first measurement of a device is running and it has no load, it counts as fully loaded (R-067: unknown free memory takes no new run) and is not shown as good. Test: a blocking stand-in job: tick returns, the device counts as full, the measured load arrives on a later tick. Adapt existing tests that relied on an ssh load within one tick (tick until it arrives, with a time limit)."""
+
+[[unit]]
+id = "U-1496"
+item = "P-047"
+title = "The check of a returned device runs off the core's turn"
+deps = ["U-1495"]
+files = ["crates/kapel/src/devreturn.rs", "crates/kapel/src/recheck.rs", "crates/kapel/src/devdesk.rs", "crates/kapel/tests"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063, R-010: the trait Recheck in crates/kapel/src/devreturn.rs gets job(&mut self, card) -> Option<Box<dyn FnOnce() -> Option<Result<Value, String>> + Send>> (default None: recheck in place). Rechecker (recheck.rs) gives a job for a configured ssh device. Returns keeps an offturn::Pending: bring_back starts the job for a vanished device that answered (never two per device) and, on a later round, journals the finished outcome exactly as today, but only if the device is still known and not retired and not already back in the pool; a result of a device the owner withdrew meanwhile is dropped. Note the pool is rebuilt from the journal every tick: look at how bring_back picks its devices, and apply a finished result even if the rebuilt pool shows the device vanished again. Test: blocking stand-in job: the round returns, a later round journals device_added and device_confirmed once; a retired device gets nothing. Adapt existing tests that relied on the outcome within one tick."""
+
+[[unit]]
+id = "U-1497"
+item = "P-047"
+title = "Served program keeps serving while its device desk waits for an ssh device"
+deps = ["U-1496"]
+files = ["crates/kapel/tests/device_slow.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-010, R-063, R-067: end-to-end test with the program's own desk (serve::with_ssh_desk or with_local_desk over a fleet, as tests/serve_fleet.rs and tests/ssh_confirm.rs do) and a stand-in ssh that blocks until a release file appears, then answers like a Linux device: driver turns return while the stand-in blocks (and a client of the served core is answered if the test serves it), no second probe or measurement of the device piles up, and after release the device's load or sign of life arrives and is acted on in a later turn. Fix product code only if the test shows a remaining ssh call of the desk inside the turn. Every wait has a time limit."""
+
+[[unit]]
+id = "U-1498"
+item = "P-047"
+title = "Which unit folders are due for removal, folded from the journal"
+deps = ["U-1497"]
+files = ["crates/kapel/src/unitgone.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077: new module crates/kapel/src/unitgone.rs. A pure fold due(events, project) -> the removals still to do: for every unit of the project whose latest status is merged or dropped (kapel_journal::state), that has no run still going and no session still open: one entry for this core (device 'local') and one for every other device named by a run or session event of that unit; an entry is left out when the journal holds unit_folders_removed of that unit and device later than the status event. Also the builder of that journal event (kind unit_folders_removed, who program, project, unit, device, data {folders: [plain folder names, no paths]}). Check which events carry both the unit and the device (run_started, session_created) and use those. Tests: merged and dropped are due, other statuses and a unit with a going run or open session are not, devices are found, a journaled removal drops its entry, a unit merged again after a removal is due again."""
+
+[[unit]]
+id = "U-1499"
+item = "P-047"
+title = "Removal of the folders of a unit on the core, review clones included"
+deps = ["U-1498"]
+files = ["crates/kapel/src/coreremove.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-015, R-057, R-077: new module crates/kapel/src/coreremove.rs. remove_unit_folders(units: &Path, unit) -> Result<Vec<String>, String> removes from the units folder the unit folder <unit>, its review clones review-<unit>-<number> (the rest after the second dash-joined unit name must be digits only, so another unit whose name starts the same is never touched) and then the base file <unit>.base (last, so a failed removal is retried with the folder still recognised); returns the removed names, empty when nothing was there. A unit name that is not one plain part (remoteclone::plain_name) is refused. An agent wrote in these folders: never run git or anything inside them, and do not follow symbolic links (a link is removed, its target stays). Tests for each of these."""
+
+[[unit]]
+id = "U-1500"
+item = "P-047"
+title = "Removal of the folders of a unit on an ssh device"
+deps = ["U-1499"]
+files = ["crates/kapel/src/remoteremove.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-015, R-077: new module crates/kapel/src/remoteremove.rs. remove_remote_unit(remote: &RemoteRepo, unit) -> Result<Vec<String>, String> removes on the device the unit folder, the bare judge repository <unit>.git and, on windows, the launcher files <unit>.<number>.cmd beside them (see remoteharness.rs), with a time limit; missing ones are success; returns the names that were there. Linux: one sh script through ssh with every path quoted (kapel_device::linux_script / quoting helpers already used by pagessshfolders.rs); windows: a PowerShell command with literal paths, refusing a root that cannot be quoted as pagescreationssh.rs does. Project and unit names must pass remoteclone::plain_name. Symbolic links are not followed out of the folder. An error never holds the address, user or key. Tests with a stand-in ssh: linux really removes in a temp folder, windows command text is checked, an unreachable device is an error, a bad name is refused without calling ssh."""
+
+[[unit]]
+id = "U-1501"
+item = "P-047"
+title = "Unit folder remover: runs the removals off the turn, journals them, retries"
+deps = ["U-1500"]
+files = ["crates/kapel/src/remover.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077, R-063, R-072: new module crates/kapel/src/remover.rs. Remover holds the units folder, the RemoteRepo of each configured ssh device of the project, and an offturn::Pending. tick(core, project, settings, now_secs): journals unit_folders_removed for each finished job that succeeded and removed something; for each entry of unitgone::due not running and not waiting for its retry, starts a job (coreremove for 'local', remoteremove for an ssh device; an entry of a device that is not configured is left alone). A success that found nothing is remembered in memory and journals nothing. A failure is printed to stderr once per changed reason and tried again after the new setting unit_folder_retry_secs (default 300, add it to crates/kapel-metrics/src/settings.rs with its comment and the settings test list). Never blocks. Tests (ticking until the job ends, with a time limit): a merged unit's core folders go and one event is journaled, an unreachable stand-in device is retried only after the setting and then journaled, nothing is repeated after a restart of the remover."""
+
+[[unit]]
+id = "U-1502"
+item = "P-047"
+title = "kapel serve removes the folders of merged and dropped units"
+deps = ["U-1501"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/unit_cleanup.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077, R-063: the driver gets with_remover (crates/kapel/src/drive.rs) and ticks it once each turn after the journal is open; serve.rs build_with gives every project driver a Remover over its units folder and the ssh devices of the local config that admit the project (the card in the journal gives the system, as fleet::fleet does; a pinned --device repository included). End-to-end test through serve::build_driver with a stand-in ssh: after a unit is merged (or dropped) in the journal, turns remove its folder, review clone and base file on the core and its folder on the device, both journaled; with the device unreachable the core is done at once, the turn is not held, and the device is done after it answers again and the retry time passed (set the setting low in the test)."""
