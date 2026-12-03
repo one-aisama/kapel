@@ -4,7 +4,7 @@ use crate::live::{Job, Live};
 use crate::{
     answer, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage, lifecycle, limits,
     mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage,
-    tree, tuisettings, usageaction,
+    tree, tuisettings, usageaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -17,6 +17,7 @@ use kapel_link::{
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
+use kapel_wire::centerplan::with_cuts;
 use kapel_wire::deviceplaces::places_set;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::systemword::systems_from_journal;
@@ -335,6 +336,14 @@ impl<L: Live> Pages for Backend<L> {
                 target,
                 reply,
             } => ownerword::give(core, project, kind, target, reply, now_ms()),
+            Action::WithdrawUnit { project, unit, reason } => {
+                let plan = live.plan(project);
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                let plan = with_cuts(&plan, core.events_after(0), project);
+                let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
+                live.left_queue(std::slice::from_ref(unit));
+                Ok(done)
+            }
         }
     }
 }
