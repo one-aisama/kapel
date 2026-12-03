@@ -45,13 +45,19 @@ pub fn machines(events: &[Recorded], served: Option<&str>, loads: &BTreeMap<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::devbeat::Alive;
+    #[cfg(unix)]
     use crate::devdesk::DeviceDesk;
+    #[cfg(unix)]
     use crate::devload::Meter;
+    #[cfg(unix)]
     use crate::serve::tests::sample;
+    #[cfg(unix)]
     use crate::serve::{ServeOptions, build_driver, pages};
     use kapel_core::core::Core;
     use kapel_device::DeviceId;
+    #[cfg(unix)]
     use kapel_link::{Page, Query};
     use kapel_runs::run::RunId;
     use kapel_wire::device::device_event;
@@ -84,8 +90,10 @@ mod tests {
     }
 
     /// Every device gives its sign of life.
+    #[cfg(unix)]
     struct Up;
 
+    #[cfg(unix)]
     impl Alive for Up {
         fn alive(&mut self, _device: &str) -> bool {
             true
@@ -93,8 +101,10 @@ mod tests {
     }
 
     /// A stand-in meter with the same load for every device.
+    #[cfg(unix)]
     struct Steady;
 
+    #[cfg(unix)]
     impl Meter for Steady {
         fn measure(&mut self, _card: &DeviceCard) -> Option<Load> {
             Some(Load {
@@ -105,6 +115,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_served_processes_page_shows_the_measured_load_after_a_turn() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pageloads")?;
