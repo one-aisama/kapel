@@ -23,6 +23,7 @@ use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::systemchecks::system_checks;
 
 use crate::gatecache::{self, GateInput};
+use crate::gatetests;
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::reviewjournal::accepted_hand_in;
 use crate::verdictfile;
@@ -43,8 +44,8 @@ pub struct ReviewCtx<'a> {
 /// and the flag that cancels the gate.
 pub type SpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>) -> JoinHandle<GateRun> + 'a;
 
-/// The commands of the steps the gate of a unit would run now.
-pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<String> + 'a;
+/// The name and command of each step the gate of a unit would run now.
+pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<(String, String)> + 'a;
 
 struct Pending {
     commit: String,
@@ -191,16 +192,18 @@ impl Pending {
                 None => {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     let events = core.events_after(0);
-                    let commands = commands(events, unit);
+                    let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
                     self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
                         self.thread = Some(spawn(events, unit, &self.commit, self.cancel.clone()));
+                        gatetests::planned(core, ctx, unit, &self.commit, &names);
                     }
                 }
                 Some(thread) if thread.is_finished() => {
                     let run = thread.join().map_err(|_| "the gate thread panicked")?;
+                    gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
                         return Ok(None);
@@ -324,7 +327,7 @@ fn failed(core: &mut Core, ctx: &ReviewCtx, unit: &str, reason: &str) -> Signal 
     Signal::NoHandIn { unit: unit.to_owned() }
 }
 
-fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Value) -> Event {
+pub(crate) fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Value) -> Event {
     Event {
         seq: 0,
         kind: kind.to_owned(),
@@ -348,7 +351,7 @@ fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Valu
 }
 
 /// A journal fault stays set in the core; the review goes on. False when the event is not recorded.
-fn record(core: &mut Core, event: Event) -> bool {
+pub(crate) fn record(core: &mut Core, event: Event) -> bool {
     let (kind, unit) = (event.kind.clone(), event.unit.clone());
     let written = core.record(event);
     if let Err(error) = &written {
@@ -940,7 +943,12 @@ mod tests {
             reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
             let mut signals = Vec::new();
             while signals.is_empty() {
-                signals = reviews.advance_reusing(&mut temp.1, &ctx, &|_, _| vec!["run test".into()], &mut spawn);
+                signals = reviews.advance_reusing(
+                    &mut temp.1,
+                    &ctx,
+                    &|_, _| vec![("test".into(), "run test".into())],
+                    &mut spawn,
+                );
                 std::thread::yield_now();
             }
             assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));

@@ -377,8 +377,10 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        let commands =
-            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        let commands = |events: &[Recorded], unit: &str| {
+            let steps = steps(parts, unit, events).into_iter();
+            steps.map(|s| (s.name, s.run)).collect()
+        };
         signals.extend(
             self.reviews
                 .advance_reusing(core, &ctx, &commands, &mut |events, unit, commit, cancel| {
