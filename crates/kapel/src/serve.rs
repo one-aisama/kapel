@@ -54,6 +54,9 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
         return Box::new(Backend::new(NoLive));
     };
     let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    if let Some(loads) = driver.measured_loads() {
+        live = live.with_loads(loads);
+    }
     if let Some(stops) = driver.stops() {
         live = live.with_stops(stops);
     }

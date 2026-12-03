@@ -2,9 +2,10 @@
 
 use crate::devcard::cards_from_events;
 use crate::runmirror::RunMirror;
-use kapel_device::DeviceCard;
+use kapel_device::{DeviceCard, Load};
 use kapel_journal::Recorded;
 use kapel_link::Machine;
+use std::collections::BTreeMap;
 
 /// The cards of the devices as the served project knows them.
 pub fn cards(events: &[Recorded], served: Option<&str>) -> Vec<DeviceCard> {
@@ -12,23 +13,28 @@ pub fn cards(events: &[Recorded], served: Option<&str>) -> Vec<DeviceCard> {
 }
 
 /// One machine for every device of the journal; a figure that nothing measures stays absent.
-pub fn machines(events: &[Recorded], served: Option<&str>) -> Vec<Machine> {
+pub fn machines(events: &[Recorded], served: Option<&str>, loads: &BTreeMap<String, Load>) -> Vec<Machine> {
     let cards = cards(events, served);
     let runs = served.map(|project| RunMirror::from_events(events, project).list);
     let machine = |row: kapel_link::DeviceRow| {
         let busy = runs
             .as_ref()
             .and_then(|list| u32::try_from(list.running_on(&row.id).len()).ok());
-        // The card of the local device holds placeholders.
+        // The short card of the local device holds placeholders.
         let card = cards
             .iter()
-            .find(|card| card.id.as_str() == row.id && row.id != "local");
+            .find(|card| card.id.as_str() == row.id && !(row.id == "local" && card.os_version == "local"));
+        let measured = card.zip(loads.get(&row.id));
+        let busy_percent = |(card, load): (&DeviceCard, &Load)| {
+            let percent = (u64::from(load.busy_cores) * 100).checked_div(u64::from(card.processor.cores))?;
+            u32::try_from(percent).ok()
+        };
         Machine {
             busy,
             places: None,
-            memory_used_mb: None,
+            memory_used_mb: measured.map(|(_, load)| load.used_memory_mib),
             memory_total_mb: card.map(|card| card.memory_mib),
-            cpu_percent: None,
+            cpu_percent: measured.and_then(busy_percent),
             name: row.id,
             state: row.state,
         }
@@ -39,8 +45,14 @@ pub fn machines(events: &[Recorded], served: Option<&str>) -> Vec<Machine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devbeat::Alive;
+    use crate::devdesk::DeviceDesk;
+    use crate::devload::Meter;
+    use crate::serve::tests::sample;
+    use crate::serve::{ServeOptions, build_driver, pages};
     use kapel_core::core::Core;
     use kapel_device::DeviceId;
+    use kapel_link::{Page, Query};
     use kapel_runs::run::RunId;
     use kapel_wire::device::device_event;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
@@ -60,7 +72,7 @@ mod tests {
         record_run_queued(&mut core, "demo", RunId(1), "U-1")?;
         record_run_started(&mut core, "demo", RunId(1), "U-1", "far")?;
         let events = core.events_after(0);
-        let found: Vec<_> = machines(events, Some("demo"))
+        let found: Vec<_> = machines(events, Some("demo"), &BTreeMap::new())
             .into_iter()
             .map(|m| (m.name, m.state, m.busy, m.memory_total_mb))
             .collect();
@@ -68,6 +80,71 @@ mod tests {
         assert_eq!(found, [row("far", 1, Some(4096)), row("local", 0, None)]);
         assert_eq!(cards(events, Some("demo")).len(), 2);
         std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    /// Every device gives its sign of life.
+    struct Up;
+
+    impl Alive for Up {
+        fn alive(&mut self, _device: &str) -> bool {
+            true
+        }
+    }
+
+    /// A stand-in meter with the same load for every device.
+    struct Steady;
+
+    impl Meter for Steady {
+        fn measure(&mut self, _card: &DeviceCard) -> Option<Load> {
+            Some(Load {
+                used_memory_mib: 1024,
+                busy_cores: 6,
+                sessions: 0,
+            })
+        }
+    }
+
+    #[test]
+    fn the_served_processes_page_shows_the_measured_load_after_a_turn() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pageloads")?;
+        // Without units the turn starts no session.
+        std::fs::write(repo.join("plan.toml"), "wave = 1\n")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "claude".into(),
+        };
+        let driver = build_driver(&mut core, options)?;
+        let far = json!({"os": "linux", "os_version": "1", "memory_mib": 4096, "cores": 8, "cpu_model": "cpu-x",
+            "programs": {}, "env_version": "1", "projects": ["demo"], "kind": "own"});
+        let local = DeviceId::new("local").map_err(|why| format!("{why:?}"))?;
+        let id = DeviceId::new("far").map_err(|why| format!("{why:?}"))?;
+        core.record(device_event("device_added", &id, far.clone()))?;
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        core.record(device_event("device_added", &local, json!({"os": "linux"})))?;
+        core.record(device_event("device_confirmed", &local, json!({})))?;
+        let desk = DeviceDesk::open(&mut core, "demo", Box::new(Up))?.with_meter(Box::new(Steady));
+        let mut driver = driver.with_desk(desk);
+        assert!(driver.turn(&mut core).iter().all(Result::is_ok));
+        let mut live = pages(Some(&driver));
+        let mut shown = |core: &mut Core| -> Result<Vec<_>, Box<dyn std::error::Error>> {
+            let page = live.page(core, &Query::Processes).map_err(|why| format!("{why:?}"))?;
+            let Page::Processes(processes) = page else {
+                return Err(format!("not the processes page: {page:?}").into());
+            };
+            let figures = processes.machines.into_iter();
+            Ok(figures
+                .map(|m| (m.name, m.memory_used_mb, m.memory_total_mb, m.cpu_percent))
+                .collect())
+        };
+        let measured = |name: &str| (name.to_string(), Some(1024), Some(4096), Some(75));
+        let short = ("local".to_string(), None, None, None);
+        assert_eq!(shown(&mut core)?, [measured("far"), short]);
+        // A full card of the local device gives its figures like any other.
+        core.record(device_event("device_added", &local, far))?;
+        assert_eq!(shown(&mut core)?, [measured("far"), measured("local")]);
         Ok(())
     }
 }

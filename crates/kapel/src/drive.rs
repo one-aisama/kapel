@@ -2,6 +2,7 @@
 
 use crate::cleaning::Cleaner;
 use crate::devdesk::{DeviceDesk, Verdict};
+use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::journalgate::JournalGate;
 use crate::ownerstops::OwnerStops;
@@ -320,6 +321,11 @@ impl Driver {
         }
         self.desk = Some(desk);
         self
+    }
+
+    /// The loads measured by the desk given to [`Driver::with_desk`], for the pages of the served core (R-120).
+    pub fn measured_loads(&self) -> Option<MeasuredLoads> {
+        self.desk.as_ref().map(DeviceDesk::measured_loads)
     }
 
     /// One round of the desk: whether it holds back the next start; a desk that fails holds back nothing.
