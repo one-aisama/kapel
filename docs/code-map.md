@@ -254,6 +254,7 @@
 | `crates/kapel-sessions/src/overview.rs` | The session overview: one row for every session, with its state group (R-139). |
 | `crates/kapel-sessions/src/params.rs` | Session parameters: effort, permissions, role variant, system reference (R-013). |
 | `crates/kapel-sessions/src/plantools.rs` | Kapel's plan, task and result tools of a session: it reads its plan and task and claims a result (R-005, R-015). |
+| `crates/kapel-sessions/src/pushguard.rs` | Push guard: reads from a command whether a git push in it may write the main branch (R-077). |
 | `crates/kapel-sessions/src/record.rs` | Session record: parameters, creation and resume by number (R-004, R-013). |
 | `crates/kapel-sessions/src/registry.rs` | Session registry folded from journal events: creation and listing, state survives a restart (R-003, R-004). |
 | `crates/kapel-sessions/src/rolemodel.rs` | Role models as a setting with a history of changes (R-013). |
