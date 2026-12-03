@@ -95,6 +95,7 @@ pub mod serve;
 mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
+mod silent;
 pub mod stepoutput;
 pub mod stop;
 mod subdesk;

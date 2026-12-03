@@ -644,6 +644,7 @@
 | `crates/kapel/src/sessionnotes.rs` | A note of a session's rule is journaled as an event of that session (R-006, R-015, R-093). |
 | `crates/kapel/src/sessionnumbers.rs` | One allocator of session numbers for the whole process: no number is given twice (R-060). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
+| `crates/kapel/src/silent.rs` | Breaks off the working sessions that went silent past the threshold of their project (R-101). |
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
