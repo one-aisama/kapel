@@ -22014,3 +22014,105 @@ files = ["crates/kapel-wire/src/centergap.rs", "crates/kapel-wire/src/centerrepl
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-016: before its DECISION line a center answer may hold lines RESEARCH: {"question":..,"relies_on":"<plan item or requirement id>"}; they are split off together with the gap lines, applied through the research record by the answer handling (a bad one refuses the answer), and the answer format text explains them. A sub-center answer with such a line goes to the center as before. Tests. Draft: the dropped unit's code is on branch unit/U-1744 (`git show unit/U-1744:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+# ---------- units added by a sub-center for item P-052: SC-90: R-006 owner items and review notes
+
+[[unit]]
+id = "U-1962"
+item = "P-052"
+title = "sessions: a request held for the owner leaves a note"
+deps = []
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """R-006. In kapel-sessions hardguard.rs the session rule adds the note owner_request {tool, class} when it holds a request open for the owner: class "security" for a decision of an ask rule of class security, class "question" for AskUserQuestion of a center session. Tests of both and that an allowed or denied request adds none."""
+
+[[unit]]
+id = "U-1963"
+item = "P-052"
+title = "serve: a held owner request is an inbox item"
+deps = ["U-1962"]
+files = ["crates/kapel/src/sessionnotes.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-006 (check: a security class request is an inbox item in Waiting for you; a center's question is the inbox item "center's question"). In crates/kapel sessionnotes.rs: on the note owner_request record an inbox item through kapel_wire::inbox (kind security_permission or center_question by the route of kapel_word, the session number in its id) so that it counts as an appeal to the owner; when that session's request is answered or the session ends, withdraw the item. Test with a stand-in session."""
+
+[[unit]]
+id = "U-1964"
+item = "P-052"
+title = "pages: an inbox item of a held session request is one row"
+deps = ["U-1963"]
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-006, R-139. In kapel-pages notices.rs: an open inbox item that belongs to a held session request is not listed beside the session row; the single row keeps the id session/<n> (answered as today, with the permission or question controls) and takes the item's title ("permission request of class security" or "center's question"). Test."""
+
+[[unit]]
+id = "U-1965"
+item = "P-052"
+title = "serve: the center's answer goes to the question, not to an older request"
+deps = ["U-1963"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessionnotes.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-006. Review note of U-1759: when the oldest open request of an executor session is not its question, the center's answer is silently not delivered. In crates/kapel host.rs and sessionnotes.rs deliver the answer to the open question request itself, or keep it until the question is the oldest request; a delivery that cannot happen is journaled. Test."""
+
+[[unit]]
+id = "U-1966"
+item = "P-052"
+title = "serve: a panicking rule answers a tool server message in its own form"
+deps = []
+files = ["crates/kapel/src/sessiontask.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Review note of U-1571. In crates/kapel sessiontask.rs the fallback of a panicking rule answers Incoming::McpMessage with a JSON-RPC error as Answer::Mcp, not with a permission denial (which is a rule mismatch). Test."""
+
+[[unit]]
+id = "U-1967"
+item = "P-052"
+title = "serve: ssh creation that drops the gift says so"
+deps = []
+files = ["crates/kapel/src/pagescreationssh.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-005. Review note of U-1755: in pagescreationssh.rs a session on a Windows device starts without the gift and without a record; note session_gift_skipped {session, reason} as remoteharness.rs does. Test."""
+
+[[unit]]
+id = "U-1968"
+item = "P-052"
+title = "wire: subagent role names are whole and flat"
+deps = []
+files = ["crates/kapel-wire/src/systemgift.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-002. Review note of U-1722: in systemgift.rs a utility whose location is exactly "agents/" gives no role, and a nested location gives a name without slashes (the last segment); two roles of one name are refused with an error. Tests, and a test that a hook with a blank body is not given."""
+
+[[unit]]
+id = "U-1969"
+item = "P-052"
+title = "wire: tests of the gift of a sub-center and of a refused start"
+deps = []
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-005. Review note of U-1578: test that the sub-center start hands the gift to the harness and that an error of system_gift refuses the start with a session_start_rejected event."""
+
+[[unit]]
+id = "U-1970"
+item = "P-052"
+title = "sessions: the code walk goes on past a broken entry"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """R-093. Review note of U-1802: in codetools.rs an error reading one entry's type or metadata skips that entry instead of ending the walk, and a code_map or code_search without matches says so. Tests."""
+
+[[unit]]
+id = "U-1971"
+item = "P-052"
+title = "serve: test that the journal shows calls of the code tools"
+deps = []
+files = ["crates/kapel/tests/session_code_calls.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-093 (check: the event journal shows calls to these tools). A test in crates/kapel with a stand-in claude whose turn has a tool_use of mcp__kapel__code_map: the served journal has a tool_call event with that name. If it does not, make it so."""
