@@ -1,6 +1,6 @@
 //! Plan file types (settings, items, units) and `parse_plan` from TOML text.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
@@ -8,7 +8,7 @@ pub enum PlanError {
 }
 
 /// How a unit was cut out of its item (R-036).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CutKind {
     #[default]
@@ -18,7 +18,7 @@ pub enum CutKind {
 }
 
 /// Numeric build settings (R-106).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub unit_size_limit: u32,
@@ -43,7 +43,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub title: String,
@@ -56,7 +56,7 @@ pub struct Item {
     pub view: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     pub id: String,
     pub item: String,
@@ -75,7 +75,7 @@ pub struct Unit {
     pub size_limit: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanFile {
     pub wave: u32,
     #[serde(default)]
@@ -131,6 +131,17 @@ unit = [
         );
         assert_eq!((u.cut, u.contract.as_deref()), (CutKind::Chained, Some("stub-x")));
         assert_eq!(p.units[2].cut, CutKind::Horizontal);
+    }
+
+    #[test]
+    fn serialized_plan_parses_back() {
+        let p = parse_plan(PLAN).unwrap_or_else(|e| panic!("{e:?}"));
+        let text = toml::to_string(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parse_plan(&text), Ok(p.clone()));
+        let json = serde_json::to_string(&p).unwrap_or_else(|e| panic!("{e}"));
+        let back: PlanFile = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(back, p);
+        assert!(json.contains("\"item\":[") && json.contains("\"unit\":["));
     }
 
     #[test]
