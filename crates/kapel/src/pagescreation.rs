@@ -27,12 +27,17 @@ pub struct CreationParts {
     pub pin: Option<Pin>,
 }
 
-/// Builds, without launching it, the start of the center session that creates the recorded project `new`.
+/// Builds, without launching it, the start of the creation session of `new` on this device.
 pub fn creation_start(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Started, String> {
     if new.device != "local" {
         return Err(format!("a creation session starts only here, not on {}", new.device));
     }
     ensure_folder(Path::new(&new.folder), false).map_err(|e| format!("{}: {e}", new.folder))?;
+    center_start(parts, events, new)
+}
+
+/// The start of the center session that creates the recorded project `new`, on whatever device it names.
+pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Started, String> {
     let mut recorded = events.iter().map(|r| r.event());
     let created = recorded.rfind(|e| e.kind == "project_created" && e.project == new.name);
     let seq = created.ok_or("the project is not created in the journal")?.seq;
@@ -67,7 +72,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
     let launch = started.launch(local_os(), center_rules()).map_err(|e| e.to_string())?;
     let record = started.record;
     let folder = Path::new(&record.folder);
-    parts.host.launch(Launching {
+    let launching = Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
@@ -78,8 +83,20 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
-    })?;
-    if let Err(error) = record_created(core, &record, &new.name) {
+    };
+    launch_recorded(parts, core, &new.name, launching)
+}
+
+/// Launches the session of `project` on the host and records it; one that cannot be recorded is closed.
+pub(crate) fn launch_recorded(
+    parts: &CreationParts,
+    core: &mut Core,
+    project: &str,
+    launching: Launching,
+) -> Result<SessionRecord, String> {
+    let record = launching.tag.record.clone();
+    parts.host.launch(launching)?;
+    if let Err(error) = record_created(core, &record, project) {
         parts.host.close(&record.number);
         return Err(format!(
             "the creation session is closed, it cannot be recorded: {error}"
