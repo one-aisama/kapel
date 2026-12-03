@@ -18834,7 +18834,7 @@ what = """R-033. Nothing calls the remark module of kapel-reqs. Add Action::Rema
 id = "U-1660"
 item = "P-050"
 title = "The structure page marks a plan item that carries the owner's view"
-deps = ["U-1659"]
+deps = ["U-2024"]
 files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs"]
 size = 60
 check = "cargo test --workspace"
@@ -22652,3 +22652,35 @@ files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel-wire/src/sessionexec.
 size = 85
 check = "cargo test -p kapel-wire -p kapel"
 what = """R-013, R-135, R-106. Executor and reviewer starts already take the unit's system and that system's model; the center and sub-center launches still take the project name and the project file's model. Rule for both: the system is kapel_project::projectsystem::current_system(project, events), else the project name (as ownersession.rs does); the model is kapel_wire::rolemodel::system_role_models(events, system).get(role) when set, else the project file's setting. (1) crates/kapel/src/centerlaunch.rs launch_center: use that system as SystemRef name (so the gift follows it) and ModelRole::Center's model. (2) crates/kapel-wire/src/sessionexec.rs launch_subcenter: tell the harness (unit_system and role_model, ModelRole::SubCenter) the current system and its model before self.requested; when the project has no system tell None for both. One compact test each: after a switch and a set role model the session is asked for under that system with that model; without them unchanged."""
+
+# ---------- cut of U-1659 by the center: over the size limit (168 added lines). U-1659 dropped; its draft is on unit/U-1659.
+
+[[unit]]
+id = "U-2022"
+item = "P-050"
+title = "A remark of the owner is recorded and becomes a plan item"
+deps = ["U-1929"]
+files = ["crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-033. New pages module remarkaction.rs with a public function remark(core, plan of the project, project, text): refuse a blank text and an unregistered project; in one journal batch record the event owner_remark (role owner; data id, text verbatim, version null) with id the next number of the project, and add the plan item with kapel_wire::owneritems::record_owner_item: base id remark-<id>, title the first line of the text cut to 80 characters, parent remark:<id>, view true, the plan's wave, author program. A refusal records nothing. Tests: the item is in the effective plan with that parent; kapel_reqs::remark::check_reject_without_parent refuses to reject it; a blank text records nothing. Draft: the dropped unit's code is on branch unit/U-1659 (`git show unit/U-1659:crates/kapel-pages/src/remarkaction.rs`); take only this part."""
+
+[[unit]]
+id = "U-2023"
+item = "P-050"
+title = "A remark may name the version it is about"
+deps = ["U-2022"]
+files = ["crates/kapel-pages/src/remarkaction.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-033. The remark function takes an optional version number: the item's parent is then version:<number> and the owner_remark data holds it; a version that the project's channels do not hold, or a bad number, is refused and records nothing. Tests for both. Draft: the dropped unit's code is on branch unit/U-1659 (`git show unit/U-1659:crates/kapel-pages/src/remarkaction.rs`); take only this part."""
+
+[[unit]]
+id = "U-2024"
+item = "P-050"
+title = "Owner action Remark reaches the pages and the structure page shows the item"
+deps = ["U-2023"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/remarkaction.rs"]
+size = 70
+check = "cargo test -p kapel-pages -p kapel-link"
+what = """R-033. Add Action::Remark { project, version, text } to the link (with the round-trip entry of the test), handle it in backend.rs act with the function of remarkaction.rs (the plan is the live plan, else the plan rebuilt from the journal, planrebuild::from_journal), and let the structure page show the effective plan (centerplan::with_cuts over the live plan). Test through Backend::act: the remark gives a part on the project structure page. Draft: the dropped unit's code is on branch unit/U-1659 (`git show unit/U-1659:crates/kapel-pages/src/remarkaction.rs`); take only this part."""
