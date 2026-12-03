@@ -7,22 +7,34 @@ use kapel_device::{DeviceCard, DeviceId, Pool, PoolState};
 use kapel_wire::device::device_event;
 use serde_json::{Value, json};
 
+use crate::offturn::Pending;
+
+/// A check that runs off the core's turn; it says what [`Recheck::recheck`] says.
+pub type RecheckJob = Box<dyn FnOnce() -> Option<Result<Value, String>> + Send>;
+
 /// The check performed on a device that answers again.
 pub trait Recheck {
     /// None: no answer. Ok: the check passed, with the card data of a `device_added` event.
     /// Err: the reason the card is not confirmed.
     fn recheck(&mut self, card: &DeviceCard) -> Option<Result<Value, String>>;
+
+    /// R-010: the same check as a job for its own thread; None: it is checked in place.
+    fn job(&mut self, _card: &DeviceCard) -> Option<RecheckJob> {
+        None
+    }
 }
 
 /// Remembers the last journaled reason of each rejected device, so it is not repeated.
 #[derive(Default)]
 pub struct Returns {
     rejected: BTreeMap<String, String>,
+    /// The running checks, at most one per device.
+    pending: Pending<Option<Result<Value, String>>>,
 }
 
 impl Returns {
-    /// R-062, R-063: rechecks every device of `vanished_before` that answered the probe (its state is
-    /// checking), journals the outcome and returns the devices taken back.
+    /// R-062, R-063: journals the checks that have ended and rechecks every device of `vanished_before`
+    /// that answered the probe (its state is checking); returns the devices taken back.
     pub fn bring_back(
         &mut self,
         core: &mut Core,
@@ -31,32 +43,58 @@ impl Returns {
         check: &mut dyn Recheck,
     ) -> Result<Vec<String>, CoreError> {
         let mut back = Vec::new();
+        for (name, ended) in self.pending.finished() {
+            let Ok(id) = DeviceId::new(name.as_str()) else {
+                continue;
+            };
+            // A rebuilt pool shows the device vanished until it answers again; a withdrawn one is dropped.
+            let out = matches!(pool.state(&id), Some(PoolState::Checking | PoolState::Vanished));
+            let Some(Some(outcome)) = ended else { continue };
+            if out && self.journal(core, &id, outcome)? {
+                back.push(name);
+            }
+        }
         for name in vanished_before {
             let Ok(id) = DeviceId::new(name.as_str()) else {
                 continue;
             };
-            if pool.state(&id) != Some(PoolState::Checking) {
+            let busy = back.contains(name) || self.pending.is_running(name);
+            if busy || pool.state(&id) != Some(PoolState::Checking) {
                 continue;
             }
             let Some(card) = pool.card(&id) else { continue };
-            match check.recheck(card) {
-                Some(Ok(data)) => {
-                    core.batch(|core| {
-                        core.record(device_event("device_added", &id, data))?;
-                        core.record(device_event("device_confirmed", &id, json!({})))?;
-                        Ok::<_, CoreError>(())
-                    })?;
-                    self.rejected.remove(name);
-                    back.push(name.clone());
-                }
-                Some(Err(reason)) if self.rejected.get(name) != Some(&reason) => {
-                    core.record(device_event("device_rejected", &id, json!({ "reason": reason })))?;
-                    self.rejected.insert(name.clone(), reason);
-                }
-                None | Some(Err(_)) => {}
+            if let Some(job) = check.job(card) {
+                // A thread that cannot start is tried again when the device answers next.
+                self.pending.start(name, job);
+            } else if let Some(outcome) = check.recheck(card)
+                && self.journal(core, &id, outcome)?
+            {
+                back.push(name.clone());
             }
         }
         Ok(back)
+    }
+
+    /// Journals the outcome of a check; true when the device is taken back.
+    fn journal(&mut self, core: &mut Core, id: &DeviceId, outcome: Result<Value, String>) -> Result<bool, CoreError> {
+        let name = id.as_str();
+        match outcome {
+            Ok(data) => {
+                core.batch(|core| {
+                    core.record(device_event("device_added", id, data))?;
+                    core.record(device_event("device_confirmed", id, json!({})))?;
+                    Ok::<_, CoreError>(())
+                })?;
+                self.rejected.remove(name);
+                return Ok(true);
+            }
+            Err(reason) if self.rejected.get(name) != Some(&reason) => {
+                core.record(device_event("device_rejected", id, json!({ "reason": reason })))?;
+                self.rejected.insert(name.to_owned(), reason);
+            }
+            Err(_) => {}
+        }
+        Ok(false)
     }
 }
 
@@ -67,6 +105,7 @@ mod tests {
     use kapel_device::vanish::heartbeat;
     use kapel_device::{Verdict, parse_devices};
     use kapel_wire::device::rebuild_pool;
+    use std::sync::mpsc;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -78,6 +117,57 @@ mod tests {
             self.1 += 1;
             self.0.clone()
         }
+    }
+
+    /// Its one job blocks until released; counts the jobs asked for.
+    struct Blocks(Option<mpsc::Receiver<()>>, usize);
+
+    impl Recheck for Blocks {
+        fn recheck(&mut self, _card: &DeviceCard) -> Option<Result<Value, String>> {
+            None
+        }
+
+        fn job(&mut self, card: &DeviceCard) -> Option<RecheckJob> {
+            self.1 += 1;
+            let (wait, data) = (self.0.take()?, card_data(card));
+            Some(Box::new(move || wait.recv().ok().map(|()| Ok(data))))
+        }
+    }
+
+    #[test]
+    fn a_blocked_check_is_journaled_on_a_later_round_unless_the_device_is_retired() -> R {
+        for retired in [false, true] {
+            let (mut core, mut pool, card) = setup(&format!("blocked-{retired}"), true)?;
+            let (release, wait) = mpsc::channel();
+            let mut check = Blocks(Some(wait), 0);
+            let (mut returns, ids) = (Returns::default(), ["a".to_owned()]);
+            for _ in 0..2 {
+                assert!(returns.bring_back(&mut core, &pool, &ids, &mut check)?.is_empty());
+            }
+            assert!(new_events(&core).is_empty());
+            assert_eq!(check.1, 1);
+            if retired {
+                pool.retire(&card.id).map_err(|e| format!("{e:?}"))?;
+            } else {
+                pool.restore(&card.id, PoolState::Vanished, 3)
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            release.send(())?;
+            while returns.pending.is_running("a") {
+                std::thread::yield_now();
+            }
+            for _ in 0..2 {
+                returns.bring_back(&mut core, &pool, &ids, &mut check)?;
+            }
+            let kinds: Vec<String> = new_events(&core).into_iter().map(|(kind, _)| kind).collect();
+            let expected: &[&str] = if retired {
+                &[]
+            } else {
+                &["device_added", "device_confirmed"]
+            };
+            assert_eq!(kinds, expected);
+        }
+        Ok(())
     }
 
     /// A journal and a live pool where device `a` vanished and, if `answered`, answered the probe.

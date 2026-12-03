@@ -94,7 +94,8 @@ impl DeviceDesk {
         self.measured.clone()
     }
 
-    /// R-062, R-063: every tick checks a vanished device that answers again and takes it back when it passes.
+    /// R-062, R-063: a vanished device that answers again is checked and taken back when it passes, on this tick or,
+    /// with a check that runs as a job, on a later one.
     pub fn with_recheck(mut self, check: Box<dyn Recheck + Send>) -> Self {
         self.recheck = Some((check, Returns::default()));
         self
@@ -224,7 +225,8 @@ impl DeviceDesk {
         pool.all_ids().into_iter().filter(gone).map(str::to_owned).collect()
     }
 
-    /// R-062, R-063: the devices of `vanished` that answered are checked; the round sees those taken back.
+    /// R-062, R-063: the devices of `vanished` that answered are checked and ended checks are journaled; the
+    /// round sees those taken back.
     fn take_back(&mut self, core: &mut Core, vanished: &[String]) -> Result<(), CoreError> {
         let Some((check, returns)) = &mut self.recheck else {
             return Ok(());

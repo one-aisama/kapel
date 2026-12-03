@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::devcheck::check_local_device;
 use crate::devjournal::card_data;
-use crate::devreturn::Recheck;
+use crate::devreturn::{Recheck, RecheckJob};
 use crate::localconfig::{local_config_text, local_pin};
 use crate::remoteconnect::judge;
 use crate::wire_devices::local_device_data;
@@ -30,16 +30,31 @@ impl Recheck for Rechecker {
             return Some(self.local());
         }
         let device = self.devices.iter().find(|device| device.id == card.id)?;
-        let probed = probe_over_ssh(&device.target, STEP).ok()?;
-        let now = card_from_probe(
-            device.id.clone(),
-            &probed,
-            &device.env_version,
-            &device.projects,
-            device.kind,
-        );
-        Some(against(card, &probed, &now, &self.config))
+        over_ssh(device, card, &self.config)
     }
+
+    /// R-010: an ssh device is probed off the core's turn.
+    fn job(&mut self, card: &DeviceCard) -> Option<RecheckJob> {
+        if card.id.as_str() == "local" {
+            return None;
+        }
+        let device = self.devices.iter().find(|device| device.id == card.id)?.clone();
+        let (card, config) = (card.clone(), self.config.clone());
+        Some(Box::new(move || over_ssh(&device, &card, &config)))
+    }
+}
+
+/// Probes the ssh device and judges it against its `recorded` card; None: no answer.
+fn over_ssh(device: &SshDevice, recorded: &DeviceCard, config: &str) -> Option<Result<Value, String>> {
+    let probed = probe_over_ssh(&device.target, STEP).ok()?;
+    let now = card_from_probe(
+        device.id.clone(),
+        &probed,
+        &device.env_version,
+        &device.projects,
+        device.kind,
+    );
+    Some(against(recorded, &probed, &now, config))
 }
 
 impl Rechecker {
