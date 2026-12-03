@@ -21626,3 +21626,15 @@ files = ["crates/kapel-wire/src/subcentercase.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-016: the answer of a sub-center is read with the center's answer parsing: rework and cut are applied with the sub-center's number as the session; withdraw, ask and any other variant, a refused or a failed answer are not applied: record subcenter_escalation (unit, cause = case seq, the sub-center's text) so that the case goes to the center. Tests. Draft: the dropped unit's code is on branch unit/U-1733 (`git show unit/U-1733:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: the Windows build of the kapel-claude tests is broken
+
+[[unit]]
+id = "U-1926"
+item = "P-017"
+title = "kapel-claude tests: the process helper compiles on Windows"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs"]
+size = 15
+check = "cargo test -p kapel-claude"
+what = """R-133. The Windows build of the kapel-claude tests fails: in crates/kapel-claude/tests/common/mod.rs the Windows alive(pid) uses sysinfo 0.40, where System::new() returns a Result (compile errors E0599 on refresh_processes_specifics and process). Handle the Result: a system object that cannot be made fails the test loudly, never reads as 'not alive'. No other change. The Linux gate does not compile this code, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh clippy -p kapel-claude --all-targets -- -D warnings' and 'wincheck.sh test -p kapel-claude'; both must pass (exit 78 means busy: try again)."""
