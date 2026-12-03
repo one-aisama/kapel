@@ -18,7 +18,7 @@ use kapel_runs::run::Requirements;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{NewSession, Notes, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
 use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, SessionGift, brief_of, gift_args};
-use kapel_sessions::{center_rules, executor_rules, reviewer_rules};
+use kapel_sessions::{center_rules, executor_rules, guard_main, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -292,7 +292,7 @@ impl LocalHarness {
             program: "sh".into(),
             args: claude_args(record, &parts.claude, folder, flags),
             hooks: launch.hooks,
-            rule: launch.rule,
+            rule: guard_main(parts.project.main_branch.clone(), launch.rule),
             prompt: started.prompt.clone(),
             pin: parts.pin.clone(),
             notes,
