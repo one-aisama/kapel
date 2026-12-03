@@ -9,6 +9,7 @@ pub mod centeranswer;
 pub mod centerapply;
 pub mod centerask;
 pub mod centercase;
+pub mod centercompose;
 pub mod centercutapply;
 pub mod centerfacts;
 pub mod centergap;
