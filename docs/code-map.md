@@ -306,7 +306,7 @@
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
-| `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the active sessions of the link as session rows (R-126). |
+| `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | The Information tab of the project card: folders, repository, connections, use and totals (R-127). |
