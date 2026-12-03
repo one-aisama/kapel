@@ -17,7 +17,7 @@ use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Folders, Machine, NewProject};
-use kapel_pages::live::{Job, Live};
+use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_plan::PlanFile;
 use kapel_project::projectfolders::project_folders;
 use kapel_sessions::{OwnerReply, Registry};
@@ -214,21 +214,31 @@ impl Live for HostLive {
     }
 
     fn start_creation_session(&mut self, core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
+        if let Some(job) = self.creation_job(core.events_after(0), new) {
+            return job()(core);
+        }
         let Some(parts) = &self.creation else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
-        let started = match self.ssh_device(&new.device) {
-            Some(far) => {
-                let cards = pagesdevices::cards(core.events_after(0), self.served_name());
-                let card = cards.iter().find(|card| card.id == far.id);
-                let os = card.map_or(Os::Linux, |card| card.os);
-                let launching = creation_launching_ssh(parts, core.events_after(0), new, far, os)?;
-                launch_recorded(parts, core, &new.name, launching)
-            }
-            // It refuses every device but this one.
-            None => launch_creation(parts, core, new),
-        };
-        started.map(drop).map_err(Refusal::Refused)
+        // It refuses every device but this one.
+        launch_creation(parts, core, new).map(drop).map_err(Refusal::Refused)
+    }
+
+    /// Only an ssh device has a job: all that waits for the device is done in it, the end only launches and records.
+    fn creation_job(&mut self, events: &[Recorded], new: &NewProject) -> Option<Job<CreationEnd>> {
+        let parts = self.creation.clone()?;
+        let far = self.ssh_device(&new.device)?.clone();
+        let cards = pagesdevices::cards(events, self.served_name());
+        let card = cards.iter().find(|card| card.id == far.id);
+        let os = card.map_or(Os::Linux, |card| card.os);
+        let (events, new) = (events.to_vec(), new.clone());
+        Some(Box::new(move || {
+            let launching = creation_launching_ssh(&parts, &events, &new, &far, os);
+            Box::new(move |core: &mut Core| {
+                let started = launch_recorded(&parts, core, &new.name, launching?);
+                started.map(drop).map_err(Refusal::Refused)
+            })
+        }))
     }
 
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
