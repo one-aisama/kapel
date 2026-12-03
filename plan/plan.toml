@@ -19718,7 +19718,7 @@ what = """R-016: before its DECISION line a center answer may also hold lines RE
 id = "U-1745"
 item = "P-057"
 title = "serve runs research sub-sessions"
-deps = ["U-1744", "U-1735"]
+deps = ["U-1961", "U-1735"]
 files = ["crates/kapel/src/researchdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -21992,3 +21992,25 @@ files = ["crates/kapel/src/mergejob.rs"]
 size = 60
 check = "cargo test -p kapel mergejob"
 what = """Requirements R-074, R-051 (review note of U-1516). In crates/kapel/src/mergejob.rs the merge thread sets MergeAsk prepared to None when the preparation ends in a conflict or an error, so that no merge is stacked on it. No test covers that. Add tests in mergejob.rs tests on a real repository: a unit branch that conflicts with main leaves prepared set to None; a preparation that fails (for example the merge folder already exists) leaves prepared set to None. If a test shows that an error path leaves the value unset, set it to None there. No other product change."""
+
+# ---------- cut of U-1744 by the center: over the size limit (about 218 added lines, limit 150). U-1744 dropped; its draft is on unit/U-1744.
+
+[[unit]]
+id = "U-1960"
+item = "P-057"
+title = "the record of asked researches"
+deps = ["U-1743"]
+files = ["crates/kapel-wire/src/research.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: new module research: a research has a question and the plan item or requirement it relies on (an item of the plan view or a requirement id); record research_asked authored by the center, refusing an unknown relies_on and skipping an identical repeat; give the asked researches not yet started; record research_started (session, relies_on) and research_report (session, relies_on, text). Tests. Draft: the dropped unit's code is on branch unit/U-1744 (`git show unit/U-1744:<path>`); take only this part, which already passed its tests there. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+[[unit]]
+id = "U-1961"
+item = "P-057"
+title = "research lines in a center answer"
+deps = ["U-1960"]
+files = ["crates/kapel-wire/src/centergap.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-016: before its DECISION line a center answer may hold lines RESEARCH: {"question":..,"relies_on":"<plan item or requirement id>"}; they are split off together with the gap lines, applied through the research record by the answer handling (a bad one refuses the answer), and the answer format text explains them. A sub-center answer with such a line goes to the center as before. Tests. Draft: the dropped unit's code is on branch unit/U-1744 (`git show unit/U-1744:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
