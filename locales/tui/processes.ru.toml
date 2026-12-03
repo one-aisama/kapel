@@ -1,1 +1,13 @@
 # TUI texts of the area `processes` (Russian).
+crumb = "Процессы"
+head_machines = "Машины"
+col_machine = "машина"
+col_places = "места"
+col_memory = "память"
+col_processor = "ЦП"
+col_state = "состояние"
+memory = "{used} / {total} ГБ"
+state_busy = "занята"
+state_free = "свободна"
+state_withdrawn = "выведена"
+hint_close = "закрыть"

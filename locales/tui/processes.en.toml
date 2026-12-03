@@ -1,1 +1,13 @@
 # TUI texts of the area `processes` (English).
+crumb = "Processes"
+head_machines = "Machines"
+col_machine = "machine"
+col_places = "places"
+col_memory = "memory"
+col_processor = "CPU"
+col_state = "state"
+memory = "{used} / {total} GB"
+state_busy = "busy"
+state_free = "free"
+state_withdrawn = "withdrawn"
+hint_close = "close"
