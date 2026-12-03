@@ -6,12 +6,14 @@ use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
 use crate::placer::lacks;
 use crate::remoteclone::{RemoteRepo, create};
+use crate::remoteenv;
 use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
 use crate::unitdirs;
 use kapel_device::Os;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
+use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
 use kapel_sessions::{
     Notes, PlanTools, SessionBrief, SessionExtras, SessionGift, Started, WorkerRequest, brief_of, executor_rules,
@@ -82,7 +84,7 @@ impl Harness for RemoteHarness {
         if started.record.role == Role::Center {
             return self.local.launch(started);
         }
-        let launched = launch_remote(&mut self.local, &self.remote, started);
+        let launched = launch_remote(&mut self.local, &self.remote, started, None);
         // A gift serves one launch: a refused one forgets it too.
         self.local.take_gift();
         launched
@@ -91,11 +93,13 @@ impl Harness for RemoteHarness {
 
 /// An executor's folder is made on the device, or reused for a rework; a reviewer starts in a clone on the core.
 /// The turn does the local work only: the ssh work prepares the session off it, and its failure ends the session
-/// before its result (R-010, R-064).
+/// before its result (R-010, R-064). With `package` the preparation first installs that project's environment
+/// package on the device (R-083).
 pub(crate) fn launch_remote(
     local: &mut LocalHarness,
     remote: &Arc<RemoteRepo>,
     started: &Started,
+    package: Option<LocalProject>,
 ) -> Result<(), String> {
     let record = &started.record;
     let unit = local.take_asked(&record.number)?;
@@ -152,6 +156,9 @@ pub(crate) fn launch_remote(
     let (job_remote, job_unit) = (Arc::clone(remote), unit.clone());
     let (repo, units, claude) = (parts.repo.clone(), parts.units.clone(), parts.claude.clone());
     let prepare = Box::new(move || {
+        if let Some(project) = package {
+            remoteenv::ensure(&job_remote, &project)?;
+        }
         prepare_folder(&job_remote, &repo, &units, &job_unit, tip)?;
         let target = &job_remote.device.target;
         match launcher {
