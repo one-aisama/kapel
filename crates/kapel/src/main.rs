@@ -10,6 +10,8 @@ use kapel::stop::stop;
 use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
+#[cfg(unix)]
+use kapel_core::peer::MARKER;
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
@@ -224,6 +226,31 @@ fn serve_core(
     serve_loop(core, socket, stop, TURN, driver, pages).map_err(|e| e.to_string())
 }
 
+/// Gives this process `KAPEL_CORE=<own process id>`, so every process it starts later carries the mark (R-021).
+/// Setting the own environment is unsafe in this edition: the program replaces itself instead and keeps its id.
+/// Must run before any thread starts; an error means the mark could not be set.
+#[cfg(unix)]
+fn mark_core() -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let own = std::process::id().to_string();
+    if std::env::var_os(MARKER).is_some_and(|value| *value == *own) {
+        return Ok(());
+    }
+    let mut args = std::env::args_os();
+    let mut marked = std::process::Command::new(std::env::current_exe()?);
+    if let Some(name) = args.next() {
+        marked.arg0(name);
+    }
+    // `exec` returns only when it failed.
+    Err(marked.args(args).env(MARKER, own).exec())
+}
+
+/// Only Linux checks who is at the other end of the socket: other systems need no mark.
+#[cfg(not(unix))]
+fn mark_core() -> std::io::Result<()> {
+    Ok(())
+}
+
 /// Makes sure a core answers on `socket`, starting a detached one if none does; exit code 1 when it cannot.
 fn start(journal: &Path, socket: &Path) -> i32 {
     if UnixStream::connect(socket).is_ok() {
@@ -327,7 +354,10 @@ fn main() {
         } => match (journal.or(default_journal), socket.or(default_socket)) {
             (Some(journal), Some(socket)) => {
                 let build = project.map(|dir| -> DriverBuilder { Box::new(|core| local_driver(core, dir, device)) });
-                serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build).map_or_else(
+                let marked = mark_core().map_err(|e| format!("cannot mark the process: {e}"));
+                let served =
+                    marked.and_then(|()| serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), build));
+                served.map_or_else(
                     |e| {
                         eprintln!("kapel serve: {e}");
                         1
