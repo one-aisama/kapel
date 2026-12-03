@@ -1,6 +1,6 @@
 //! Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use kapel_device::card::DeviceId;
@@ -10,12 +10,22 @@ use kapel_device::sshconfig::SshDevice;
 use kapel_device::sshprobe::probe_over_ssh;
 use kapel_device::vanish::heartbeat;
 
+use crate::offturn::Pending;
+
 /// The longest one probe step may take.
 const STEP: Duration = Duration::from_secs(60);
+
+/// A probe that takes its time, to be run off the core's turn; true when the device answered.
+pub type Probe = Box<dyn FnOnce() -> bool + Send>;
 
 /// Tells whether a device answers.
 pub trait Alive {
     fn alive(&mut self, device: &str) -> bool;
+
+    /// The probe of `device` as a job (R-010); without one, `alive` is asked in place.
+    fn job(&mut self, _device: &str) -> Option<Probe> {
+        None
+    }
 }
 
 /// Only the local device is alive.
@@ -27,7 +37,7 @@ impl Alive for LocalAlive {
     }
 }
 
-/// Probes ssh devices; the key, the user and the address never leave this function.
+/// Probes ssh devices; the key, the user and the address never leave the probe.
 pub struct SshAlive {
     pub devices: Vec<SshDevice>,
 }
@@ -37,18 +47,34 @@ impl Alive for SshAlive {
         let found = self.devices.iter().find(|known| known.id.as_str() == device);
         found.is_some_and(|known| probe_over_ssh(&known.target, STEP).is_ok())
     }
+
+    fn job(&mut self, device: &str) -> Option<Probe> {
+        let found = self.devices.iter().find(|known| known.id.as_str() == device)?;
+        let target = found.target.clone();
+        Some(Box::new(move || probe_over_ssh(&target, STEP).is_ok()))
+    }
 }
 
 /// Remembers when each device was probed last, so a probe is not made more often than due.
 #[derive(Default)]
 pub struct Beater {
     last_probe: BTreeMap<String, u64>,
+    pending: Pending<bool>,
+    /// The devices whose first probe of this process is still running.
+    unanswered: BTreeSet<String>,
 }
 
 impl Beater {
-    /// Probes every pool device whose probe is due, whatever its state, and records its sign of
-    /// life; a silent one is left alone.
+    /// Records the sign of life of every ended probe that succeeded, then probes every pool device
+    /// whose probe is due, whatever its state; a silent one is left alone. A device that is not
+    /// vanished counts as alive until its first probe ends, so that a restart loses no device.
     pub fn tick(&mut self, pool: &mut Pool, alive: &mut dyn Alive, now: u64, interval_secs: u64) {
+        for (id, answer) in self.pending.finished() {
+            self.unanswered.remove(&id);
+            if answer == Some(true) {
+                record(pool, &id, now);
+            }
+        }
         let ids: Vec<String> = pool.all_ids().into_iter().map(String::from).collect();
         for id in ids {
             let due = self
@@ -58,23 +84,33 @@ impl Beater {
             let Ok(device) = DeviceId::new(id.as_str()) else {
                 continue;
             };
-            let Some(state) = pool.state(&device) else { continue };
-            if !due {
-                continue;
+            if due && !self.pending.is_running(&id) {
+                let first = self.last_probe.insert(id.clone(), now).is_none();
+                if let Some(job) = alive.job(&id) {
+                    if self.pending.start(&id, job) && first {
+                        self.unanswered.insert(id.clone());
+                    }
+                } else if alive.alive(&id) {
+                    record(pool, &id, now);
+                }
             }
-            self.last_probe.insert(id.clone(), now);
-            if !alive.alive(&id) {
-                continue;
+            if self.unanswered.contains(&id) && pool.state(&device) != Some(PoolState::Vanished) {
+                record(pool, &id, now);
             }
-            let _ = match state {
-                PoolState::Retired => heartbeat_withdrawn(pool, &device, now),
-                _ => heartbeat(pool, &device, now),
-            };
         }
     }
 }
 
-/// One round without an interval: every device is probed.
+/// A sign of life of the device, as the pool says it is now; an unknown one is left alone.
+fn record(pool: &mut Pool, id: &str, now: u64) {
+    let Ok(device) = DeviceId::new(id) else { return };
+    let _unknown = match pool.state(&device) {
+        Some(PoolState::Retired) => heartbeat_withdrawn(pool, &device, now),
+        _ => heartbeat(pool, &device, now),
+    };
+}
+
+/// One round without an interval: every device is probed; the answer of a job is not waited for.
 pub fn beat(pool: &mut Pool, alive: &mut dyn Alive, now: u64) {
     Beater::default().tick(pool, alive, now, 0);
 }
@@ -83,6 +119,9 @@ pub fn beat(pool: &mut Pool, alive: &mut dyn Alive, now: u64) {
 mod tests {
     use super::*;
     use kapel_device::card::parse_devices;
+    use kapel_device::vanish::sweep;
+    use std::sync::mpsc;
+    use std::time::Instant;
 
     struct Answers(Vec<&'static str>);
 
@@ -108,6 +147,41 @@ mod tests {
             other => pool.restore(&device, other, 1).unwrap(),
         }
         (pool, device)
+    }
+
+    /// Gives one job, which answers what the channel sends; counts the jobs asked for.
+    struct Blocks(Option<mpsc::Receiver<bool>>, u32);
+
+    impl Alive for Blocks {
+        fn alive(&mut self, _device: &str) -> bool {
+            false
+        }
+
+        fn job(&mut self, _device: &str) -> Option<Probe> {
+            self.1 += 1;
+            let wait = self.0.take()?;
+            Some(Box::new(move || wait.recv().unwrap_or(false)))
+        }
+    }
+
+    #[test]
+    fn a_running_probe_blocks_no_tick_and_its_answer_is_recorded_later() {
+        let (mut pool, id) = pool_with("a", PoolState::InPool);
+        let (release, wait) = mpsc::channel();
+        let mut alive = Blocks(Some(wait), 0);
+        let mut beater = Beater::default();
+        for now in [1000, 2000] {
+            beater.tick(&mut pool, &mut alive, now, 10);
+            assert!(sweep(&mut pool, now, 60).is_empty());
+        }
+        assert_eq!((alive.1, pool.last_seen(&id)), (1, Some(2000)));
+        assert!(release.send(true).is_ok());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while beater.pending.is_running("a") && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        beater.tick(&mut pool, &mut alive, 3000, u64::MAX);
+        assert_eq!((alive.1, pool.last_seen(&id)), (1, Some(3000)));
     }
 
     #[test]

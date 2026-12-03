@@ -6,7 +6,7 @@ use std::sync::Arc;
 use kapel_device::parse_ssh_devices;
 use kapel_journal::Recorded;
 
-use crate::devbeat::{Alive, LocalAlive, SshAlive};
+use crate::devbeat::{Alive, LocalAlive, Probe, SshAlive};
 use crate::devcard::cards_from_events;
 use crate::remoteclone::RemoteRepo;
 
@@ -57,6 +57,10 @@ impl Alive for FleetAlive {
         } else {
             self.ssh.alive(device)
         }
+    }
+
+    fn job(&mut self, device: &str) -> Option<Probe> {
+        if device == "local" { None } else { self.ssh.job(device) }
     }
 }
 
