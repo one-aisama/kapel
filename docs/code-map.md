@@ -559,6 +559,7 @@
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |
+| `crates/kapel/src/hostprep.rs` | A session prepared off the turn before its start, one preparation per device at a time (R-010). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |
