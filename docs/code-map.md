@@ -485,6 +485,7 @@
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
 | `crates/kapel-wire/src/refusals.rs` | Journal record of a unit rejected by the give-out check, with the conditions named (R-037). |
 | `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
+| `crates/kapel-wire/src/research.rs` | Researches the center asks for: asked, started and reported (R-016). |
 | `crates/kapel-wire/src/reviewfacts.rs` | The reviewer facts of a unit's commit, taken only from the journal, make the review verdict (R-057). |
 | `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal, also per system (R-013, R-106). |
 | `crates/kapel-wire/src/rollbackbranch.rs` | The revert branch of a rolled-back version: one commit on the main tip that takes the bad change back (R-082). |
