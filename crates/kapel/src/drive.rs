@@ -464,6 +464,9 @@ impl Driver {
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        if let Err(e) = kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
+            eprintln!("kapel serve: an item status is not recorded: {e}");
+        }
         let seen = |core: &Core| Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         if !held && self.unchanged != seen(core) {
             let next = step(core, &ctx, executor, reading, Signal::Next);
