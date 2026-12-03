@@ -14,13 +14,15 @@ use kapel_core::core::Core;
 use kapel_core::pages::Pages;
 use kapel_core::server::serve_pages;
 use kapel_device::SshDevice;
-use kapel_journal::Event;
+use kapel_journal::{Event, State};
 use kapel_metrics::settings::Settings;
-use kapel_plan::{PlanFile, UsageReading};
+use kapel_model::UnitStatus;
+use kapel_plan::{PlanFile, UsageDecision, UsageReading};
+use kapel_project::archiveeffects::gives_out;
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
-use kapel_wire::linestart::Executor;
+use kapel_wire::linestart::{Executor, LineStart, open_run, start_waiting};
 use kapel_wire::pick::LoopContext;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
@@ -466,6 +468,10 @@ impl Driver {
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
+            let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
+            results.push(waiting);
+        }
         if let Err(e) = kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
             eprintln!("kapel serve: an item status is not recorded: {e}");
         }
@@ -491,6 +497,46 @@ impl Driver {
     }
 }
 
+/// R-066, R-067: starts the first run the desk can place whose unit is still running, at most one; none at the
+/// usage stop (R-039), in an archived project (R-134) or while the environment check withholds (R-083).
+fn start_first(
+    desk: &mut DeviceDesk,
+    env: Option<&mut EnvGate>,
+    core: &mut Core,
+    ctx: &LoopContext,
+    executor: &mut dyn Executor,
+    reading: UsageReading,
+) -> Result<Vec<StepOutcome>, LoopError> {
+    let stop = ctx.settings.get("usage_stop_percent").unwrap_or(99);
+    let usage = kapel_plan::decide(reading, u32::try_from(stop).unwrap_or(u32::MAX));
+    if usage == UsageDecision::Stop || !gives_out(ctx.project, core.events_after(0)) {
+        return Ok(Vec::new());
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    // The signals of this turn may have closed runs, as the lines lost with a device.
+    desk.mirror.follow(core, &desk.pool.pool)?;
+    let startable = desk.startable(core, ctx.settings, now.as_secs())?;
+    let state = State::from_events(core.events_after(0));
+    let idle = |unit: &str| {
+        let running = state.status_in(ctx.project, unit) == Some(UnitStatus::Running);
+        running && open_run(core.events_after(0), ctx.project, unit).is_none()
+    };
+    let Some((run, unit)) = startable.into_iter().find(|(_, unit)| idle(unit)) else {
+        return Ok(Vec::new());
+    };
+    if !env.map_or(ctx.inputs.env_version_checked, |env| env.pass(core, ctx.project)) {
+        return Ok(Vec::new());
+    }
+    Ok(vec![match start_waiting(core, ctx.project, executor, &unit, run)? {
+        LineStart::Started(run) => {
+            desk.started(core, run)?;
+            StepOutcome::Started { unit, run }
+        }
+        LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
+        LineStart::Waiting(run) => StepOutcome::Waiting { unit, run },
+    }])
+}
+
 fn last_seq(core: &Core) -> u64 {
     core.events_after(0).last().map_or(0, |r| r.event().seq)
 }
@@ -511,10 +557,10 @@ mod tests {
     use kapel_core::pages::NoPages;
     use kapel_device::DeviceId;
     use kapel_device::fit::Load;
-    use kapel_runs::run::{Requirements, RunId};
+    use kapel_runs::run::{Os, Requirements, RunId, RunKind};
     use kapel_wire::device::device_event;
     use kapel_wire::linestart::ExecutorStart;
-    use kapel_wire::runevents::record_run_queued;
+    use kapel_wire::runevents::{record_run_queued, record_run_queued_with};
     use std::collections::VecDeque;
     use std::sync::atomic::Ordering;
     use std::time::Instant;
@@ -801,6 +847,64 @@ mod tests {
             assert_eq!(placer.can_take("demo", &Requirements::default()), !busy);
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn waiting_runs_start_one_per_turn_when_a_device_fits_and_hold_back_no_new_line() {
+        let dir = crate::testdir::TestDir::new("kapel-drive", "waiting").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let join = |core: &mut Core, name: &str, os: &str| {
+            let id = DeviceId::new(name).unwrap();
+            let card = serde_json::json!({
+                "os": os, "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+                "programs": {"git": "2"}, "env_version": "1", "projects": ["demo"], "kind": "own",
+            });
+            core.record(device_event("device_added", &id, card)).unwrap();
+            core.record(device_event("device_confirmed", &id, serde_json::json!({})))
+                .unwrap();
+        };
+        join(&mut core, "lin", "linux");
+        let windows = Requirements {
+            os: Some(Os::Windows),
+            ..Requirements::default()
+        };
+        // The unit of run 1 is not running.
+        for (run, unit) in [(1, "U-7"), (2, "U-9"), (3, "U-8")] {
+            if unit != "U-7" {
+                let mut status = crate::recover::program_event("demo", "status", Some(unit));
+                status.data = Some(serde_json::json!({"status": "running"}));
+                core.record(status).unwrap();
+            }
+            record_run_queued_with(&mut core, "demo", RunId(run), unit, RunKind::Short, &windows).unwrap();
+        }
+        let desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 4].into())),
+        );
+        let mut driver = driver.with_desk(desk);
+        let mut turn = |core: &mut Core| format!("{:?}", driver.turn(core));
+        let first = turn(&mut core);
+        assert!(first.contains(r#"Started { unit: "U-1""#), "{first}");
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 3);
+        join(&mut core, "win", "windows");
+        let second = turn(&mut core);
+        assert!(second.contains(r#"Started { unit: "U-9", run: RunId(2)"#), "{second}");
+        let third = turn(&mut core);
+        assert!(third.contains(r#"Started { unit: "U-8", run: RunId(3)"#), "{third}");
+        // Only the question of the run that did not start is left.
+        let left = waiting_from_events(core.events_after(0));
+        assert_eq!((left.len(), left[0].id.as_str()), (1, "device-for-run-1"));
     }
 
     #[test]
