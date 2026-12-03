@@ -88,3 +88,54 @@ pub fn desk_alive(driver: &Driver) -> Box<dyn Alive + Send> {
         ssh: SshAlive { devices },
     })
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::remoteclone::tests::Fixture;
+    use crate::serve::build_driver;
+    use crate::serve::tests::sample;
+
+    /// A stand-in ssh answering like a Linux device; silent with 255 while the file `gone` lies beside it.
+    const SWITCHED: &str = r#"[ -e "${0%/*}/gone" ] && exit 255
+for last; do :; done
+case "$last" in
+*os_version*) echo os=linux; echo os_version=6.1;;
+*MemTotal*) echo memory_mib=8192;;
+*nproc*) echo cores=4; echo cpu_model=cpu-x;;
+*claude_version*) echo claude_version=2.1.0;;
+*program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
+esac"#;
+
+    #[test]
+    fn the_desk_of_a_fleet_serve_asks_the_ssh_devices_for_their_sign_of_life() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, repo) = sample("desk-alive")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = Fixture::new("desk-alive", SWITCHED);
+        let config = format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nkey = '/k/test-key'\n\
+             ssh = '{}'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n",
+            stand.0.join("ssh").display()
+        );
+        let options = || ServeOptions {
+            project: repo.clone(),
+            config_text: config.clone(),
+            claude: "claude".into(),
+        };
+        // Configured but never connected: the desk does not ask the device, though it would answer.
+        let mut alive = desk_alive(&build_driver(&mut core, options())?);
+        assert!(alive.alive("local") && !alive.alive("dev-a"));
+        let id = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
+        let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
+            "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
+        core.record(kapel_wire::device::device_event("device_added", &id, card))?;
+        let mut alive = desk_alive(&build_driver(&mut core, options())?);
+        assert!(alive.alive("local") && alive.alive("dev-a"));
+        std::fs::write(stand.0.join("gone"), "")?;
+        assert!(alive.alive("local") && !alive.alive("dev-a"));
+        std::fs::remove_file(stand.0.join("gone"))?;
+        assert!(alive.alive("dev-a"));
+        Ok(())
+    }
+}
