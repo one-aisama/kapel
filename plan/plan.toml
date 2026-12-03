@@ -20183,3 +20183,25 @@ files = ["crates/kapel/src/fastjob.rs", "crates/kapel/Cargo.toml"]
 size = 95
 check = "cargo test -p kapel"
 what = """Requirements R-050, R-053. In fastjob.rs add, after the unit check: the test step when the project declares a wider command (fastselect: selection from base..commit, the selected or the wider command; without a select command the wider one) and a step 'code reference' that rebuilds the code map in the clone when the project names code_map (kapel_code::mapfs rebuild_map) and is red when that fails. Tests with a temp repository: an empty selection runs the wider command; a failing rebuild is red. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
+
+# ---------- cut of U-1502 by the center: over size: 161 lines, limit 150. U-1502 dropped; its draft is on unit/U-1502.
+
+[[unit]]
+id = "U-1789"
+item = "P-047"
+title = "kapel serve removes the unit folders of merged and dropped units"
+deps = ["U-1751"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/unit_cleanup.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077: the driver gets with_remover (crates/kapel/src/drive.rs) and ticks it once each turn after the journal is open; serve.rs build_with gives every project driver a Remover over its units folder and the ssh devices of the local config that admit the project (the card in the journal gives the system, as fleet::fleet does; a pinned --device repository included). End-to-end test through serve::build_driver: after units are merged and dropped in the journal, turns remove the unit folder, review clone and base file on the core and journal it. Keep the test small (about 70 lines): the ssh device case is the next part."""
+
+[[unit]]
+id = "U-1790"
+item = "P-047"
+title = "End to end: the served driver removes unit folders on an ssh device and retries"
+deps = ["U-1789"]
+files = ["crates/kapel/tests/unit_cleanup.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-015, R-063: extend crates/kapel/tests/unit_cleanup.rs with the ssh device case through serve::build_driver and a stand-in ssh: while the stand-in blocks, turns go on and the core folders are removed; while the device is unreachable nothing is journaled for it; after it answers and the retry time passed (setting unit_folder_retry_secs set low in the test) the unit folder and its judge repository on the device are removed and journaled. Every wait has a time limit. Product code changes only if the test shows a gap."""
