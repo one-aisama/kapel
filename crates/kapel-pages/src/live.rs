@@ -30,6 +30,10 @@ pub trait Live: Send {
     fn create_folder(&mut self, _device: &str, _path: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no folder browser here".to_string()))
     }
+    /// The slow form of `create_folder`; `None` leaves the action to `create_folder`.
+    fn create_folder_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<(), Refusal>>> {
+        None
+    }
     /// Starts the creation session of the project `new.name`, which is already recorded in `core`.
     fn start_creation_session(&mut self, _core: &mut Core, _new: &NewProject) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))

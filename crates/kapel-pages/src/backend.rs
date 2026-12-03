@@ -6,7 +6,7 @@ use crate::{
     stepword, structure, systemactions, tree, tuisettings,
 };
 use kapel_core::core::Core;
-use kapel_core::pages::{Later, Pages, Refusal};
+use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
@@ -183,6 +183,17 @@ impl<L: Live> Pages for Backend<L> {
 
     fn page_later(&mut self, core: &mut Core, query: &Query) -> Option<Later> {
         self.later_at(core, query, now_ms())
+    }
+
+    fn act_later(&mut self, _core: &mut Core, action: &Action) -> Option<ActLater> {
+        let Action::CreateFolder { device, path } = action else {
+            return None;
+        };
+        let job = self.live.create_folder_job(device, path)?;
+        Some(Box::new(move || {
+            let made = job();
+            Box::new(move |_: &mut Core| made.map(|()| Done { seq: None }))
+        }))
     }
 
     fn act(&mut self, core: &mut Core, action: &Action) -> Result<Done, Refusal> {
@@ -439,7 +450,7 @@ mod tests {
         Ok(())
     }
 
-    /// Answers folders and outside sessions both at once and as jobs, and counts the jobs that ran.
+    /// Answers folders and outside sessions both at once and as jobs, creates folders only as jobs, and counts the jobs that ran.
     #[derive(Default)]
     struct Deferred(Arc<AtomicUsize>);
 
@@ -460,6 +471,17 @@ mod tests {
             Some(Box::new(move || {
                 ran.fetch_add(1, Ordering::SeqCst);
                 Ok(folders)
+            }))
+        }
+
+        fn create_folder_job(&mut self, _device: &str, path: &str) -> Option<Job<Result<(), Refusal>>> {
+            let (ran, taken) = (self.0.clone(), path == "/taken");
+            Some(Box::new(move || {
+                ran.fetch_add(1, Ordering::SeqCst);
+                if taken {
+                    return Err(Refusal::Refused("taken".to_string()));
+                }
+                Ok(())
             }))
         }
 
@@ -514,6 +536,28 @@ mod tests {
         for query in [folders, one, Query::Sessions] {
             assert!(Backend::new(NoLive).page_later(&mut core, &query).is_none());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_is_created_by_the_job_of_the_hook_after_act_later() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-folder-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Deferred::default());
+        let create = |path: &str| Action::CreateFolder {
+            device: "d".into(),
+            path: path.into(),
+        };
+        let made = Ok(Done { seq: None });
+        let taken = Err(Refusal::Refused("taken".to_string()));
+        for (path, expected, jobs) in [("/new", made, 1), ("/taken", taken, 2)] {
+            let slow = backend.act_later(&mut core, &create(path)).ok_or("no slow action")?;
+            assert_eq!(backend.live.0.load(Ordering::SeqCst), jobs - 1);
+            assert_eq!(slow()(&mut core), expected);
+            assert_eq!(backend.live.0.load(Ordering::SeqCst), jobs);
+        }
+        assert!(Backend::new(NoLive).act_later(&mut core, &create("/new")).is_none());
         Ok(())
     }
 
