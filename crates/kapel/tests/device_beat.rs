@@ -2,10 +2,9 @@
 #![cfg(target_os = "linux")]
 
 use kapel::devbeat::{Alive, SshAlive};
-use kapel::remoteclone::RemoteRepo;
-use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
+use kapel::serve::{ServeOptions, build_driver, with_ssh_desk};
 use kapel_core::core::Core;
-use kapel_device::{DeviceId, Os, parse_ssh_devices};
+use kapel_device::{DeviceId, parse_ssh_devices};
 use kapel_wire::device::device_event;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -141,18 +140,12 @@ fn one_beat_of_the_ssh_desk_makes_one_call_for_the_sign_of_life() -> R {
         "programs": {}, "env_version": "1", "projects": ["sample"], "kind": "own"});
     core.record(device_event("device_added", &id, card))?;
     core.record(device_event("device_confirmed", &id, json!({})))?;
-    let device = parse_ssh_devices(&devices)?.pop().ok_or("no device")?;
-    let remote = RemoteRepo {
-        device,
-        os: Os::Linux,
-        project: "sample".into(),
-    };
     let options = ServeOptions {
         project: repo,
         config_text: format!("usage_assumed_percent = 10\n{devices}"),
         claude: "claude".to_string(),
     };
-    let driver = build_with(&mut core, options, None, Some(remote))?;
+    let driver = build_driver(&mut core, options)?;
     let mut driver = with_ssh_desk(&mut core, driver, "sample", &devices, "dev-a")?;
     drop(driver.turn(&mut core));
     let signs = || calls(&dir).lines().filter(|line| *line == SIGN).count();
