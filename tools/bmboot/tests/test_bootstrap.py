@@ -192,6 +192,14 @@ class Repo(unittest.TestCase):
         self.assertEqual(journal.unit_status("U-003"), "done")
         self.assertEqual(open("a.txt").read(), "a")
 
+    def test_one_of_several_rides_again_until_a_second_red_batch(self):
+        journal.append("merge_suspect", unit="U-001", heads=["a", "b"], points=1)
+        self.assertEqual(merge.suspects(), set())
+        journal.append("merge_suspect", unit="U-002", heads=["b", "c"], points=1)
+        self.assertEqual(merge.suspects(), {"b"})
+        journal.append("merge_suspect", unit="U-003", heads=["d"], points=2)
+        self.assertEqual(merge.suspects(), {"b", "d"})
+
     def test_merge_leaves_out_only_checks_the_full_run_repeats(self):
         for c in ("cargo test -p a", "cargo test -p a -p b name", "cargo test -p a --test view", "cargo test -p a --lib stop"):
             self.assertTrue(merge.repeated(c), c)
