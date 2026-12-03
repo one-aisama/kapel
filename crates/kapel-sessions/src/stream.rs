@@ -3,7 +3,7 @@
 use crate::record::SessionRecord;
 use kapel_claude::{Incoming, Turn};
 use kapel_journal::{Event, Who};
-use kapel_metrics::kind::{RULES_LOADED, SESSION_STARTED};
+use kapel_metrics::kind::{RULES_LOADED, SESSION_STARTED, TOKENS_USED};
 use kapel_model::EnvValue;
 use serde_json::{Value, json};
 
@@ -40,7 +40,8 @@ impl NewEvent {
 }
 
 /// Events for one incoming stream item of a session; `Other` gives none. An init line also says what the stream does
-/// not report: the size of the permanent context and the loaded rules are explicit 'no data' (R-131).
+/// not report: the size of the permanent context and the loaded rules are explicit 'no data' (R-131). A result with
+/// usage also gives the tokens of the turn and, when both numbers are known, the context use (R-105, R-126).
 pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> Vec<NewEvent> {
     let ev = |kind: &str, data: Value| new_event(rec, project, kind, data);
     match incoming {
@@ -63,8 +64,20 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
                 ev(RULES_LOADED, json!({"no_data": ["rules"]})),
             ]
         }
-        Incoming::Result { subtype, is_error, .. } => {
-            vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))]
+        Incoming::Result {
+            subtype,
+            is_error,
+            usage,
+            ..
+        } => {
+            let mut out = vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))];
+            if let Some(usage) = usage {
+                out.push(ev(TOKENS_USED, json!({"tokens": usage.tokens})));
+                if let (Some(used), Some(available)) = (usage.context_used, usage.context_window) {
+                    out.push(ev("context_use", json!({"used": used, "available": available})));
+                }
+            }
+            out
         }
         Incoming::CanUseTool { tool_name, input, .. } => {
             let keys: Vec<&String> = input.as_object().map(|o| o.keys().collect()).unwrap_or_default();
@@ -204,6 +217,44 @@ pub(crate) mod tests {
         assert_eq!(evs[3].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
+    }
+
+    #[test]
+    fn result_with_usage_gives_tokens_and_context_use() {
+        let evs = kinds(&[json!({
+            "type": "result",
+            "subtype": "success",
+            "usage": {"input_tokens": 3, "output_tokens": 4, "iterations": [{"input_tokens": 2, "output_tokens": 1}]},
+            "modelUsage": {"m1": {"contextWindow": 200}}
+        })]);
+        let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(k, ["session_result", "tokens_used", "context_use"]);
+        assert_eq!(evs[1].data["tokens"], 7);
+        assert_eq!(
+            (&evs[2].data["used"], &evs[2].data["available"]),
+            (&json!(3), &json!(200))
+        );
+        for e in &evs {
+            assert_eq!(e.data["session"], "S-1");
+            assert_eq!(e.who.model, Some(EnvValue::Value("m1".into())));
+        }
+    }
+
+    #[test]
+    fn result_gives_no_event_for_numbers_it_does_not_carry() {
+        let result = |extra: Value| {
+            let mut line = json!({"type": "result", "subtype": "success"});
+            if let (Some(line), Value::Object(extra)) = (line.as_object_mut(), extra) {
+                line.extend(extra);
+            }
+            let evs = kinds(&[line]);
+            evs.into_iter().map(|e| e.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(result(json!({})), ["session_result"]);
+        let no_window = json!({"usage": {"input_tokens": 1, "iterations": [{"input_tokens": 1}]}});
+        assert_eq!(result(no_window), ["session_result", "tokens_used"]);
+        let no_used = json!({"usage": {"input_tokens": 1}, "modelUsage": {"m1": {"contextWindow": 200}}});
+        assert_eq!(result(no_used), ["session_result", "tokens_used"]);
     }
 
     #[test]
