@@ -3,6 +3,7 @@
 mod card;
 mod devices;
 mod notices;
+mod other;
 mod sessions;
 
 use std::cell::RefCell;
@@ -10,7 +11,6 @@ use std::cell::RefCell;
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 use crate::data::systems::SystemsSource;
@@ -85,7 +85,6 @@ impl WorkSource for Live {
     }
 }
 impl NewProjectSource for Live {}
-impl HarnessSource for Live {}
 impl SystemsSource for Live {}
 
 #[cfg(test)]
