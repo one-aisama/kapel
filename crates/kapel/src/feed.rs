@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
@@ -300,6 +301,12 @@ impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
         self.resume.reading(reading.as_ref());
+        if let Some(UsageReading { percent }) = reading {
+            let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if let Err(e) = kapel_wire::usagenotice::sync(core, &self.parts.project.name, now_secs, percent) {
+                eprintln!("kapel serve: the usage notification is not recorded: {e}");
+            }
+        }
         self.reading = reading;
         reading
     }
