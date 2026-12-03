@@ -1,1 +1,11 @@
 # TUI texts of the area `systems` (Russian).
+crumb = "Системы"
+state_used = "проекты: {projects}"
+state_unused = "проектов нет"
+state_archived = "в архиве"
+new = "+ Новая система"
+start_refused = "отказ: сессия системы не запущена"
+hint_select = "выбор"
+hint_open = "открыть"
+hint_search = "поиск"
+hint_close = "закрыть"

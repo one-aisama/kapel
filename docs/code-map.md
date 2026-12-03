@@ -330,7 +330,7 @@
 | `crates/kapel-tui/src/pages/switch.rs` | The session picker: live sessions by project tree, then system and outside ones (R-123). |
 | `crates/kapel-tui/src/pages/system.rs` | Stub of the system page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/system_picker.rs` | The system picker of a project: the systems with their descriptions, the chosen one marked (R-127). |
-| `crates/kapel-tui/src/pages/systems.rs` | Stub of the systems page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/systems.rs` | The systems page: the list of systems with the projects using each, search and a new one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path and owner's word; removal, postponing, the word and remarks (R-127). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
 | `crates/kapel-tui/src/sample/cardinfo.rs` | Sample information of the project card: folders, tokens, links and systems. |

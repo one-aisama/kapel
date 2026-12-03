@@ -1,1 +1,11 @@
 # TUI texts of the area `systems` (English).
+crumb = "Systems"
+state_used = "projects: {projects}"
+state_unused = "no projects"
+state_archived = "archived"
+new = "+ New system"
+start_refused = "refused: the system session did not start"
+hint_select = "select"
+hint_open = "open"
+hint_search = "search"
+hint_close = "close"
