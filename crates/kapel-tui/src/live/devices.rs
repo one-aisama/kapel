@@ -1,10 +1,12 @@
-//! The live Processes page: the machines of the link with their load, its jobs and their journal (R-120).
+//! The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kapel_link::{FinishedJob, JobKind, JobOutcome, Page, Query};
+use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, Page, Query};
 
 use super::Live;
+use crate::data::Refusal;
+use crate::data::devices::{DeviceInfo, DeviceSource};
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::text::fill;
 
@@ -24,6 +26,25 @@ fn machine(row: kapel_link::Machine) -> Machine {
         mem_used_gb: gigabytes(row.memory_used_mb),
         mem_total_gb: gigabytes(row.memory_total_mb),
         cpu_percent: row.cpu_percent,
+    }
+}
+
+/// A device of the link; it carries only the id and the state, the rest stays empty.
+fn device(row: DeviceRow) -> DeviceInfo {
+    DeviceInfo {
+        withdrawn: row.state == WITHDRAWN,
+        name: row.id,
+        os: String::new(),
+        address: String::new(),
+        user: String::new(),
+        key_path: String::new(),
+        busy: None,
+        slots: None,
+        mem_used_gb: None,
+        mem_total_gb: None,
+        cpu_percent: None,
+        programs: Vec::new(),
+        projects: Vec::new(),
     }
 }
 
@@ -98,6 +119,21 @@ impl ProcessSource for Live {
         let now_ms = since_epoch.and_then(|passed| u64::try_from(passed.as_millis()).ok());
         let running = page.active.into_iter().map(|row| active(row, now_ms));
         running.chain(page.journal.into_iter().map(finished)).collect()
+    }
+}
+
+impl DeviceSource for Live {
+    fn devices(&self) -> Vec<DeviceInfo> {
+        match self.page(&Query::Devices) {
+            Some(Page::Devices(rows)) => rows.into_iter().map(device).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn withdraw_device(&mut self, name: &str) -> Result<Option<usize>, Refusal> {
+        let device = name.to_owned();
+        // The link does not carry the number of jobs moved off the device.
+        self.act(&Action::WithdrawDevice { device }).map(|()| None)
     }
 }
 
@@ -198,5 +234,34 @@ mod tests {
         };
         let (source, _) = live(Err(error.clone()), Err(error));
         assert!(source.machines().is_empty() && source.jobs().is_empty());
+    }
+
+    #[test]
+    fn devices_are_mapped_and_a_withdrawal_is_sent() {
+        let row = |id: &str, state: &str| DeviceRow {
+            id: id.to_owned(),
+            state: state.to_owned(),
+        };
+        let page = Page::Devices(vec![row("a", "in_pool"), row("b", WITHDRAWN)]);
+        let (mut source, sent) = live(Ok(page), Ok(Done { seq: None }));
+        let devices = source.devices();
+        let shown: Vec<_> = devices.iter().map(|d| (d.name.as_str(), d.withdrawn)).collect();
+        assert_eq!(shown, [("a", false), ("b", true)]);
+        assert!(devices.iter().all(|d| d.os.is_empty() && d.busy.or(d.slots).is_none()));
+        let memory = |d: &DeviceInfo| d.mem_used_gb.or(d.mem_total_gb).or(d.cpu_percent);
+        assert!(devices.iter().all(|d| memory(d).is_none()));
+        assert_eq!(source.withdraw_device("a"), Ok(None));
+        let device = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::WithdrawDevice { device }]);
+    }
+
+    #[test]
+    fn a_failed_link_gives_no_devices_and_refuses_the_withdrawal() {
+        let error = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (mut source, _) = live(Err(error.clone()), Err(error));
+        assert!(source.devices().is_empty());
+        assert_eq!(source.withdraw_device("a"), Err(Refusal::Unavailable));
     }
 }
