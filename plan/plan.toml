@@ -21896,3 +21896,65 @@ files = ["crates/kapel-wire/src/waveanswer.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-043: in waveanswer.rs: apply(core, project, plan, session, review, text): uses the parse; a stalled item records stalled_analysis {item, wave, analysis}; each outcome goes through itemoutcome::record as center; withdraw also drops the item's units that are not done (withdraw::apply_withdraw as in centerwithdraw.rs; a running unit is left to its run's own end if it can not be dropped) and records the plan change with its reason. All in one batch with wave_reviewed {wave} caused by review.seq; any refusal records nothing and returns the reason. Tests, compact: the outcomes are recorded; a view item without the owner's word is refused with nothing recorded. Keep within the size limit. The draft of the dropped unit is on branch unit/U-1645 (`git show unit/U-1645:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky tests, same pattern in other serve and device tests
+
+[[unit]]
+id = "U-1951"
+item = "P-058"
+title = "kapel tests: device_slow waits until the expected ssh calls are noted"
+deps = []
+files = ["crates/kapel/tests/device_slow.rs"]
+size = 30
+check = "cargo test -p kapel --test device_slow"
+what = """R-055, R-010. In crates/kapel/tests/device_slow.rs the turns run for a fixed 4 s and then the calls noted by the stand-in ssh are compared exactly; on a loaded machine a stand-in may not have written its note yet. Turn until at least those 4 s have passed AND the expected number of calls of both devices is noted (upper limit), then keep the exact comparison and the other asserts. Keep the assert that a turn does not wait for ssh meaningful: its bound must stay below the time a blocked ssh would hold the turn. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+[[unit]]
+id = "U-1952"
+item = "P-058"
+title = "kapel tests: generous limits in the page_create, page_connection, page_ssh and owner_answer tests"
+deps = []
+files = ["crates/kapel/tests/page_create.rs", "crates/kapel/tests/page_connection.rs", "crates/kapel/tests/page_ssh.rs", "crates/kapel/tests/owner_answer.rs"]
+size = 40
+check = "cargo test -p kapel --test page_create --test page_connection --test page_ssh --test owner_answer"
+what = """R-055. The client timeouts of 5 s and 10 s and the 10 s waits of these four socket tests. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+[[unit]]
+id = "U-1953"
+item = "P-058"
+title = "kapel tests: generous limits in the page_outside, page_folders, page_metrics and health_page tests"
+deps = []
+files = ["crates/kapel/tests/page_outside.rs", "crates/kapel/tests/page_folders.rs", "crates/kapel/tests/page_metrics.rs", "crates/kapel/tests/health_page.rs"]
+size = 40
+check = "cargo test -p kapel --test page_outside --test page_folders --test page_metrics --test health_page"
+what = """R-055. The client and read timeouts of 5 s and 10 s and the 10 s waits of these four socket tests. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+[[unit]]
+id = "U-1954"
+item = "P-058"
+title = "kapel tests: generous limits in the page_archive, page_devices, health_status and health_retry tests"
+deps = []
+files = ["crates/kapel/tests/page_archive.rs", "crates/kapel/tests/page_devices.rs", "crates/kapel/tests/health_status.rs", "crates/kapel/tests/health_retry.rs"]
+size = 40
+check = "cargo test -p kapel --test page_archive --test page_devices --test health_status --test health_retry"
+what = """R-055. The client and read timeouts of 5 s and the waits of 10 s and 20 s of these four socket tests. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+[[unit]]
+id = "U-1955"
+item = "P-058"
+title = "kapel tests: generous limits in the session host and session task tests"
+deps = []
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessiontask.rs"]
+size = 20
+check = "cargo test -p kapel --lib"
+what = """R-055, R-010. In the test modules of crates/kapel/src/host.rs and crates/kapel/src/sessiontask.rs the 10 s limits of waits for session events. Product code stays as it is. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+[[unit]]
+id = "U-1956"
+item = "P-058"
+title = "kapel tests: generous limits in the secrets and detach tests"
+deps = []
+files = ["crates/kapel/tests/secrets.rs", "crates/kapel/tests/detach.rs"]
+size = 15
+check = "cargo test -p kapel --test secrets --test detach"
+what = """R-055. The 20 s WAIT of crates/kapel/tests/secrets.rs and the 30 s receive limit of crates/kapel/tests/detach.rs, and any shorter wait for an event in these two files. Same pattern as the flaky tests already fixed in this item: waits and client timeouts too short for a loaded machine. Wait for the event or state with a generous upper limit (one LIMIT constant of 120 s per file); loops still end on the event, so a green run is no slower. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. A sleep that only gives something unwanted time to happen stays. If it is cheap, show with a temporary delay in a stand-in (reverted) that the old limit fails. PROOF: after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time."""
