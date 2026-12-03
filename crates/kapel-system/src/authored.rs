@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::edit::Edit;
+use crate::edit::{Edit, Section};
 use crate::system::System;
 
 /// One step of a rewrite.
@@ -18,8 +18,6 @@ pub enum DiffError {
     ChangedDocs,
     ChangedHooks,
     ChangedElements,
-    /// Rules, utilities, watchers or counters differ.
-    ChangedParts,
 }
 
 impl fmt::Display for DiffError {
@@ -29,13 +27,13 @@ impl fmt::Display for DiffError {
             Self::ChangedDocs => "the docs of a system cannot be changed here",
             Self::ChangedHooks => "the hooks of a system cannot be changed here",
             Self::ChangedElements => "the package elements of a system cannot be changed here",
-            Self::ChangedParts => "the rules, utilities, watchers and counters of a system cannot be changed here",
         })
     }
 }
 
 /// The steps from `was` to `became`; the package version of `became` and the order of kept items are ignored.
 /// The order of the steps is their sequence, so a new order of them is a change.
+/// Removals of parts come first and puts last, so an id may move between sections.
 pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
     if was.name != became.name {
         return Err(DiffError::OtherName);
@@ -49,16 +47,21 @@ pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
     if !same_items(&was.package.elements, &became.package.elements) {
         return Err(DiffError::ChangedElements);
     }
-    let sections = [
-        (&was.rules, &became.rules),
-        (&was.utilities, &became.utilities),
-        (&was.watchers, &became.watchers),
-        (&was.counters, &became.counters),
-    ];
-    if sections.iter().any(|(old, new)| !same_items(old, new)) {
-        return Err(DiffError::ChangedParts);
+    let (mut edits, mut puts) = (Vec::new(), Vec::new());
+    for (section, old, new) in [
+        (Section::Rules, &was.rules, &became.rules),
+        (Section::Utilities, &was.utilities, &became.utilities),
+        (Section::Watchers, &was.watchers, &became.watchers),
+        (Section::Counters, &was.counters, &became.counters),
+    ] {
+        let gone = old.iter().filter(|o| new.iter().all(|n| n.id != o.id));
+        edits.extend(gone.map(|o| Edit::RemovePart {
+            section,
+            id: o.id.clone(),
+        }));
+        let fresh = new.iter().filter(|n| !old.contains(n)).cloned();
+        puts.extend(fresh.map(|part| Edit::PutPart { section, part }));
     }
-    let mut edits = Vec::new();
     if was.logic != became.logic {
         edits.push(Edit::SetLogic(became.logic.clone()));
     }
@@ -68,7 +71,7 @@ pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
     if was.steps != became.steps {
         edits.push(Edit::SetSteps(became.steps.clone()));
     }
-    Ok(edits.into_iter().map(Step::Edit).collect())
+    Ok(edits.into_iter().chain(puts).map(Step::Edit).collect())
 }
 
 /// Equal up to order; the items of `was` have unique ids.
@@ -110,7 +113,13 @@ mod tests {
     fn edit_steps_yield_the_rewritten_system() {
         let mut became = system();
         (became.logic, became.plan_template) = ("new logic".into(), "new template".into());
-        became.steps[0].body = "new".into();
+        // "short" moves to the steps, "build" to the rules, "tool" to the watchers.
+        became.steps = vec![became.rules.remove(1)];
+        became.rules[0].body = "new".into();
+        became.rules.extend(system().steps);
+        became.watchers = std::mem::take(&mut became.utilities);
+        became.counters.push(became.watchers[0].clone());
+        became.counters[1].id = "added".into();
         let mut result = system();
         for Step::Edit(edit) in steps(&result, &became).unwrap_or_default() {
             result = apply(&result, &edit).unwrap_or_else(|e| unreachable!("{e:?}"));
@@ -147,14 +156,5 @@ mod tests {
         refused(|s| s.hooks[0].enabled = false, DiffError::ChangedHooks, "hooks");
         let elements = |s: &mut System| s.package.elements[0].text = "new".into();
         refused(elements, DiffError::ChangedElements, "elements");
-        let parts: [fn(&mut System); 4] = [
-            |s| s.rules[0].body = "new".into(),
-            |s| s.utilities.clear(),
-            |s| s.watchers[0].body = "new".into(),
-            |s| s.counters.clear(),
-        ];
-        for change in parts {
-            refused(change, DiffError::ChangedParts, "rules");
-        }
     }
 }
