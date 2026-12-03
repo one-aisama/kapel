@@ -12,7 +12,7 @@ use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{center_rules, start_center};
+use kapel_sessions::{center_rules, guard_main, start_center};
 use kapel_wire::centercase::Case;
 use kapel_wire::centerfacts::case_prompt;
 use std::path::PathBuf;
@@ -85,7 +85,7 @@ pub fn launch_center(
         program: "sh".into(),
         args: claude_args(&record, &parts.claude, &folder, launch.args),
         hooks: launch.hooks,
-        rule: launch.rule,
+        rule: guard_main(project.main_branch.clone(), launch.rule),
         prompt: started.prompt,
         pin: parts.pin.clone(),
         notes: Default::default(),
