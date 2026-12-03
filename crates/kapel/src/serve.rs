@@ -117,7 +117,8 @@ pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text:
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
-/// while the session device `device` is not in the pool (R-062).
+/// while the session device `device` is not in the pool or its package is not good (R-062, R-083). The package
+/// is checked off the turn, in place of the driver's own check (R-010, R-037).
 pub fn with_ssh_desk(
     core: &mut Core,
     driver: Driver,
@@ -126,13 +127,21 @@ pub fn with_ssh_desk(
     device: &str,
 ) -> Result<Driver, String> {
     let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
+    let mut session = crate::fleet::fleet(config_text, core.events_after(0), name)?;
+    session.retain(|id, _| id == device);
+    // Without its repository nothing would check the package once the driver's check is gone.
+    if session.is_empty() {
+        return Err(format!("device {device} is not connected for project {name}"));
+    }
+    let (_, folder) = driver.served().ok_or("the driver serves no project folder")?;
+    let packages = FleetPackages::new(&session, read_project(core, &folder)?.0.file)?;
     with_device_desk(
         core,
-        driver,
+        driver.without_env_check(),
         name,
         config_text,
         Box::new(SshAlive { devices }),
-        (Some(device), None),
+        (Some(device), Some(packages)),
     )
 }
 

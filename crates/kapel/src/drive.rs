@@ -273,6 +273,14 @@ impl Driver {
         self
     }
 
+    /// Drops the check of [`Driver::with_env_check`] and takes the version as checked, for a desk that holds the
+    /// lines until the package is good (R-083).
+    pub fn without_env_check(mut self) -> Self {
+        self.env = None;
+        self.inputs.env_version_checked = true;
+        self
+    }
+
     /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
     pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
         self.cleaner = Some(Cleaner::new(data_home));

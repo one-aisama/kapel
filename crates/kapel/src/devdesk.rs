@@ -84,7 +84,8 @@ impl DeviceDesk {
         })
     }
 
-    /// R-062: names the device the sessions run on; while it is not in the pool every tick holds the line.
+    /// R-062, R-083: names the device the sessions run on; while it is not in the pool or its package is blocked
+    /// every tick holds the line.
     pub fn sessions_on(mut self, device: &str) -> Self {
         self.sessions = Some(device.to_owned());
         self
@@ -160,7 +161,9 @@ impl DeviceDesk {
         }
         self.publish(core, settings);
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
-        if self.sessions.as_ref().is_some_and(absent) {
+        let blocked = self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default();
+        let unfit = |device: &String| absent(device) || blocked.contains(device);
+        if self.sessions.as_ref().is_some_and(unfit) {
             return Ok(Verdict::Waits(WaitReason::NoDevice));
         }
         let verdict = self.decide(core, settings, now)?;
@@ -384,6 +387,38 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         core.record(device_event("device_confirmed", &id, json!({})))?;
         assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unanswered_or_blocked_package_of_the_session_device_holds_the_line() -> R {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use crate::remoteenv::{ensure, tests::project};
+        let mut core = journal("package")?;
+        join(&mut core, "dev-a", "p")?;
+        let stand = Fixture::new("desk-package", LOCAL_SH);
+        let remote = std::sync::Arc::new(stand.remote());
+        ensure(&remote, &project(3))?;
+        let fleet = BTreeMap::from([("dev-a".to_owned(), remote.clone())]);
+        let packages = FleetPackages::new(&fleet, project(2))?;
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.sessions_on("dev-a").with_packages(packages);
+        let settings = Settings::default();
+        let held = Verdict::Waits(WaitReason::NoDevice);
+        assert_eq!(desk.tick(&mut core, &settings, LATE)?, held);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let answered = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "unit_withheld");
+        while !answered(&core) {
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            assert_eq!(desk.tick(&mut core, &settings, LATE)?, held);
+        }
+        std::fs::remove_dir_all(stand.0.join("root"))?;
+        ensure(&remote, &project(2))?;
+        let every = setting(&settings, "device_check_secs");
+        while desk.tick(&mut core, &settings, LATE + every)? != Verdict::Free {
+            assert!(std::time::Instant::now() < deadline, "still held");
+        }
         Ok(())
     }
 
