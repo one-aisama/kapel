@@ -106,7 +106,7 @@ fn a_declared_type_sign_turns_the_gate_red_and_keeps_main_still() -> R {
     };
     let mut driver = build_driver(&mut core, options)?;
     let type_check = |core: &Core| {
-        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let events = core.events_after(0).iter().map(|r| r.event());
         events
             .filter(|e| e.kind == "code_check")
             .find_map(|e| e.data.clone().filter(|d| d["step"] == "weakened types"))
