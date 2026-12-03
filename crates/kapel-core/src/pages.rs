@@ -9,10 +9,18 @@ pub enum Refusal {
     Unavailable(String),
 }
 
+/// The slow rest of a page query: it is run while neither the core nor the hook is held.
+pub type Later = Box<dyn FnOnce() -> Result<kapel_link::Page, Refusal> + Send>;
+
 /// Answers the pages and owner actions of the client link.
 pub trait Pages: Send {
     fn page(&mut self, core: &mut Core, query: &kapel_link::Query) -> Result<kapel_link::Page, Refusal>;
     fn act(&mut self, core: &mut Core, action: &kapel_link::Action) -> Result<kapel_link::Done, Refusal>;
+
+    /// A page that waits for a slow command gives its rest here; `None` leaves the query to `page`.
+    fn page_later(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Option<Later> {
+        None
+    }
 }
 
 /// The hook of a core that serves no pages.
