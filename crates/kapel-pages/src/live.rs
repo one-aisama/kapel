@@ -45,6 +45,15 @@ pub trait Live: Send {
     fn creation_job(&mut self, _events: &[Recorded], _new: &NewProject) -> Option<Job<CreationEnd>> {
         None
     }
+    /// Starts a session that creates a system (`None`) or changes the named one; answers the seq of the request event.
+    fn start_system_session(
+        &mut self,
+        _core: &mut Core,
+        _system: Option<&str>,
+        _instruction: &str,
+    ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
