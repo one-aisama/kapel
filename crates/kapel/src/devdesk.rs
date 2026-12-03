@@ -135,6 +135,7 @@ impl DeviceDesk {
         }
         self.rebuild_pool(core);
         self.mirror.follow(core, &self.pool.pool)?;
+        self.withdraw_stale(core)?;
         let vanished = self.vanished();
         let probe = setting(settings, "device_probe_secs");
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
@@ -258,6 +259,21 @@ impl DeviceDesk {
         let id = format!("device-for-run-{}", run.0);
         if waiting_from_events(core.events_after(0)).iter().any(|w| w.id == id) {
             record_withdrawal(core, &self.project, &id, "the run started")?;
+        }
+        Ok(())
+    }
+
+    /// R-068: a question about a device for a run that left the list, as one a restart closed, is withdrawn.
+    fn withdraw_stale(&self, core: &mut Core) -> Result<(), CoreError> {
+        let listed = |number: u64| self.mirror.list.runs().iter().any(|run| run.id == RunId(number));
+        let stale = |id: &str| {
+            let number = id.strip_prefix("device-for-run-").and_then(|n| n.parse().ok());
+            number.is_some_and(|number| !listed(number))
+        };
+        let open = waiting_from_events(core.events_after(0)).into_iter();
+        let gone = open.filter(|item| item.project == self.project && stale(&item.id));
+        for item in gone.collect::<Vec<_>>() {
+            record_withdrawal(core, &self.project, &item.id, "the run no longer waits")?;
         }
         Ok(())
     }
