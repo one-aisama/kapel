@@ -3,7 +3,7 @@
 use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, refuse_archived};
 use crate::linestart::{Executor, Rejected};
-use crate::session::record_created;
+use crate::session::record_created_for;
 use kapel_core::core::Core;
 use kapel_model::Role;
 use serde_json::json;
@@ -21,7 +21,7 @@ pub(crate) fn start_weakening_review(
     refuse_archived(core, project)?;
     match executor.weakening_review(&unit, findings, core.events_after(0)) {
         Some(Ok(record)) => {
-            record_created(core, &record, project)?;
+            record_created_for(core, &record, project, &unit)?;
             let session = record.number;
             let data = json!({"session": session, "commit": commit});
             let mut event = draft_in(project, "weakening_review_started", Role::Program, Some(&unit), data);
@@ -62,8 +62,11 @@ item = [{ id = "P-001", title = "Item", parent = ["R-1"], wave = 1 }]
 unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, what = "one" }]
 "#;
 
-    /// Starts the review in `folder` after a hand-in of `c1`; gives the outcomes and the kinds recorded after the hand-in.
-    fn review_in(name: &str, folder: &str) -> Result<(Vec<StepOutcome>, Vec<String>), Box<dyn std::error::Error>> {
+    /// The outcomes of a step and the kind and unit of each event it recorded.
+    type Recording = (Vec<StepOutcome>, Vec<(String, Option<String>)>);
+
+    /// Starts the review in `folder` after a hand-in of `c1`.
+    fn review_in(name: &str, folder: &str) -> Result<Recording, Box<dyn std::error::Error>> {
         let dir = TestDir::new("weakreview", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let data = json!({"unit": "U-001", "commit": "c1"});
@@ -103,7 +106,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             .events_after(0)
             .iter()
             .skip(before)
-            .map(|r| r.event().kind.clone())
+            .map(|r| (r.event().kind.clone(), r.event().unit.clone()))
             .collect();
         Ok((outcomes, kinds))
     }
@@ -116,7 +119,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             session: "S-2".into(),
         };
         assert_eq!(outcomes, [started]);
-        assert_eq!(kinds, ["session_created", "weakening_review_started"]);
+        let of_unit = |kind: &str| (kind.to_string(), Some("U-001".to_string()));
+        assert_eq!(kinds, ["session_created", "weakening_review_started"].map(of_unit));
         Ok(())
     }
 
@@ -124,6 +128,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     fn a_rejected_review_records_the_rejection() -> Result<(), Box<dyn std::error::Error>> {
         let (outcomes, kinds) = review_in("rejected", "wt")?;
         assert!(matches!(outcomes.as_slice(), [StepOutcome::ReviewRejected { .. }]));
+        let kinds: Vec<_> = kinds.iter().map(|(kind, _)| kind.as_str()).collect();
         assert_eq!(kinds, ["session_start_rejected"]);
         Ok(())
     }
