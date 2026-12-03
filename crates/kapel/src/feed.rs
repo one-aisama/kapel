@@ -459,21 +459,26 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
 }
 
 /// The unit's check from the plan; empty without one.
-fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
+pub(crate) fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
     let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
     entry.map_or("", |entry| &entry.check)
+}
+
+/// The time limit of a unit's check when no step declares one.
+pub(crate) fn check_timeout(parts: &FeedParts, events: &[Recorded]) -> u64 {
+    let name = "gate_check_timeout_secs";
+    settings_from_events(events, &parts.project.name)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default()
 }
 
 /// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
 fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
     let check = check_of(parts, unit);
     let system = system_checks(&parts.project.name, unit, events);
-    let name = "gate_check_timeout_secs";
-    let limit = settings_from_events(events, &parts.project.name)
-        .ok()
-        .and_then(|settings| settings.get(name))
-        .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
+    let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
     let longest = project_steps
@@ -515,7 +520,7 @@ fn unit_of(unit: &str) -> Option<String> {
 }
 
 /// Records an event with the next seq; a failed write is only printed, the fault stays set in the core.
-fn write(core: &mut Core, event: Event) {
+pub(crate) fn write(core: &mut Core, event: Event) {
     if let Err(error) = core.record(event) {
         eprintln!("kapel: an event is not recorded: {error}");
     }
