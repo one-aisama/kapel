@@ -1,19 +1,29 @@
 //! Starting the line of a given-out unit: executor session and run events (R-091, R-016).
 
 use crate::active::{ActiveKind, record_active_started};
+use crate::base::draft_in;
 use crate::buildloop::SubcenterAsk;
+use crate::device::device_event;
 use crate::runevents::{
     next_run_id, record_run_finished, record_run_queued_with, record_run_refused, record_run_started,
 };
 use crate::session::record_created_for;
+use crate::settingslog::settings_from_events;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
-use kapel_journal::{Recorded, State};
+use kapel_device::DeviceId;
+use kapel_journal::{Event, Recorded, State};
 use kapel_metrics::kind;
+use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
+use kapel_runs::outcome::DEVICE_LOST;
 use kapel_runs::run::{Requirements, RunId, RunKind};
 use kapel_sessions::{NewEvent, Scope, SessionRecord};
+use serde_json::json;
+
+/// The kind of the event of a failed start, and the cause of a run returned by it.
+const START_FAILED: &str = "start_failed";
 
 /// The executor session that was launched and the device it runs on.
 #[derive(Debug, Clone)]
@@ -45,6 +55,11 @@ pub trait Executor {
     /// Whether no device can take the unit's run now, so it waits in the run list (R-067, R-068).
     fn must_wait(&mut self, _unit: &str) -> bool {
         false
+    }
+
+    /// The device the admitted start of the unit is aimed at; asked before `start`. `None`: it is not known.
+    fn target(&self, _unit: &str) -> Option<String> {
+        None
     }
 
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
@@ -110,7 +125,8 @@ impl From<CoreError> for StartLineError {
 
 /// Starts the line of a running unit and refuses any other one (R-091). A run whose requirements are refused is only
 /// recorded as refused and leaves the unit stuck (R-069). A started line is recorded as active with its
-/// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck. A start that is
+/// starting session (R-016); a failed start finishes the run with no result and orphans the unit, to be given out again,
+/// until its retries are used up; then it leaves the unit stuck (R-064). A start that is
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
 /// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait is only
 /// queued and its unit stays running; `start_waiting` launches it later (R-068).
@@ -145,8 +161,8 @@ pub fn start_line(
     launch(core, project, executor, unit, run, starter)
 }
 
-/// Launches a run that `start_line` left waiting; a refusal or failure ends it with no result and leaves the unit
-/// stuck (R-068).
+/// Launches a run that `start_line` left waiting; a refusal or failure ends it with no result, as in `start_line`
+/// (R-068).
 pub fn start_waiting(
     core: &mut Core,
     project: &str,
@@ -209,6 +225,7 @@ fn launch(
     run: RunId,
     starter: Option<String>,
 ) -> Result<LineStart, StartLineError> {
+    let target = executor.target(unit);
     match executor.start(unit) {
         Ok(ExecutorStart { session, device }) => {
             let own = session.started_by.as_deref().filter(|by| !by.trim().is_empty());
@@ -221,11 +238,59 @@ fn launch(
             })?;
             Ok(LineStart::Started(run))
         }
-        Err(reason) => Ok(core.batch(|core| {
-            record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
-            leave_stuck(core, project, unit, reason)
-        })?),
+        Err(reason) => Ok(start_failed(core, project, unit, run, target, reason)?),
     }
+}
+
+/// Records a failed launch in one batch: a remote `target` gets its run returned, the run ends with no result, and
+/// the unit is orphaned while its retries last, then stuck (R-064, R-015, R-099).
+fn start_failed(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    run: RunId,
+    target: Option<String>,
+    reason: String,
+) -> Result<LineStart, MoveRecordError> {
+    core.batch(|core| {
+        let remote = target.as_deref().filter(|device| *device != "local");
+        if let Some(id) = remote.and_then(|device| DeviceId::new(device).ok()) {
+            let data = json!({"run": run.0, "cause": START_FAILED});
+            core.record(device_event(kind::RUN_RETURNED, &id, data))?;
+        }
+        let data = json!({"reason": reason});
+        let mut failed = draft_in(project, START_FAILED, Role::Program, Some(unit), data);
+        failed.run = Some(run.0.to_string());
+        failed.device = target;
+        core.record(failed)?;
+        record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
+        let name = "device_loss_retries";
+        let retries = settings_from_events(core.events_after(0), project)
+            .ok()
+            .and_then(|settings| settings.get(name))
+            .or_else(|| Settings::default_of(name))
+            .unwrap_or_default();
+        if failures(core.events_after(0), project, unit) as u64 > retries {
+            return leave_stuck(core, project, unit, reason);
+        }
+        let data = json!({"reason": "start failed"});
+        core.record(draft_in(project, "unit_orphaned", Role::Program, Some(unit), data))?;
+        Ok(LineStart::Failed(reason))
+    })
+}
+
+/// The failed starts of the unit plus its runs returned because their device was lost.
+fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
+    let all = || events.iter().map(Recorded::event);
+    let own = || all().filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
+    let queued = |run: u64| own().any(|e| e.kind == kind::RUN_QUEUED && e.run == Some(run.to_string()));
+    let lost = |e: &&Event| {
+        let field = |name| e.data.as_ref().and_then(|data| data.get(name));
+        e.kind == kind::RUN_RETURNED
+            && field("cause").and_then(|cause| cause.as_str()) == Some(DEVICE_LOST)
+            && field("run").and_then(|run| run.as_u64()).is_some_and(queued)
+    };
+    own().filter(|e| e.kind == START_FAILED).count() + all().filter(lost).count()
 }
 
 /// Leaves the unit stuck and gives the failed start with its reason.
@@ -417,21 +482,61 @@ mod tests {
         Ok(())
     }
 
+    /// Every launch fails; the start is aimed at the given device.
+    struct Aimed(&'static str);
+
+    impl Executor for Aimed {
+        fn target(&self, _unit: &str) -> Option<String> {
+            Some(self.0.into())
+        }
+
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Err("no launch".into())
+        }
+    }
+
     #[test]
-    fn a_failed_start_leaves_the_unit_stuck_without_a_session() -> R {
-        let (_dir, core, result, kinds) = run("fail", &mut StandIn(Err("no launch".into())))?;
+    fn a_failed_start_orphans_the_unit_until_its_retries_are_used_up() -> R {
+        let (_dir, mut core, result, kinds) = run("fail", &mut Aimed("dev-a"))?;
         assert_eq!(result, LineStart::Failed("no launch".into()));
-        assert_eq!(kinds, ["run_queued", "run_finished", kapel_journal::state::STATUS_KIND]);
-        let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
-        assert_eq!(status, Some(UnitStatus::Stuck));
-        let finished = core.events_after(0).iter().rev().nth(1).ok_or("no event")?.event();
+        let want = [
+            "run_queued",
+            "run_returned",
+            "start_failed",
+            "run_finished",
+            "unit_orphaned",
+        ];
+        assert_eq!(kinds, want);
+        let status = |core: &Core| State::from_events(core.events_after(0)).status_in("p", "U-1");
+        assert_eq!(status(&core), Some(UnitStatus::Running));
+        let of_kind = |core: &Core, kind: &str| {
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            events.find(|e| e.kind == kind).cloned().ok_or("no event")
+        };
+        let returned = of_kind(&core, "run_returned")?;
+        assert_eq!(returned.device.as_deref(), Some("dev-a"));
+        assert_eq!(returned.data, Some(json!({"run": 1, "cause": "start_failed"})));
+        let failed = of_kind(&core, "start_failed")?;
         assert_eq!(
-            (finished.outcome, finished.device.as_deref()),
-            (Some(RunOutcome::NoResult), None)
+            (failed.run.as_deref(), failed.device.as_deref()),
+            (Some("1"), Some("dev-a"))
         );
-        let moved = core.events_after(0).last().ok_or("no event")?.event();
-        assert_eq!(moved.project, "p");
-        assert!(!format!("{:?}", core.events_after(0)).contains("no launch"));
+        assert_eq!(failed.data, Some(json!({"reason": "no launch"})));
+        assert_eq!(of_kind(&core, "run_finished")?.outcome, Some(RunOutcome::NoResult));
+        // A run of the unit lost with its device counts too: the next failure is the last retry's end.
+        let lost = json!({"run": 1, "cause": DEVICE_LOST});
+        core.record(device_event(
+            kind::RUN_RETURNED,
+            &DeviceId::new("dev-a").map_err(|e| format!("{e:?}"))?,
+            lost,
+        ))?;
+        let before = core.events_after(0).len();
+        start_line(&mut core, "p", &mut Aimed("local"), "U-1").map_err(|e| format!("{e:?}"))?;
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        let stuck = kapel_journal::state::STATUS_KIND;
+        assert_eq!(kinds, ["run_queued", "start_failed", "run_finished", stuck]);
+        assert_eq!(status(&core), Some(UnitStatus::Stuck));
         Ok(())
     }
 
