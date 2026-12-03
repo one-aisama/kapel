@@ -43,8 +43,8 @@ pub mod kind {
     pub const CHECK_TRIGGERED: &str = "check_triggered";
     /// Data field `change`: added, removed or changed; for added, an optional `parent`, a string or a list of strings.
     pub const PLAN_CHANGE: &str = "plan_change";
-    /// An event asking the owner; its `who.role` is not owner.
-    pub const OWNER_APPEAL: &str = "owner_appeal";
+    /// An appeal to the owner: an item added to the inbox, recorded with role program; its answer is another kind.
+    pub const OWNER_APPEAL: &str = "inbox_item_added";
     /// A guard refused an action; with the optional data `check` it also counts as a trigger of that check.
     pub const GUARD_TRIGGER: &str = "guard_trigger";
     /// Data field `tokens` (u64); the role is the event's `who.role`.
