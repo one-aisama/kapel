@@ -19005,7 +19005,7 @@ what = """R-039 (the events usage_stop and waiting_notice are written and never 
 id = "U-1676"
 item = "P-056"
 title = "Served program: the usage threshold stops give-out and reaches the notifications"
-deps = ["U-1675"]
+deps = ["U-1795"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/usage_threshold.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -20227,3 +20227,35 @@ files = ["crates/kapel-wire/src/editfork.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """Requirement R-051. In editfork.rs, when small_fork says run at once: record 'edit_unit_added' (id = proposal id, item of the origin unit from the plan view, title, what, files, size, check), the plan change 'added' by the center and the closing 'center_decision', in one batch. Tests: 30 lines, one file and a check make the unit with these records; a second apply is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1648 (`git show unit/U-1648:crates/kapel-wire/src/editfork.rs`); take only this part."""
+
+# ---------- cut of U-1675 by the center: over the size limit, and the pages inbox test counts the kinds. U-1675 dropped; its draft is on unit/U-1675.
+
+[[unit]]
+id = "U-1793"
+item = "P-056"
+title = "The inbox kind of the usage threshold, listed and answerable"
+deps = ["U-1674"]
+files = ["crates/kapel-word/src/inbox_kind.rs", "crates/kapel-word/src/inbox.rs", "crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs"]
+size = 40
+check = "cargo test -p kapel-pages"
+what = """R-039. Add the inbox kind UsageThreshold (machine name usage_threshold, label usage threshold) to kapel-word inbox_kind.rs and every exhaustive use of the kinds (answered like a center question). In kapel-pages notices.rs the kind usage_threshold gets the option Seen like the other message kinds (acknowledged()), and the test every_inbox_kind_is_listed_and_answered counts ten kinds."""
+
+[[unit]]
+id = "U-1794"
+item = "P-056"
+title = "One waiting item for a usage reading at the threshold"
+deps = ["U-1793"]
+files = ["crates/kapel-wire/src/usagenotice.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-039. New module crates/kapel-wire/src/usagenotice.rs: sync(core, project, now_secs, reading_percent): when the reading is at or above the usage_stop_percent setting keep one waiting item of kind UsageThreshold with id usage-<project>-<seq of the record that first raised it>, title saying that no new work is given out; withdraw it when the reading falls below. An answered item is not raised again for the same episode (record usage_episode_over when it falls below, and raise only after that or the first time). In this part the project's connections are not looked at. Tests: raised once over several calls, withdrawn on recovery, raised again in a new episode, not re-raised after an answer."""
+
+[[unit]]
+id = "U-1795"
+item = "P-056"
+title = "The usage items name the connection that reached the threshold"
+deps = ["U-1794"]
+files = ["crates/kapel-wire/src/usagenotice.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-039. In usagenotice.rs, when the project lists connections, the reading is not used: each connection whose usagemeter::connection_percent is at or above the setting gets its own episode and item (id usage-<project>-<connection>-<seq>). With the system action hand_over the title names the connection and says work goes to another connection, or waits when none is free; with stop only the primary connection raises an item and its title says no new work is given out. Test: listed connections, hand over and stop, recovery from the connection's own reading."""
