@@ -118,7 +118,8 @@ pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text:
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
-/// while the session device `device` is not in the pool (R-062).
+/// while the session device `device` is not in the pool or its package is not good (R-062, R-083). The package
+/// is checked off the turn, in place of the driver's own check (R-010, R-037).
 pub fn with_ssh_desk(
     core: &mut Core,
     driver: Driver,
@@ -127,15 +128,23 @@ pub fn with_ssh_desk(
     device: &str,
 ) -> Result<Driver, String> {
     let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
+    let mut session = crate::fleet::fleet(config_text, core.events_after(0), name)?;
+    session.retain(|id, _| id == device);
+    // Without its repository nothing would check the package once the driver's check is gone.
+    if session.is_empty() {
+        return Err(format!("device {device} is not connected for project {name}"));
+    }
+    let (_, folder) = driver.served().ok_or("the driver serves no project folder")?;
+    let packages = FleetPackages::new(&session, read_project(core, &folder)?.0.file)?;
     with_device_desk(
         core,
-        driver,
+        driver.without_env_check(),
         name,
         config_text,
         Box::new(FleetAlive {
             ssh: SshAlive { devices },
         }),
-        (Some(device), None),
+        (Some(device), Some(packages)),
     )
 }
 
@@ -193,11 +202,17 @@ pub fn build_with(
     let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
-        file,
+        mut file,
         plan,
         requirements,
         units,
     } = files;
+    // Every project has a center: without its own setting it takes the executor's (R-014, R-018).
+    let center = file
+        .roles
+        .center
+        .get_or_insert_with(|| file.roles.executor.clone())
+        .clone();
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
@@ -224,26 +239,23 @@ pub fn build_with(
     let host = Arc::new(Host::new()?);
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
-    let desk = file.roles.center.is_some().then(|| {
-        let parts = CenterParts {
-            repo: repo.clone(),
-            units: units.clone(),
-            project: file.clone(),
-            plan: plan.clone(),
-            requirements: requirements.clone(),
-            claude: claude.clone(),
-            host: host.clone(),
-            pin: pin.clone(),
-        };
-        CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
-    });
-    // The creation session of a new project is a center; without that role it takes the executor's setting.
-    let setting = file.roles.center.as_ref().unwrap_or(&file.roles.executor);
+    let desk_parts = CenterParts {
+        repo: repo.clone(),
+        units: units.clone(),
+        project: file.clone(),
+        plan: plan.clone(),
+        requirements: requirements.clone(),
+        claude: claude.clone(),
+        host: host.clone(),
+        pin: pin.clone(),
+    };
+    let desk = CenterDesk::new(desk_parts, u32::try_from(stop).unwrap_or(99));
+    // The creation session of a new project is a center.
     let creation = CreationParts {
         host: host.clone(),
         claude: claude.clone(),
-        model: setting.model.clone(),
-        effort: setting.effort,
+        model: center.model,
+        effort: center.effort,
         pin: pin.clone(),
     };
     let parts = HarnessParts {
@@ -261,7 +273,8 @@ pub fn build_with(
     let ids = loaded.rules.rules().iter().zip(&loaded.places);
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
-    let harness = LocalHarness::new(parts, next);
+    let read_limit = settings.get("read_limit_lines");
+    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
     let remote = remote.map(Arc::new);
     let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
     let env_check = match &remote {
@@ -285,10 +298,7 @@ pub fn build_with(
         limiter,
         assumed,
     });
-    feed = feed.with_rules(known);
-    if let Some(desk) = desk {
-        feed = feed.with_center(desk);
-    }
+    feed = feed.with_rules(known).with_center(desk);
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -345,6 +355,8 @@ fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
+    use kapel_model::UnitStatus;
+    use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -439,6 +451,53 @@ what = "w"
         Ok(())
     }
 
+    /// A stand-in claude: every message is answered with a rework decision.
+    const CENTER: &str = r#"#!/bin/sh
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    echo '{"type":"system","subtype":"init","session_id":"s","model":"model-a","capabilities":[]}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: rework\n{\"note\": \"again\"}"}'
+done
+"#;
+
+    #[test]
+    fn a_stuck_unit_of_a_project_without_a_center_role_is_answered_by_the_center() -> Outcome {
+        let (dir, repo) = sample("nocenter")?;
+        let claude = dir.0.join("claude");
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        assert!(sh.args(["-c", write, "sh", CENTER]).arg(&claude).status()?.success());
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: claude.to_string_lossy().into_owned(),
+        };
+        let mut driver = build_driver(&mut core, options)?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
+            kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let has = |core: &Core, kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !has(&core, "stuck_analysis") && Instant::now() < deadline {
+            driver.turn(&mut core);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let events = core.events_after(0);
+        assert!(
+            has(&core, "center_called") && has(&core, "stuck_analysis"),
+            "{events:#?}"
+        );
+        assert!(!has(&core, "inbox_item_added"), "{events:#?}");
+        Ok(())
+    }
+
     #[test]
     fn the_desk_of_a_pinned_serve_keeps_the_local_device_past_the_silent_time() -> Outcome {
         let (dir, repo) = sample("pinned-local")?;
@@ -450,23 +509,30 @@ what = "w"
         let id = kapel_device::DeviceId::new("local").map_err(|error| format!("{error:?}"))?;
         let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
             "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
-        for (kind, data) in [("device_added", card), ("device_confirmed", serde_json::json!({}))] {
+        for (kind, data) in [
+            ("device_added", card.clone()),
+            ("device_confirmed", serde_json::json!({})),
+        ] {
             core.record(kapel_wire::device::device_event(kind, &id, data))?;
         }
+        // The session device is connected but not in the pool, so no line starts; its ssh answers nothing.
+        let session = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
+        core.record(kapel_wire::device::device_event("device_added", &session, card))?;
+        let config = "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nssh = 'false'\n\
+                      key = '/k/test-key'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n";
         let options = ServeOptions {
             project: repo,
             config_text: String::new(),
             claude: "claude".into(),
         };
         let driver = build_driver(&mut core, options)?;
-        // The session device is not in the pool, so no line starts.
-        let mut driver = with_ssh_desk(&mut core, driver, "demo", "", "dev-a")?;
+        let mut driver = with_ssh_desk(&mut core, driver, "demo", config, "dev-a")?;
         driver.turn(&mut core);
         // Whole seconds: more than the silent time of one second has passed after two.
         std::thread::sleep(std::time::Duration::from_millis(2100));
         driver.turn(&mut core);
         let mut events = core.events_after(0).iter().map(|r| r.event());
-        assert!(!events.any(|e| e.kind == "device_vanished"));
+        assert!(!events.any(|e| e.kind == "device_vanished" && e.device.as_deref() == Some("local")));
         Ok(())
     }
 

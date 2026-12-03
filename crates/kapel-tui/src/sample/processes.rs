@@ -86,7 +86,7 @@ mod tests {
         let sample = Sample::default();
         let busy: Vec<_> = sample.machines().iter().map(|m| (m.name.clone(), m.busy)).collect();
         let expected = [("desk-linux", 2), ("console-linux", 2), ("laptop-windows", 0)];
-        assert_eq!(busy, expected.map(|(n, b)| (n.to_owned(), b)));
+        assert_eq!(busy, expected.map(|(n, b)| (n.to_owned(), Some(b))));
         assert!(sample.jobs().iter().any(|j| !j.state.live()));
     }
 

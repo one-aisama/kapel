@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// The upper limit of every wait and timeout here, generous for a loaded machine; a wait ends on its event.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -56,7 +59,7 @@ impl Drop for Served {
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + LIMIT;
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(10));
@@ -112,7 +115,7 @@ fn an_archive_over_the_socket_ends_the_session_without_losing_it() -> R {
     });
     let process = Path::new("/proc").join(id.trim());
     assert!(process.exists());
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     wait_for("the server", || {
         matches!(link.page(&Query::Projects), Ok(Page::Projects(_)))
     });

@@ -148,6 +148,7 @@ fn an_accepted_separate_review_lets_the_unit_reach_done() -> R {
     assert_eq!(reviews[0]["accepted"], true, "{events:#?}");
     let numbers: std::collections::BTreeSet<_> = data_of(&events, "session_created")
         .iter()
+        .filter(|d| d["role"] != "center")
         .map(|d| d["number"].to_string())
         .collect();
     assert_eq!(numbers.len(), 3, "{events:#?}");

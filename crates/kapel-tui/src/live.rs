@@ -1,6 +1,7 @@
 //! The live source of the pages: reads and acts over the client link (R-125).
 
 mod card;
+mod devices;
 mod notices;
 mod sessions;
 
@@ -9,10 +10,8 @@ use std::cell::RefCell;
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::devices::DeviceSource;
 use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
-use crate::data::processes::ProcessSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 use crate::data::systems::SystemsSource;
 use crate::data::work::WorkSource;
@@ -86,8 +85,6 @@ impl WorkSource for Live {
     }
 }
 impl NewProjectSource for Live {}
-impl ProcessSource for Live {}
-impl DeviceSource for Live {}
 impl HarnessSource for Live {}
 impl SystemsSource for Live {}
 
@@ -111,6 +108,9 @@ mod tests {
         fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
             if matches!(self.page, Ok(Page::Health(_))) {
                 assert_eq!(*q, Query::Health);
+            }
+            if matches!(self.page, Ok(Page::Devices(_))) {
+                assert_eq!(*q, Query::Devices);
             }
             self.page.clone()
         }

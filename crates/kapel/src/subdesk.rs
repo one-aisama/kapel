@@ -1,23 +1,85 @@
-//! The sub-center desk: starts a sub-center for the next scope of the queue and stops the ended ones (R-016, R-039).
+//! The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading, decide};
 use kapel_project::localproject::LocalProject;
 use kapel_sessions::{SessionState, created_event};
 use kapel_wire::buildloop::Signal;
+use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::scopequeue::{live_subcenters, next_scope};
 use kapel_wire::session::registry_of;
 use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::subcentercase::{case_owner, handle_subcenter_answer};
 use kapel_wire::subcenterreport::{EndReason, ended, record_reports};
 use serde_json::json;
 
+use crate::centerdesk::CenterDesk;
 use crate::host::Host;
+
+/// The cases in work at the sub-centers: each live sub-center gets one at a time (R-016).
+#[derive(Default)]
+pub struct SubDesk {
+    /// The sub-centers whose latest turn has ended: only they can be sent a message. The value is when their wait
+    /// for a case was first seen (R-091).
+    ready: HashMap<String, Option<u64>>,
+    open: HashMap<String, Case>,
+}
+
+impl SubDesk {
+    /// Sends every waiting sub-center the task text of the first open case that is its own; wakes or ends those
+    /// that have none before their cache expires.
+    pub fn advance(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host) {
+        let (project, plan) = desk.scope();
+        for number in live_subcenters(core, project) {
+            if !self.ready.contains_key(&number) {
+                continue;
+            }
+            let events = core.events_after(0);
+            let mut cases = open_cases(events, project, plan).into_iter();
+            let own = |case: &Case| case_owner(core, project, plan, case).as_ref() == Some(&number);
+            let Some(case) = cases.find(own) else { continue };
+            host.send(&number, &desk.case_text(events, &case));
+            self.ready.remove(&number);
+            self.open.insert(number, case);
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let send = |number: &str, text: &str| host.send(number, text);
+        if let Err(e) = crate::subwake::sweep(core, project, &mut self.ready, now, send) {
+            eprintln!("kapel: the waiting sub-centers are not woken: {e}");
+        }
+    }
+
+    /// Takes the end of a sub-center's turn: the answer to its case, if one is in work, is applied or escalated.
+    pub fn turn_ended(
+        &mut self,
+        core: &mut Core,
+        desk: &CenterDesk,
+        number: &str,
+        is_error: bool,
+        text: &str,
+    ) -> Vec<Signal> {
+        self.ready.insert(number.into(), None);
+        let Some(case) = self.open.remove(number) else {
+            return Vec::new();
+        };
+        let (project, plan) = desk.scope();
+        handle_subcenter_answer(core, project, plan, number, &case, is_error, text).unwrap_or_else(|e| {
+            eprintln!("kapel: cannot record the answer of the sub-center {number}: {e}");
+            Vec::new()
+        })
+    }
+}
 
 /// The start of the next sub-center, if the project has a center and the queue gives a scope now.
 pub fn next_start(core: &Core, project: &LocalProject, plan: &PlanFile, reading: UsageReading) -> Option<Signal> {
     project.roles.center.as_ref()?;
+    // A sub-center ended for a fresh one holds its items until it is closed.
+    if !crate::subwake::cached(core, &project.name).is_empty() {
+        return None;
+    }
     let settings = settings_from_events(core.events_after(0), &project.name).ok()?;
     next_scope(core, &project.name, plan, &settings, reading).map(Signal::StartSubcenter)
 }
@@ -41,8 +103,12 @@ pub fn stop_ended(
             .collect(),
         UsageDecision::Proceed => ended(core, project, plan),
     };
+    let cached = crate::subwake::cached(core, project);
     record_reports(core, project, plan, &ends).map_err(|e| e.to_string())?;
-    for (number, reason) in ends {
+    let ends = ends.into_iter().filter(|(number, _)| !cached.contains(number));
+    let ends = ends.map(|(number, reason)| (number, reason.name()));
+    let fresh = cached.iter().map(|number| (number.clone(), crate::subwake::CACHE));
+    for (number, reason) in fresh.chain(ends) {
         host.close(&number);
         let registry = registry_of(core);
         let Some(entry) = registry.get(&number) else { continue };
@@ -54,7 +120,7 @@ pub fn stop_ended(
             None => "session_start_rejected",
         }
         .into();
-        end.data = json!({"session": number, "is_error": false, "reason": reason.name()});
+        end.data = json!({"session": number, "is_error": false, "reason": reason});
         core.record(end.into_event(0)).map_err(|e| e.to_string())?;
         finished.insert(number);
     }
@@ -195,6 +261,67 @@ exec cat > /dev/null
             assert!(Instant::now() < deadline, "a closed sub-center still runs");
             std::thread::sleep(Duration::from_millis(20));
         }
+        Ok(())
+    }
+
+    /// A stand-in claude that ends its first turn and answers a stuck case with a rework.
+    const ANSWERING: &str = r#"#!/bin/sh
+echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
+while read -r line; do
+    case "$line" in
+        *'Case: stuck'*) text='DECISION: rework\n{\"note\":\"again\"}' ;;
+        *'You are a sub-center'*) text=ready ;;
+        *) continue ;;
+    esac
+    printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"%s"}\n' "$text"
+done
+"#;
+
+    /// A stand-in claude whose turn reads again more context than the whole turn cost.
+    const COSTLY: &str = r#"#!/bin/sh
+echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
+read -r line
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"ready","usage":{"input_tokens":100,"iterations":[{"input_tokens":400}]},"modelUsage":{"model-c":{"contextWindow":1000}}}'
+exec cat > /dev/null
+"#;
+
+    #[test]
+    fn a_subcenter_dearer_to_wake_than_to_start_is_ended_and_a_fresh_one_started() -> R {
+        let (_dir, mut core, mut driver) = desk("subdesk-cache", COSTLY)?;
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 3);
+        let first = reports(&core);
+        assert!(
+            matches!(first.first(), Some((_, reason)) if reason == "cache"),
+            "{first:?}"
+        );
+        assert!(count(&core, "session_result") >= 1);
+        assert_eq!(count(&core, "session_start_rejected"), 0);
+        assert!(registry_of(&core).anomalies().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stuck_unit_of_a_subcenters_item_is_reworked_by_the_subcenter() -> R {
+        let (_dir, mut core, mut driver) = desk("subdesk-case", ANSWERING)?;
+        turn_until(&mut core, &mut driver, |core| count(core, "subcenter_turn") == 2);
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::Running, UnitStatus::Stuck] {
+            kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        turn_until(&mut core, &mut driver, |core| count(core, "center_decision") == 1);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
+        let by = decision.who.session.clone().ok_or("no session")?;
+        assert_eq!(decision.data.as_ref().map(|d| &d["outcome"]), Some(&json!("rework")));
+        assert_eq!(count(&core, "center_called"), 0);
+        let registry = registry_of(&core);
+        let entry = registry.get(&by).ok_or("not registered")?;
+        assert!(entry.record.started_by.is_some(), "{by}");
+        assert_eq!(entry.state, Some(SessionState::Working));
         Ok(())
     }
 }
