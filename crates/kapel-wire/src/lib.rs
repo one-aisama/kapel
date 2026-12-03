@@ -89,6 +89,7 @@ pub mod systemword;
 #[cfg(test)]
 mod testdir;
 pub mod unitclone;
+pub mod unitcounter;
 pub mod unitdiff;
 pub mod unpinreplay;
 pub mod usageguard;

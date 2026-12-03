@@ -15,6 +15,10 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("merge_window", 4),
     // Red attempts after which a unit is cut finer (placeholder, refinable by metrics).
     ("stuck_red_attempts", 3),
+    // Cuts of a unit in a row after which it is stuck (R-048).
+    ("cuts_before_stuck", 2),
+    // Red attempts in a row on the same failed steps, after a cut, that count as no movement (R-048).
+    ("no_movement_attempts", 3),
     // Plan volatility share in percent that raises a signal (placeholder, refinable by metrics).
     ("plan_volatility_percent", 50),
     // Appeals to the owner per day that raise a signal (placeholder, refinable by metrics).
@@ -280,6 +284,8 @@ mod tests {
             ("short_run_seconds", 120),
             ("merge_window", 4),
             ("stuck_red_attempts", 3),
+            ("cuts_before_stuck", 2),
+            ("no_movement_attempts", 3),
             ("plan_volatility_percent", 50),
             ("owner_appeal_per_day", 20),
             ("unused_build_days", 7),
