@@ -91,9 +91,8 @@ mod tests {
         let (codex, grok) = ("Codex · account 1", "Grok Build · account 1");
         assert!(picker.contains(codex) && picker.contains(grok), "{picker}");
         // The primary and the connections that are not connected are not listed.
-        for hidden in ["account 3", "account 2"] {
-            assert!(!picker.contains(hidden), "{picker}");
-        }
+        let view = PickLinks.view(&app, &Win::new(Page::PickLinks));
+        assert_eq!(view.selectable(), 2, "{picker}");
         press(&mut app, &[KeyCode::Enter, down, KeyCode::Enter]);
         assert_eq!(app.pages.new_project.extra_connections, ["codex-1", "grok-1"]);
         let marked = render_text(&mut app, 160, 48);
