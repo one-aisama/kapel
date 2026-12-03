@@ -9,6 +9,9 @@ use kapel_plan::PlanFile;
 /// Slow work of a hook: it owns all it needs, so it runs while neither the core nor the hook is held.
 pub type Job<T> = Box<dyn FnOnce() -> T + Send>;
 
+/// The end of a deferred creation session start: it is run with the core locked again.
+pub type CreationEnd = Box<dyn FnOnce(&mut Core) -> Result<(), Refusal> + Send>;
+
 /// Live facts of the running core; every default answers "nothing known".
 pub trait Live: Send {
     fn plan(&mut self, _project: &str) -> Option<PlanFile> {
@@ -37,6 +40,10 @@ pub trait Live: Send {
     /// Starts the creation session of the project `new.name`, which is already recorded in `core`.
     fn start_creation_session(&mut self, _core: &mut Core, _new: &NewProject) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
+    }
+    /// The slow form of `start_creation_session`, asked once the events hold the recorded project; `None` leaves the start to it.
+    fn creation_job(&mut self, _events: &[Recorded], _new: &NewProject) -> Option<Job<CreationEnd>> {
+        None
     }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()

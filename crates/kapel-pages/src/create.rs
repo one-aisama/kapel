@@ -55,9 +55,16 @@ pub fn choices(events: &[Recorded]) -> NewProjectChoices {
     }
 }
 
-/// Registers the project, sets its connections, system and folders and journals its creation in one batch,
-/// then starts the creation session; a refused start is journaled and the project stays created.
+/// Records the project, then starts the creation session at once.
 pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<Done, Refusal> {
+    let seq = record(core, new)?;
+    let started = live.start_creation_session(core, new);
+    finish(core, &new.name, seq, started)
+}
+
+/// Registers the project, sets its connections, system and folders and journals its creation in one batch;
+/// gives the seq of the registration.
+pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
     let refused = |why: &str| Refusal::Refused(why.to_string());
     let steps = [&new.name, &new.connection, &new.device, &new.folder, &new.system];
     if steps.iter().any(|step| step.trim().is_empty()) {
@@ -111,9 +118,13 @@ pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<
         core.record(serde_json::from_value::<Event>(created)?)?;
         Ok(seq)
     });
-    let seq = seq.map_err(|e| Refusal::Unavailable(e.to_string()))?;
-    if let Err(Refusal::Refused(reason) | Refusal::Unavailable(reason)) = live.start_creation_session(core, new) {
-        let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": new.name,
+    seq.map_err(|e| Refusal::Unavailable(e.to_string()))
+}
+
+/// Answers the creation with its seq; a refused session start is journaled and the project stays created.
+pub fn finish(core: &mut Core, project: &str, seq: u64, started: Result<(), Refusal>) -> Result<Done, Refusal> {
+    if let Err(Refusal::Refused(reason) | Refusal::Unavailable(reason)) = started {
+        let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": project,
             "who": {"role": "program"}, "data": {"reason": reason}});
         let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
         // The project is created; a failed append sets the journal fault, which the core keeps.
@@ -125,8 +136,10 @@ pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{backend::Backend, live::NoLive};
-    use kapel_link::{DeviceFolder, Page, Query};
+    use crate::backend::Backend;
+    use crate::live::{CreationEnd, Job, NoLive};
+    use kapel_core::pages::Pages;
+    use kapel_link::{Action, DeviceFolder, Page, Query};
     use kapel_project::projectfolders::project_folders;
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};
@@ -196,6 +209,88 @@ mod tests {
         Ok(())
     }
 
+    fn web_system(core: &mut Core) -> R {
+        let guard =
+            json!({"id": "a", "kind": "guard", "class": "quality", "topic": "other", "enabled": true, "text": "x"});
+        let package = json!({"version": 1, "elements": [guard], "docs": []});
+        let system = json!({"name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
+            "watchers": [], "counters": [], "plan_template": "t", "package": package});
+        put(
+            core,
+            "system_created",
+            None,
+            json!({"system": "web", "content": system}),
+        )
+    }
+
+    /// Defers the start of a creation session to a job whose end is refused, if it sees the project recorded.
+    struct Slow;
+
+    impl Live for Slow {
+        fn creation_job(&mut self, events: &[Recorded], new: &NewProject) -> Option<Job<CreationEnd>> {
+            let mut events = events.iter().map(|r| r.event());
+            let recorded = events.any(|e| e.kind == "project_created" && e.project == new.name);
+            let end: CreationEnd = Box::new(|_: &mut Core| Err(Refusal::Refused("no start".to_string())));
+            recorded.then(|| Box::new(move || end) as Job<CreationEnd>)
+        }
+    }
+
+    #[test]
+    fn the_project_is_journaled_before_the_deferred_start_and_a_failed_start_after_it() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-deferred-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        web_system(&mut core)?;
+        add(&mut core, "conn-a")?;
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let new = NewProject {
+            name: "p".into(),
+            connection: "conn-a".into(),
+            device: "d1".into(),
+            folder: "/work/p".into(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let action = Action::CreateProject { project: new.clone() };
+        let mut backend = Backend::new(Slow);
+        let slow = backend.act_later(&mut core, &action).ok_or("no slow action")?;
+        let events = core.events_after(0);
+        let registered = events.iter().find(|r| r.event().kind == "project_registered");
+        let seq = registered.ok_or("not registered")?.event().seq;
+        let last = events.last().ok_or("empty journal")?.event();
+        assert_eq!(last.kind, "project_created");
+        assert_eq!(slow()(&mut core), Ok(Done { seq: Some(seq) }));
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        assert_eq!(
+            (last.kind.as_str(), &last.data),
+            ("creation_session_failed", &Some(json!({"reason": "no start"})))
+        );
+        let before = core.events_after(0).len();
+        let again = backend.act_later(&mut core, &action).ok_or("no answer")?;
+        assert!(matches!(again()(&mut core), Err(Refusal::Refused(_))));
+        assert_eq!(core.events_after(0).len(), before);
+        let unhosted = Action::CreateProject {
+            project: NewProject {
+                name: "q".into(),
+                ..new
+            },
+        };
+        let at_once = Backend::new(NoLive)
+            .act_later(&mut core, &unhosted)
+            .ok_or("no answer")?;
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        assert_eq!(
+            (last.kind.as_str(), &last.data),
+            (
+                "creation_session_failed",
+                &Some(json!({"reason": "no live session host"}))
+            )
+        );
+        assert!(matches!(at_once()(&mut core), Ok(Done { seq: Some(_) })));
+        Ok(())
+    }
+
     /// Remembers the creation sessions it was asked to start, and whether the project was already recorded.
     struct Spy(Vec<(String, bool)>);
 
@@ -213,17 +308,7 @@ mod tests {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-created-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
-        let guard =
-            json!({"id": "a", "kind": "guard", "class": "quality", "topic": "other", "enabled": true, "text": "x"});
-        let package = json!({"version": 1, "elements": [guard], "docs": []});
-        let system = json!({"name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
-            "watchers": [], "counters": [], "plan_template": "t", "package": package});
-        put(
-            &mut core,
-            "system_created",
-            None,
-            json!({"system": "web", "content": system}),
-        )?;
+        web_system(&mut core)?;
         let new = NewProject {
             name: "p".into(),
             connection: "conn-a".into(),

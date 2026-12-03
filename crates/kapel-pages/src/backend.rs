@@ -10,8 +10,8 @@ use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, DeviceRow, Done, Health, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings,
-    Query,
+    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectSessions,
+    ProjectSettings, Query,
 };
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
@@ -61,6 +61,26 @@ impl<L: Live> Backend<L> {
             sessions.outside = job();
             sessions
         }))
+    }
+
+    /// Records the project at once; only the start of its creation session may wait for a job of the hook.
+    fn create_later(&mut self, core: &mut Core, new: &NewProject) -> ActLater {
+        let seq = match create::record(core, new) {
+            Ok(seq) => seq,
+            Err(refusal) => return ready(Err(refusal)),
+        };
+        let Some(job) = self.live.creation_job(core.events_after(0), new) else {
+            let started = self.live.start_creation_session(core, new);
+            return ready(create::finish(core, &new.name, seq, started));
+        };
+        let name = new.name.clone();
+        Box::new(move || {
+            let end = job();
+            Box::new(move |core: &mut Core| {
+                let started = end(core);
+                create::finish(core, &name, seq, started)
+            })
+        })
     }
 
     /// The slow rest of the page `q`; `None` when `page_at` answers it.
@@ -171,6 +191,11 @@ impl<L: Live> Backend<L> {
     }
 }
 
+/// A slow action that is already answered.
+fn ready(answer: Result<Done, Refusal>) -> ActLater {
+    Box::new(move || Box::new(move |_: &mut Core| answer))
+}
+
 fn now_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -185,7 +210,10 @@ impl<L: Live> Pages for Backend<L> {
         self.later_at(core, query, now_ms())
     }
 
-    fn act_later(&mut self, _core: &mut Core, action: &Action) -> Option<ActLater> {
+    fn act_later(&mut self, core: &mut Core, action: &Action) -> Option<ActLater> {
+        if let Action::CreateProject { project } = action {
+            return Some(self.create_later(core, project));
+        }
         let Action::CreateFolder { device, path } = action else {
             return None;
         };
