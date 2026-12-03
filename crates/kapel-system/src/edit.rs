@@ -96,6 +96,7 @@ mod tests {
             description: "d".into(),
             location: "l".into(),
             body: body.into(),
+            roles: Vec::new(),
         }
     }
 
