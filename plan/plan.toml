@@ -19095,7 +19095,7 @@ what = """R-004. New module crates/kapel-pages/src/sessionactions.rs and two Liv
 id = "U-1685"
 item = "P-056"
 title = "kapel: launch a session the owner creates"
-deps = ["U-1684"]
+deps = ["U-1800"]
 files = ["crates/kapel/src/ownersession.rs", "crates/kapel/src/claudeargs.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel"
@@ -20281,3 +20281,35 @@ files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerr
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-014: Decision::Compose with its parsing (DECISION: compose with {"units":[parts]}) and the answer format text; the answer handling routes it to centercompose and an uncomposed case accepts only compose or ask. Tests. Draft: the dropped unit's code is on branch unit/U-1740 (`git show unit/U-1740:<path>`); take only this part."""
+
+# ---------- cut of U-1684 by the center: over the size limit. U-1684 dropped; its draft is on unit/U-1684.
+
+[[unit]]
+id = "U-1798"
+item = "P-056"
+title = "Pages backend validates a continued session and hands it to the live host"
+deps = ["U-1772"]
+files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-004. New module crates/kapel-pages/src/sessionactions.rs and the Live hook continue_session(core, project, closed: SessionRecord, message) -> Result<u64, Refusal> (the seq of the session_created record), defaulting to Unavailable("no live session host"). Validation: the message is not blank; the number is a session of the registry whose state is terminal (an open one is refused) and its project is registered and not archived. Replace the ContinueSession placeholder arm in backend.rs. Add a dependency in Cargo.toml only if the module needs it. Tests with a stand-in Live: the call arrives; each refusal reaches no hook."""
+
+[[unit]]
+id = "U-1799"
+item = "P-056"
+title = "The parameters of a new session are checked"
+deps = ["U-1798"]
+files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock"]
+size = 85
+check = "cargo test -p kapel-pages"
+what = """R-004. In sessionactions.rs add the struct of the parameters of a new session (device, folder, role, model, effort, permissions) and a pure check from the texts of the action: device, folder, model and message are not blank; role is center, executor or reviewer; effort and permissions parse by their serde names; the project is registered and not archived. Tests for each refusal and the accepted values."""
+
+[[unit]]
+id = "U-1800"
+item = "P-056"
+title = "Pages backend hands a new session to the live host"
+deps = ["U-1799"]
+files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-004. Add the Live hook start_session(core, project, parameters as the struct of sessionactions.rs, message) -> Result<u64, Refusal> defaulting to Unavailable("no live session host"), a function in sessionactions.rs that checks and calls it, and replace the NewSession placeholder arm in backend.rs. Test with a stand-in Live: the values arrive; a refused check reaches no hook."""
