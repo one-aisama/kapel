@@ -1,9 +1,90 @@
-//! Plan items from the owner's input, read back from the recorded plan changes (R-033, R-081, R-031).
+//! Plan items the program adds from the owner's input, recorded as plan changes and read back (R-033, R-081, R-031).
 
+use crate::plan::plan_change_event;
+use crate::versions::{VersionsError, channels_from_journal};
+use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_metrics::kind::PLAN_CHANGE;
+use kapel_model::Role;
 use kapel_plan::{Item, PlanFile};
-use serde_json::Value;
+use kapel_reqs::remark::{Parent, Placing, Refusal, Remark, place_item};
+use serde_json::{Value, json};
+
+/// What the owner's input gives for a new plan item; `base` is the id wanted for it.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnerItem<'a> {
+    pub base: &'a str,
+    pub title: &'a str,
+    pub view: bool,
+    pub parent: Parent<'a>,
+    pub remarks: &'a [Remark],
+}
+
+/// Why the item was not recorded.
+#[derive(Debug)]
+pub enum OwnerItemError {
+    Versions(VersionsError),
+    Refused(Refusal),
+    Core(CoreError),
+}
+
+impl From<CoreError> for OwnerItemError {
+    fn from(e: CoreError) -> Self {
+        Self::Core(e)
+    }
+}
+
+fn changes<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item = &'a Value> {
+    let all = events.iter().map(Recorded::event);
+    let ours = all.filter(move |e| e.kind == PLAN_CHANGE && e.project == project);
+    ours.filter_map(|e| e.data.as_ref())
+}
+
+/// The first of `base`, `base-2`, ... that neither the plan file nor an earlier added change has.
+fn free_id(plan: &PlanFile, events: &[Recorded], project: &str, base: &str) -> String {
+    let taken = |id: &str| {
+        plan.items.iter().any(|i| i.id == id)
+            || changes(events, project).any(|d| d["change"] == "added" && d["item"] == id)
+    };
+    let mut id = base.to_string();
+    for n in 2.. {
+        if !taken(&id) {
+            break;
+        }
+        id = format!("{base}-{n}");
+    }
+    id
+}
+
+/// Places the item as the center does, in the wave of the plan, and records it as one added plan change
+/// by `who`; a refusal records nothing.
+pub fn record_owner_item(
+    core: &mut Core,
+    plan: &PlanFile,
+    project: &str,
+    new: OwnerItem<'_>,
+    who: Role,
+) -> Result<Item, OwnerItemError> {
+    let events = core.events_after(0);
+    let channels = channels_from_journal(events, project).map_err(OwnerItemError::Versions)?;
+    let id = free_id(plan, events, project, new.base);
+    let placing = Placing {
+        id: &id,
+        title: new.title,
+        wave: plan.wave,
+        view: new.view,
+        parent: new.parent,
+    };
+    let item = place_item(Role::Center, placing, new.remarks, &channels).map_err(OwnerItemError::Refused)?;
+    let mut event = plan_change_event(project, "added", &item.id, &item.parent, who);
+    if let Some(data) = &mut event.data {
+        data["title"] = json!(item.title);
+        data["wave"] = json!(item.wave);
+        data["view"] = json!(item.view);
+    }
+    core.record(event)?;
+    Ok(item)
+}
 
 /// The item a plan change holds; `None` for a change without a title or with a bad field.
 fn read_item(id: &str, data: &Value) -> Option<Item> {
@@ -19,10 +100,8 @@ fn read_item(id: &str, data: &Value) -> Option<Item> {
 
 /// The plan with the project's recorded owner items that were not removed later appended.
 pub fn with_items(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
-    let all = events.iter().map(Recorded::event);
-    let ours = all.filter(|e| e.kind == PLAN_CHANGE && e.project == project);
     let mut added: Vec<Item> = Vec::new();
-    for data in ours.filter_map(|e| e.data.as_ref()) {
+    for data in changes(events, project) {
         let Some(id) = data["item"].as_str() else {
             continue;
         };
@@ -42,12 +121,10 @@ pub fn with_items(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFi
 mod tests {
     use super::*;
     use crate::centerplan::with_cuts;
-    use crate::plan::plan_change_event;
     use crate::testdir::TestDir;
-    use kapel_core::core::Core;
-    use kapel_model::Role;
+    use crate::versions::publish_version;
+    use kapel_merge::version::Version;
     use kapel_plan::parse_plan;
-    use serde_json::json;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -87,6 +164,60 @@ mod tests {
         let view = with_cuts(&base, core.events_after(0), "kapel");
         assert_eq!(view.items, [base.items[0].clone(), want]);
         assert_eq!(with_items(&view, core.events_after(0), "kapel"), view, "applying twice");
+        Ok(())
+    }
+
+    fn plan() -> R<PlanFile> {
+        let text = "wave=3\n[[item]]\nid='fix'\ntitle='t'\nparent=['R-033']\nwave=1\n";
+        parse_plan(text).map_err(|e| format!("{e:?}").into())
+    }
+
+    fn add(core: &mut Core, project: &str, version: Version) -> R<Item> {
+        let new = OwnerItem {
+            base: "fix",
+            title: "broke",
+            view: true,
+            parent: Parent::Version(version),
+            remarks: &[],
+        };
+        record_owner_item(core, &plan()?, project, new, Role::Program).map_err(|e| format!("{e:?}").into())
+    }
+
+    #[test]
+    fn a_recorded_item_shows_up_with_a_free_id_taken_in_its_project_only() -> R {
+        let dir = TestDir::new("owneritems", "recorded")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let ours = publish_version(&mut core, "kapel", "aaa")?;
+        let theirs = publish_version(&mut core, "other", "bbb")?;
+        add(&mut core, "other", theirs)?;
+        let first = add(&mut core, "kapel", ours)?;
+        let second = add(&mut core, "kapel", ours)?;
+        assert_eq!((first.id.as_str(), second.id.as_str()), ("fix-2", "fix-3"));
+        let want = Item {
+            id: "fix-2".to_string(),
+            title: "broke".to_string(),
+            parent: vec!["version:0.1.0".to_string()],
+            wave: 3,
+            unclear: false,
+            view: true,
+        };
+        assert_eq!(first, want);
+        let author = core.events_after(0).last().map(|r| r.event().who.role);
+        assert_eq!(author, Some(Role::Program));
+        let base = plan()?;
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        assert_eq!(view.items, [base.items[0].clone(), want, second]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_parent_is_refused_and_records_nothing() -> R {
+        let dir = TestDir::new("owneritems", "refused")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let missing: Version = "0.1.0".parse().map_err(|e| format!("{e:?}"))?;
+        let before = core.events_after(0).len();
+        assert!(add(&mut core, "kapel", missing).is_err());
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 }
