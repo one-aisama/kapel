@@ -17899,3 +17899,152 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kape
 size = 85
 check = "cargo test -p kapel"
 what = """Requirement R-056. When the project declares [mutants], the unit gate thread (gatejob::spawn_gate), after the other steps are green, runs mutantrun in the same clone and appends a step 'mutants' to the gate; the judgment store lives under the project's units folder, outside any agent write root. Without [mutants] nothing changes; merge and full-run gates do not run mutants. Test: spawn_gate with mutant commands gives the step, and a second gate of the same commit runs the run command no more. Keep the feed.rs edit small."""
+
+# Item added by a sub-center for the center: SC-90: wire what a session gets (R-005, R-006, R-015, R-093)
+[[item]]
+id = "P-052"
+title = "Wiring: what a session receives, its permissions and its tools"
+parent = ["R-005", "R-006", "R-015", "R-093"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-052: SC-90: wire what a session gets (R-005, R-006, R-015, R-093)
+
+[[unit]]
+id = "U-1571"
+item = "P-052"
+title = "claude stream: in-process tool server messages"
+deps = []
+files = ["crates/kapel-claude/src/incoming.rs", "crates/kapel-claude/src/outgoing.rs", "crates/kapel-claude/src/session.rs", "docs/claude-code-stream.md"]
+size = 100
+check = "cargo test -p kapel-claude"
+what = """R-005: Kapel gives a session its own tools as a tool server that lives inside the program, over the session stream. In kapel-claude: parse a control_request with request subtype mcp_message into a new Incoming::McpMessage { request_id, server_name, message: Value }; add Answer::Mcp(Value) and outgoing::mcp_response(request_id, &value) that sends a success control_response whose response body is {"mcp_response": value}; Session::next also passes McpMessage to the rule and answers it when the rule answers; Answer::Mcp fits only McpMessage. Verified live on Claude Code 2.1.335: launch flag --mcp-config {"mcpServers":{"kapel":{"type":"sdk","name":"kapel"}}} with --strict-mcp-config; the CLI then sends mcp_message with JSON-RPC initialize, notifications/initialized (no id; reply with a result object anyway), tools/list, tools/call; the tool appears as mcp__kapel__<name>, still asks can_use_tool, and is listed deferred (the model loads it itself). Add these facts to docs/claude-code-stream.md in a short section, plus the other facts of the same run: a PreToolUse hook callback registered for Read fires before a Read in the working folder although no can_use_tool is sent for it; command hooks given in --settings run although --setting-sources= is empty (exit 2 blocks the call); --settings {"autoMemoryEnabled":false} with --setting-sources= gave no memory or personal instruction files; --append-system-prompt and --agents (JSON name -> {description, prompt}) were honoured. Fix every exhaustive match this breaks in the workspace (only if any). Tests: parse, the response line, the session answering an mcp message with a stand-in script."""
+
+[[unit]]
+id = "U-1572"
+item = "P-052"
+title = "sessions: tool server protocol and session notes"
+deps = []
+files = ["crates/kapel-sessions/src/note.rs", "crates/kapel-sessions/src/toolserver.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-006, R-015. Two new modules in kapel-sessions. note.rs: Note { kind: String, data: serde_json::Value } and Notes (cloneable, Arc<Mutex<Vec<Note>>>, Default) with add(kind, data) and take() -> Vec<Note>: the one way a session rule tells the program what to journal. toolserver.rs: a trait ToolSet { fn list(&self) -> Vec<ToolSpec>; fn call(&mut self, name: &str, arguments: &Value) -> Result<String, String> } with ToolSpec { name, description, input_schema: Value }, and fn respond(sets: &mut [Box<dyn ToolSet + Send>], message: &Value) -> Value answering one JSON-RPC message: initialize (protocolVersion echoed from params, capabilities {tools:{}}, serverInfo name kapel), any notification without id (result {}), tools/list (all sets, in order), tools/call (the first set that lists the name; Ok text -> result {content:[{type:text,text}]}, Err text -> the same with isError true; unknown tool -> isError), other method -> JSON-RPC error -32601. The server name is a pub const TOOL_SERVER = "kapel". Tests for each branch."""
+
+[[unit]]
+id = "U-1573"
+item = "P-052"
+title = "sessions: the plan, task and result tools"
+deps = ["U-1572"]
+files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-015. New module plantools.rs in kapel-sessions: PlanTools implements toolserver::ToolSet over a SessionBrief { unit: Option<String> (the given unit; None for a center), plan: String (plan text for the session), task: String (the task text), notes: Notes }. Add fn brief_of(plan: &PlanFile, unit: Option<&str>) -> String building the plan text: the wave, and for a unit its plan item (id, title, parent requirements) with the units of that item (id, title) and the unit's area of responsibility (its files list); without a unit the list of items. Tools: plan (returns the plan text); task (optional argument unit: absent or equal to the given unit returns the task text; any other unit, or any call of task by a session with no unit that names one, is refused); result (arguments unit, commit; accepted only for the given unit with a non-blank commit; the answer says: commit your work and end the turn, the program reads the commit itself). Every refusal returns Err with the reason in words and adds a note: kind task_refused or result_refused, data {unit: asked unit, reason}. An accepted result adds the note result_claimed {unit, commit}. Tests through toolserver::respond."""
+
+[[unit]]
+id = "U-1574"
+item = "P-052"
+title = "sessions: the session rule serves tools, records no-rule and holds questions"
+deps = ["U-1571", "U-1573"]
+files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-006, R-015, R-005. In kapel-sessions hardguard.rs add to the session rule an optional extra: a struct SessionExtras { tools: Vec<Box<dyn ToolSet + Send>>, notes: Notes } and a function session_rule_with(rules, asker, write_roots, os, extras) -> Rule (session_rule keeps its signature and calls it with empty extras). It (1) answers Incoming::McpMessage for server name TOOL_SERVER with Answer::Mcp(toolserver::respond(..)), other server names get a JSON-RPC error; (2) a can_use_tool of QUESTION_TOOL is not decided by the rules: it gets no answer (the request stays open) and, when the asker is not the center, adds the note executor_question {tool, questions: the questions array of the input}; (3) a decision DenyNoRule still answers deny and adds the note permission_no_rule {tool}. Add Started::launch_with(os, rules, extras) beside Started::launch (same restricted launch, the extras go into the rule). Export the new names in lib.rs. Tests for each of the three, and that launch() without extras behaves the same for an ordinary tool."""
+
+[[unit]]
+id = "U-1575"
+item = "P-052"
+title = "sessions: built-in rules allow Kapel's tools and ask the owner for the network"
+deps = []
+files = ["crates/kapel-sessions/src/workrules.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-006 (an ask rule of class security sends the request to the owner), R-005, R-088. In kapel-sessions workrules.rs: the network tools WebFetch and WebSearch become Effect::Ask of Class::Security (was Deny): the request goes to the owner and waits. Every role set (executor, reviewer, center) allows mcp__kapel__* (Kapel's own tools). Executor and center sets also allow the subagent tools Task and Agent (every tool call of a subagent still comes to Kapel as a request). Update the tests and the doc comments; check no other test in the workspace relied on the deny (run the workspace tests that use these rules)."""
+
+[[unit]]
+id = "U-1576"
+item = "P-052"
+title = "sessions: the start flags that carry the project's system"
+deps = []
+files = ["crates/kapel-sessions/src/startflags.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-002. New module startflags.rs in kapel-sessions: SessionGift { prompt: String (system text for the system prompt, may be empty), hooks: Vec<SessionHook { event: String, matcher: String, command: String }>, agents: Vec<SubRole { name, description, prompt }> } with Default; fn gift_args(gift: &SessionGift, plan_text: &str, args: Vec<String>) -> Vec<String> that takes the launch args of kapel-sessions launch_args (they may hold one --settings <json>) and returns args with: exactly one --settings whose JSON merges the existing one with autoMemoryEnabled:false and, if hooks exist, hooks: {event: [{matcher, hooks:[{type:command, command}]}]} grouped by event in order; --append-system-prompt with the gift prompt followed by the plan text (omitted if both blank); --agents <json name -> {description, prompt}> when agents exist; --mcp-config {"mcpServers":{"kapel":{"type":"sdk","name":"kapel"}}} and --strict-mcp-config. An unreadable existing --settings value is an error (return Result). The owner's personal files and harness memory are not given (the caller keeps --setting-sources=). Tests for merge with and without sandbox settings."""
+
+[[unit]]
+id = "U-1577"
+item = "P-052"
+title = "wire: what the project's system gives a session"
+deps = ["U-1576"]
+files = ["crates/kapel-wire/src/systemgift.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-005, R-011, R-006. New module systemgift.rs in kapel-wire: fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<SessionGift, String> using kapel_system::replay::replay over the journal events and kapel_sessions::startflags types. No system of that name in the store gives an empty gift (not an error); a replay fault is an error. Gift prompt: heading "## Rules of the system <name>", the system's logic text, then each part of rules as "### <id>: <description>" with its body; then the text of every enabled element of the package (guards and checks) under "## Guards and checks of the system". Hooks: each Hook of the system with moment SessionStart -> event SessionStart matcher "", BeforeAction -> PreToolUse, AfterAction -> PostToolUse, TurnEnd -> Stop matcher ""; action Any -> matcher "*", RunCommand -> "Bash", ChangeFile -> "Write|Edit|MultiEdit|NotebookEdit"; the command is the part's body; a hook with blank body is skipped; a disabled hook (if the type has such a flag) is skipped. Subagent roles: every part of utilities whose location starts with "agents/" is one SubRole (name: the rest of the location, description, prompt: body); only executor and center sessions get them; those parts are not repeated elsewhere. Reviewer sessions get rules and hooks only. Tests with a system created in a SystemStore and replayed from its events."""
+
+[[unit]]
+id = "U-1578"
+item = "P-052"
+title = "wire: the session executor hands the system to the harness"
+deps = ["U-1577"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-005. In kapel-wire sessionexec.rs add to the trait Harness a method fn gift(&mut self, gift: SessionGift) with an empty default (the gift of the next worker request, taken by the next launch). SessionExecutor sets it before the launch of every executor (in admit), reviewer (start_review) and sub-center start, computed by systemgift::system_gift over the events with the system name of the request and the role; an error of system_gift refuses the start with a session_start_rejected event like other refusals. Extend the StandIn harness of the tests to record the gift; test: a project whose system has a rule and a hook gives them to the executor start and the reviewer start."""
+
+[[unit]]
+id = "U-1579"
+item = "P-052"
+title = "code: file skeleton and code window"
+deps = []
+files = ["crates/kapel-code/src/narrow.rs", "crates/kapel-code/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """R-093. New module narrow.rs in kapel-code, pure over text: fn skeleton(text: &str) -> String listing, with 1-based line numbers, the module header line and the lines that declare items (fn, struct, enum, trait, impl, mod, const, static, type, macro_rules, with their visibility; also def and class and function for other languages by the first word), indented as in the file, doc lines left out; fn window(text: &str, start: usize, count: usize) -> Result<String, String> returning numbered lines start..start+count-1 (count 1..=200, start within the file, else an error that names the file length). Tests."""
+
+[[unit]]
+id = "U-1580"
+item = "P-052"
+title = "code: combined search and code map query"
+deps = []
+files = ["crates/kapel-code/src/search.rs", "crates/kapel-code/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """R-093 (find a function by description). New module search.rs in kapel-code, pure: fn search(files: &[codemap::SourceFile], query: &str, limit: usize) -> Vec<Hit { path, line: usize (0 for a path or header hit), text }> : a combined search: words of the query (lower case, split on whitespace) matched against path and module header (header hits first) and against single lines (a line hits when it holds every word); files and lines in path order, at most limit hits. fn map_rows(files, query: Option<&str>) -> String: the code map table rows (path: purpose) of files with a header, filtered by the words if a query is given; files without header are listed as "(no header)". Tests."""
+
+[[unit]]
+id = "U-1581"
+item = "P-052"
+title = "sessions: the narrow code-reading tools over a folder"
+deps = ["U-1572", "U-1579", "U-1580"]
+files = ["crates/kapel-sessions/src/codetools.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-093. New module codetools.rs in kapel-sessions (add the kapel-code dependency to its Cargo.toml): CodeTools { root: PathBuf } implements toolserver::ToolSet with tools code_map (optional query), file_skeleton (path), code_window (path, start, count), code_search (query), using kapel_code narrow and search. Paths are relative to root; absolute paths, "..", and a path that resolves outside root (symlinks) are refused. Source files for map and search: walk root, skipping hidden folders and target, node_modules; only text files with common source extensions (rs, py, js, ts, tsx, go, java, c, h, cpp, md, toml); skip files over 1 MB; cap the walk at 5000 files and say so in the answer if cut. Tests with a temp folder."""
+
+[[unit]]
+id = "U-1582"
+item = "P-052"
+title = "sessions: whole-file reads above the limit are refused with a note"
+deps = ["U-1574"]
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-093 (reading a whole file larger than the limit from settings is rejected with a record). In kapel-sessions hardguard.rs: SessionExtras gets read: Option<ReadGuard { limit_lines: usize, folder: PathBuf }> . When set, the session's hooks also hold a PreToolUse entry for Read (launch_with adds it also for sessions without write roots), and the hook answer (and a can_use_tool of Read) denies a Read of a text file with more lines than the limit when its input has neither offset nor limit (or a limit above limit_lines): the reason names the limit and the tools code_window, file_skeleton, code_search; it adds the note read_refused {path, lines, limit}. A relative file_path resolves against the folder; a file that cannot be read is left to the other rules. Other hook inputs behave as before (write guard unchanged). Tests: over and under the limit, with offset and limit, a session without write roots."""
+
+[[unit]]
+id = "U-1583"
+item = "P-052"
+title = "metrics: read limit setting"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 20
+check = "cargo test -p kapel-metrics"
+what = """R-093, R-106. In kapel-metrics settings.rs add the built-in default read_limit_lines = 400 (comment: longest file a session may read whole, placeholder refinable by metrics). Fix tests that count the defaults if any."""
+
+[[unit]]
+id = "U-1584"
+item = "P-052"
+title = "serve: session notes reach the journal"
+deps = ["U-1574"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/sessionnotes.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/remoteharness.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-006, R-015, R-093. In crates/kapel: Launching (sessiontask.rs) gets a field notes: kapel_sessions::Notes (default empty); the session task, after each line it processed (the rule has run), drains it and emits a new Seen::Note(Note) per note, in order, before the line event is acted on where possible. Every constructor of Launching passes the notes (Notes::default() where no extras are used yet). feed.rs: a Seen::Note is journaled as an event of kind note.kind with the session's who and device (like the other session events of the record), unit from the tag, data = note data plus session. Test with a stand-in session whose can_use_tool of an unknown tool yields a permission_no_rule event in the journal, built with session_rule_with. Keep the change in feed.rs small (a helper function in a new module sessionnotes.rs is welcome)."""
