@@ -6,6 +6,7 @@ use crate::host::Host;
 use crate::journalgate::JournalGate;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
+use crate::placer::Placer;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
@@ -194,6 +195,8 @@ pub struct Driver {
     creation: Option<Arc<CreationParts>>,
     /// Set only by [`Driver::with_desk`]; without it no start waits for a device.
     desk: Option<DeviceDesk>,
+    /// The placer given to [`Driver::with_placer`], for the desk.
+    placer: Option<Placer>,
     /// The last desk error printed, so that it is printed once.
     desk_error: Option<String>,
 }
@@ -227,6 +230,7 @@ impl Driver {
             ssh_devices: Vec::new(),
             creation: None,
             desk: None,
+            placer: None,
             desk_error: None,
         }
     }
@@ -303,8 +307,17 @@ impl Driver {
         self.creation.clone()
     }
 
+    /// Keeps the placer of the harness; a desk given afterwards offers its devices to it (R-067).
+    pub fn with_placer(mut self, placer: Placer) -> Self {
+        self.placer = Some(placer);
+        self
+    }
+
     /// Switches on the device desk, ticked each turn; while it says that the runs wait, no line starts (R-067).
-    pub fn with_desk(mut self, desk: DeviceDesk) -> Self {
+    pub fn with_desk(mut self, mut desk: DeviceDesk) -> Self {
+        if let Some(placer) = &self.placer {
+            desk = desk.with_placer(placer.clone());
+        }
         self.desk = Some(desk);
         self
     }
@@ -687,11 +700,13 @@ mod tests {
                 Box::new(StandIn),
                 Box::new(Script([Some(10)].into(), vec![failing])),
             );
-            let mut driver = driver.with_desk(desk);
+            let placer = Placer::default();
+            let mut driver = driver.with_placer(placer.clone()).with_desk(desk);
             let turn = format!("{:?}", driver.turn(&mut core));
             assert!(turn.starts_with(r#"[Err(NotRunning("U-9"))"#), "{turn}");
             assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
             assert!(driver.unchanged.is_none());
+            assert_eq!(placer.can_take("demo"), !busy);
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
