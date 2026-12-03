@@ -17181,3 +17181,242 @@ files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel
 size = 100
 check = "cargo test -p kapel"
 what = """R-015, R-077, R-063: the driver gets with_remover (crates/kapel/src/drive.rs) and ticks it once each turn after the journal is open; serve.rs build_with gives every project driver a Remover over its units folder and the ssh devices of the local config that admit the project (the card in the journal gives the system, as fleet::fleet does; a pinned --device repository included). End-to-end test through serve::build_driver with a stand-in ssh: after a unit is merged (or dropped) in the journal, turns remove its folder, review clone and base file on the core and its folder on the device, both journaled; with the device unreachable the core is done at once, the turn is not held, and the device is done after it answers again and the retry time passed (set the setting low in the test)."""
+
+# Item added by a sub-center for the center: SC-87 wiring: merge and full run correctness
+[[item]]
+id = "P-048"
+title = "Merge, full run and version correctness on the real path"
+parent = ["R-001", "R-049", "R-055", "R-064", "R-072", "R-074", "R-075", "R-078", "R-079", "R-080", "R-082", "R-092", "R-117"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-048: SC-87 wiring: merge and full run correctness
+
+[[unit]]
+id = "U-1503"
+item = "P-048"
+title = "Snapshot and full run events carry their project"
+deps = []
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-078, R-079, R-049: the snapshot events (snapshot_taken, snapshot_green, snapshot_red, full_run_no_result) are journaled today under the fixed project name kapel and fold() reads them without a project filter, so two projects on one journal can cross red and green. The writers in kapel-wire fullrun.rs take the project, record the event under it, and fold() considers only events of its project (snapshot events, main_move_started, main_move_failed, unit_rolled_back). Snapshot numbers stay unique per journal. Callers in crates/kapel are updated. Test: two projects on one journal, a red of one leaves the other without an open red and with its own awaiting merges."""
+
+[[unit]]
+id = "U-1504"
+item = "P-048"
+title = "After a rollback the next snapshot is headed at the newest main move"
+deps = ["U-1503"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-079, R-078: when the guilty merge A is reverted and a later innocent merge B was on top, the next snapshot is headed at the merge commit of B, which still holds A, so it is red again. fold() gives the newest effective main move of the project (the revert merge of the rollback included: it is a main_move_started with the unit name <unit>-rollback) and the full runner takes that commit as the head of the next snapshot; the units of the snapshot stay the awaiting plan units. Test through FullRunner on a real temporary repository: merge A (breaks the check) then B, a red snapshot over both, the runner bisects, rolls A back, and the next snapshot is headed at the revert merge, is green and gives FullRun green for B."""
+
+[[unit]]
+id = "U-1505"
+item = "P-048"
+title = "Bisection of a later red leaves rolled-back merges out"
+deps = ["U-1504"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel/src/redbisect.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-079: after a rollback, since the last green snapshot the journal still holds the guilty merge A and its revert. A later red bisection must not blame A again or an innocent unit merged between A and the revert. fold(): since_green holds neither a rolled-back unit's merge nor the revert merges; for each remaining merge older than a revert it also gives the guilty merge commits reverted after it. A bisection probe of such a merge checks out that commit and applies those reverts (git revert --no-commit -m 1, in the probe folder only, hooks off) before the steps run; a revert that conflicts gives no result for the probe. Test: A breaks one check, C (merged after A, before the revert of A) breaks another; after A is rolled back the next red bisects to C."""
+
+[[unit]]
+id = "U-1506"
+item = "P-048"
+title = "A red snapshot that does not reproduce lets the queue go on once"
+deps = ["U-1505"]
+files = ["crates/kapel-wire/src/fullrun.rs", "crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-079, R-064: when the bisection of a red snapshot ends NotReproducible (the first probe, the whole range, is green), today the red stays open for good and the merge queue never starts again. The runner journals snapshot_unreproduced (data: snapshot number, head) under the project; fold() then treats that red as resolved and its units await a new snapshot of the same newest head. This happens once per head: a second unreproducible red of the same head stays open (journaled as snapshot_bisect_failed with the reason), so a flaky check cannot loop. Test through FullRunner: a red whose repeat is green is resolved, the next full run is taken and green marks the units; the second such red of the same head keeps the queue stopped."""
+
+[[unit]]
+id = "U-1507"
+item = "P-048"
+title = "The full run waits for a busy limiter and journals the wait"
+deps = ["U-1506"]
+files = ["crates/kapel/src/limiterwait.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/mergejob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-072, R-064: the merge gate already waits in the program while the limiter is busy (wait_while_busy in mergejob.rs); the full run and the bisection probes (spawn_full_run) do not, so a busy limiter gives them no result. Move wait_while_busy to limiterwait.rs and use it for both. It sets a shared flag (an Arc<AtomicBool> handed in by the caller) at the first busy answer; the full runner polls the flag in advance() and journals one run_waits event per run (project, data: reason limiter busy, snapshot number). Test: a stand-in limiter that answers busy twice gives a green full run through FullRunner and exactly one run_waits event."""
+
+[[unit]]
+id = "U-1508"
+item = "P-048"
+title = "A full run or bisection with no result is run again"
+deps = ["U-1507"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-078: today a full run with no result leaves its head until another merge or a restart, and an inconclusive bisection is never tried again. Both are repeated: up to the project setting device_loss_retries (default 2) further tries of the same snapshot head, or of the same open red, each journaled (full_run_retried with snapshot number and try); no try counts as red and no unit counter changes. After the limit the behaviour is today's (a further merge or a restart tries again). The runner gets the settings it needs through FeedParts or the journal (settings_from_events as feed.rs does). Test through FullRunner: a full run step with a zero time limit or a stand-in that gives no result once is repeated and then green; a permanent one stops after the limit."""
+
+[[unit]]
+id = "U-1509"
+item = "P-048"
+title = "A merge gate with no result is run again and its wait is journaled"
+deps = ["U-1508"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-072: a merge gate with no result holds the unit for the center at once, and the wait of a merge for a busy limiter is not journaled. A NoResult merge gate is settled as a retry up to the setting device_loss_retries (default 2) times for the same queued change, each journaled as merge_retried (unit, try); after that the unit is held as today. The merge thread uses the shared flag of limiterwait so that the feed journals one run_waits event per merge (unit, data: reason limiter busy, gate merge). Hook into feed.rs small. Test: a gate that gives no result once then green merges the unit without any center case; a permanent no result holds it after the limit; a busy stand-in limiter gives one run_waits event."""
+
+[[unit]]
+id = "U-1510"
+item = "P-048"
+title = "Crashed steps of the merge gate and the full run are recorded"
+deps = ["U-1509"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/wire_guard.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-117, R-096: only the unit gate records crashed steps (wire_guard::record_crashes). The merge gate (mergejob.rs drops GateRun.crashed) and the full run and its settle do the same: a crashed step of the merge gate is recorded for the merging unit with the package version of its system read when the merge started; a crashed step of a full run is recorded once, for the unit of the snapshot whose system holds the crashed system check, else as a guard crash without a package. Test: a merge gate step and a full run step that kill themselves with SIGKILL each give a guard_crashed event in the journal."""
+
+[[unit]]
+id = "U-1511"
+item = "P-048"
+title = "A version is published only on a green snapshot"
+deps = ["U-1510"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/wire_versions.rs", "crates/kapel/tests/red_full_run.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-080, R-049: today the version is published (offered to the owner for release) right after every merge, before any full run. Remove the publish from the merge settle; the full runner publishes the version of the snapshot head when the snapshot turns green (a reused green included); an already published commit is not an error. A red or no-result snapshot publishes nothing. The merge of a version rollback (wire_rollback.rs) must still work. Extend crates/kapel/tests/red_full_run.rs: no version_published event names a red snapshot head, and the green snapshot gives one."""
+
+[[unit]]
+id = "U-1512"
+item = "P-048"
+title = "The merge queue rebuilds the code map on the fresh main branch"
+deps = ["U-1511"]
+files = ["crates/kapel-wire/src/mergerun.rs", "crates/kapel/src/mergejob.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-092, R-076, R-001: nothing in the program rebuilds the code map. When the project configures code_map, the merge preparation rebuilds the map in the merge folder with kapel_code::mapfs::rebuild_map after the merge and amends the merge commit with it (author Kapel, parents unchanged, hooks off, only the map file added), so that the gate runs on the rebuilt tree and main gets it. A merge whose only unmerged file is the code map is not a conflict: the rebuilt map resolves it. A module without a header leaves the map as it was, so the admission refuses the merge as today and names the module. codemap_built stays true only when a map is configured. Test through the merge job on a temporary repository: a changed module header without a rebuilt map merges with the new map in main; two branches that both edited the map merge."""
+
+[[unit]]
+id = "U-1513"
+item = "P-048"
+title = "A full run is an entry of the common run list with its kind"
+deps = ["U-1512"]
+files = ["crates/kapel-wire/src/runevents.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/runmirror.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-078, R-049: the full run is not in the common run list. When a snapshot run starts (a reused green not), the runner records a run queued and started for it (run number from next_run_id, no unit, device local, project) and a run finished with its outcome, no result included; data of the queued event: snapshot number and kind short or long. The kind is short when the duration of the last finished full run of the project (journal times of started and finished) is at most the setting short_run_seconds (default 120), long otherwise and when there is none. RunMirror reads the kind from the queued event data (absent stays short, as today) and handles a run without a unit. Metrics and page folds that count by unit must not break on a run without unit. Tests: after a full run through FullRunner the mirror saw it start and leave; the first is long, a quick second is short."""
+
+[[unit]]
+id = "U-1514"
+item = "P-048"
+title = "The stable channel is restored after the revert is merged"
+deps = ["U-1513"]
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/src/wire_versions.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-082: today the owner's no with the setting rollback records version_restored and the notice 'Stable holds the code again' before git is reverted. The answer instead records version_rollback_asked (data: bad, of) and nothing else about stable; wire_rollback reads pending rollbacks from it and, only after its revert merge is merged, calls restore_version, which computes the release number then (the next above every recorded version) and writes the restore and the notice together. A failed rollback records rollback_failed and an owner inbox item of kind rollback message saying that stable still holds the bad version; stable is unchanged. A second no while one rollback is pending adds nothing. The sentence answered to the owner says that the rollback was started. Tests: the existing end-to-end rollback test of wire_rollback sees stable unchanged before the merge and restored under a higher number after it."""
+
+[[unit]]
+id = "U-1515"
+item = "P-048"
+title = "The size of the merge check window follows the journal"
+deps = ["U-1514"]
+files = ["crates/kapel-wire/src/mergewindow.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-metrics/src/settings.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel-metrics"
+what = """R-074, R-106: new module crates/kapel-wire/src/mergewindow.rs: window_size(events, project, settings, free_capacity) folds the size of the check window with kapel_merge::window::Window: it starts at the setting merge_window (default 4), a merge_failed of the project applies the failure rule, a merged change (main_move_started of a plan unit, not a rollback) applies the success rule; the result is never above free_capacity and never below 1. New settings merge_window_shrink (0 means halve, N means jump to N; default 0) and merge_window_grow (added on success, default 1) are the rule; a changed setting applies to the next step. Add them with comments to settings.rs and its test list. Tests: window 4, a failure gives 2, a success then 3; a smaller free capacity caps it; a changed grow setting changes the next step."""
+
+[[unit]]
+id = "U-1516"
+item = "P-048"
+title = "A merge can be prepared on top of an earlier checked merge"
+deps = ["U-1515"]
+files = ["crates/kapel-wire/src/mergerun.rs", "crates/kapel/src/mergejob.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-074, R-041: preparation for a window of several merges. prepare_merge gets an optional base commit: with it the merge folder starts at that commit instead of the main tip and old is that commit. MergeAsk gets base: Option<String> and an Arc<OnceLock<Option<String>>> that the merge thread sets to the new merge commit as soon as it is prepared (None on a conflict or an error), before the gate runs. settle of a stacked merge moves main only if main is at its base (already the case through admit_and_move) and otherwise gives Retry. Tests: unit U-2 prepared on the merge of U-1 is checked with both changes; settling U-1 then U-2 moves main twice; settling U-2 first is a Retry and main stays."""
+
+[[unit]]
+id = "U-1517"
+item = "P-048"
+title = "The merge queue checks a window of changes together"
+deps = ["U-1516"]
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-074, R-075, R-041: new module crates/kapel/src/mergestack.rs holds the running merges of one project in queue order. While fewer than window_size(...) (kapel_wire::mergewindow; free capacity = the available parallelism of the machine) run and a further queued unit is not held and not running, the next one is started on top of the prepared commit of the previous one (only after that commit is set). They are settled strictly in order; when one does not move main (failed, held, retry or left), every merge started on top of it is dropped without any record, and those units are merged again without it. A red open snapshot starts nothing. feed.rs merges() uses it (small hook). Test through LocalFeed or the stack on a real repository: three queued units whose second is red: the first and third merge, only the second gets merge_failed; with a slow step two merges are seen running at once."""
+
+[[unit]]
+id = "U-1518"
+item = "P-048"
+title = "The fix unit of a rolled-back unit reaches the plan"
+deps = []
+files = ["crates/kapel-wire/src/fixplan.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-079, R-041: a rollback records fix_unit_needed (data.fix = <unit>-fix) but nothing reads it, so the plan never gets the repair. New module crates/kapel-wire/src/fixplan.rs: with_fixes(plan, events, project) adds for each fix_unit_needed of the project one unit with that id after the rolled-back unit: same item, files, check, size; title 'Fix: <title>'; what = the old what plus a sentence that the change was rolled back after a red full run and must be redone without breaking it; deps of the old unit; units that depended on the old unit depend on the fix. Applying twice changes nothing. drive.rs applies it where with_cuts is applied, and records a plan change added (record_plan_change, role program, parent the item) once. centercase: a rolled-back unit that has a fix_unit_needed raises no case (its repair is the new unit). Test through serve::build_driver with a stand-in claude (see tests/red_full_run.rs; new file crates/kapel/tests/fix_unit.rs is allowed): after the rollback the fix unit is given out."""
+
+[[unit]]
+id = "U-1519"
+item = "P-048"
+title = "A failed merge raises the counter of its unit"
+deps = ["U-1518"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-075, R-048: a failed merge records merge_failed with counter_delta but nothing reads the counter, and the center is not told the count. In the build loop's MergeFailed step, after merge_failed, record a unit_counter event of the unit (data: failures from counter_from_events with CounterSettings built from the setting stuck_red_attempts of LoopContext settings, action continue, cut_finer or stuck) in the same batch. The facts that the center reads about a rolled-back unit (centerfacts.rs) include that event, so the center sees the failure count and the advised action. Keep the diff small: other counter work (one counter across all gates) belongs to another scope, do not change counter semantics. Test through buildloop::step: two failed merges of one unit give failures 1 and 2 and the facts hold the latest."""
+
+[[unit]]
+id = "U-1520"
+item = "P-048"
+title = "A wave begins and ends with a record of its project"
+deps = ["U-1519"]
+files = ["crates/kapel-wire/src/wave.rs", "crates/kapel/src/wavekeeper.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-049: wave_started and wave_ended are never written by the program, and they carry no project. wave events are recorded under the project (data: wave, units). New module crates/kapel/src/wavekeeper.rs: keep(core, project, plan) records wave_started when the plan's wave has units and the project's last wave event is not a start of that wave and the wave was not ended; it records wave_ended when every unit of the started wave is final (kapel_plan::wave_ended over the journal statuses; a unit without a status is not final) or the journal holds a center record wave_end_asked for that wave. A new higher wave in the plan starts the next one. The units of the wave are the plan units whose item has that wave. drive.rs calls it once each turn after the plan views are applied (one line). Tests: through serve::build_driver or the keeper on a real journal: start recorded once, end when all units are done, dropped, stuck or rolled back, end on the center record."""
+
+[[unit]]
+id = "U-1521"
+item = "P-048"
+title = "Items that stay open over waves are recorded as stalled"
+deps = ["U-1520"]
+files = ["crates/kapel/src/wavekeeper.rs", "crates/kapel-metrics/src/settings.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-metrics"
+what = """R-049, R-043: when a wave ends, wave_ended data holds open_items: the plan items of that wave with a unit that is not done (dropped units that were replaced by cut parts do not count). Count for each item the ended waves of the project in a row that list it, and record item_stalled (data: item, waves) once per item and wave when the count reaches the new setting stalled_waves (default 2, add it with its comment and the settings test list), using kapel_plan::stalled_items. Tests on a real journal: an item open in two ended waves is recorded once, one closed in the second wave is not."""
+
+[[unit]]
+id = "U-1522"
+item = "P-048"
+title = "A unit gate result is reused for the same input"
+deps = ["U-1521"]
+files = ["crates/kapel/src/gatecache.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-055: the same unit commit is gated again each time it is handed in. New module crates/kapel/src/gatecache.rs: when a unit gate thread ends green or red (not no result, not busy), journal unit_gate_ran (unit, commit, data: env_version = gate_env_key of the project's env version and the unit's system checks, commands, steps with name and exit). Before reviews.rs spawns a gate, look for such an event of the project with the same commit, env_version and the same commands (from the same steps function the spawn uses: pass them in from the caller as needed with a small change in the SpawnGate argument or a separate closure) and take its steps as the gate result without a start. Test through Reviews with a counting spawn: the second hand-in of the same commit starts nothing and gives the same result; a changed env version starts again."""
+
+[[unit]]
+id = "U-1523"
+item = "P-048"
+title = "A new tip of a unit stops its stale gate run"
+deps = ["U-1522"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-runs"
+what = """R-055: when a unit hands in a new commit while the gate of the old one runs, the old thread is only forgotten and keeps using the limiter. Add an optional cancel flag (Arc<AtomicBool>) to the sandbox or the gate call in kapel-runs: while a step process runs it is polled, and when set the process group of that step is killed (only the process this run started) and the remaining steps do not start; the outcome is no result and no crash is recorded. spawn_gate takes the flag; Reviews keeps it per pending unit and sets it when handed_in replaces a pending review with a running gate, and journals run_cancelled (unit, commit). Tests: in kapel-runs a long sleep step ends quickly after the flag is set; in Reviews a second hand-in cancels the first gate."""
+
+[[unit]]
+id = "U-1524"
+item = "P-048"
+title = "A unit gate with no result is run again"
+deps = ["U-1523"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/gatecache.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-064: a unit gate that ends with no result (time out, infrastructure error; not busy, which is a wait already) goes straight into the Gated signal and sends the unit back. It is started again up to the setting device_loss_retries (default 2) times for the same commit, each journaled as gate_retried (unit, commit, try); the unit's failure counter does not grow; after the limit the no-result gate goes on as today. Test through Reviews: a spawn that gives no result once then green yields a green Gated signal and one gate_retried; a permanent one is tried three times in all."""
+
+[[unit]]
+id = "U-1525"
+item = "P-048"
+title = "The client link serves the versions of a project"
+deps = ["U-1524"]
+files = ["crates/kapel-link/src/versions.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages -p kapel-link"
+what = """R-080, R-081, R-082: the fast and stable channels of a project are in the journal but no query shows them. Add the query ProjectVersions { project } and its page: per version of the fast channel, newest first: the number, the snapshot number, the commit and whether it is in stable (and, for a restored one, the version whose code it holds), plus the current stable number if any. The page folds channels_from_journal of kapel-wire (versions.rs); wire it into the pages backend like the other project queries, with the match arms any exhaustive match needs (the TUI screen is not part of this unit; where a client must handle the new page add the smallest arm). Tests: two published versions, one released, are returned in order with the right stable marks through the backend's answer to the query."""
