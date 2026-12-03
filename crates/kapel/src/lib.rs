@@ -72,6 +72,7 @@ pub mod runwait;
 pub mod serve;
 pub mod sessiontask;
 pub mod stop;
+pub mod systemsgate;
 #[cfg(test)]
 mod testdir;
 pub mod turns;

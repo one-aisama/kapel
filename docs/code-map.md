@@ -544,6 +544,7 @@
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
+| `crates/kapel/src/systemsgate.rs` | The gate of a commit on a fleet device of another required system, in a folder of its own (R-133, R-053). |
 | `crates/kapel/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, one nudge, or give up (R-015, R-058). |
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
