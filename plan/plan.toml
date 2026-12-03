@@ -18221,7 +18221,7 @@ what = """R-105 (cost in tokens), R-126: a result line of the Claude Code stream
 id = "U-1600"
 item = "P-054"
 title = "Turn results give tokens_used and context_use events"
-deps = ["U-1598", "U-1599"]
+deps = ["U-1785", "U-1599"]
 files = ["crates/kapel-sessions/src/stream.rs"]
 size = 70
 check = "cargo test -p kapel-sessions"
@@ -18291,7 +18291,7 @@ what = """R-126: SessionNode.context is always None. In crates/kapel-pages/src/t
 id = "U-1607"
 item = "P-054"
 title = "A refusal by a session's guard is journaled as a guard trigger"
-deps = ["U-1598"]
+deps = ["U-1785"]
 files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/guardseen.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel"
@@ -20139,3 +20139,15 @@ files = ["crates/kapel-wire/src/duplicate.rs", "crates/kapel-wire/src/planview.r
 size = 85
 check = "cargo test -p kapel-wire"
 what = """R-032: in duplicate.rs: merged(plan, events, project): for each mark in journal order the units of `item` move to `of`, the parents of `item` are added to `of` (no repeats, never itself), view is the OR, and `item` leaves the plan; children naming it as parent name `of`. planview::view applies merged after with_cuts. Tests: the three records of R-032 (accepted, rejected, merged). The draft of the dropped unit is on branch unit/U-1635 (`git show unit/U-1635:<path>`); take only this part."""
+
+# ---------- cut of U-1598 by the center: the gate is red on a test outside the unit's files that counts the events of an init line. U-1598 dropped; its draft is on unit/U-1598.
+
+[[unit]]
+id = "U-1785"
+item = "P-054"
+title = "A session start says explicitly what the harness cannot give, tests included"
+deps = ["U-1596"]
+files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "crates/kapel-wire/src/session.rs"]
+size = 50
+check = "cargo test -p kapel-sessions && cargo test -p kapel-wire session"
+what = """R-131, R-105: nothing writes `session_started` or `rules_loaded`, so metrics `loaded_rules` and `permanent_context_size` never have a source. In map_incoming (crates/kapel-sessions/src/stream.rs) an init line gives, besides session_init, one `session_started` event with data no_data [context_chars] and one `rules_loaded` event with data no_data [rules]. Use the kind names of kapel_metrics::kind. Test that rules_loaded and context_sizes of kapel-metrics report the session as no data. Adjust the tests that count the events of an init line, the one in crates/kapel-wire/src/session.rs included (3 events for the init item). Draft: the dropped unit's code is on branch unit/U-1598 (`git show unit/U-1598:<path>`); take it and add the missing test change."""
