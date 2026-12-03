@@ -15,11 +15,11 @@ use crate::fullrunjob::{full_steps, spawn_full_run};
 
 /// Bisects the merges since the last green snapshot on a thread of its own. The steps of every
 /// prefix are computed here, before the thread starts: it gets no core. A prefix is probed on the
-/// merge commit of its last merge, with the checks of the units merged into that tree only.
+/// merge commit of its last merge, less the merges rolled back after it, with the checks of its units only.
 pub fn spawn_bisect(
     repo: PathBuf,
     folder: PathBuf,
-    since_green: &[Journaled],
+    since_green: &[(Journaled, Vec<String>)],
     project: &LocalProject,
     plan: &PlanFile,
     events: &[Recorded],
@@ -27,7 +27,7 @@ pub fn spawn_bisect(
 ) -> JoinHandle<Result<Guilty, BisectError>> {
     let merges: Vec<Merge> = since_green
         .iter()
-        .map(|(unit, change, _)| Merge {
+        .map(|((unit, change, _), _)| Merge {
             unit: unit.clone(),
             change: change.clone(),
         })
@@ -36,6 +36,7 @@ pub fn spawn_bisect(
     let steps: Vec<_> = (1..=units.len())
         .map(|count| full_steps(project, plan, &units[..count], events))
         .collect();
+    let reverts: Vec<Vec<String>> = since_green.iter().map(|(_, reverts)| reverts.clone()).collect();
     let (limiter, name) = (limiter.clone(), project.name.clone());
     std::thread::spawn(move || {
         find_guilty(&merges, |prefix| {
@@ -46,6 +47,7 @@ pub fn spawn_bisect(
                 repo.clone(),
                 folder.clone(),
                 head.clone(),
+                reverts[prefix.len() - 1].clone(),
                 steps[prefix.len() - 1].clone(),
                 limiter.clone(),
                 name.clone(),
@@ -115,10 +117,11 @@ mod tests {
                 git(&["add", file])?;
             }
             git(&["commit", "-q", "-m", id])?;
-            merges.push((id.to_owned(), git(&["rev-parse", "HEAD"])?, String::new()));
+            let head = git(&["rev-parse", "HEAD"])?;
+            merges.push(((id.to_owned(), head, String::new()), Vec::new()));
         }
         if spoil_last {
-            merges[2].1 = "no-such-commit".to_owned();
+            merges[2].0.1 = "no-such-commit".to_owned();
         }
         let plan = parse_plan(&format!(
             "wave = 1\n{}{}{}",

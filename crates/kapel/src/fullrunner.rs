@@ -73,7 +73,8 @@ impl FullRunner {
         }
         let folder = parts.units.join(format!("full-{number}-{}", std::process::id()));
         let (repo, limiter) = (parts.repo.clone(), parts.limiter.clone());
-        let thread = spawn_full_run(repo, folder, head.clone(), steps, limiter, parts.project.name.clone());
+        let name = parts.project.name.clone();
+        let thread = spawn_full_run(repo, folder, head.clone(), Vec::new(), steps, limiter, name);
         self.going = Some(Going {
             number,
             head,
@@ -145,7 +146,7 @@ impl FullRunner {
         } = guilty;
         let data = json!({"snapshot": number, "unit": unit, "commit": change, "probes": probes});
         record(core, program_event(parts, "snapshot_bisected", &unit, data));
-        let merged = runs.since_green.iter().map(|merge| merge.0.clone());
+        let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
         let others: Vec<String> = merged.filter(|other| *other != unit).collect();
         // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
         let mut plan = parts.plan.clone();
@@ -314,6 +315,30 @@ mod tests {
         let last = core.events_after(0).last().map(|r| r.event().kind.as_str());
         assert_eq!(last, Some("snapshot_bisect_failed"));
         assert!(fold(&core, &parts.project.name).open_red.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_after_a_rollback_bisects_to_the_later_breaking_merge() -> Outcome {
+        let (temp, mut parts, mut core, mut runner) =
+            red("fullred-later", "test ! -f unit.rs", true, "fix_unit_needed")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        // U-2 breaks its check only in a tree without U-1, so the probe of its merge must revert U-1.
+        let broken = parts.plan.units.iter_mut().find(|unit| unit.id == "U-2");
+        broken.ok_or("no U-2")?.check = "test -f unit.rs || test ! -f other".to_owned();
+        snapshot_red(&mut core, &parts.project.name, 2, &head, &["U-2".to_owned()])?;
+        let bisections = |core: &Core| {
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let found = events.filter(|e| e.kind == "snapshot_bisected" || e.kind == "snapshot_bisect_failed");
+            found.map(|e| (e.kind.clone(), e.unit.clone())).collect::<Vec<_>>()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while bisections(&core).len() < 2 && Instant::now() < deadline {
+            runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let want = |unit: &str| ("snapshot_bisected".to_owned(), Some(unit.to_owned()));
+        assert_eq!(bisections(&core), [want("U-1"), want("U-2")]);
         Ok(())
     }
 
