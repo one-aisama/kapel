@@ -386,6 +386,7 @@ impl Driver {
         if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
             eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
         }
+        crate::wavekeeper::keep(core, &self.project, &self.plan);
         self.inputs.base_tip = self.feed.base_tip();
         let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         if let Some(env) = &mut self.env

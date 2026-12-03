@@ -80,6 +80,7 @@ pub mod unitdirs;
 pub mod unitgone;
 pub mod usage;
 pub mod verdictfile;
+pub mod wavekeeper;
 pub mod wire_basereview;
 pub mod wire_devices;
 pub mod wire_guard;
