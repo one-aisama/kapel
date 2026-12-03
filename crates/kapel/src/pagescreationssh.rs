@@ -52,15 +52,18 @@ pub fn creation_launching_ssh(
 mod tests {
     use super::*;
     use crate::host::Host;
+    use crate::pageslive::HostLive;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
     use kapel_core::core::Core;
     use kapel_device::parse_ssh_devices;
     use kapel_journal::Who;
+    use kapel_pages::live::Live;
     use kapel_project::card::ProjectKind;
     use kapel_sessions::Effort;
     use serde_json::json;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_creation_launch_over_ssh_is_built_for_an_existing_folder() -> Result<(), Box<dyn std::error::Error>> {
@@ -117,6 +120,85 @@ mod tests {
         assert_eq!(launching.program, ssh.to_string_lossy());
         let command = launching.args.last().ok_or("no command")?;
         assert!(command.contains(&new.folder), "{command}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_creation_session_runs_in_the_folder_of_an_ssh_device() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationsshlive")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let (ssh, claude) = (dir.0.join("ssh"), dir.0.join("claude"));
+        let stand_ssh = "#!/bin/sh\nfor last; do :; done\nexec sh -c \"$last\"\n";
+        let stand_claude = r#"#!/bin/sh
+{ pwd -P; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
+} > "$0.part" && mv "$0.part" "$0.seen"
+cat > /dev/null
+"#;
+        for (path, script) in [(&ssh, stand_ssh), (&claude, stand_claude)] {
+            // A child writes the script: no handle of this process can keep it busy when it is run.
+            let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+            let mut sh = std::process::Command::new("sh");
+            assert!(sh.args(["-c", write, "sh", script]).arg(path).status()?.success());
+        }
+        let config = format!(
+            "[[ssh_device]]\nid = 'far'\nuser = 'someone'\naddress = 'host'\nkey = '/test-key'\n\
+             root = '/work'\nprojects = []\nenv_version = '1'\nssh = '{}'\n",
+            ssh.display()
+        );
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: claude.to_string_lossy().into_owned(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "far".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let devices = parse_ssh_devices(&config)?;
+        let mut live = HostLive::new(parts.host.clone())
+            .with_ssh_devices(devices)
+            .with_creation(Arc::new(parts));
+        let missing = NewProject {
+            folder: dir.0.join("none").to_string_lossy().into_owned(),
+            ..new.clone()
+        };
+        let unknown = NewProject {
+            device: "other".into(),
+            ..new.clone()
+        };
+        for (refused, reason) in [(missing, "does not exist"), (unknown, "not on other")] {
+            let answer = live.start_creation_session(&mut core, &refused);
+            assert!(
+                matches!(&answer, Err(Refusal::Refused(why)) if why.contains(reason)),
+                "{answer:?}"
+            );
+        }
+        assert_eq!(live.start_creation_session(&mut core, &new), Ok(()));
+        let seen_file = dir.0.join("claude.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        let ran_in = seen.lines().next().map(std::path::PathBuf::from);
+        assert_eq!(ran_in, Some(folder.canonicalize()?));
+        assert!(seen.contains("Create the new project"), "{seen}");
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let event = events.find(|e| e.kind == "session_created");
+        let data = event.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
+        assert_eq!(data["device"], "far");
         Ok(())
     }
 }
