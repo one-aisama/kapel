@@ -13,7 +13,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// Memory that Win32 allocated with `LocalAlloc`, freed on drop.
-struct Local(*mut c_void);
+pub(crate) struct Local(pub(crate) *mut c_void);
 
 impl Drop for Local {
     fn drop(&mut self) {
@@ -38,6 +38,11 @@ impl Sid {
             return Err(io::Error::last_os_error());
         }
         Ok(Sid(Local(sid)))
+    }
+
+    /// The pointer for a Win32 call, valid as long as `self` lives.
+    pub(crate) fn as_psid(&self) -> PSID {
+        self.0.0
     }
 
     /// The string form of the SID.

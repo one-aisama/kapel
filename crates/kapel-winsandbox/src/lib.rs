@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 pub mod sid;
+#[cfg(windows)]
+pub mod token;
 
 /// Whether this system has the Windows sandbox; `false` means 'no sandbox'.
 pub fn supported() -> bool {
