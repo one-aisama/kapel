@@ -50,6 +50,13 @@ pub enum Action {
         project: String,
         system: String,
     },
+    /// What the system does at the usage threshold (R-039); `action` is `stop` or `hand_over`.
+    SetUsageAction {
+        system: String,
+        /// Sent as `at_threshold`: `action` is the tag of the line.
+        #[serde(rename = "at_threshold")]
+        action: String,
+    },
     WithdrawDevice {
         device: String,
     },
@@ -141,6 +148,10 @@ mod tests {
             Action::SwitchSystem {
                 project: s(),
                 system: s(),
+            },
+            Action::SetUsageAction {
+                system: s(),
+                action: s(),
             },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
