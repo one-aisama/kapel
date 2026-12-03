@@ -145,6 +145,71 @@ class Repo(unittest.TestCase):
         self.assertIn("module b", open("docs/code-map.md").read())
         self.assertIn("module a", open("docs/code-map.md").read())
 
+    def approved(self, name, path, text):
+        """A running unit branch from main with one file, a green gate and a pass verdict on its head."""
+        git("checkout", "-q", "-b", f"unit/{name}", "main")
+        open(path, "w").write(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", name)
+        head = git("rev-parse", "HEAD")
+        store.write("gates", head, {"outcome": "green"})
+        store.write("verdicts", head, {"verdict": "pass"})
+        journal.append("status", unit=name, status="running")
+        git("checkout", "-q", "main")
+        return head
+
+    def test_merge_of_a_done_unit_does_nothing(self):
+        self.approved("U-001", "a.txt", "a")
+        journal.append("status", unit="U-001", status="done")
+        main = git("rev-parse", "main")
+        self.assertEqual(merge.run("U-001"), ("green", "already done"))
+        self.assertEqual(git("rev-parse", "main"), main)
+
+    def test_batch_of_two_is_merged_with_one_full_run(self):
+        self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "b.txt", "b")
+        real = gate.run
+        with mock.patch.object(gate, "run", side_effect=real) as g:
+            outcome, why = merge.run("U-001")
+        self.assertEqual(outcome, "green", why)
+        self.assertEqual(g.call_count, 1)
+        self.assertEqual(journal.unit_status("U-001"), "done")
+        self.assertEqual(journal.unit_status("U-002"), "done")
+        commits = {e["unit"]: e["commit"] for e in journal.read("merge")}
+        self.assertNotEqual(commits["U-001"], commits["U-002"])
+        self.assertEqual(git("log", "-1", "--format=%s", commits["U-002"]), "Merge U-002")
+        self.assertTrue(os.path.exists("a.txt") and os.path.exists("b.txt"))
+        self.assertEqual(merge.run("U-002"), ("green", "already done"))
+
+    def test_conflicting_extra_unit_is_left_out(self):
+        self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "a.txt", "other")
+        self.approved("U-003", "c.txt", "c")
+        outcome, why = merge.run("U-001")
+        self.assertEqual(outcome, "green", why)
+        self.assertEqual(journal.unit_status("U-001"), "done")
+        self.assertEqual(journal.unit_status("U-002"), "running")
+        self.assertEqual(journal.unit_status("U-003"), "done")
+        self.assertEqual(open("a.txt").read(), "a")
+
+    def test_red_batch_falls_back_to_the_unit_alone(self):
+        self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "b.txt", "b")
+        real = gate.run
+
+        def red_with_b(*a, **k):
+            if os.path.exists("b.txt"):
+                return "red", []
+            return real(*a, **k)
+        with mock.patch.object(gate, "run", side_effect=red_with_b) as g:
+            outcome, why = merge.run("U-001")
+        self.assertEqual(outcome, "green", why)
+        self.assertEqual(g.call_count, 2)
+        self.assertEqual(journal.unit_status("U-001"), "done")
+        self.assertEqual(journal.unit_status("U-002"), "running")
+        self.assertFalse(os.path.exists("b.txt"))
+        self.assertEqual(journal.read("merge_batch")[0]["outcome"], "red")
+
     def test_gate_red_on_uncommitted_changes(self):
         open("dirty.txt", "w").write("x")
         outcome, res = gate.run("U-009")

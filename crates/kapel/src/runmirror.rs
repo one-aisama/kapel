@@ -1,5 +1,6 @@
 //! The run list mirrored from the run events of the journal (R-065, R-064, R-137).
 
+use crate::runneeds::kind_of;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_metrics::kind;
@@ -67,13 +68,25 @@ impl RunMirror {
             return Ok(());
         }
         match (e.kind.as_str(), e.outcome, release) {
-            (kind::RUN_QUEUED, ..) => self.list.enqueue(Run {
-                id,
-                project: ProjectId(e.project.clone()),
-                kind: RunKind::Short,
-                requirements: Requirements::default(),
-                enqueued_at: rec.at_ms() / 1000,
-            }),
+            (kind::RUN_QUEUED, ..) => {
+                let data = e.data.as_ref();
+                let named = data.and_then(|data| kind_of(data.get("kind")?.as_str()?));
+                let needs = data.and_then(|data| data.get("needs"));
+                let needs = needs.map_or_else(
+                    || Ok(Requirements::default()),
+                    |needs| Requirements::from_json(&needs.to_string()),
+                );
+                // Requirements that cannot be read are not guessed at: the run is not listed (R-069).
+                if let Ok(requirements) = needs {
+                    self.list.enqueue(Run {
+                        id,
+                        project: ProjectId(e.project.clone()),
+                        kind: named.unwrap_or(RunKind::Short),
+                        requirements,
+                        enqueued_at: rec.at_ms() / 1000,
+                    });
+                }
+            }
             (kind::RUN_STARTED, ..) => {
                 let _unknown_or_started = self.list.start(id, device);
             }
@@ -101,10 +114,14 @@ impl RunMirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devbeat::LocalAlive;
+    use crate::devdesk::DeviceDesk;
     use kapel_device::DeviceId;
+    use kapel_metrics::settings::Settings;
     use kapel_model::RunOutcome;
+    use kapel_runs::run::Os;
     use kapel_wire::device::device_event;
-    use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_started};
+    use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_queued_with, record_run_started};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -176,6 +193,62 @@ mod tests {
         assert!(live.list.runs().is_empty());
         let again = RunMirror::from_events(core.events_after(0), "p");
         assert!(again.list.runs().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn queued_runs_keep_their_kind_and_requirements_also_after_a_rebuild() -> R {
+        let mut core = journal("needs")?;
+        let pool = kapel_device::Pool::new();
+        let mut live = RunMirror::from_events(core.events_after(0), "p");
+        let windows = Requirements {
+            os: Some(Os::Windows),
+            ..Requirements::default()
+        };
+        let heavy = Requirements {
+            programs: vec!["cargo".to_owned()],
+            min_memory_mb: 4000,
+            device: Some("a".to_owned()),
+            ..Requirements::default()
+        };
+        record_run_queued_with(&mut core, "p", RunId(1), "U-1", RunKind::HoldsOtherWork, &windows)?;
+        record_run_queued_with(&mut core, "p", RunId(2), "U-2", RunKind::Long, &heavy)?;
+        record_run_queued(&mut core, "p", RunId(3), "U-3")?;
+        live.follow(&mut core, &pool)?;
+        let again = RunMirror::from_events(core.events_after(0), "p");
+        for mirror in [&live, &again] {
+            let runs = mirror.list.runs().iter();
+            let kept: Vec<_> = runs.map(|r| (r.id, r.kind, r.requirements.clone())).collect();
+            let expected = [
+                (RunId(1), RunKind::HoldsOtherWork, windows.clone()),
+                (RunId(2), RunKind::Long, heavy.clone()),
+                (RunId(3), RunKind::Short, Requirements::default()),
+            ];
+            assert_eq!(kept, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_windows_run_on_a_linux_pool_asks_for_the_device_at_the_first_tick() -> R {
+        let mut core = journal("windows")?;
+        let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+        let data = serde_json::json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, data))?;
+        core.record(device_event("device_confirmed", &id, serde_json::json!({})))?;
+        let windows = Requirements {
+            os: Some(Os::Windows),
+            ..Requirements::default()
+        };
+        record_run_queued_with(&mut core, "p", RunId(1), "U-1", RunKind::Short, &windows)?;
+        let mut desk = DeviceDesk::open(&mut core, "p", Box::new(LocalAlive))?;
+        desk.tick(&mut core, &Settings::default(), 5)?;
+        let items = desk.inbox.open_items();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].title.contains("Windows"));
         Ok(())
     }
 }

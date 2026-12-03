@@ -5,6 +5,7 @@ use std::sync::Arc;
 use kapel_device::sshrun::SshOutput;
 use kapel_env::devicecheck::{DeviceReport, Gate, check_device};
 use kapel_env::package::{Package, Version, plan_install};
+use kapel_journal::Event;
 use kapel_project::localproject::LocalProject;
 
 use crate::drive::EnvCheck;
@@ -127,30 +128,34 @@ fn judge(remote: &RemoteRepo, expected: Version, version: Option<Version>) -> Ga
 pub(crate) fn driver_check(remote: Arc<RemoteRepo>, project: LocalProject) -> Result<EnvCheck, String> {
     ensure(&remote, &project)?;
     let expected = envcheck::package(&project)?.version;
-    Ok(Box::new(move || {
-        let found = read(&remote);
-        let broken = found.as_ref().is_err_and(|unread| unread.broken);
-        let version = found.ok().flatten().map(|p| p.version);
-        let mut event = envcheck::blocked_event(&judge(&remote, expected, version))?;
-        envcheck::mark_owner(&mut event, broken, version, expected);
-        event.device = Some(remote.device.id.as_str().into());
-        if let Err(error) = ensure(&remote, &project) {
-            eprintln!("kapel serve: the environment package is not installed on the device: {error}");
-        }
-        Some(event)
-    }))
+    Ok(Box::new(move || answer(&remote, &project, expected)))
+}
+
+/// `None` when the device holds `expected`, otherwise the event that says why not; a blocked device is
+/// installed again so that a later answer passes.
+pub(crate) fn answer(remote: &RemoteRepo, project: &LocalProject, expected: Version) -> Option<Event> {
+    let found = read(remote);
+    let broken = found.as_ref().is_err_and(|unread| unread.broken);
+    let version = found.ok().flatten().map(|p| p.version);
+    let mut event = envcheck::blocked_event(&judge(remote, expected, version))?;
+    envcheck::mark_owner(&mut event, broken, version, expected);
+    event.device = Some(remote.device.id.as_str().into());
+    if let Err(error) = ensure(remote, project) {
+        eprintln!("kapel serve: the environment package is not installed on the device: {error}");
+    }
+    Some(event)
 }
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_env::devicecheck::BlockReason;
     use kapel_project::localproject::parse_project;
     use std::path::PathBuf;
 
-    fn project(version: u32) -> LocalProject {
+    pub(crate) fn project(version: u32) -> LocalProject {
         let text = format!(
             "name = \"p\"\nplan = \"a\"\nrequirements = \"b\"\nmain_branch = \"main\"\nunits_folder = \"u\"\n\
              required_systems = [\"linux\"]\nenv_version = \"{version}\"\n\

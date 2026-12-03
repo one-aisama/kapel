@@ -5,8 +5,8 @@ use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::plan::record_plan_change;
 use crate::status::record_move_in;
+use crate::unitcounter::counter_settings;
 use kapel_core::core::Core;
-use kapel_gate::counter::CounterSettings;
 use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
@@ -34,7 +34,10 @@ pub fn apply_cut(
         if let Some(id) = ids.iter().find(taken) {
             return Err(ApplyError::Refused(format!("the part id {id} is already taken")));
         }
-        let limit = CounterSettings::default().cuts_before_stuck;
+        let settings = counter_settings(core.events_after(0), project);
+        let limit = settings
+            .map_err(|e| ApplyError::Failed(format!("{e:?}")))?
+            .cuts_before_stuck;
         if cuts_in_a_row(core.events_after(0), project, unit) >= limit as usize {
             let reason = format!("unit {unit} comes from {limit} cuts in a row: ask the owner or withdraw it");
             return Err(ApplyError::Refused(reason));
@@ -58,7 +61,7 @@ pub fn apply_cut(
 }
 
 /// How many of the project's cuts in a row led to the unit.
-fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
+pub(crate) fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
     let mut count = 0;
     // A cut is older than the cuts of its parts, so one pass from the newest event finds the line.
     let newest_first = events.iter().rev().map(Recorded::event);
@@ -80,8 +83,10 @@ mod tests {
     use crate::centeranswer::{Decision, parse_decision};
     use crate::centercase::CaseKind;
     use crate::centerplan::with_cuts;
+    use crate::settingslog::change_setting;
     use crate::testdir::TestDir;
     use UnitStatus::{Dropped, InList, Running, Stuck};
+    use kapel_metrics::settings::Settings;
     use kapel_plan::parse_plan;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -191,6 +196,17 @@ mod tests {
         refused(&mut core, &plan, "U-1-1-1", 1, "ask the owner or withdraw");
         make_stuck(&mut core, "U-1-2-2")?;
         refused(&mut core, &plan, "U-1-2", 1, "U-1-2-2 is already");
+        Ok(())
+    }
+
+    #[test]
+    fn the_journaled_setting_moves_the_limit_of_cuts_in_a_row() -> R {
+        let (_dir, mut core, plan) = journal("setting")?;
+        let mut settings = Settings::default();
+        change_setting(&mut core, &mut settings, "web", "cuts_before_stuck", 1, "owner", "w", 1)?;
+        assert_eq!(cut(&mut core, &plan, "U-1", 1), Ok(()));
+        make_stuck(&mut core, "U-1-1")?;
+        refused(&mut core, &plan, "U-1-1", 1, "comes from 1 cuts in a row");
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-//! The real `kapel serve` scrubs secret values from its journal (R-102).
+//! The real `kapel serve` and the program commands scrub secret values from the journal (R-102).
 #![cfg(unix)]
 
 use kapel_core::server::request;
@@ -69,5 +69,63 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
         "a secret value is in the journal"
     );
     assert!(text.contains("secret:MY_API_TOKEN") && text.contains("secret:LISTED_ONE"));
+    Ok(())
+}
+
+/// A temp folder; it goes away also after a failed assert.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+const PROJECT: &str = r#"
+name = "auto-value-7654321"
+plan = "plan.toml"
+requirements = "requirements.md"
+main_branch = "main"
+units_folder = "work"
+required_systems = ["linux"]
+env_version = "1"
+roles.executor = { model = "model-a", effort = "medium" }
+roles.reviewer = { model = "model-b", effort = "high" }
+"#;
+
+#[test]
+fn a_program_command_scrubs_its_journal_and_refuses_a_bad_config() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = Folder(std::env::temp_dir().join(format!("kapel-secrets-cli-{}", std::process::id())));
+    let root = &dir.0;
+    std::fs::create_dir_all(root.join(".kapel"))?;
+    std::fs::create_dir_all(root.join("kapel"))?;
+    std::fs::write(root.join(".kapel/project.toml"), PROJECT)?;
+    std::fs::write(root.join("plan.toml"), "wave = 1")?;
+    std::fs::write(root.join("requirements.md"), "")?;
+    let secret = "auto-value-7654321";
+    let register = |journal: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kapel"))
+            .args(["register", "--kind", "new", "--project"])
+            .arg(root)
+            .arg("--journal")
+            .arg(root.join(journal))
+            .arg("--socket")
+            .arg(root.join("s.sock"))
+            .env("HOME", root)
+            .env("XDG_CONFIG_HOME", root)
+            .env("MY_API_TOKEN", secret)
+            .output()
+    };
+    let done = register("j.jsonl")?;
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    let text = std::fs::read_to_string(root.join("j.jsonl"))?;
+    assert!(!text.contains(secret), "a secret value is in the journal");
+    assert!(text.contains("secret:MY_API_TOKEN"));
+    std::fs::write(root.join("kapel/config.toml"), "secret_env = 1")?;
+    let refused = register("bad.jsonl")?;
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{error}");
+    assert!(error.contains("secret_env must be a list of names"), "{error}");
+    assert!(!root.join("bad.jsonl").exists());
     Ok(())
 }

@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::tokens::TokenUse;
+
 /// One parsed line of the Claude Code stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
@@ -18,6 +20,8 @@ pub enum Incoming {
         session_id: String,
         /// Final text of the turn; empty when the line has none (error results).
         text: String,
+        /// Token use of the turn; `None` when the line has no `usage` object.
+        usage: Option<TokenUse>,
     },
     CanUseTool {
         request_id: String,
@@ -80,6 +84,7 @@ pub fn parse_line(line: &str) -> Result<Incoming, ParseError> {
                 is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
                 session_id: s(&v, "session_id"),
                 text: s(&v, "result"),
+                usage: crate::tokens::parse_usage(&v),
             },
             ("control_request", _, "can_use_tool") => Incoming::CanUseTool {
                 request_id: s(&v, "request_id"),
