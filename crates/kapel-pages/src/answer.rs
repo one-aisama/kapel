@@ -6,7 +6,7 @@ use kapel_core::pages::Refusal;
 use kapel_link::{Done, Reply};
 use kapel_sessions::openrequest::OwnerReply;
 use kapel_sessions::{Group, Registry, sessions_by_state};
-use kapel_word::{Inbox, InboxItem, InboxKind, ItemState, Origin, Verdict, WordRecorder};
+use kapel_word::{Inbox, InboxItem, InboxKind, ItemState, Origin, PlanChange, Verdict, WordRecorder};
 use serde_json::Value;
 
 fn refused(text: impl Into<String>) -> Refusal {
@@ -76,11 +76,8 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     let data = event.data.clone().unwrap_or_default();
     let text = |key: &str| data.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let kind: InboxKind = serde_json::from_value(Value::String(text("kind"))).map_err(|e| refused(e.to_string()))?;
-    if kind == InboxKind::PlanItemChange {
-        return Err(refused("a plan item change cannot be answered from the notification"));
-    }
     let options = data.get("options").and_then(Value::as_array);
-    let item = InboxItem {
+    let mut item = InboxItem {
         id: text("id"),
         project: text("project"),
         kind,
@@ -100,7 +97,19 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
         plan_change: None,
         state: ItemState::Open,
     };
-    let (choice, words, verdict, reason) = match reply {
+    let mut reply = reply.clone();
+    if kind == InboxKind::PlanItemChange {
+        let change = data.get("plan_change").cloned().unwrap_or_default();
+        let change: PlanChange = serde_json::from_value(change)
+            .map_err(|_| refused(format!("inbox item {id} has no recorded plan change")))?;
+        let rebuilt = InboxItem::plan_item(id, &item.project, &item.title, &item.subject, change);
+        item = InboxItem {
+            waits_unit: item.waits_unit,
+            ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
+        };
+        reply = verdict_reply(reply)?;
+    }
+    let (choice, words, verdict, reason) = match &reply {
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
         Reply::No { reason } => (None, reason.clone(), Some(Verdict::No), Some(reason.clone())),
         Reply::Text { text } => (None, text.clone(), None, None),
@@ -128,6 +137,16 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
     })
+}
+
+/// A reply to a plan item change as a verdict: the first choice is yes, the second is no.
+fn verdict_reply(reply: Reply) -> Result<Reply, Refusal> {
+    match reply {
+        Reply::Yes { .. } | Reply::No { .. } => Ok(reply),
+        Reply::Choice { index: 0, text } => Ok(Reply::Yes { text }),
+        Reply::Choice { index: 1, text } => Ok(Reply::No { reason: text }),
+        _ => Err(refused("this reply does not fit a plan item change")),
+    }
 }
 
 #[cfg(test)]
@@ -220,6 +239,41 @@ mod tests {
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         assert!(answer(&mut core, &mut host, "inbox/i1", &yes, 10).is_err());
         assert_eq!(core.events_after(0).len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn plan_item_change_is_answered_by_choice_as_yes_or_no() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-plan-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for (index, id, verdict) in [(0, "i1", "yes"), (1, "i2", "no")] {
+            let item = InboxItem::plan_item(id, "p", "Withdraw?", "P-7", PlanChange::Withdraw);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+            let listed = crate::notices::notifications(core.events_after(0), 0);
+            assert_eq!(listed[0].id, format!("inbox/{id}"));
+            assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
+            assert_eq!(listed[0].options, ["Yes", "No"]);
+            let other = Reply::Text { text: "maybe".into() };
+            assert!(answer(&mut core, &mut host, &listed[0].id, &other, 4).is_err());
+            let text = listed[0].options[index as usize].clone();
+            let choice = Reply::Choice { index, text };
+            answer(&mut core, &mut host, &listed[0].id, &choice, 5).map_err(|e| format!("{e:?}"))?;
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            let word = events.rfind(|e| e.kind == "owner_word").and_then(|e| e.data.clone());
+            let word = word.ok_or("no owner word")?;
+            assert_eq!(word["kind"], "plan_item");
+            assert_eq!(word["verdict"], verdict);
+            assert_eq!(word["plan_change"], "withdraw");
+            assert_eq!(word["subject"]["target"], "P-7");
+            assert_eq!(word["reason"], if index == 0 { Value::Null } else { json!("No") });
+            assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        }
+        let bare = json!({"id": "i3", "kind": "plan_item_change", "title": "t", "subject": "P-8"});
+        put(&mut core, None, "inbox_item_added", bare)?;
+        let yes = Reply::Yes { text: "go".into() };
+        assert!(answer(&mut core, &mut host, "inbox/i3", &yes, 6).is_err());
         Ok(())
     }
 
