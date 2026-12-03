@@ -109,6 +109,7 @@
 | `crates/kapel-link/src/page.rs` | The pages of the client link: what the core answers to each page query (R-120, R-125). |
 | `crates/kapel-link/src/projects.rs` | Types of the project and session pages of the client link (R-126, R-127, R-139). |
 | `crates/kapel-link/src/query.rs` | Page queries of the client link: what the TUI asks the core to show (R-120, R-125). |
+| `crates/kapel-link/src/sections.rs` | Types of the Merge and Environment sections of a project in the client link (R-107). |
 | `crates/kapel-link/src/system.rs` | Types of the page of one system of the client link: its parts and histories (R-084, R-136). |
 | `crates/kapel-link/src/work.rs` | Types of the structure, jobs and processes pages of the client link (R-120, R-127, R-122). |
 | `crates/kapel-merge/src/bisect.rs` | Bisection of a red snapshot to the guilty merge, and the rollback plan. |
@@ -155,6 +156,7 @@
 | `crates/kapel-pages/src/journalpage.rs` | The journal page: the events of a project or unit in journal order, a page at a time (R-098). |
 | `crates/kapel-pages/src/lib.rs` | Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125). |
 | `crates/kapel-pages/src/lifecycle.rs` | The owner's archive, return and system switch of a project (R-134, R-135). |
+| `crates/kapel-pages/src/limits.rs` | The numeric settings of a project: the page rows and the owner's change, with their history (R-106). |
 | `crates/kapel-pages/src/live.rs` | The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127). |
 | `crates/kapel-pages/src/metrics.rs` | The metrics page of a project: the twenty metrics computed from its journal events (R-105). |
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
@@ -356,6 +358,7 @@
 | `crates/kapel-tui/src/pages/system_picker.rs` | The system picker of a project: the systems with their descriptions, the chosen one marked (R-127). |
 | `crates/kapel-tui/src/pages/systems.rs` | The systems page: the list of systems with the projects using each, search and a new one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path and owner's word; removal, postponing, the word and remarks (R-127). |
+| `crates/kapel-tui/src/run.rs` | The terminal run loop: sets the terminal up, feeds its events to the app and restores it (R-129). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
 | `crates/kapel-tui/src/sample/cardinfo.rs` | Sample information of the project card: folders, tokens, links and systems. |
 | `crates/kapel-tui/src/sample/devices.rs` | Sample data of the devices. |
@@ -539,6 +542,7 @@
 | `crates/kapel/src/fullrunner.rs` | The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055). |
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
+| `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit as an entry of the common run list (R-065). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |

@@ -8,6 +8,7 @@ pub mod layout;
 pub mod live;
 pub mod mouse;
 pub mod pages;
+pub mod run;
 pub mod sample;
 pub mod screen;
 pub mod shot;

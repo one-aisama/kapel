@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kapel_core::core::Core;
+use kapel_core::core::{Core, CoreError};
 use kapel_device::card::Os;
 use kapel_gate::reviewtask::parse_verdict;
 use kapel_gate::steps::Gate;
@@ -25,6 +25,7 @@ use kapel_wire::systemchecks::{SystemCheck, system_checks};
 use kapel_wire::systemgate::required_systems;
 
 use crate::gatecache::{self, GateInput};
+use crate::gaterun;
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
@@ -59,6 +60,8 @@ struct Pending {
     thread: Option<JoinHandle<GateRun>>,
     /// Set to stop the running gate.
     cancel: Arc<AtomicBool>,
+    /// The open entry of the running gate in the run list.
+    run: Option<RunId>,
     /// The wait for the limiter, kept from the first busy answer until an attempt that is not busy.
     wait: Option<SlotDesk>,
     gate: Option<Gate>,
@@ -83,6 +86,10 @@ pub struct Reviews {
     cancelled: Vec<(String, String)>,
     /// The gates of the required systems other than the local one.
     others: OtherSystems,
+    /// The runs of replaced gates that are not ended yet.
+    replaced: Vec<RunId>,
+    /// Whether the gate runs left open by the previous process were ended.
+    swept: bool,
 }
 
 impl Reviews {
@@ -97,6 +104,7 @@ impl Reviews {
             base: base.to_owned(),
             thread: None,
             cancel: Arc::default(),
+            run: None,
             wait: None,
             gate: None,
             input: None,
@@ -109,6 +117,7 @@ impl Reviews {
         let Some(old) = self.pending.insert(unit.to_owned(), review) else {
             return;
         };
+        self.replaced.extend(old.run);
         if old.thread.is_some_and(|thread| !thread.is_finished()) {
             old.cancel.store(true, Ordering::Relaxed);
             self.cancelled.push((unit.to_owned(), old.commit));
@@ -136,7 +145,9 @@ impl Reviews {
             return None;
         }
         let Some((accepted, reasons)) = text.and_then(parse_verdict) else {
-            self.pending.remove(unit);
+            if let Some(review) = self.pending.remove(unit) {
+                review.abandon(core, ctx.project);
+            }
             return Some(failed(core, ctx, unit, "the reviewer gave no readable verdict"));
         };
         if is_second {
@@ -162,6 +173,12 @@ impl Reviews {
         steps: &SystemSteps<'_>,
         spawn: &mut SpawnGate<'_>,
     ) -> Vec<Signal> {
+        if !self.swept {
+            self.swept = noted(gaterun::end_left(core, ctx.project)).is_some();
+        }
+        for run in take(&mut self.replaced) {
+            noted(gaterun::end(core, ctx.project, run, RunOutcome::NoResult));
+        }
         for (unit, commit) in take(&mut self.cancelled) {
             let data = serde_json::json!({"commit": commit});
             let mut event = program_event(ctx, "run_cancelled", &unit, data);
@@ -180,7 +197,10 @@ impl Reviews {
                 Ok(None) => {
                     self.pending.insert(unit, review);
                 }
-                Err(reason) => signals.push(failed(core, ctx, &unit, &reason)),
+                Err(reason) => {
+                    review.abandon(core, ctx.project);
+                    signals.push(failed(core, ctx, &unit, &reason));
+                }
             }
         }
         signals
@@ -188,6 +208,18 @@ impl Reviews {
 }
 
 impl Pending {
+    /// Stops the gate of a review that is dropped, and ends its run.
+    fn abandon(mut self, core: &mut Core, project: &str) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.end_run(core, project, RunOutcome::NoResult);
+    }
+
+    fn end_run(&mut self, core: &mut Core, project: &str, outcome: RunOutcome) {
+        if let Some(run) = self.run.take() {
+            noted(gaterun::end(core, project, run, outcome));
+        }
+    }
+
     /// The Gated signal once gate and answer are both there; an error ends the review without one.
     fn step(
         &mut self,
@@ -213,10 +245,15 @@ impl Pending {
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
                         self.thread = Some(spawn(events, unit, &self.commit, self.cancel.clone()));
+                        self.run = noted(gaterun::begin(core, ctx.project, unit));
                     }
                 }
                 Some(thread) if thread.is_finished() => {
-                    let run = thread.join().map_err(|_| "the gate thread panicked")?;
+                    let joined = thread.join();
+                    let ended = joined.as_ref().ok().filter(|run| !is_busy(run));
+                    let outcome = ended.map_or(RunOutcome::NoResult, |run| run.gate.outcome());
+                    self.end_run(core, ctx.project, outcome);
+                    let run = joined.map_err(|_| "the gate thread panicked")?;
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
                         return Ok(None);
@@ -372,6 +409,13 @@ fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Valu
     }
 }
 
+/// The value of a gate run record; a failed one is told, and the review goes on without it.
+fn noted<T>(written: Result<T, CoreError>) -> Option<T> {
+    written
+        .inspect_err(|error| eprintln!("kapel: a gate run is not recorded: {error}"))
+        .ok()
+}
+
 /// A journal fault stays set in the core; the review goes on. False when the event is not recorded.
 fn record(core: &mut Core, event: Event) -> bool {
     let (kind, unit) = (event.kind.clone(), event.unit.clone());
@@ -385,6 +429,7 @@ fn record(core: &mut Core, event: Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runmirror::RunMirror;
     use kapel_gate::steps::StepResult;
     use kapel_wire::settingslog::change_list_setting;
     use serde_json::{Value, json};
@@ -483,6 +528,51 @@ mod tests {
         );
         assert_eq!(spawned, ["U-1 c1"]);
         assert!(reviews.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_mirror_of_the_run_list_sees_the_gate_run_start_and_leave() -> R {
+        let (mut temp, mut reviews) = (Temp::new("runlist")?, handed_in());
+        temp.hand_in()?;
+        let pool = kapel_device::Pool::new();
+        let mut mirror = RunMirror::from_events(temp.1.events_after(0), "p");
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let mut held = Some(held);
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+            let held = held.take();
+            std::thread::spawn(move || {
+                let _released = held.map(|held| held.recv());
+                green_run()
+            })
+        };
+        reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+        mirror.follow(&mut temp.1, &pool)?;
+        assert_eq!(mirror.list.running_on("local"), [RunId(1)]);
+        release.send(())?;
+        while reviews.pending["U-1"].gate.is_none() {
+            reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        mirror.follow(&mut temp.1, &pool)?;
+        assert!(mirror.list.running_on("local").is_empty() && mirror.list.runs().is_empty());
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let runs: Vec<_> = events.filter(|e| e.run.is_some()).collect();
+        assert!(runs.iter().all(|e| e.unit.is_none()));
+        assert_eq!(runs.last().and_then(|e| e.outcome), Some(RunOutcome::Green));
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_run_left_open_by_a_restart_is_ended_at_the_first_turn() -> R {
+        let mut temp = Temp::new("left")?;
+        let run = gaterun::begin(&mut temp.1, "p", "U-1")?;
+        Reviews::default().advance(&mut temp.1, &ctx(), &mut |_, _, _, _| std::thread::spawn(green_run));
+        let mirror = RunMirror::from_events(temp.1.events_after(0), "p");
+        assert!(mirror.list.running_on("local").is_empty());
+        let last = temp.1.events_after(0).last().map(Recorded::event);
+        let last = last.and_then(|e| Some((e.run.clone()?, e.outcome?)));
+        assert_eq!(last, Some((run.0.to_string(), RunOutcome::NoResult)));
         Ok(())
     }
 

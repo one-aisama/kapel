@@ -35,6 +35,9 @@ pub struct LocalProject {
     /// The longest rules core, in lines; the settings default applies when absent.
     #[serde(default)]
     pub rules_core_limit: Option<u64>,
+    /// The `[[type_signs]]` of a weakened type; none when the key is absent (R-052).
+    #[serde(default)]
+    pub type_signs: Vec<DeclaredSign>,
     /// The `[[gate]]` steps; none when the key is absent.
     #[serde(default)]
     pub gate: Vec<GateStep>,
@@ -50,6 +53,14 @@ impl LocalProject {
     pub fn no_on_stable(&self) -> Option<NoOnStable> {
         self.on_stable_no.as_deref().and_then(NoOnStable::parse)
     }
+}
+
+/// One sign of a weakened type, declared by the project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredSign {
+    pub extension: String,
+    pub pattern: String,
 }
 
 /// One step of the gate.
@@ -182,6 +193,10 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         }
     }
     check_code_rules(project)?;
+    let blank = |sign: &DeclaredSign| sign.extension.trim().is_empty() || sign.pattern.trim().is_empty();
+    if project.type_signs.iter().any(blank) {
+        return refuse("type_signs", "is blank");
+    }
     if project.on_stable_no.is_some() && project.no_on_stable().is_none() {
         return refuse("on_stable_no", "is not correction_only or rollback");
     }
@@ -321,6 +336,7 @@ effort = "high"
             env_version: "3".into(),
             code_rules: Vec::new(),
             rules_core_limit: None,
+            type_signs: Vec::new(),
             gate: vec![
                 step("fmt", "cargo fmt --check", false, 60),
                 step("test", "cargo test", true, 600),
@@ -535,6 +551,32 @@ effort = "high"
         ] {
             let to = format!("{value}\nenv_version");
             refused("env_version", &to, &format!(": {field}: {problem}"));
+        }
+    }
+
+    #[test]
+    fn type_signs_are_read_in_order_and_default_to_none() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.type_signs, Vec::new());
+        let set = format!(
+            "{FULL}\n[[type_signs]]\nextension = \"ts\"\npattern = \": any\"\n\
+             [[type_signs]]\nextension = \"py\"\npattern = \"Any\"\n"
+        );
+        let sign = |extension: &str, pattern: &str| DeclaredSign {
+            extension: extension.into(),
+            pattern: pattern.into(),
+        };
+        assert_eq!(
+            parse_project(&set)?.type_signs,
+            [sign("ts", ": any"), sign("py", "Any")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn blank_type_sign_values_are_refused() {
+        for (extension, pattern) in [("ts", "  "), ("  ", "any")] {
+            let to = format!("type_signs = [{{ extension = \"{extension}\", pattern = \"{pattern}\" }}]\nenv_version");
+            refused("env_version", &to, ": type_signs: is blank");
         }
     }
 
