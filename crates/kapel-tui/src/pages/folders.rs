@@ -24,14 +24,11 @@ pub struct Browse {
 
 /// The device of the target and the folder chosen for it, by default the work folder.
 fn choice(app: &App, target: &FolderTarget) -> (String, String) {
-    let (draft, source) = (&app.pages.new_project, app.source.as_ref());
-    let work = || NewProjectDraft::default().folder_path();
+    let draft = &app.pages.new_project;
     match target {
-        FolderTarget::Main => (draft.device_name(source), draft.folder_path()),
-        FolderTarget::Extra(device) => {
-            let added = draft.extra.iter().find(|(name, _)| name == device);
-            (device.clone(), added.map_or_else(work, |(_, path)| path.clone()))
-        }
+        FolderTarget::Main => (draft.device_name(app.source.as_ref()), draft.folder_path()),
+        // A device is browsed before it is added, so its choice is still the work folder.
+        FolderTarget::Extra(device) => (device.clone(), NewProjectDraft::default().folder_path()),
     }
 }
 
@@ -185,8 +182,5 @@ mod tests {
         assert_eq!(shown(&app), at("desk-linux", "~/work/kapel"));
         app.open(Page::Folders(FolderTarget::Extra("console-linux".to_owned())));
         assert_eq!(shown(&app), at("console-linux", "~/work"));
-        let extra = ("console-linux".to_owned(), "~/builds".to_owned());
-        app.pages.new_project.extra = vec![extra];
-        assert_eq!(shown(&app), at("console-linux", "~/builds"));
     }
 }
