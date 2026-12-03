@@ -19608,7 +19608,7 @@ what = """R-016: new module subcentercase. An open case of a unit whose item bel
 id = "U-1734"
 item = "P-057"
 title = "serve sends a sub-center its cases"
-deps = ["U-1733", "U-1742"]
+deps = ["U-1925", "U-1742"]
 files = ["crates/kapel/src/subdesk.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/feed.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -21604,3 +21604,25 @@ files = ["crates/kapel/tests/center_rotation.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-141 check: with two stand-in connections the first reports its limit reached; a central session starts on the second, the first is finished and the journal links the two. New test crates/kapel/tests/center_rotation.rs through build_driver with a stand-in claude that keeps the first center turn open after printing a rejected rate_limit_event: the second central session is created on the second connection, the first is dropped, center_handover links them. Keep the file within the limit."""
+
+# ---------- cut of U-1733 by the center: over the size limit (about 162 added lines, limit 150). U-1733 dropped; its draft is on unit/U-1733.
+
+[[unit]]
+id = "U-1924"
+item = "P-057"
+title = "the owner of a case among sub-centers"
+deps = ["U-1732", "U-1741"]
+files = ["crates/kapel-wire/src/subcentercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-016: new module subcentercase: an open case of a unit whose item belongs to a live sub-center has that sub-center as owner, unless it was escalated (journal kind subcenter_escalation with the unit and cause = case seq) or it is an owner's answer; the center's task text shows the text of an escalation of its case. Compact tests with hand-written journal events. Draft: the dropped unit's code is on branch unit/U-1733 (`git show unit/U-1733:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
+
+[[unit]]
+id = "U-1925"
+item = "P-057"
+title = "handling a sub-center's answer to a case"
+deps = ["U-1924"]
+files = ["crates/kapel-wire/src/subcentercase.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-016: the answer of a sub-center is read with the center's answer parsing: rework and cut are applied with the sub-center's number as the session; withdraw, ask and any other variant, a refused or a failed answer are not applied: record subcenter_escalation (unit, cause = case seq, the sub-center's text) so that the case goes to the center. Tests. Draft: the dropped unit's code is on branch unit/U-1733 (`git show unit/U-1733:<path>`); take only this part. If a test or gate command ends because no run slot was free, run the same command again, up to 6 times."""
