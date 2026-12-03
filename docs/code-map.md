@@ -9,6 +9,7 @@
 | `crates/kapel-claude/src/outgoing.rs` | Outgoing stream lines: user message, control_request, control_response. |
 | `crates/kapel-claude/src/process.rs` | Run a Claude Code process: lines in, parsed output events on a channel. |
 | `crates/kapel-claude/src/session.rs` | Claude Code session: initialize with hooks, user message, interrupt, rule answers to requests. |
+| `crates/kapel-claude/src/tokens.rs` | Token use and context of a turn, read from a result line (R-105, R-126). |
 | `crates/kapel-claude/src/turn.rs` | Parse turn messages: text, tools, subagents, compaction, limits. |
 | `crates/kapel-code/src/codemap.rs` | Code map text built from module headers (R-092). |
 | `crates/kapel-code/src/diff.rs` | Added and removed lines of a unified diff as printed by `git diff` (R-052, R-056). |

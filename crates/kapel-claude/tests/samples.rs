@@ -1,6 +1,6 @@
 //! Test: parsing of recorded sample lines of the stream.
 
-use kapel_claude::{Incoming, Turn, parse_line};
+use kapel_claude::{Incoming, TokenUse, Turn, parse_line};
 use serde_json::{Value, json};
 
 fn sample(n: usize) -> Incoming {
@@ -23,6 +23,7 @@ fn init_and_result() {
         is_error: false,
         session_id: "c5d8984c".into(),
         text: "DONE".into(),
+        usage: None,
     };
     assert_eq!(sample(1), ok);
     let bad = Incoming::Result {
@@ -30,6 +31,7 @@ fn init_and_result() {
         is_error: true,
         session_id: "c5d8984c".into(),
         text: String::new(),
+        usage: None,
     };
     assert_eq!(sample(5), bad);
 }
@@ -45,6 +47,66 @@ fn init_carries_the_claude_code_version_when_present() {
 #[test]
 fn result_text_keeps_its_lines() {
     assert!(matches!(sample(12), Incoming::Result { text, .. } if text == "Verdict: pass\n\nNo findings."));
+}
+
+fn usage_of(line: Value) -> Option<TokenUse> {
+    match parse_line(&line.to_string()) {
+        Ok(Incoming::Result { usage, .. }) => usage,
+        // Matches no expected value below, so a line that is not a result fails its test.
+        _ => Some(TokenUse {
+            tokens: u64::MAX,
+            context_used: None,
+            context_window: None,
+        }),
+    }
+}
+
+#[test]
+fn result_usage_gives_tokens_and_context() {
+    let line = json!({
+        "type": "result",
+        "subtype": "success",
+        "usage": {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cache_creation_input_tokens": 300,
+            "cache_read_input_tokens": 4000,
+            "iterations": [
+                {"input_tokens": 9, "output_tokens": 9},
+                {
+                    "input_tokens": 1,
+                    "output_tokens": 2,
+                    "cache_creation_input_tokens": 30,
+                    "cache_read_input_tokens": 400
+                }
+            ]
+        },
+        "modelUsage": {
+            "model-a": {"contextWindow": 200000},
+            "model-b": {"contextWindow": 1000000},
+            "model-c": {}
+        }
+    });
+    let want = TokenUse {
+        tokens: 4330,
+        context_used: Some(433),
+        context_window: Some(1_000_000),
+    };
+    assert_eq!(usage_of(line), Some(want));
+}
+
+#[test]
+fn result_without_usage_or_its_parts() {
+    assert_eq!(usage_of(json!({"type": "result", "subtype": "success"})), None);
+    let line = json!({"type": "result", "usage": null, "modelUsage": {"model-a": {"contextWindow": 5}}});
+    assert_eq!(usage_of(line), None);
+    let line = json!({"type": "result", "usage": {"input_tokens": 7, "iterations": []}});
+    let want = TokenUse {
+        tokens: 7,
+        context_used: None,
+        context_window: None,
+    };
+    assert_eq!(usage_of(line), Some(want));
 }
 
 #[test]
