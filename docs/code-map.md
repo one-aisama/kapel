@@ -165,7 +165,7 @@
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
 | `crates/kapel-pages/src/ownerword.rs` | The owner's word given on its own: device admission, security elements and project weight (R-020). |
 | `crates/kapel-pages/src/projects.rs` | The rows of the projects page, folded from the journal (R-127, R-134, R-135). |
-| `crates/kapel-pages/src/sessionactions.rs` | The owner's continuation of a closed session, validated for the live host (R-004). |
+| `crates/kapel-pages/src/sessionactions.rs` | The owner's new session and continuation of a closed one, validated for the live host (R-004). |
 | `crates/kapel-pages/src/stepword.rs` | The owner's answer to a template step that waits for the word, recorded as an owner word (R-108, R-110, R-124). |
 | `crates/kapel-pages/src/structure.rs` | The Structure tab of a project: its parts, their works and the journal of finished works (R-127). |
 | `crates/kapel-pages/src/systemactions.rs` | The owner's archive of a system (R-136). |
@@ -332,9 +332,10 @@
 | `crates/kapel-tui/src/keys.rs` | Keys of the interface: the global ones and those of the open window (R-121). |
 | `crates/kapel-tui/src/layout.rs` | The Russian keyboard layout: its letters read as the Latin characters of the same keys (R-128). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
+| `crates/kapel-tui/src/linkcache.rs` | A link that keeps the answer of each query for a moment, so that one frame asks the core only once (R-129). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
-| `crates/kapel-tui/src/live/devices.rs` | The live Processes page: the machines of the link with their load (R-120). |
+| `crates/kapel-tui/src/live/devices.rs` | The live Processes page: the machines of the link with their load, its jobs and their journal (R-120). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
 | `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
@@ -350,7 +351,7 @@
 | `crates/kapel-tui/src/pages/connect/harnesses.rs` | The IDE tab of the connect page: the harness connections and the row to add one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/device.rs` | The device page: the details of a device and the jobs on it (R-120, R-122). |
 | `crates/kapel-tui/src/pages/device_new.rs` | The new device form and the check of the device it describes (R-125). |
-| `crates/kapel-tui/src/pages/folders.rs` | The state of the folder browser state. |
+| `crates/kapel-tui/src/pages/folders.rs` | The folder browser of the new project: the folders of the target device (R-142). |
 | `crates/kapel-tui/src/pages/harness.rs` | The harness page: the details of a connection and the capabilities checked at connect (R-125). |
 | `crates/kapel-tui/src/pages/harness_new.rs` | The new connection page: the harnesses with their account counts; Enter adds an account (R-125). |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
@@ -396,6 +397,7 @@
 | `crates/kapel-tui/src/tree.rs` | The sessions of a project as a tree (R-126). |
 | `crates/kapel-winsandbox/src/attrs.rs` | The standard handles of a new process and the attribute list that names what it inherits and its job (R-077, R-133). |
 | `crates/kapel-winsandbox/src/cmdline.rs` | The command line and the environment block of a Windows process, built in plain Rust on every system (R-077, R-133). |
+| `crates/kapel-winsandbox/src/desktop.rs` | The private desktop of a step: a new desktop with its own access list, closed on drop (R-077, R-133). |
 | `crates/kapel-winsandbox/src/job.rs` | The Job Object of a step: closing it kills every process in it, and no process can break away (R-077, R-133). |
 | `crates/kapel-winsandbox/src/lib.rs` | Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133). |
 | `crates/kapel-winsandbox/src/sid.rs` | Windows security identifiers: owned, made from text or read from the process token, and written back as text. |
@@ -635,7 +637,7 @@
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
-| `crates/kapel/src/subdesk.rs` | The sub-center desk: starts a sub-center for the next scope of the queue and stops the ended ones (R-016, R-039). |
+| `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
 | `crates/kapel/src/suite.rs` | A listed suite as gate steps, one per part within the limit of the settings (R-071). |
 | `crates/kapel/src/suitelist.rs` | The test names that the list command of a gate step prints (R-071). |

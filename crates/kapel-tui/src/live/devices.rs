@@ -1,9 +1,12 @@
-//! The live Processes page: the machines of the link with their load (R-120).
+//! The live Processes page: the machines of the link with their load, its jobs and their journal (R-120).
 
-use kapel_link::{Page, Query};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kapel_link::{FinishedJob, JobKind, JobOutcome, Page, Query};
 
 use super::Live;
-use crate::data::processes::{Machine, ProcessSource};
+use crate::data::processes::{Job, JobState, Machine, ProcessSource};
+use crate::text::fill;
 
 /// The state of the link under which a device is withdrawn.
 const WITHDRAWN: &str = "retired";
@@ -24,12 +27,77 @@ fn machine(row: kapel_link::Machine) -> Machine {
     }
 }
 
+/// The time passed between two moments in its largest whole unit: minutes, hours or days.
+fn elapsed(since_ms: u64, now_ms: u64) -> Option<String> {
+    let minutes = now_ms.checked_sub(since_ms)? / 60_000;
+    let (key, count) = match minutes {
+        0..60 => ("sessions.age_minutes", minutes),
+        60..1440 => ("sessions.age_hours", minutes / 60),
+        _ => ("sessions.age_days", minutes / 1440),
+    };
+    Some(fill(key, &[("count", &count.to_string())]))
+}
+
+/// Hours and minutes of a time since the Unix epoch, in UTC.
+fn clock(at_ms: u64) -> String {
+    let minutes = at_ms / 60_000 % 1440;
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// A running or waiting job; its time is counted from the moment the link gives.
+fn active(row: kapel_link::Job, now_ms: Option<u64>) -> Job {
+    let state = match row.state {
+        kapel_link::JobState::Running => JobState::Active,
+        kapel_link::JobState::Waiting => JobState::Queued,
+    };
+    Job {
+        id: row.id,
+        project: row.project,
+        what: row.unit.unwrap_or_default(),
+        device: row.device.unwrap_or_default(),
+        state,
+        time: now_ms.and_then(|now| elapsed(row.since_ms, now)).unwrap_or_default(),
+        // The link does not carry the session of a job.
+        session: None,
+        merge: row.kind == JobKind::Merge,
+    }
+}
+
+/// An entry of the journal; the link carries no machine of it.
+fn finished(row: FinishedJob) -> Job {
+    let state = match row.outcome {
+        JobOutcome::Done => JobState::Done,
+        // A run without a result did not succeed.
+        JobOutcome::Failed | JobOutcome::NoResult => JobState::Failed,
+    };
+    Job {
+        id: row.id,
+        project: row.project,
+        what: row.unit.unwrap_or_default(),
+        device: String::new(),
+        state,
+        time: clock(row.at_ms),
+        session: None,
+        merge: row.kind == JobKind::Merge,
+    }
+}
+
 impl ProcessSource for Live {
     fn machines(&self) -> Vec<Machine> {
         match self.page(&Query::Processes) {
             Some(Page::Processes(page)) => page.machines.into_iter().map(machine).collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn jobs(&self) -> Vec<Job> {
+        let Some(Page::Processes(page)) = self.page(&Query::Processes) else {
+            return Vec::new();
+        };
+        let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+        let now_ms = since_epoch.and_then(|passed| u64::try_from(passed.as_millis()).ok());
+        let running = page.active.into_iter().map(|row| active(row, now_ms));
+        running.chain(page.journal.into_iter().map(finished)).collect()
     }
 }
 
@@ -39,6 +107,64 @@ mod tests {
 
     use super::super::tests::live;
     use super::*;
+
+    #[test]
+    fn jobs_and_the_journal_are_mapped() {
+        let running = kapel_link::Job {
+            project: "p".to_owned(),
+            id: "1".to_owned(),
+            unit: Some("u".to_owned()),
+            kind: JobKind::Run,
+            state: kapel_link::JobState::Running,
+            device: Some("d".to_owned()),
+            since_ms: 0,
+        };
+        let waiting = kapel_link::Job {
+            id: "2".to_owned(),
+            unit: None,
+            kind: JobKind::Merge,
+            state: kapel_link::JobState::Waiting,
+            device: None,
+            since_ms: u64::MAX,
+            ..running.clone()
+        };
+        let entry = |id: &str, outcome| FinishedJob {
+            project: "p".to_owned(),
+            id: id.to_owned(),
+            unit: None,
+            kind: JobKind::Run,
+            outcome,
+            // 12:05 of the second day.
+            at_ms: 129_900_000,
+        };
+        let page = Page::Processes(Processes {
+            machines: Vec::new(),
+            active: vec![running, waiting],
+            journal: vec![entry("3", JobOutcome::Done), entry("4", JobOutcome::NoResult)],
+        });
+        let jobs = live(Ok(page), Ok(Done { seq: None })).0.jobs();
+        let shown: Vec<_> = jobs
+            .iter()
+            .map(|j| (j.id.as_str(), j.what.as_str(), j.device.as_str(), j.state, j.merge))
+            .collect();
+        let expected = [
+            ("1", "u", "d", JobState::Active, false),
+            ("2", "", "", JobState::Queued, true),
+            ("3", "", "", JobState::Done, false),
+            ("4", "", "", JobState::Failed, false),
+        ];
+        assert_eq!(shown, expected);
+        assert!(jobs.iter().all(|j| j.project == "p" && j.session.is_none()));
+        // A start ahead of the clock gives no time.
+        assert!(!jobs[0].time.is_empty() && jobs[1].time.is_empty());
+        assert_eq!((jobs[2].time.as_str(), jobs[3].time.as_str()), ("12:05", "12:05"));
+        let ages = [5, 120, 2880].map(|minutes| elapsed(0, minutes * 60_000));
+        let keys = [("minutes", "5"), ("hours", "2"), ("days", "2")];
+        assert_eq!(
+            ages,
+            keys.map(|(unit, n)| Some(fill(&format!("sessions.age_{unit}"), &[("count", n)])))
+        );
+    }
 
     #[test]
     fn machines_are_mapped_and_a_failed_query_gives_none() {
@@ -71,6 +197,6 @@ mod tests {
             reason: "down".to_owned(),
         };
         let (source, _) = live(Err(error.clone()), Err(error));
-        assert!(source.machines().is_empty());
+        assert!(source.machines().is_empty() && source.jobs().is_empty());
     }
 }

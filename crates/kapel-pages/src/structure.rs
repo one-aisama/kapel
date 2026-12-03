@@ -3,8 +3,9 @@
 use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, State};
 use kapel_link::{FinishedWork, Part, PartState, Structure, Work};
-use kapel_model::UnitStatus;
-use kapel_plan::{PlanFile, Unit};
+use kapel_model::{ItemStatus, UnitStatus};
+use kapel_plan::{Item, PlanFile, Unit};
+use kapel_wire::itemstatus;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -15,13 +16,40 @@ fn is_finished(status: UnitStatus) -> bool {
 /// The parts are the plan items in plan order; unit statuses are read for the project.
 pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structure {
     let state = State::from_events(events);
+    let statuses = itemstatus::of(plan, events, project);
     let parts = plan.items.iter().map(|item| {
+        let mut held = statuses.iter().filter(|(id, _)| *id == item.id);
+        let held = held.find(|(_, s)| matches!(s, ItemStatus::Dropped | ItemStatus::Postponed));
+        if let Some((_, status)) = held {
+            return held_part(item, *status, project, events);
+        }
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
         part(&item.title, own, project, &state)
     });
     Structure {
         parts: parts.collect(),
         finished: finished(plan, events),
+    }
+}
+
+/// A withdrawn or deferred item stays visible as one work of its own, with the reason of its latest outcome (R-044).
+fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]) -> Part {
+    let newest_first = events.iter().rev().map(Recorded::event);
+    let outcomes = newest_first.filter(|e| e.kind == "item_outcome" && e.project == project);
+    let mut own = outcomes.filter_map(|e| e.data.as_ref().filter(|data| data["item"] == item.id.as_str()));
+    // An item whose units were all dropped may have no outcome, and so no reason.
+    let reason = own.next().and_then(|data| data["reason"].as_str());
+    let title = reason.map_or_else(|| item.title.clone(), |reason| format!("{}: {reason}", item.title));
+    let work = Work {
+        id: item.id.clone(),
+        title,
+        status: serde_json::json!(status).as_str().unwrap_or_default().to_string(),
+    };
+    Part {
+        name: item.title.clone(),
+        state: PartState::Idle,
+        works: vec![work],
+        parts: Vec::new(),
     }
 }
 

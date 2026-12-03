@@ -53,9 +53,13 @@ pub fn withdraw(core: &mut Core, plan: &PlanFile, project: &str, unit: &str, why
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::Backend;
+    use crate::live::Live;
+    use kapel_core::pages::Pages;
     use kapel_journal::Recorded;
     use kapel_journal::state::STATUS_KIND;
-    use kapel_plan::{MoveProof, parse_plan};
+    use kapel_link::Action;
+    use kapel_plan::{MoveProof, PlanFile, parse_plan};
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use kapel_wire::status::record_move_in;
@@ -68,6 +72,18 @@ mod tests {
     impl Drop for TestDir {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    /// Gives its plan and keeps the units that left the queue.
+    struct Spy(Option<PlanFile>, Vec<String>);
+
+    impl Live for Spy {
+        fn plan(&mut self, _project: &str) -> Option<PlanFile> {
+            self.0.clone()
+        }
+        fn left_queue(&mut self, units: &[String]) {
+            self.1.extend_from_slice(units);
         }
     }
 
@@ -97,18 +113,29 @@ mod tests {
         }
         let unit = |id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
         let plan = parse_plan(&format!("wave=1\n{}{}", unit("U-1"), unit("U-2"))).map_err(|e| format!("{e:?}"))?;
+        let mut backend = Backend::new(Spy(None, Vec::new()));
+        let action = |project: &str, unit: &str, why: &str| Action::WithdrawUnit {
+            project: project.into(),
+            unit: unit.into(),
+            reason: why.into(),
+        };
         let before = core.events_after(0).len();
+        let answer = backend.act(&mut core, &action("p", "U-1", "no need"));
+        assert!(matches!(answer, Err(Refusal::Unavailable(_))), "{answer:?}");
+        backend.live.0 = Some(plan);
         for (project, unit, why) in [
             ("p", "U-2", "no need"),
             ("p", "U-1", " "),
             ("p", "U-9", "no need"),
             ("q", "U-1", "no need"),
         ] {
-            let answer = withdraw(&mut core, &plan, project, unit, why);
+            let answer = backend.act(&mut core, &action(project, unit, why));
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
-        let done = withdraw(&mut core, &plan, "p", "U-1", "no need").map_err(|e| format!("{e:?}"))?;
+        assert!(backend.live.1.is_empty());
+        let done = backend.act(&mut core, &action("p", "U-1", "no need"));
+        let done = done.map_err(|e| format!("{e:?}"))?;
         let added: Vec<_> = core.events_after(0)[before..].iter().map(Recorded::event).collect();
         let kinds: Vec<_> = added.iter().map(|e| e.kind.as_str()).collect();
         let want = [
@@ -130,9 +157,10 @@ mod tests {
         );
         let status = State::from_events(core.events_after(0)).status_in("p", "U-1");
         assert_eq!(status, Some(UnitStatus::Dropped));
-        let again = withdraw(&mut core, &plan, "p", "U-1", "no need");
+        let again = backend.act(&mut core, &action("p", "U-1", "no need"));
         assert!(matches!(again, Err(Refusal::Refused(_))), "{again:?}");
         assert_eq!(core.events_after(0).len(), before + want.len());
+        assert_eq!(backend.live.1, ["U-1"]);
         Ok(())
     }
 }

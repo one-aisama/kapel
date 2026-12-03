@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::feed::{FeedParts, program_event, steps, write};
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge_flagged};
 use crate::queued::next_queued;
+use crate::suite::Suites;
 
 /// One running merge.
 pub(crate) struct Running {
@@ -133,6 +134,7 @@ fn start(parts: &FeedParts, events: &[Recorded], unit: String, change: String, b
         code_map: parts.project.code_map.as_ref().map(PathBuf::from),
         base,
         prepared: Arc::clone(&prepared),
+        suites: Suites::of(&parts.project, events),
     };
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps(parts, &unit, events);
