@@ -16704,7 +16704,7 @@ what = """R-127: new src/live/card.rs: CardSource of Live: structure from Query:
 id = "U-1457"
 item = "P-038"
 title = "TUI live processes and devices"
-deps = ["U-1456", "U-1403"]
+deps = ["U-1868", "U-1403"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -20999,3 +20999,35 @@ files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/pages/not
 size = 70
 check = "cargo test -p kapel-tui"
 what = """R-124: a review note: in src/live/notices.rs an item of kind other without options is shown with the security kind label and done message. Give it a neutral kind of its own in the notices data and page, still answered yes or no with the same fixed replies. Test. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+# ---------- cut of U-1456 by the center: over the size limit (about 234 lines, limit 150). U-1456 dropped; its draft is on unit/U-1456.
+
+[[unit]]
+id = "U-1866"
+item = "P-038"
+title = "TUI live project card: structure"
+deps = ["U-1478"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-127: new src/live/card.rs with the CardSource of Live (move the empty impl out of src/live.rs): only structure from Query::ProjectStructure with works, parts and the dated journal, and its test with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1867"
+item = "P-038"
+title = "TUI live project card: system choice"
+deps = ["U-1866"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """R-127: in src/live/card.rs: systems_to_choose from Query::Systems (not archived) and set_project_system sends Action::SwitchSystem; tests of both and of a failed link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1868"
+item = "P-038"
+title = "TUI live project card: information and connections"
+deps = ["U-1867"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-127: in src/live/card.rs: card_info from Query::ProjectInfo and Query::ProjectSettings (folders, repository, token use, the connections of the project, system) with one compact test with a stand-in Link; methods the link has no action for keep the Unavailable default. Keep the added lines under 140. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
