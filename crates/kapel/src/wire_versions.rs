@@ -1,16 +1,17 @@
-//! A merged green commit gets its version number, and the owner's answer on a version is applied (R-080, R-081, R-082).
+//! The head of a green snapshot gets its version number, and the owner's answer on a version is applied (R-080, R-081, R-082).
 
 use kapel_core::core::Core;
 use kapel_merge::version::Version;
 use kapel_project::localproject::LocalProject;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
-use kapel_wire::versions::publish_version;
+use kapel_wire::versions::{VersionsError, publish_version};
 
-/// Publishes the version of the merged `commit`; a failure is printed, as the merge already
-/// happened (a journal fault stays set in the core).
+/// Publishes the version of the green snapshot head `commit`; a commit that has one keeps it. A failure
+/// is printed, as the snapshot is already green (a journal fault stays set in the core).
 pub fn published(core: &mut Core, project: &str, commit: &str) {
-    if let Err(error) = publish_version(core, project, commit) {
-        eprintln!("kapel: version of {commit} not published: {error}");
+    match publish_version(core, project, commit) {
+        Ok(_) | Err(VersionsError::CommitPublished { .. }) => {}
+        Err(error) => eprintln!("kapel: version of {commit} not published: {error}"),
     }
 }
 

@@ -164,6 +164,24 @@ fn a_red_full_run_rolls_the_guilty_unit_back() -> R {
         red["number"].is_u64() && rolled["snapshot"] == red["number"],
         "{kinds:#?}"
     );
+    // Only a green snapshot head gets a version (R-080).
+    let heads = |kind: &str| {
+        let found = events.iter().filter(|e| e.kind == kind);
+        found
+            .filter_map(|e| e.data.as_ref()?["head"].as_str())
+            .collect::<Vec<_>>()
+    };
+    let published: Vec<&str> = events
+        .iter()
+        .filter(|e| e.kind == "version_published")
+        .filter_map(|e| e.commit.as_deref())
+        .collect();
+    let (reds, greens) = (heads("snapshot_red"), heads("snapshot_green"));
+    assert!(reds.iter().all(|head| !published.contains(head)), "{kinds:#?}");
+    assert!(!greens.is_empty(), "{kinds:#?}");
+    for head in greens {
+        assert_eq!(published.iter().filter(|c| **c == head).count(), 1, "{kinds:#?}");
+    }
     let revert = rolled["revert"].as_str().ok_or("no revert")?;
     git(&repo, &["merge-base", "--is-ancestor", revert, "main"])?;
     let done_of = |unit: &str| {
