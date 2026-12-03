@@ -3,7 +3,7 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, ownerword,
-    projects, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
+    projects, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -303,9 +303,8 @@ impl<L: Live> Pages for Backend<L> {
                     .map_err(|_| Refusal::Refused(format!("unknown step {step}")))?;
                 stepword::answer_step(core, project, parsed, target, reply, now_ms())
             }
-            Action::NewSession { .. } | Action::ContinueSession { .. } => {
-                Err(Refusal::Unavailable("not served yet".to_string()))
-            }
+            Action::NewSession { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
+            Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
             Action::GiveWord {
                 project,
                 kind,

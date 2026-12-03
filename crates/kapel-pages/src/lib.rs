@@ -14,6 +14,7 @@ pub mod metrics;
 pub mod notices;
 pub mod ownerword;
 pub mod projects;
+pub mod sessionactions;
 pub mod stepword;
 pub mod structure;
 pub mod systemactions;
