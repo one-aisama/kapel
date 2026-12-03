@@ -33,6 +33,7 @@ pub mod gatejob;
 pub mod gaterun;
 mod gatetests;
 mod guardseen;
+pub mod handinjobs;
 pub mod harness;
 pub mod host;
 pub mod journalgate;
