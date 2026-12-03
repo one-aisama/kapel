@@ -1,4 +1,6 @@
-//! The journal entries on the tests of a unit gate: which are planned and how they ended (R-104).
+//! The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104).
+
+use std::sync::mpsc::Receiver;
 
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
@@ -9,6 +11,13 @@ use crate::reviews::{ReviewCtx, program_event, record};
 /// Records the names of the steps of a gate of `commit` that was just started.
 pub(crate) fn planned(core: &mut Core, ctx: &ReviewCtx, unit: &str, commit: &str, names: &[String]) {
     write(core, ctx, "gate_tests_planned", unit, commit, json!({"tests": names}));
+}
+
+/// Records each step name the running gate of `commit` has sent since the last call.
+pub(crate) fn started(core: &mut Core, ctx: &ReviewCtx, unit: &str, commit: &str, names: &Receiver<String>) {
+    for name in names.try_iter() {
+        write(core, ctx, "gate_test_started", unit, commit, json!({"test": name}));
+    }
 }
 
 /// Records each step of a gate run of `commit` with its exit code; null for a step that did not run.
@@ -63,29 +72,42 @@ mod tests {
             let steps = vec![step("build", Some(first)), step("test", second)];
             let found = |core: &Core| {
                 let events = core.events_after(0).iter().map(Recorded::event);
-                let ours = events.filter(|e| e.kind.starts_with("gate_tests_"));
+                let ours = events.filter(|e| e.kind.starts_with("gate_test"));
                 let entry =
                     |e: &kapel_journal::Event| (e.kind.clone(), e.unit.clone(), e.commit.clone(), e.data.clone());
                 ours.map(entry).collect::<Vec<_>>()
             };
-            while found(&core).len() < 2 {
-                reviews.advance_reusing(&mut core, &ctx, &commands, &|_, _, _| Vec::new(), &mut |_, _, _, _| {
-                    let gate = Gate { steps: steps.clone() };
-                    std::thread::spawn(|| GateRun {
-                        gate,
-                        prepare_output: None,
-                        crashed: Vec::new(),
-                        limiter_busy: false,
-                    })
-                });
+            while !found(&core).iter().any(|entry| entry.0 == "gate_tests_finished") {
+                reviews.advance_reusing(
+                    &mut core,
+                    &ctx,
+                    &commands,
+                    &|_, _, _| Vec::new(),
+                    &mut |_, _, _, _, started| {
+                        // A red first step leaves the second one not started.
+                        let names = if first == 0 { &["build", "test"][..] } else { &["build"] };
+                        names.iter().for_each(|name| drop(started.send((*name).to_owned())));
+                        let gate = Gate { steps: steps.clone() };
+                        std::thread::spawn(|| GateRun {
+                            gate,
+                            prepare_output: None,
+                            crashed: Vec::new(),
+                            limiter_busy: false,
+                        })
+                    },
+                );
                 std::thread::yield_now();
             }
             let entry = |kind: &str, data: Value| (kind.to_owned(), Some("U-1".into()), Some("c1".into()), Some(data));
             let results = json!([{"name": "build", "exit": first}, {"name": "test", "exit": second}]);
-            let want = [
+            let mut want = vec![
                 entry("gate_tests_planned", json!({"tests": ["build", "test"]})),
-                entry("gate_tests_finished", json!({"tests": results})),
+                entry("gate_test_started", json!({"test": "build"})),
             ];
+            if first == 0 {
+                want.push(entry("gate_test_started", json!({"test": "test"})));
+            }
+            want.push(entry("gate_tests_finished", json!({"tests": results})));
             assert_eq!(found(&core), want);
         }
         Ok(())
