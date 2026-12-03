@@ -22148,3 +22148,25 @@ files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/ownersessionssh.rs"]
 size = 65
 check = "cargo test -p kapel"
 what = """R-004: pageslive.rs routes a new and a continued owner session by device: local through ownersession, an ssh device of the local config through ownersessionssh, any other device refused. The slow part must not run while the core is locked if pagescreationssh shows how; otherwise run it in place and say so in the module header. Test: the three routes."""
+
+# ---------- cut of U-1617 by the center: over the size limit by a few lines with its served test. U-1617 dropped; its draft is on unit/U-1617.
+
+[[unit]]
+id = "U-1975"
+item = "P-054"
+title = "Served project fills its documents and repository"
+deps = ["U-1616"]
+files = ["crates/kapel/src/pagesdocs.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel pagesdocs"
+what = """R-107, R-127: new module crates/kapel/src/pagesdocs.rs gives the documents (plan, requirements, code map when configured, paths as written in the project file) and the repository (the canonical served folder) of the served project; Live::documents and Live::repository in crates/kapel/src/pageslive.rs answer with them for the served project only. A short unit test in pagesdocs.rs. Draft: the dropped unit's code is on branch unit/U-1617 (`git show unit/U-1617:crates/kapel/src/pagesdocs.rs`); take it without the served test."""
+
+[[unit]]
+id = "U-1976"
+item = "P-054"
+title = "Served program: the sections name documents and repository"
+deps = ["U-1975"]
+files = ["crates/kapel/tests/page_sections.rs"]
+size = 100
+check = "cargo test -p kapel --test page_sections"
+what = """R-107, R-127 through the real program: new test crates/kapel/tests/page_sections.rs: over the client link the served project has its documents in the Environment section and its repository in the Information tab, another registered project has neither. Draft: branch unit/U-1617, same file; keep it within the size limit."""
