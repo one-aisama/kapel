@@ -18251,7 +18251,7 @@ what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to
 id = "U-1603"
 item = "P-054"
 title = "Cost of a merged unit counts the tokens of the center and sub-centers"
-deps = ["U-1602"]
+deps = ["U-1773"]
 files = ["crates/kapel-metrics/src/cost.rs", "crates/kapel-wire/src/metricsreport.rs"]
 size = 70
 check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport"
@@ -20007,3 +20007,15 @@ files = ["crates/kapel-link/src/projects.rs", "crates/kapel-link/src/page.rs", "
 size = 35
 check = "cargo test -p kapel-pages"
 what = """R-004 check: the Session page shows the given parameters. Add role and permissions (String) to SessionDetails in projects.rs, update its test construction in page.rs, fill them in kapel-pages tree.rs from the record (serde names), and add the two fields to the test helper literal in kapel-tui live/sessions.rs and to any other construction the workspace build names. Tests: the details of a session on the sessions page carry both."""
+
+# ---------- cut of U-1602 by the center: the gate is red on a test outside the unit's files that still records the old kind. U-1602 dropped; its draft is on unit/U-1602.
+
+[[unit]]
+id = "U-1773"
+item = "P-054"
+title = "Owner appeals are counted from the inbox items, tests included"
+deps = ["U-1601"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport && cargo test -p kapel-pages"
+what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to the owner is an `inbox_item_added` event (role program). The kind constant OWNER_APPEAL of kapel-metrics becomes that kind; update the catalogue and reference tests that use the old literal, the metrics test of crates/kapel-pages/src/backend.rs included. Test: an item added through kapel_wire::inbox is counted once, its answer is not counted. Draft: the dropped unit's code is on branch unit/U-1602 (`git show unit/U-1602:<path>`); take it and add the missing test change."""
