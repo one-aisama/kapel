@@ -12,6 +12,12 @@ pub enum Refusal {
 /// The slow rest of a page query: it is run while neither the core nor the hook is held.
 pub type Later = Box<dyn FnOnce() -> Result<kapel_link::Page, Refusal> + Send>;
 
+/// The slow part of an owner action: it is run while neither the core nor the hook is held.
+pub type ActLater = Box<dyn FnOnce() -> Finish + Send>;
+
+/// The end of a slow owner action: it is run with the core locked again.
+pub type Finish = Box<dyn FnOnce(&mut Core) -> Result<kapel_link::Done, Refusal> + Send>;
+
 /// Answers the pages and owner actions of the client link.
 pub trait Pages: Send {
     fn page(&mut self, core: &mut Core, query: &kapel_link::Query) -> Result<kapel_link::Page, Refusal>;
@@ -19,6 +25,11 @@ pub trait Pages: Send {
 
     /// A page that waits for a slow command gives its rest here; `None` leaves the query to `page`.
     fn page_later(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Option<Later> {
+        None
+    }
+
+    /// An action that waits for a slow command gives its slow part here; `None` leaves the action to `act`.
+    fn act_later(&mut self, _core: &mut Core, _action: &kapel_link::Action) -> Option<ActLater> {
         None
     }
 }

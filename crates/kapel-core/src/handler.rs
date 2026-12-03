@@ -2,7 +2,7 @@
 
 use crate::codec::{decode_request, encode_line};
 use crate::core::{Core, CoreError};
-use crate::pages::{Later, NoPages, Pages, Refusal};
+use crate::pages::{ActLater, Finish, Later, NoPages, Pages, Refusal};
 use crate::protocol::{ErrorCode, PROTOCOL_VERSION, Request, Response};
 
 /// Per-connection state.
@@ -27,6 +27,10 @@ fn refusal(refusal: Refusal) -> Vec<Response> {
         Refusal::Refused(message) => error(ErrorCode::Refused, &message),
         Refusal::Unavailable(message) => error(ErrorCode::Unavailable, &message),
     }
+}
+
+fn acted(result: Result<kapel_link::Done, Refusal>) -> Vec<Response> {
+    result.map_or_else(refusal, |done| vec![Response::Done { seq: done.seq }])
 }
 
 fn paged(result: Result<kapel_link::Page, Refusal>) -> Vec<Response> {
@@ -71,9 +75,7 @@ pub fn handle_with(core: &mut Core, session: &mut Session, request: Request, pag
             Err(e) => error(ErrorCode::JournalUnwritable, &e.to_string()),
         },
         Request::Page { query } => paged(pages.page(core, &query)),
-        Request::Act { action } => pages
-            .act(core, &action)
-            .map_or_else(refusal, |done| vec![Response::Done { seq: done.seq }]),
+        Request::Act { action } => acted(pages.act(core, &action)),
     }
 }
 
@@ -116,19 +118,28 @@ fn encoded(responses: &[Response]) -> Vec<String> {
     responses.iter().filter_map(|r| encode_line(r).ok()).collect()
 }
 
-/// The answer to a line: its encoded responses, or a slow page that is still to be run.
+/// The answer to a line: its encoded responses, or a slow page or action that is still to be run.
 pub enum Answer {
     Now(Vec<String>),
     Later(Later),
+    ActLater(ActLater),
 }
 
-/// Like `respond_line_with`, but a greeted page request for which `pages` gives a `Later` is not run here.
+/// The slow answer to a line, if `pages` gives one for its request.
+fn slow_answer(core: &mut Core, line: &str, pages: &mut dyn Pages) -> Option<Answer> {
+    match decode_request(line).ok()? {
+        Request::Page { query } => pages.page_later(core, &query).map(Answer::Later),
+        Request::Act { action } => pages.act_later(core, &action).map(Answer::ActLater),
+        _ => None,
+    }
+}
+
+/// Like `respond_line_with`, but a greeted request for which `pages` gives a slow part is not run here.
 pub fn answer_line(core: &mut Core, session: &mut Session, line: &str, pages: &mut dyn Pages) -> Answer {
     if session.greeted
-        && let Ok(Request::Page { query }) = decode_request(line)
-        && let Some(later) = pages.page_later(core, &query)
+        && let Some(slow) = slow_answer(core, line, pages)
     {
-        return Answer::Later(later);
+        return slow;
     }
     Answer::Now(respond_line_with(core, session, line, pages))
 }
@@ -136,6 +147,11 @@ pub fn answer_line(core: &mut Core, session: &mut Session, line: &str, pages: &m
 /// Runs a slow page and encodes its response.
 pub fn later_lines(later: Later) -> Vec<String> {
     encoded(&paged(later()))
+}
+
+/// Ends a slow action on the core and encodes its response.
+pub fn finish_lines(core: &mut Core, finish: Finish) -> Vec<String> {
+    encoded(&acted(finish(core)))
 }
 
 #[cfg(test)]
