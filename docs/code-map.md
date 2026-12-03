@@ -302,7 +302,7 @@
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | Stub of the info tab of the card page; its content comes in a later unit. |
-| `crates/kapel-tui/src/pages/card/jobs.rs` | Stub of the jobs tab of the card page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/card/jobs.rs` | The Jobs tab of the project card: active and queued jobs, then the journal of done and failed ones (R-127). |
 | `crates/kapel-tui/src/pages/card/sessions.rs` | The Sessions tab of the project card: the live tree of the project's sessions and the journal (R-126, R-127). |
 | `crates/kapel-tui/src/pages/card/settings.rs` | Stub of the settings tab of the card page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/card/state.rs` | The State tab of the project card: sessions by state, token use by model and the project block (R-127). |
