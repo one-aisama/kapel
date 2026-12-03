@@ -1,4 +1,4 @@
-//! Owner actions of the client link and the replies to notifications (R-124, R-125, R-134..R-138, R-142).
+//! Owner actions of the client link and the replies to notifications (R-124, R-125, R-120, R-134..R-138, R-142).
 
 use std::collections::BTreeMap;
 
@@ -55,6 +55,10 @@ pub enum Action {
     },
     ReconnectDevice {
         device: String,
+    },
+    SetDevicePlaces {
+        device: String,
+        places: u32,
     },
     ConnectEnvironment {
         name: String,
@@ -135,6 +139,7 @@ mod tests {
             },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
+            Action::SetDevicePlaces { device: s(), places: 3 },
             Action::ConnectEnvironment { name: s() },
             Action::DisconnectEnvironment { name: s() },
             Action::AddConnection {

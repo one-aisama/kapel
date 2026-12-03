@@ -7,6 +7,7 @@ use crate::{
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{Later, Pages, Refusal};
+use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
     Action, DeviceRow, Done, Health, Machine, NotificationKind, Page, Processes, ProjectSessions, ProjectSettings,
@@ -15,6 +16,7 @@ use kapel_link::{
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
+use kapel_wire::deviceplaces::places_set;
 
 /// Answers the page queries of the client link.
 pub struct Backend<L: Live> {
@@ -22,12 +24,14 @@ pub struct Backend<L: Live> {
     pub list: RunList,
 }
 
-fn machine(row: DeviceRow) -> Machine {
+fn machine(row: DeviceRow, events: &[Recorded]) -> Machine {
+    let id = DeviceId::new(row.id.as_str()).ok();
+    let places = id.and_then(|id| places_set(events, &id));
     Machine {
         name: row.id,
         state: row.state,
         busy: None,
-        places: None,
+        places,
         memory_used_mb: None,
         memory_total_mb: None,
         cpu_percent: None,
@@ -134,7 +138,8 @@ impl<L: Live> Backend<L> {
             (Query::Processes, _) => {
                 let mut machines = self.live.machines(events);
                 if machines.is_empty() {
-                    machines = connect::devices(events).into_iter().map(machine).collect();
+                    let rows = connect::devices(events).into_iter();
+                    machines = rows.map(|row| machine(row, events)).collect();
                 }
                 let all = jobs::jobs(events, None);
                 Page::Processes(Processes {
@@ -189,6 +194,7 @@ impl<L: Live> Pages for Backend<L> {
             Action::SwitchSystem { project, system } => lifecycle::switch(core, project, system),
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
+            Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
             Action::ConnectEnvironment { name } => deviceactions::connect_env(core, name),
             Action::DisconnectEnvironment { name } => deviceactions::disconnect_env(core, name),
             Action::AddConnection {
@@ -329,6 +335,32 @@ mod tests {
         assert!(matches!(settings, Ok(Page::ProjectSettings(s)) if !s.archived));
         let notes = backend.page_at(&core, &Query::Notifications, 0);
         assert!(matches!(notes, Ok(Page::Notifications(n)) if n.len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn the_places_set_through_act_are_journaled_and_shown_and_zero_is_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-places-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        put(&mut core, "device_added", Some("d1"), json!({}))?;
+        let mut backend = Backend::new(NoLive);
+        let set = |places| Action::SetDevicePlaces {
+            device: "d1".into(),
+            places,
+        };
+        let done = backend.act(&mut core, &set(3)).map_err(|e| format!("{e:?}"))?;
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!((last.kind.as_str(), Some(last.seq)), ("device_places_set", done.seq));
+        let before = core.events_after(0).len();
+        let zero = backend.act(&mut core, &set(0));
+        assert!(matches!(zero, Err(Refusal::Refused(_))), "{zero:?}");
+        assert_eq!(core.events_after(0).len(), before);
+        let page = backend.page_at(&core, &Query::Processes, 0);
+        assert!(
+            matches!(&page, Ok(Page::Processes(p)) if p.machines.len() == 1 && p.machines[0].places == Some(3)),
+            "{page:?}"
+        );
         Ok(())
     }
 
