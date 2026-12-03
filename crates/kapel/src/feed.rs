@@ -34,6 +34,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::subdesk::SubDesk;
 use crate::suite::Suites;
 use crate::systemsgate::steps_for;
 use crate::turns::{TurnEnd, executor_turn};
@@ -72,6 +73,7 @@ pub struct LocalFeed {
     full: FullRunner,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
+    subcenters: SubDesk,
     reading: Option<UsageReading>,
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
@@ -94,6 +96,7 @@ impl LocalFeed {
             full: FullRunner::default(),
             rollbacks: Rollbacks::default(),
             center: None,
+            subcenters: SubDesk::default(),
             reading: None,
             rules: Vec::new(),
             remote: None,
@@ -249,17 +252,29 @@ impl Feed for LocalFeed {
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {
+                    let subcenter = tag.record.role == Role::Center && tag.record.started_by.is_some();
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
                         event.unit = unit_of(&tag.unit);
+                        // A sub-center lives on after a turn: its session ends when it is closed or dropped (R-016).
+                        if subcenter && event.kind == "session_result" {
+                            event.kind = "subcenter_turn".into();
+                        }
                         write(core, event);
                     }
                     if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
                         && tag.record.role == Role::Center
-                        // A sub-center's answer is not the answer to a case of the desk (R-016).
-                        && tag.record.started_by.is_none()
                     {
-                        for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
+                        let number = &tag.record.number;
+                        // A sub-center's answer is not the answer to a case of the center desk (R-016).
+                        let answers = if !subcenter {
+                            desk.turn_ended(core, number, *is_error, text)
+                        } else if !self.finished.contains(number) && !self.stopped.contains(number) {
+                            self.subcenters.turn_ended(core, desk, number, *is_error, text)
+                        } else {
+                            Vec::new()
+                        };
+                        for signal in answers {
                             if let Signal::Rework { unit } = &signal {
                                 self.held.remove(unit);
                             }
@@ -356,6 +371,9 @@ impl Feed for LocalFeed {
             let (name, host) = (&parts.project.name, &parts.host);
             if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
                 eprintln!("kapel: the ended sub-centers are not stopped: {e}");
+            }
+            if let Some(desk) = &self.center {
+                self.subcenters.advance(core, desk, host);
             }
             signals.extend(crate::subdesk::next_start(
                 core,

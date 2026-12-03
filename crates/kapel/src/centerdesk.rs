@@ -9,12 +9,14 @@ use kapel_sessions::{SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::give_up;
 use kapel_wire::centercase::{Case, open_cases};
+use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::start_next_center;
 use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
 use kapel_wire::session::{record_created, registry_of};
+use kapel_wire::subcentercase::case_owner;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,7 +42,24 @@ impl CenterDesk {
         self.parts.plan = plan.clone();
     }
 
-    /// Calls the center for the first open case, unless it is busy or absent, or it is not its turn: with listed
+    /// The project and the plan the desk reads its cases from.
+    pub(crate) fn scope(&self) -> (&str, &PlanFile) {
+        (&self.parts.project.name, &self.parts.plan)
+    }
+
+    /// The task text of the case of a unit, as a center session gets it.
+    pub(crate) fn case_text(&self, events: &[Recorded], case: &Case) -> String {
+        let parts = &self.parts;
+        let mut folder = parts.units.join(&case.unit);
+        if !folder.is_dir() {
+            folder = parts.repo.clone();
+        }
+        let parents = crate::unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+        let folder = folder.to_string_lossy();
+        case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &folder)
+    }
+
+    /// Calls the center for the first open case that is not a sub-center's, unless it is busy or absent, or it is not its turn: with listed
     /// connections one of them has to be free, without them the usage has to be low enough. A busy center whose
     /// connection is limited is ended: its case goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
@@ -74,7 +93,9 @@ impl CenterDesk {
             CenterTurn::Start { connection, after } => Some((connection, after)),
             CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
         };
-        let Some(case) = open_cases(&events, &project, &self.parts.plan).into_iter().next() else {
+        let mut cases = open_cases(&events, &project, &self.parts.plan).into_iter();
+        // A case of a live sub-center is the sub-center's until it escalates it (R-016).
+        let Some(case) = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none()) else {
             return;
         };
         self.call(core, &events, case, next);
