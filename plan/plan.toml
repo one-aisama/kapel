@@ -22170,3 +22170,15 @@ files = ["crates/kapel/tests/page_sections.rs"]
 size = 100
 check = "cargo test -p kapel --test page_sections"
 what = """R-107, R-127 through the real program: new test crates/kapel/tests/page_sections.rs: over the client link the served project has its documents in the Environment section and its repository in the Information tab, another registered project has neither. Draft: branch unit/U-1617, same file; keep it within the size limit."""
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky tests, run_needs seen red in a gate (asked by the center)
+
+[[unit]]
+id = "U-1977"
+item = "P-058"
+title = "kapel tests: find and fix why run_needs saw the unit not start on the connected windows device"
+deps = []
+files = ["crates/kapel/tests/run_needs.rs"]
+size = 20
+check = "cargo test -p kapel --test run_needs"
+what = """R-055, R-065, R-067. Test a_unit_needing_windows_waits_and_starts_when_a_windows_device_is_connected (crates/kapel/tests/run_needs.rs) failed once in a gate on a loaded machine at the assert, after the windows device is connected, that U-1 started on it; the stored record cuts the printed journal off. Candidate, not proven: the 60 s limit of turn_until_started is too short. Reproduce (for example with a temporary delay in the stand-in ssh, reverted) and read the printed journal: find whether the run was only late or the unit got stuck (a wait reason, a device lost or not confirmed again, a start that failed). If only late: the loop already ends on the state, raise the upper limit generously (180 s). If stuck: fix the cause, in the test or, for a real race, in product code (name the file in the summary). Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: after the fix run the changed test file at least 20 times in a row, all green, through the run limiter, one run at a time."""
