@@ -6,6 +6,7 @@ Batch: `run(X)` also takes up to merge_batch_size - 1 other running, approved un
 one after another after X (a unit that conflicts is left out) and runs one full gate on the batch tip. A red batch
 leaves main untouched and X is merged again alone, so X gets its own outcome as before; the others stay running."""
 import os
+import re
 import subprocess
 
 from . import codemap, gate, journal, plan, store
@@ -95,11 +96,8 @@ def attempt(unit, extra, root, tries):
                 journal.append("merge", unit=unit, outcome="red", cause="conflict with main", commit=head_of(unit))
                 return "red", "conflict with main: for the center"
         tip = git("rev-parse", "HEAD")
-        if len(merged) == 1:
-            outcome, _ = gate.run(unit, who="program", tries=tries)
-        else:
-            checks = list(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c))
-            outcome, _ = gate.run(unit, who="program", tries=tries, check=" && ".join(checks), size=False)
+        checks = " && ".join(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c and not repeated(c)))
+        outcome, _ = gate.run(unit, who="program", tries=tries, check=checks, size=len(merged) == 1)
     finally:
         os.chdir(here)
     if outcome != "green":
@@ -121,6 +119,13 @@ def attempt(unit, extra, root, tries):
         journal.append("status", unit=u, status="done", commit=c, who="program")
     also = f" (batch with {' '.join(u for u in merged if u != unit)})" if len(merged) > 1 else ""
     return "green", f"done: {tip[:10]}{also}"
+
+
+def repeated(check):
+    """True for a unit check that the full run of the merge runs anyway: `cargo test -p <crate>` with a name filter, one
+    test file (--test) or the library tests (--lib). The unit's own gate ran it on the branch head, so a missing test
+    file is found there. One such check in a batch repeated the tests of all its units (212 s of a 7-minute merge)."""
+    return gate.covered_by_workspace_tests(re.sub(r" --(?:lib|test [A-Za-z0-9_-]+)(?= |$)", "", check))
 
 
 def merge_one(unit):
