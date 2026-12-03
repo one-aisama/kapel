@@ -19418,3 +19418,45 @@ files = ["crates/kapel-pages/src/systempage.rs"]
 size = 80
 check = "cargo test -p kapel-pages"
 what = """R-084, R-136. In systempage.rs fill package_history from kapel_system::history::package_history and history from kapel_system::lifehistory::life_history (what in plain words: created, copied from X at version N, changed to version N: why, copied to X, archived). Test: a system with a changed rule, copied and archived shows both versions with their sessions and the history lists change, copy and archive; the copy names its origin. Draft: branch unit/U-1535 (`git show unit/U-1535:crates/kapel-pages/src/systempage.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73c: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-1717"
+item = "P-038"
+title = "TUI sessions page search: nothing-found text and orphaned tree rows"
+deps = []
+files = ["crates/kapel-tui/src/pages/sessions.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-126, src/pages/sessions.rs: the nothing-found text is decided by the project trees alone, so it shows while system or outside sessions match, and also without a search when no project has a live session; decide it from every live row and only for a search. A search can keep a child and hide its parent, leaving a tree prefix with no parent row: keep the parent of a matching child. Tests for both. A non-blocking review note; keep the rules for kapel-tui of P-038 (texts are locale keys, no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1718"
+item = "P-038"
+title = "TUI live answers do not depend on the interface language"
+deps = []
+files = ["crates/kapel-tui/src/live/notices.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-124, src/live/notices.rs: the yes, no and deny texts sent to the core are the localized interface words, so the recorded answer depends on the locale: send fixed English words. An item of kind other without options shows as a question with nothing to choose and cannot be answered: show it as a yes or no item. Tests for both. A non-blocking review note; keep the rules for kapel-tui of P-038 (texts are locale keys, no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1719"
+item = "P-038"
+title = "TUI live sessions carry their age"
+deps = ["U-1478"]
+files = ["crates/kapel-tui/src/live/sessions.rs", "locales/tui/sessions.ru.toml", "locales/tui/sessions.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-126, src/live/sessions.rs: the link sends the age of a session in milliseconds but the row leaves the age empty: show it as a short locale text (minutes, hours or days). Test the mapping, and the three session states the tree test does not cover. A non-blocking review note; keep the rules for kapel-tui of P-038 (texts are locale keys, no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
+
+[[unit]]
+id = "U-1720"
+item = "P-038"
+title = "TUI sample connection names agree between the pages"
+deps = []
+files = ["crates/kapel-tui/src/sample/cardinfo.rs"]
+size = 45
+check = "cargo test -p kapel-tui"
+what = """R-140: the sample card information uses connection names that differ from the six sample connections of src/sample/harness.rs: use the same harness and account names in src/sample/cardinfo.rs. Test that every connection of a sample card is one of the sample connections. A non-blocking review note; keep the rules for kapel-tui of P-038 (texts are locale keys, no Cyrillic in code or tests, no unwrap/expect/panic outside tests)."""
