@@ -25,6 +25,7 @@ pub mod fleetharness;
 pub mod fleetpackages;
 pub mod fullrunjob;
 pub mod fullrunner;
+pub mod gatecache;
 pub mod gatejob;
 pub mod harness;
 pub mod host;

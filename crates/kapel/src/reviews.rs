@@ -20,6 +20,7 @@ use kapel_wire::linestart::open_run;
 use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::systemchecks::system_checks;
 
+use crate::gatecache::GateInput;
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::reviewjournal::accepted_hand_in;
 use crate::verdictfile;
@@ -39,6 +40,9 @@ pub struct ReviewCtx<'a> {
 /// Starts the gate of a unit's commit; gets the journal, as the core is borrowed during the call.
 pub type SpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str) -> JoinHandle<GateRun> + 'a;
 
+/// The commands of the steps the gate of a unit would run now.
+pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<String> + 'a;
+
 struct Pending {
     commit: String,
     base: String,
@@ -46,6 +50,8 @@ struct Pending {
     /// The wait for the limiter, kept from the first busy answer until an attempt that is not busy.
     wait: Option<SlotDesk>,
     gate: Option<Gate>,
+    /// What the running gate was started on.
+    input: Option<GateInput>,
     /// The package version of the unit's system when the gate started.
     version: Option<u32>,
     /// The reviewer's number, whether it passed the commit, and its reasons.
@@ -71,6 +77,7 @@ impl Reviews {
             thread: None,
             wait: None,
             gate: None,
+            input: None,
             version: None,
             answer: None,
             asked: false,
@@ -112,11 +119,23 @@ impl Reviews {
         None
     }
 
+    #[cfg(test)]
+    pub(crate) fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SpawnGate<'_>) -> Vec<Signal> {
+        self.advance_reusing(core, ctx, &|_, _| Vec::new(), spawn)
+    }
+
     /// Moves every pending review as far as the journal and its gate thread allow.
-    pub fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SpawnGate<'_>) -> Vec<Signal> {
+    /// A gate already journaled for the same input is taken without a start (R-055).
+    pub fn advance_reusing(
+        &mut self,
+        core: &mut Core,
+        ctx: &ReviewCtx,
+        commands: &GateCommands<'_>,
+        spawn: &mut SpawnGate<'_>,
+    ) -> Vec<Signal> {
         let mut signals = Vec::new();
         for (unit, mut review) in take(&mut self.pending) {
-            match review.step(core, ctx, &unit, spawn) {
+            match review.step(core, ctx, &unit, commands, spawn) {
                 Ok(Some(signal)) => {
                     if matches!(signal, Signal::WeakeningReview { .. }) {
                         self.pending.insert(unit, review);
@@ -140,6 +159,7 @@ impl Pending {
         core: &mut Core,
         ctx: &ReviewCtx,
         unit: &str,
+        commands: &GateCommands<'_>,
         spawn: &mut SpawnGate<'_>,
     ) -> Result<Option<Signal>, String> {
         if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
@@ -150,7 +170,14 @@ impl Pending {
                 None if self.wait.as_mut().is_some_and(|desk| desk.due(now_secs()).is_empty()) => {}
                 None => {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
-                    self.thread = Some(spawn(core.events_after(0), unit, &self.commit));
+                    let events = core.events_after(0);
+                    let commands = commands(events, unit);
+                    self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
+                    let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
+                    self.gate = self.input.as_ref().and_then(find);
+                    if self.gate.is_none() {
+                        self.thread = Some(spawn(events, unit, &self.commit));
+                    }
                 }
                 Some(thread) if thread.is_finished() => {
                     let run = thread.join().map_err(|_| "the gate thread panicked")?;
@@ -167,6 +194,11 @@ impl Pending {
                     }
                     crate::wire_guard::record_crashes(core, ctx.project, unit, self.version, &run.crashed);
                     crate::wire_help::record_triggers(core, ctx.project, &run.gate);
+                    if let Some(data) = self.input.as_ref().and_then(|input| input.data(&run.gate)) {
+                        let mut event = program_event(ctx, "unit_gate_ran", unit, data);
+                        event.commit = Some(self.commit.clone());
+                        record(core, event);
+                    }
                     self.gate = Some(run.gate);
                 }
                 running => self.thread = running,
@@ -778,6 +810,35 @@ mod tests {
             store.decide(Os::Linux, &Fingerprint::of("c1", &second)),
             RunDecision::Start
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_hand_in_of_the_same_input_takes_the_journaled_gate() -> R {
+        let mut temp = Temp::new("reuse")?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str| {
+            spawned += 1;
+            std::thread::spawn(green_run)
+        };
+        for env_version in ["env-1", "env-1", "env-2"] {
+            let ctx = ReviewCtx { env_version, ..ctx() };
+            let mut reviews = handed_in();
+            reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                signals = reviews.advance_reusing(&mut temp.1, &ctx, &|_, _| vec!["run test".into()], &mut spawn);
+                std::thread::yield_now();
+            }
+            assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
+        }
+        assert_eq!(spawned, 2);
         Ok(())
     }
 }
