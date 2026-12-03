@@ -91,6 +91,7 @@ pub mod stop;
 mod subdesk;
 pub mod substop;
 mod suitelist;
+mod suitetimes;
 pub mod systemprompt;
 pub mod systemsession;
 pub mod systemsgate;
