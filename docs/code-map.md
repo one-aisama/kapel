@@ -637,7 +637,7 @@
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
-| `crates/kapel/src/subdesk.rs` | The sub-center desk: starts a sub-center for the next scope of the queue and stops the ended ones (R-016, R-039). |
+| `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
 | `crates/kapel/src/suite.rs` | A listed suite as gate steps, one per part within the limit of the settings (R-071). |
 | `crates/kapel/src/suitelist.rs` | The test names that the list command of a gate step prints (R-071). |
