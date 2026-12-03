@@ -80,6 +80,7 @@ wider = { name = "wider", run = "run-wider", timeout = 50 }
         GateStep {
             name: name.into(),
             run: format!("run-{name}"),
+            list: None,
             heavy,
             windows: false,
             timeout,
