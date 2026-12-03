@@ -22,7 +22,6 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
-use kapel_wire::scopequeue::live_subcenters;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
 use std::io;
@@ -453,7 +452,7 @@ impl Driver {
                 self.unchanged = None;
             }
         }
-        self.running_subcenters = live_subcenters(core, &self.project);
+        self.running_subcenters = kapel_wire::substop::running(core.events_after(0), &self.project);
         let ctx = LoopContext {
             plan: &self.plan,
             project: &self.project,
@@ -473,6 +472,14 @@ impl Driver {
         }
         if results.iter().flatten().flatten().any(is_refused_subcenter) {
             self.refused_at = Some(last_seq(core));
+        }
+        // After the steps, so that work which ended in this turn no longer holds its sub-center.
+        if let Some(host) = &self.host {
+            let stop = self.settings.get("usage_stop_percent").unwrap_or(99);
+            let stop = u32::try_from(stop).unwrap_or(u32::MAX);
+            if let Err(e) = crate::substop::apply(core, &self.project, host, reading.percent, stop) {
+                eprintln!("kapel serve: a stopped sub-center is not recorded: {e}");
+            }
         }
         results
     }

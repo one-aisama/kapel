@@ -478,6 +478,7 @@
 | `crates/kapel-wire/src/subcenterlines.rs` | Lines of a sub-center's item: the live sub-center a unit's line and its sessions are bound to, up to its cap (R-016). |
 | `crates/kapel-wire/src/subcenterreport.rs` | The end of a sub-center: which live ones ended and why, and which already have a report (R-016). |
 | `crates/kapel-wire/src/subcenterstart.rs` | The loop's start of a sub-center: its scope is checked against the journalled ones and recorded (R-016). |
+| `crates/kapel-wire/src/substop.rs` | Which sub-centers are running and which of them are at a safe point to stop (R-016, R-039). |
 | `crates/kapel-wire/src/systemauthored.rs` | A system file written by a session is applied to the journal with that session as author (R-011, R-136). |
 | `crates/kapel-wire/src/systemchecks.rs` | The checks of the system a unit works under, for the gate to run (R-135, R-084, R-053). |
 | `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058). |
@@ -603,6 +604,7 @@
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: asks the loop to start a sub-center for the next scope of the queue (R-016). |
+| `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
 | `crates/kapel/src/systemprompt.rs` | The prompt of the session that writes a system (R-011, R-136, R-005). |
 | `crates/kapel/src/systemsession.rs` | The launch of the session that writes a new system: its request, folder and record (R-011, R-005). |
 | `crates/kapel/src/systemsgate.rs` | The gate of a commit on a fleet device of another required system, in a folder of its own (R-133, R-053). |
