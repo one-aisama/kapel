@@ -22459,3 +22459,162 @@ files = ["crates/kapel/tests/wave_review.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-043: the test through the real program: crates/kapel/tests/wave_review.rs from the draft: serve::build_driver with a stand-in claude, a wave whose item stays open; the first answer is refused, the second is accepted; center_called and wave_reviewed are caused by wave_ended and the item outcome is recorded. Keep it compact (the draft's file is somewhat longer than this estimate). If the test shows a fault of the product code, fix it within the size limit and say so. The draft of the dropped unit is on branch unit/U-1646 (`git show unit/U-1646:<path>`); take only this part."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, step 2
+[[item]]
+id = "P-060"
+title = "Settings declared by a system, two levels, history, page (R-144)"
+parent = ["R-144", "R-106", "R-088", "R-143"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-060: SC-102: norms of the default system, step 2
+
+[[unit]]
+id = "U-2004"
+item = "P-060"
+title = "env: a setting declared by a system"
+deps = []
+files = ["crates/kapel-env/src/declared.rs", "crates/kapel-env/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-env"
+what = """R-144. New module declared in kapel-env: the declaration of a setting, read from TOML text: name (lower case, digits, underscores), group, domain (a closed list of values, a number, or a list of words), default, reason of the default, optional norm and clause, optional defaults by a recorded fact of the project (new, existing, networked: serves a network or stores user data), the first matching one wins over the default. Unknown keys, a blank reason or group, a default outside the domain and a domain without values are refused. A function gives the default and its reason for given facts; one checks that a value fits the domain. No strictness levels. Tests."""
+
+[[unit]]
+id = "U-2005"
+item = "P-060"
+title = "env: a setting is an element of the package"
+deps = ["U-1982", "U-1984", "U-2004"]
+files = ["crates/kapel-env/src/class.rs", "crates/kapel-env/src/package.rs", "crates/kapel-system/src/view.rs", "crates/kapel-system/src/feed/claude_code.rs", "crates/kapel-wire/src/systemgift.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """R-144, R-088. Add the element kind Setting (serde name setting): its text is a declaration (module declared), its id equals the declared name, its class is the class of the setting. Package validation refuses a setting element whose text does not parse or whose id differs. The system view sections, the Claude Code feed and the system gift prompt do not list setting elements. Fix every match on the kind. Tests."""
+
+[[unit]]
+id = "U-2006"
+item = "P-060"
+title = "env: who may override a declared setting"
+deps = ["U-2005"]
+files = ["crates/kapel-env/src/declaredchange.rs", "crates/kapel-env/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """R-144, R-088, R-106. New module declaredchange in kapel-env: a pure check of a requested project override of a declared setting by an actor (center or the owner's word): an undeclared name, a value outside the domain, a value equal to the current one, a change of a security-class setting by the center and a change of a quality setting by the center without a reason are refused with distinct errors. The accepted change carries name, was, became, who and why. Tests of each refusal and of the owner passing."""
+
+[[unit]]
+id = "U-2007"
+item = "P-060"
+title = "wire: project overrides of declared settings in the journal"
+deps = ["U-2006"]
+files = ["crates/kapel-wire/src/declaredlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. New module declaredlog in kapel-wire: records an accepted override (module declaredchange) as an event declared_setting_changed of the project with level project, name, was, became, who, why (the journal sets the time), and folds the project's overrides and their history from the events in order; a record whose 'was' does not match is a violation. A refused change records nothing. Tests with a journal."""
+
+[[unit]]
+id = "U-2008"
+item = "P-060"
+title = "wire: the value of a declared setting for a project"
+deps = ["U-2007"]
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144. New module declaredvalue in kapel-wire: the declared settings of the project's current system and their effective values: the project override, else the system's default for the project's facts, with the mark whether the value is the default and the default's reason. Facts: new or existing from the registration; networked from the latest event project_fact {fact: networked, value} of the project (also give a function that records it). An override whose value no longer fits the declaration is ignored and marked stale. A project without a system has none. Tests."""
+
+[[unit]]
+id = "U-2009"
+item = "P-060"
+title = "wire: the history of a declared setting at both levels"
+deps = ["U-2008"]
+files = ["crates/kapel-wire/src/declaredhistory.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. New module declaredhistory in kapel-wire: for one setting of a project, the changes at the level system (the declared default in the successive versions of the system's package, read from the journal: was, became, who recorded the system change, when, why = the reason of the new declaration, level system) merged in journal order with the project overrides (level project). Tests: a system change and a project override both appear with their level."""
+
+[[unit]]
+id = "U-2010"
+item = "P-060"
+title = "wire: a setting switches a check of the system"
+deps = ["U-1988", "U-2008"]
+files = ["crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/skeletonchecks.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-145, R-144. A check whose scope names a setting (kapel_env checkscope) is left out of the gate checks and of the skeleton checks when the effective value of that setting for the project is off or none; a setting the system does not declare leaves the check on. Tests for both lists."""
+
+[[unit]]
+id = "U-2011"
+item = "P-060"
+title = "link: the rows of declared settings"
+deps = []
+files = ["crates/kapel-link/src/declared.rs", "crates/kapel-link/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-link"
+what = """R-144, R-143. New module declared in kapel-link: types of one declared setting row (name, group, class, value, choices, whether it is the default with its reason, norm and clause, history entries with was, became, who, at_ms, why, level) and of a group with its rows; serde with unknown fields refused. Round-trip test. No query yet."""
+
+[[unit]]
+id = "U-2012"
+item = "P-060"
+title = "link: the query of the Norms page of a project"
+deps = ["U-2011"]
+files = ["crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/declared.rs", "crates/kapel-link/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-link"
+what = """R-144, R-143. Add the query Norms {project} and its page Norms with a struct NormsPage holding the setting groups (kapel_link declared). Round-trip tests as the other queries and pages have. The core does not serve it yet."""
+
+[[unit]]
+id = "U-2013"
+item = "P-060"
+title = "pages: the core answers the Norms page with the declared settings"
+deps = ["U-2009", "U-2012"]
+files = ["crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-144, R-143. The core answers the query Norms {project} from the declared settings of the project's system, their effective values and history (kapel_wire declaredvalue and declaredhistory), grouped by group in the order of the first setting of each. An unknown project is refused as the other project queries refuse it. Test through the backend."""
+
+[[unit]]
+id = "U-2014"
+item = "P-060"
+title = "pages: the owner changes a declared setting of a project"
+deps = ["U-2013"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-144, R-088. Add the owner action SetDeclared {project, name, value, why} and apply it in the core as the owner's word (the owner may change a security setting) through kapel_wire declaredlog; a refusal records nothing and says why. Test: the change shows in the page with its history entry; a value outside the choices is refused."""
+
+[[unit]]
+id = "U-2015"
+item = "P-060"
+title = "tui: the data of the Norms page and its sample"
+deps = []
+files = ["crates/kapel-tui/src/data/norms.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/source.rs", "crates/kapel-tui/src/sample/norms.rs", "crates/kapel-tui/src/sample/mod.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-143, R-144. A data trait for the Norms page of the TUI (groups of declared settings: name, and per setting name, value, whether default, who, when and why of the latest change, norm and clause, choices), sample data for the sample app (two groups, one changed setting) and empty offline data, added to the one list of area traits. Tests."""
+
+[[unit]]
+id = "U-2016"
+item = "P-060"
+title = "tui: the Norms page lists the setting groups of a project"
+deps = ["U-2015"]
+files = ["crates/kapel-tui/src/pages/norms.rs", "crates/kapel-tui/src/pages/mod.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-143, R-144. A new page Norms {project} of the TUI over its data trait: one row per setting group with the number of its settings and how many are changed from the default; Enter on a group row opens it in place into its settings, each with value, 'default' or 'changed: who, when, why', norm and clause. Texts in the locale files of both languages. Tests on the sample app."""
+
+[[unit]]
+id = "U-2017"
+item = "P-060"
+title = "tui: the Settings tab opens the Norms page and a setting is changed there"
+deps = ["U-2016"]
+files = ["crates/kapel-tui/src/pages/card/settings.rs", "crates/kapel-tui/src/pages/norms.rs", "crates/kapel-tui/src/data/norms.rs", "crates/kapel-tui/src/sample/norms.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-143, R-144, R-127. The Settings tab of the project card gets a row 'Norms and settings' that opens the Norms page of the project; on a setting row of the Norms page the owner picks the next choice (or types a number or words) and then a reason, and the data source sends the change; a refusal is said. Update the tests of the Settings tab."""
+
+[[unit]]
+id = "U-2018"
+item = "P-060"
+title = "tui: the live source of the Norms page"
+deps = ["U-2014", "U-2017"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/norms.rs", "crates/kapel-tui/src/data/norms.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-143, R-144, R-125. The live source answers the Norms data from the query Norms of the client link and sends a change as the action SetDeclared. Test with a stand-in link as the other live sources do."""
