@@ -1,14 +1,15 @@
-//! The end of a sub-center: which live ones ended and why, and which already have a report (R-016).
+//! The end of a sub-center: which live ones ended and why, their reports and the reports not yet read (R-016).
 
 use crate::active::{ActiveKind, active_now};
+use crate::base::draft_in;
 use crate::pick::statuses;
 use crate::subcenterstart::live_scopes;
-use kapel_core::core::Core;
-use kapel_journal::Recorded;
-use kapel_model::UnitStatus;
+use kapel_core::core::{Core, CoreError};
+use kapel_journal::{Event, Recorded};
+use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use kapel_sessions::Scope;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Why a sub-center ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,53 @@ pub fn ended(core: &Core, project: &str, plan: &PlanFile) -> Vec<(String, EndRea
         .collect()
 }
 
+/// Records in one batch the report of each named live sub-center that has none yet.
+pub fn record_reports(
+    core: &mut Core,
+    project: &str,
+    plan: &PlanFile,
+    ends: &[(String, EndReason)],
+) -> Result<(), CoreError> {
+    core.batch(|core| {
+        for (owner, reason) in ends {
+            let live = live_scopes(core, project).into_iter().find(|s| s.owner == *owner);
+            let Some(scope) = live else { continue };
+            let events = core.events_after(0);
+            if reported(events, project).contains(&owner.as_str()) {
+                continue;
+            }
+            let known = statuses(core, project);
+            let units = |wanted: &[UnitStatus]| {
+                let own = plan.units.iter().filter(|u| scope.items.contains(&u.item));
+                let found = own.filter(|u| known.get(&u.id).is_some_and(|s| wanted.contains(s)));
+                found.map(|u| u.id.as_str()).collect::<Vec<_>>()
+            };
+            let data = json!({
+                "session": owner, "items": scope.items, "reason": reason.name(),
+                "lines_started": lines_started(events, project, owner),
+                "units_done": units(&[UnitStatus::Done, UnitStatus::Merged]),
+                "units_stuck_or_waiting": units(&[UnitStatus::Stuck, UnitStatus::WaitsSlot, UnitStatus::WaitsAnswer]),
+            });
+            core.record(draft_in(project, "subcenter_report", Role::Program, None, data))?;
+        }
+        Ok(())
+    })
+}
+
+/// The project's reports that no later `center_report_read` names by its seq, in journal order.
+pub fn unread_reports<'a>(events: &'a [Recorded], project: &str) -> Vec<&'a Event> {
+    let mut unread: Vec<&Event> = Vec::new();
+    for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+        if event.kind == "subcenter_report" {
+            unread.push(event);
+        } else if event.kind == "center_report_read" {
+            let named = event.data.as_ref().and_then(|d| d.get("report")?.as_u64());
+            unread.retain(|report| Some(report.seq) != named);
+        }
+    }
+    unread
+}
+
 /// The sessions of the project's sub-centers that have a report.
 pub(crate) fn reported<'a>(events: &'a [Recorded], project: &str) -> Vec<&'a str> {
     let all = events.iter().map(Recorded::event);
@@ -95,25 +143,25 @@ fn lines_started(events: &[Recorded], project: &str, owner: &str) -> u64 {
 mod tests {
     use super::*;
     use crate::active::{record_active_ended, record_active_started};
-    use crate::base::draft_in;
     use crate::pick::enlist;
     use crate::scopequeue::next_scope;
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_metrics::settings::Settings;
-    use kapel_model::Role;
     use kapel_plan::{MoveProof, UsageReading, parse_plan};
     use serde_json::json;
 
     #[test]
-    fn capped_and_done_subcenters_end_and_after_a_report_only_an_unfinished_item_is_offered()
+    fn ended_subcenters_report_once_and_only_an_unfinished_item_is_offered_again()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("subcenterreport", "ends")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let mut text = String::from("wave = 1\n");
         for n in 1..=2 {
             text += &format!("[[item]]\nid = \"P-{n}\"\ntitle = \"t\"\nwave = 1\n");
-            text += &format!("[[unit]]\nid = \"U-{n}\"\nitem = \"P-{n}\"\n");
+        }
+        for (unit, item) in [("U-1", "P-1"), ("U-2", "P-2"), ("U-3", "P-1")] {
+            text += &format!("[[unit]]\nid = \"{unit}\"\nitem = \"{item}\"\n");
             text += "title = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\n";
         }
         let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
@@ -125,31 +173,47 @@ mod tests {
         record_active_started(&mut core, "p", ActiveKind::Line, "L1", Some("U-1"), "C-1")?;
         assert_eq!(ended(&core, "p", &plan), []);
         record_active_ended(&mut core, "p", ActiveKind::Line, "L1")?;
-        let drop_unit = |core: &mut Core, unit: &str| {
+        let move_unit = |core: &mut Core, unit: &str, to, who| {
             let proof = MoveProof {
                 merged: false,
                 full_run_green: false,
             };
-            record_move_in(core, "p", unit, UnitStatus::Dropped, Role::Center, &proof).map_err(|e| format!("{e:?}"))
+            record_move_in(core, "p", unit, to, who, &proof).map_err(|e| format!("{e:?}"))
         };
-        drop_unit(&mut core, "U-2")?;
+        move_unit(&mut core, "U-2", UnitStatus::Dropped, Role::Center)?;
+        move_unit(&mut core, "U-3", UnitStatus::WaitsSlot, Role::Program)?;
+        let ends = ended(&core, "p", &plan);
         let want = [
             ("C-1".to_string(), EndReason::LineCap),
             ("C-2".to_string(), EndReason::ScopeDone),
         ];
-        assert_eq!(ended(&core, "p", &plan), want);
+        assert_eq!(ends, want);
         let offered = |core: &Core| {
             let reading = UsageReading { percent: 10 };
             next_scope(core, "p", &plan, &Settings::default(), reading).map(|ask| ask.items)
         };
         assert_eq!(offered(&core), None);
-        for owner in ["C-1", "C-2"] {
-            let data = json!({"session": owner});
-            core.record(draft_in("p", "subcenter_report", Role::Program, None, data))?;
-        }
+        record_reports(&mut core, "p", &plan, &ends)?;
         assert_eq!(ended(&core, "p", &plan), []);
         assert_eq!(offered(&core), Some(vec!["P-1".into()]));
-        drop_unit(&mut core, "U-1")?;
+        let before = core.events_after(0).len();
+        record_reports(&mut core, "p", &plan, &[("C-1".into(), EndReason::UsageStop)])?;
+        assert_eq!(core.events_after(0).len(), before);
+        let reports = unread_reports(core.events_after(0), "p");
+        let first = reports.first().ok_or("no report")?;
+        assert_eq!(first.who.role, Role::Program);
+        let expected = json!({
+            "session": "C-1", "items": ["P-1"], "reason": "line_cap",
+            "lines_started": 1, "units_done": [], "units_stuck_or_waiting": ["U-3"],
+        });
+        assert_eq!(first.data, Some(expected));
+        let read = json!({"report": first.seq});
+        core.record(draft_in("p", "center_report_read", Role::Center, None, read))?;
+        let left = unread_reports(core.events_after(0), "p");
+        let sessions = left.iter().filter_map(|e| e.data.as_ref()?["session"].as_str());
+        assert_eq!(sessions.collect::<Vec<_>>(), ["C-2"]);
+        move_unit(&mut core, "U-1", UnitStatus::Dropped, Role::Center)?;
+        move_unit(&mut core, "U-3", UnitStatus::Dropped, Role::Center)?;
         assert_eq!(offered(&core), None);
         Ok(())
     }
