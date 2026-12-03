@@ -187,8 +187,11 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::{record_answer, record_item};
     use crate::testdir::TestDir;
+    use kapel_core::core::Core;
     use kapel_journal::{Event, Journal, read_all};
+    use kapel_word::{Inbox, InboxItem, Origin, WordRecorder};
     use serde_json::{Value, json};
     use std::error::Error;
 
@@ -258,7 +261,7 @@ mod tests {
                 plan("added", "R-1"),
                 plan("removed", ""),
                 plan("changed", ""),
-                ev("owner_appeal", json!({})),
+                ev("inbox_item_added", json!({})),
                 ev("guard_trigger", json!({})),
             ],
         )?;
@@ -281,6 +284,25 @@ mod tests {
         assert_eq!(get(MetricId::ItemsWithoutParent), num(1));
         assert_eq!(get(MetricId::OwnerAppeals), num(1));
         assert_eq!(get(MetricId::GuardTriggers), num(1));
+        Ok(())
+    }
+
+    #[test]
+    fn an_inbox_item_is_one_appeal_and_its_answer_is_none() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("metricsreport", "appeal")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let options = vec!["a".to_string(), "b".to_string()];
+        let item = InboxItem::question("q", "p", "Which?", "U-1", options, 0, Some("U-1".into()));
+        let item = item.map_err(|e| format!("{e:?}"))?;
+        record_item(&mut core, &item)?;
+        let mut inbox = Inbox::default();
+        inbox.add(item).map_err(|e| format!("{e:?}"))?;
+        let origin = Origin::OwnerPanel { panel: "main".into() };
+        let mut words = WordRecorder::new();
+        let answer = inbox.answer("q", origin, Some(0), "a".into(), 5, None, None, &mut words);
+        record_answer(&mut core, &answer.map_err(|e| format!("{e:?}"))?)?;
+        let rows = report_core(core.events_after(0), u64::MAX, 3600, ALL);
+        assert_eq!(value(&rows, MetricId::OwnerAppeals, ""), Some(MetricValue::Number(1.0)));
         Ok(())
     }
 

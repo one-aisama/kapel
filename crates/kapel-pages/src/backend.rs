@@ -359,7 +359,7 @@ mod tests {
         register(&mut core)?;
         for project in ["p", "other", KAPEL_WIDE] {
             let who = json!({"role": "program"});
-            let event = json!({"seq": 0, "kind": "owner_appeal", "project": project, "who": who});
+            let event = json!({"seq": 0, "kind": "inbox_item_added", "project": project, "who": who});
             core.record(serde_json::from_value(event)?)?;
         }
         let query = Query::ProjectMetrics { project: "p".into() };
