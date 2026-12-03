@@ -313,6 +313,11 @@ impl Driver {
         self
     }
 
+    /// Whether a placer was given to [`Driver::with_placer`]: the lines go over a fleet.
+    pub fn places(&self) -> bool {
+        self.placer.is_some()
+    }
+
     /// Switches on the device desk, ticked each turn; while it says that the runs wait, no line starts (R-067).
     pub fn with_desk(mut self, mut desk: DeviceDesk) -> Self {
         if let Some(placer) = &self.placer {
