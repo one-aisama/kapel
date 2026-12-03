@@ -65,6 +65,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("cache_ttl_secs", 3600),
     // Identical recorded answers of the center to one signal kind that make it a script (R-091).
     ("script_after_repeats", 3),
+    // Longest estimated length in seconds of one part of a listed suite (R-071).
+    ("run_part_secs", 120),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).

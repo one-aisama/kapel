@@ -456,13 +456,14 @@
 | `crates/kapel-wire/src/mergewindow.rs` | The size of the merge check window, folded from the journal (R-074, R-106). |
 | `crates/kapel-wire/src/metricsreport.rs` | Metrics report core: twelve journal metrics computed with the kapel-metrics functions (R-105). |
 | `crates/kapel-wire/src/newprojectrecord.rs` | A finished new-project draft recorded in one batch, for now only its registration by the owner (R-142). |
+| `crates/kapel-wire/src/outcomeview.rs` | Overridden items of the plan under their new titles, from the journalled outcomes (R-043, R-044). |
 | `crates/kapel-wire/src/owneritems.rs` | Plan items the program adds from the owner's input, recorded as plan changes and read back (R-033, R-081, R-031). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/planintake.rs` | Plan intake: an item without a known parent is rejected with a record (R-032). |
 | `crates/kapel-wire/src/planjournal.rs` | Changes of the plan file recorded in the journal as program events (R-098). |
 | `crates/kapel-wire/src/planrebuild.rs` | The plan file rebuilt from the journal's records of its changes (R-031). |
-| `crates/kapel-wire/src/planview.rs` | The plan the served loop builds from: the journal's cuts and duplicate marks, then the intake of items (R-031, R-032). |
+| `crates/kapel-wire/src/planview.rs` | The plan the served loop builds from: the journal's cuts, new titles and duplicate marks, then the intake of items (R-031, R-032). |
 | `crates/kapel-wire/src/projectlife.rs` | A project's switch of system, archive and return, recorded in the journal (R-134, R-135, R-099). |
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
 | `crates/kapel-wire/src/refusals.rs` | Journal record of a unit rejected by the give-out check, with the conditions named (R-037). |
@@ -618,6 +619,7 @@
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts a sub-center for the next scope of the queue and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
+| `crates/kapel/src/suite.rs` | A listed suite as gate steps, one per part within the limit of the settings (R-071). |
 | `crates/kapel/src/suitelist.rs` | The test names that the list command of a gate step prints (R-071). |
 | `crates/kapel/src/suitetimes.rs` | The times of tests, kept in the units folder and fed by the parts of a listed suite (R-071). |
 | `crates/kapel/src/systemprompt.rs` | The prompt of the session that writes a system (R-011, R-136, R-005). |
