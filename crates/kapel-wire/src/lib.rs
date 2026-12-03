@@ -68,6 +68,7 @@ pub mod mergetestmap;
 pub mod mergewindow;
 pub mod metricsreport;
 pub mod newprojectrecord;
+pub mod outlinecheck;
 pub mod owneritems;
 pub mod pick;
 pub mod plan;
