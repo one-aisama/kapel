@@ -180,6 +180,7 @@ mod tests {
         while beater.pending.is_running("a") && Instant::now() < deadline {
             std::thread::yield_now();
         }
+        assert!(!beater.pending.is_running("a"), "the probe did not end in time");
         beater.tick(&mut pool, &mut alive, 3000, u64::MAX);
         assert_eq!((alive.1, pool.last_seen(&id)), (1, Some(3000)));
     }
