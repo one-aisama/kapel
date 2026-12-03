@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+use kapel_gate::steps::Gate;
 use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
 use kapel_project::localproject::{GateStep, LocalProject};
@@ -34,6 +35,7 @@ impl Suites {
     }
 
     /// `steps` with each listed suite among them replaced by its parts, told in the clone `folder`.
+    /// `busy` is set when the limiter was too busy to run a list command.
     pub(crate) fn expand(
         &self,
         steps: Vec<Step>,
@@ -41,11 +43,12 @@ impl Suites {
         units: &Path,
         limiter: &Limiter,
         sandbox: &Sandbox,
+        busy: &mut bool,
     ) -> Vec<Step> {
         let expanded = steps.into_iter().flat_map(|step| {
             let same = |suite: &&GateStep| suite.name == step.name && suite.run == step.run;
             match self.listed.iter().find(same) {
-                Some(suite) => part_steps(suite, folder, units, &self.settings, limiter, sandbox),
+                Some(suite) => part_steps(suite, folder, units, &self.settings, limiter, sandbox, busy),
                 None => vec![step],
             }
         });
@@ -63,8 +66,24 @@ impl Suites {
         waited: &AtomicBool,
     ) -> GateRun {
         let units = folder.parent().unwrap_or(folder);
-        let steps = self.expand(steps.to_vec(), folder, units, limiter, sandbox);
-        let run = || run_gate_report(folder, &steps, limiter, sandbox);
+        let mut told = None;
+        // A list command goes through the limiter too, so a busy listing is waited out as well.
+        let run = || {
+            if told.is_none() {
+                let mut busy = false;
+                let expanded = self.expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
+                if busy {
+                    return GateRun {
+                        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+                        prepare_output: None,
+                        crashed: Vec::new(),
+                        limiter_busy: true,
+                    };
+                }
+                told = Some(expanded);
+            }
+            run_gate_report(folder, told.as_deref().unwrap_or_default(), limiter, sandbox)
+        };
         let run = wait_while_busy(run, std::thread::sleep, waited);
         self.keep_times(folder, units);
         run
@@ -91,8 +110,9 @@ pub(crate) fn part_steps(
     settings: &Settings,
     limiter: &Limiter,
     sandbox: &Sandbox,
+    busy: &mut bool,
 ) -> Vec<Step> {
-    let Ok(parts) = parts(step, folder, units, settings, limiter, sandbox) else {
+    let Ok(parts) = parts(step, folder, units, settings, limiter, sandbox, busy) else {
         return vec![Step {
             name: step.name.clone(),
             run: String::new(),
@@ -118,8 +138,9 @@ fn parts(
     settings: &Settings,
     limiter: &Limiter,
     sandbox: &Sandbox,
+    busy: &mut bool,
 ) -> Result<Vec<Part>, String> {
-    let names = test_names(step, folder, limiter, sandbox);
+    let names = test_names(step, folder, limiter, sandbox, busy);
     // Only the parts of this gate may feed the times: not what the commit or the list left here.
     let file = folder.join(DURATIONS);
     if fs::remove_file(&file).is_err() && file.symlink_metadata().is_ok() {
@@ -176,7 +197,7 @@ mod tests {
         changed.map_err(io::Error::other)?;
         let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
         let step = suite("printf 'a\\nb\\nc\\n'");
-        let split = || part_steps(&step, &folder, &folder, &settings, &limiter, &sandbox);
+        let split = || part_steps(&step, &folder, &folder, &settings, &limiter, &sandbox, &mut false);
         // Never timed, each test counts ten seconds: two fit a part of twenty.
         let steps = split();
         let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
@@ -195,7 +216,7 @@ mod tests {
     fn a_red_part_leaves_no_duration_and_an_untold_suite_is_not_green() -> io::Result<()> {
         let folder = TestDir::new("kapel-suite", "red")?;
         let (settings, limiter, sandbox) = (Settings::default(), Limiter::default(), Sandbox::default());
-        let split = |step: &GateStep| part_steps(step, &folder, &folder, &settings, &limiter, &sandbox);
+        let split = |step: &GateStep| part_steps(step, &folder, &folder, &settings, &limiter, &sandbox, &mut false);
         let mut red = suite("echo a");
         red.run = "echo {tests}; exit 3".to_owned();
         let gate = run_gate_report(&folder, &split(&red), &limiter, &sandbox).gate;

@@ -130,7 +130,7 @@ pub(crate) fn spawn_gate_telling(
             project: Some(project),
             ..Sandbox::default()
         };
-        let steps = suites.expand(steps, &folder, &units, &limiter, &sandbox);
+        let steps = suites.expand(steps, &folder, &units, &limiter, &sandbox, &mut false);
         let (cancel, started) = (Some(&*cancel), started.as_ref());
         let run = run_gate_telling(&folder, &steps, &limiter, &sandbox, cancel, started);
         suites.keep_times(&folder, &units);

@@ -340,6 +340,7 @@ pub(crate) mod tests {
     use kapel_project::localproject::parse_project;
     use std::error::Error;
     use std::fs;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn Error>>;
@@ -525,10 +526,12 @@ pub(crate) mod tests {
     #[test]
     fn a_merge_check_runs_a_listed_suite_in_parts_and_is_red_when_one_fails() -> Outcome {
         let cases = [
-            ("true {tests}", RunOutcome::Green),
-            ("test {tests} != b", RunOutcome::Red),
+            ("true {tests}", false, RunOutcome::Green),
+            ("test {tests} != b", false, RunOutcome::Red),
+            // The limiter is busy for the first heavy run, which is the list command.
+            ("true {tests}", true, RunOutcome::Green),
         ];
-        for (number, (run, want)) in cases.into_iter().enumerate() {
+        for (number, (run, busy, want)) in cases.into_iter().enumerate() {
             let temp = Temp::forked(&format!("suite-{number}"), "unit.rs")?;
             // At 100 seconds each, the two tests do not fit one part.
             fs::write(temp.0.join("suite.times"), "a 100\nb 100\n")?;
@@ -546,6 +549,7 @@ pub(crate) mod tests {
                 name = "test"
                 run = "{run}"
                 list = "printf 'a\\nb\\n'"
+                heavy = true
                 timeout = 30
             "#
             ))?;
@@ -562,12 +566,21 @@ pub(crate) mod tests {
                 prepared: Arc::default(),
                 suites: Suites::of(&project, &[]),
             };
-            let thread = spawn_merge(ask, gate_steps(&project, "", 30), Limiter::default());
+            let mut limiter = Limiter::default();
+            if busy {
+                let script = r#"[ -e "$0" ] && exec "$@"; touch "$0"; exit 78"#;
+                let mark = temp.0.join("asked").display().to_string();
+                limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+            }
+            let waited = Arc::new(AtomicBool::new(false));
+            let steps = gate_steps(&project, "", 30);
+            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited));
             let ran = thread.join().map_err(|_| "the merge thread panicked")?;
             let Checked::Merged { gate, steps, .. } = ran.result? else {
                 return Err("expected a merge".into());
             };
             assert_eq!(gate.outcome(), want);
+            assert_eq!(waited.load(Ordering::Acquire), busy);
             let names: Vec<&str> = gate.steps.iter().map(|step| step.name.as_str()).collect();
             assert_eq!(names, ["test part 1/2", "test part 2/2"]);
             // The reuse of a green input compares the commands as the project declares them.
