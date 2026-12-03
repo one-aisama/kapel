@@ -32,6 +32,7 @@ use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge_flagged};
 use crate::ownerstops::OwnerStops;
+use crate::planguard::refusal;
 use crate::queued::next_queued;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
@@ -165,9 +166,17 @@ impl LocalFeed {
             match executor_turn(read, self.nudged.contains(number), said) {
                 TurnEnd::HandIn(commit) => {
                     crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
-                    self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
-                    let (session, unit) = (number.clone(), unit.clone());
-                    signals.push(Signal::HandedIn { session, unit, commit });
+                    let base = base.unwrap_or_default();
+                    // A remote commit is in the core repository too: the read has fetched it.
+                    if let Some((kind, data)) = refusal(&parts.repo, &base, &commit, &parts.project.plan, unit, number)
+                    {
+                        self.note(core, kind, unit, data);
+                        signals.push(Signal::NoHandIn { unit: unit.clone() });
+                    } else {
+                        self.reviews.handed_in(unit, &commit, &base);
+                        let (session, unit) = (number.clone(), unit.clone());
+                        signals.push(Signal::HandedIn { session, unit, commit });
+                    }
                 }
                 TurnEnd::Unclear(question) => {
                     let unit = unit.clone();
