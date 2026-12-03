@@ -119,10 +119,9 @@ impl MergeStack {
 fn start(parts: &FeedParts, events: &[Recorded], unit: String, change: String, base: Option<String>) -> Running {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let name = &parts.project.name;
     let prepared = Arc::<OnceLock<Option<String>>>::default();
     let ask = MergeAsk {
-        project: name.clone(),
+        project: parts.project.name.clone(),
         repo: parts.repo.clone(),
         folder: parts
             .units
@@ -138,7 +137,7 @@ fn start(parts: &FeedParts, events: &[Recorded], unit: String, change: String, b
     };
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps(parts, &unit, events);
-    let version = crate::wire_guard::package_version(name, &unit, events);
+    let version = crate::wire_guard::package_version(&parts.project.name, &unit, events);
     let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, Arc::clone(&waited));
     Running {
         unit,
