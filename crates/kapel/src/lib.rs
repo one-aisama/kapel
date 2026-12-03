@@ -83,6 +83,7 @@ pub mod runparts;
 pub mod runplace;
 pub mod runwait;
 pub mod serve;
+mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
 pub mod stepoutput;

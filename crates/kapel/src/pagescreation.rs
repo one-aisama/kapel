@@ -84,6 +84,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes: Default::default(),
     };
     launch_recorded(parts, core, &new.name, launching)
 }

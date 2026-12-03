@@ -130,6 +130,7 @@ pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, start
         rule,
         prompt,
         pin,
+        notes: Default::default(),
     })
 }
 

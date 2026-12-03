@@ -77,6 +77,7 @@ pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &Case) -> R
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes: Default::default(),
     })?;
     Ok(record)
 }
