@@ -3,6 +3,7 @@
 use crate::record::SessionRecord;
 use kapel_claude::{Incoming, Turn};
 use kapel_journal::{Event, Who};
+use kapel_metrics::kind::{RULES_LOADED, SESSION_STARTED};
 use kapel_model::EnvValue;
 use serde_json::{Value, json};
 
@@ -38,7 +39,8 @@ impl NewEvent {
     }
 }
 
-/// Events for one incoming stream item of a session; `Other` gives none.
+/// Events for one incoming stream item of a session; `Other` gives none. An init line also says what the stream does
+/// not report: the size of the permanent context and the loaded rules are explicit 'no data' (R-131).
 pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> Vec<NewEvent> {
     let ev = |kind: &str, data: Value| new_event(rec, project, kind, data);
     match incoming {
@@ -55,7 +57,11 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             if let (false, Some(o)) = (version.is_empty(), data.as_object_mut()) {
                 o.insert("version".into(), json!(version));
             }
-            vec![ev("session_init", data)]
+            vec![
+                ev("session_init", data),
+                ev(SESSION_STARTED, json!({"no_data": ["context_chars"]})),
+                ev(RULES_LOADED, json!({"no_data": ["rules"]})),
+            ]
         }
         Incoming::Result { subtype, is_error, .. } => {
             vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))]
@@ -185,7 +191,7 @@ pub(crate) mod tests {
             json!({"type": "result", "subtype": "success", "is_error": false}),
         ]);
         let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
-        assert_eq!(k, ["session_init", "session_result"]);
+        assert_eq!(k, ["session_init", "session_started", "rules_loaded", "session_result"]);
         for e in &evs {
             assert_eq!(e.data["session"], "S-1");
             assert_eq!(e.data["device"], "dev-a");
@@ -194,8 +200,8 @@ pub(crate) mod tests {
         }
         assert_eq!(evs[0].data["model"], "m");
         assert_eq!(evs[0].data["capabilities"], json!(["a"]));
-        assert_eq!(evs[1].data["subtype"], "success");
-        assert_eq!(evs[1].data["is_error"], false);
+        assert_eq!(evs[3].data["subtype"], "success");
+        assert_eq!(evs[3].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
     }
@@ -223,7 +229,7 @@ pub(crate) mod tests {
             json!({"type": "system", "subtype": "init", "session_id": "", "model": "m"}),
             json!({"type": "system", "subtype": "init", "model": "m"}),
         ]);
-        assert_eq!(evs.len(), 3);
+        assert_eq!(evs.len(), 9);
         assert_eq!(evs[0].data["harness_session"], "h-1");
         assert_eq!(evs[0].data["session"], "S-1");
         assert!(evs[1..].iter().all(|e| e.data.get("harness_session").is_none()));
@@ -235,9 +241,35 @@ pub(crate) mod tests {
             json!({"type": "system", "subtype": "init", "claude_code_version": "1.2.3"}),
             json!({"type": "system", "subtype": "init"}),
         ]);
-        assert_eq!(evs.len(), 2);
+        assert_eq!(evs.len(), 6);
         assert_eq!(evs[0].data["version"], "1.2.3");
-        assert_eq!(evs[1].data.get("version"), None);
+        assert_eq!(evs[3].data.get("version"), None);
+    }
+
+    #[test]
+    fn init_says_no_data_for_what_the_stream_does_not_report() -> Result<(), Box<dyn std::error::Error>> {
+        let evs = kinds(&[json!({"type": "system", "subtype": "init", "model": "m"})]);
+        assert_eq!(evs[1].data["no_data"], json!(["context_chars"]));
+        assert_eq!(evs[2].data["no_data"], json!(["rules"]));
+        let path = std::env::temp_dir().join(format!("kapel-stream-{}.jsonl", std::process::id()));
+        drop(std::fs::remove_file(&path));
+        let mut journal = kapel_journal::Journal::open(&path)?;
+        for (new, seq) in evs.into_iter().zip(1u64..) {
+            journal.append(new.into_event(seq))?;
+        }
+        let events = kapel_journal::read_all(&path)?.events;
+        std::fs::remove_file(&path)?;
+        let rules = kapel_metrics::RulesLoaded {
+            session: "S-1".into(),
+            rules: None,
+        };
+        assert_eq!(kapel_metrics::rules_loaded(&events), [rules]);
+        let size = kapel_metrics::ContextSize {
+            role: Role::Executor,
+            chars: None,
+        };
+        assert_eq!(kapel_metrics::context_sizes(&events), [size]);
+        Ok(())
     }
 
     fn req(sub: &str, input: Value) -> Value {
