@@ -43,8 +43,7 @@ pub fn launch_center(
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
     let project = &parts.project;
-    let setting = project.roles.center.as_ref();
-    let setting = setting.ok_or("the project has no setting for the center role")?;
+    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
     let number = next_name(&format!("center-{}", case.seq), events);
     let mut folder = parts.units.join(&case.unit);
     let uncomposed = case.kind == CaseKind::Uncomposed;
@@ -143,7 +142,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
     }
 
     #[test]
-    fn a_center_starts_in_the_unit_folder_and_not_without_its_role() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_center_starts_in_the_unit_folder_with_its_role_or_the_executors() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlaunch-{}", std::process::id())));
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
@@ -172,9 +171,14 @@ cat > /dev/null
             kind: CaseKind::Stuck,
             seq: 4,
         };
-        assert!(launch_center(&parts, &[], &case, None, None).is_err());
+        let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
         let seen_file = dir.0.join("claude.seen");
-        assert!(!seen_file.exists() && parts.host.drain().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(&seen_file)?;
         let center = "model = \"model-c\"\neffort = \"low\"";
         let text = format!("{PROJECT}[roles.center]\n{center}\n");
         parts.project = kapel_project::localproject::parse_project(&text)?;
