@@ -155,6 +155,7 @@
 | `crates/kapel-pages/src/journalpage.rs` | The journal page: the events of a project or unit in journal order, a page at a time (R-098). |
 | `crates/kapel-pages/src/lib.rs` | Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125). |
 | `crates/kapel-pages/src/lifecycle.rs` | The owner's archive, return and system switch of a project (R-134, R-135). |
+| `crates/kapel-pages/src/limits.rs` | The numeric settings of a project: the page rows and the owner's change, with their history (R-106). |
 | `crates/kapel-pages/src/live.rs` | The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127). |
 | `crates/kapel-pages/src/metrics.rs` | The metrics page of a project: the twenty metrics computed from its journal events (R-105). |
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
