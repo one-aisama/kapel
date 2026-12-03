@@ -54,7 +54,8 @@ impl FullRunner {
             self.red(core, parts, &runs);
             return Vec::new();
         }
-        let Some(head) = runs.awaiting.last().map(|merge| merge.1.clone()) else {
+        // The head is the newest main move: after a rollback an older merge commit still holds the guilty change.
+        let Some(head) = runs.newest_move.filter(|_| !runs.awaiting.is_empty()) else {
             return Vec::new();
         };
         if self.no_result.as_ref() == Some(&head) {
@@ -229,19 +230,31 @@ mod tests {
         roles = { executor = { model = "a", effort = "medium" }, reviewer = { model = "b", effort = "high" } }
     "#;
 
-    /// A journal with a red snapshot of the merged `U-1`, whose plan check is `check`; the runner
-    /// advances until an event of the kind `last` is written.
+    /// A journal with a red snapshot of the merged `U-1`, whose plan check is `check`, and of the
+    /// innocent `U-2` merged on top of it when `later`; the runner advances until an event of the kind `last` is written.
     fn red(
         label: &str,
         check: &str,
+        later: bool,
         last: &str,
     ) -> Result<(Temp, FeedParts, Core, FullRunner), Box<dyn std::error::Error>> {
         let temp = Temp::forked(label, "unit.rs")?;
         let old = temp.git(&["rev-parse", "main"])?;
         temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
-        let head = temp.git(&["rev-parse", "main"])?;
+        let mut head = temp.git(&["rev-parse", "main"])?;
+        let mut moves = vec![("U-1", old, head.clone())];
+        if later {
+            temp.git(&["checkout", "-q", "-b", "unit/U-2"])?;
+            std::fs::write(temp.0.join("repo/other"), "other")?;
+            temp.git(&["add", "other"])?;
+            temp.git(&["commit", "-q", "-m", "other"])?;
+            temp.git(&["checkout", "-q", "main"])?;
+            temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-2", "unit/U-2"])?;
+            let first = std::mem::replace(&mut head, temp.git(&["rev-parse", "main"])?);
+            moves.push(("U-2", first, head.clone()));
+        }
         let plan = format!(
-            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\ncheck = \"{check}\""
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\ncheck = \"{check}\"\n[[unit]]\nid = \"U-2\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\ncheck = \"test -f other\""
         );
         let parts = FeedParts {
             repo: temp.0.join("repo"),
@@ -253,11 +266,15 @@ mod tests {
             assumed: None,
         };
         let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
-        let moved = json!({"units": ["U-1"], "old": old, "new": head});
-        record(&mut core, program_event(&parts, "main_move_started", "U-1", moved));
-        let merged = json!({"status": kapel_model::UnitStatus::Merged});
-        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", merged));
-        snapshot_red(&mut core, &parts.project.name, 1, &head, &["U-1".to_owned()])?;
+        let mut units = Vec::new();
+        for (unit, old, new) in moves {
+            let moved = json!({"units": [unit], "old": old, "new": new});
+            record(&mut core, program_event(&parts, "main_move_started", unit, moved));
+            let merged = json!({"status": kapel_model::UnitStatus::Merged});
+            record(&mut core, program_event(&parts, STATUS_KIND, unit, merged));
+            units.push(unit.to_owned());
+        }
+        snapshot_red(&mut core, &parts.project.name, 1, &head, &units)?;
         let mut runner = FullRunner::default();
         let deadline = Instant::now() + Duration::from_secs(60);
         while !core.events_after(0).iter().any(|r| r.event().kind == last) && Instant::now() < deadline {
@@ -269,7 +286,7 @@ mod tests {
 
     #[test]
     fn an_open_red_is_bisected_and_the_guilty_unit_is_rolled_back() -> Outcome {
-        let (_temp, parts, core, _) = red("fullred-found", "test ! -f unit.rs", "fix_unit_needed")?;
+        let (_temp, parts, core, _) = red("fullred-found", "test ! -f unit.rs", false, "fix_unit_needed")?;
         let events: Vec<&Event> = core.events_after(0).iter().map(|r| r.event()).collect();
         let bisected = events.iter().find(|event| event.kind == "snapshot_bisected");
         let bisected = bisected.ok_or("no snapshot_bisected")?;
@@ -289,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_failed_bisection_leaves_the_queue_stopped_and_is_tried_once() -> Outcome {
-        let (_temp, parts, mut core, mut runner) = red("fullred-failed", "true", "snapshot_bisect_failed")?;
+        let (_temp, parts, mut core, mut runner) = red("fullred-failed", "true", false, "snapshot_bisect_failed")?;
         let written = core.events_after(0).len();
         assert!(runner.advance(&mut core, &parts).is_empty());
         assert!(runner.bisecting.is_none() && runner.rolling.is_none());
@@ -297,6 +314,27 @@ mod tests {
         let last = core.events_after(0).last().map(|r| r.event().kind.as_str());
         assert_eq!(last, Some("snapshot_bisect_failed"));
         assert!(fold(&core, &parts.project.name).open_red.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn after_a_rollback_the_next_snapshot_is_headed_at_the_revert_merge() -> Outcome {
+        let (temp, parts, mut core, mut runner) = red("fullred-next", "test ! -f unit.rs", true, "fix_unit_needed")?;
+        let revert = temp.git(&["rev-parse", "main"])?;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-2"));
+        let events: Vec<&Event> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let bisected = events.iter().find(|event| event.kind == "snapshot_bisected");
+        assert_eq!(bisected.and_then(|event| event.unit.as_deref()), Some("U-1"));
+        let green = events.iter().find(|event| event.kind == "snapshot_green");
+        let green = green.ok_or("no snapshot_green")?;
+        assert_eq!(green.commit.as_deref(), Some(revert.as_str()));
+        assert_eq!(green.data.as_ref().map(|data| &data["units"]), Some(&json!(["U-2"])));
         Ok(())
     }
 }
