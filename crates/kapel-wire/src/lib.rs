@@ -88,6 +88,7 @@ pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
 mod subcenterstart;
+pub mod systemauthored;
 pub mod systemchecks;
 pub mod systemgate;
 pub mod systemgift;
