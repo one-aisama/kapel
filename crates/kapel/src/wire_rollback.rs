@@ -15,6 +15,7 @@ use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::suite::Suites;
 
 /// The running rollback merge with the bad version it takes back; at most one runs.
 #[derive(Default)]
@@ -93,6 +94,9 @@ impl Rollbacks {
             unit: name,
             change,
             code_map: project.code_map.as_ref().map(Into::into),
+            base: None,
+            prepared: Default::default(),
+            suites: Suites::of(project, core.events_after(0)),
         };
         self.running = Some((of, bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
     }
@@ -197,6 +201,7 @@ mod tests {
             );
         }
         let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         for (at_ms, commit) in (1..).zip(&commits) {
             let version = publish_version(&mut core, "p", commit)?;
             let subject = Subject {
@@ -213,7 +218,7 @@ mod tests {
                 None,
             );
             record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
-            crate::wire_versions::answer_version(&mut core, &project, &version.to_string())?;
+            crate::wire_versions::answer_version(&mut core, &project, &plan, &version.to_string())?;
         }
         let subject = Subject {
             project: "p".into(),
@@ -229,7 +234,7 @@ mod tests {
             None,
         );
         record_word(&mut core, &no.map_err(|e| format!("{e:?}"))?)?;
-        crate::wire_versions::answer_version(&mut core, &project, "0.1.1")?;
+        crate::wire_versions::answer_version(&mut core, &project, &plan, "0.1.1")?;
         let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
         let before = stable(&core)?;
         assert_eq!(before.len(), 2);

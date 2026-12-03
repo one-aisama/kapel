@@ -564,6 +564,7 @@ dependencies = [
  "kapel-runs",
  "kapel-sessions",
  "kapel-system",
+ "kapel-tui",
  "kapel-wire",
  "kapel-word",
  "serde",
@@ -702,6 +703,7 @@ dependencies = [
  "kapel-system",
  "kapel-wire",
  "kapel-word",
+ "serde",
  "serde_json",
 ]
 
@@ -771,6 +773,7 @@ dependencies = [
  "kapel-env",
  "kapel-gate",
  "kapel-journal",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-plan",
@@ -799,6 +802,13 @@ dependencies = [
  "kapel-link",
  "ratatui",
  "toml",
+]
+
+[[package]]
+name = "kapel-winsandbox"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]

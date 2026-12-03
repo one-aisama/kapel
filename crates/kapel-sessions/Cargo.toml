@@ -18,6 +18,7 @@ kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
 kapel-gate = { path = "../kapel-gate" }
 kapel-journal = { path = "../kapel-journal" }
+kapel-merge = { path = "../kapel-merge" }
 kapel-metrics = { path = "../kapel-metrics" }
 kapel-model = { path = "../kapel-model" }
 kapel-plan = { path = "../kapel-plan" }

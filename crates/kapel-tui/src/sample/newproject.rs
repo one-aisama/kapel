@@ -97,7 +97,7 @@ impl NewProjectSource for Sample {
                 model: found.model.clone(),
                 effort: found.effort.clone(),
                 state: found.state,
-                limit_percent: 0,
+                limit_percent: Some(0),
             })
         };
         let primary = link(&project.primary)?;
@@ -118,8 +118,8 @@ impl NewProjectSource for Sample {
             tokens: Vec::new(),
             links,
             system: project.system.clone(),
-            sessions_total: 1,
-            jobs_total: 0,
+            sessions_total: Some(1),
+            jobs_total: Some(0),
         };
         // A typed folder that is not there yet is created with the project.
         for folder in &info.folders {

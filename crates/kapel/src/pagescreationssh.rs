@@ -1,5 +1,6 @@
 //! The creation session of a new project on an ssh device: its folder check and its launch over ssh (R-142, R-005).
 
+use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
@@ -10,7 +11,7 @@ use kapel_device::{Os, SshDevice, SshRunError, run};
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_project::folders::FolderError;
-use kapel_sessions::center_rules;
+use kapel_sessions::{Notes, center_rules};
 use std::time::Duration;
 
 /// How long the folder check on a windows device may take.
@@ -59,8 +60,13 @@ pub fn creation_launching_ssh(
         pagessshfolders::list(device, &new.folder)?;
     }
     let started = center_start(parts, events, new).map_err(Refusal::Refused)?;
-    let launch = started.launch(os, center_rules());
-    let launch = launch.map_err(|e| Refusal::Refused(e.to_string()))?;
+    // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
+    let (launch, notes) = if os == Os::Windows {
+        let launch = started.launch(os, center_rules());
+        (launch.map_err(|e| Refusal::Refused(e.to_string()))?, Notes::default())
+    } else {
+        gifted_launch(&started, events, os, String::new(), None).map_err(Refusal::Refused)?
+    };
     let record = started.record;
     let flags = claude_flags(&record, launch.args);
     let (program, args) = if os == Os::Windows {
@@ -88,6 +94,7 @@ pub fn creation_launching_ssh(
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes,
     })
 }
 

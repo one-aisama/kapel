@@ -9,6 +9,7 @@ use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
 use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::UnixStream;
+use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 #[cfg(unix)]
 use kapel_core::peer::MARKER;
@@ -21,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -63,6 +64,8 @@ enum Command {
         project: PathBuf,
         journal: Option<PathBuf>,
     },
+    /// The terminal interface, with the arguments after `tui` for it to parse.
+    Tui(Vec<String>),
     /// Hidden: how `start` launches the core on Windows.
     Relay,
 }
@@ -73,6 +76,9 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     let name = rest.next();
     if name == Some("device") {
         return parse_device(rest);
+    }
+    if name == Some("tui") {
+        return Ok(Command::Tui(rest.map(String::from).collect()));
     }
     let step = if name == Some("step") {
         rest.next().map(String::from)
@@ -403,6 +409,16 @@ fn main() {
             device_connect(j, s, &id, &project)
         }),
         Command::Relay => relay().map_or(1, |()| 0),
+        Command::Tui(list) => {
+            let link = default_socket.map(|socket| CoreLink::new(socket, Duration::from_secs(5)));
+            kapel_tui::cli::main(&list, kapel_tui::cli::source(link)).map_or_else(
+                |e| {
+                    eprintln!("kapel tui: {e}");
+                    1
+                },
+                |()| 0,
+            )
+        }
         Command::Stop { socket } => match socket.or(default_socket) {
             Some(socket) => stop(&socket, &mut std::io::stdout()),
             None => {
@@ -547,6 +563,13 @@ mod tests {
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE));
         }
+    }
+
+    #[test]
+    fn tui_takes_the_remaining_arguments_as_they_are() {
+        let parsed = parse(&args(&["kapel", "tui", "--shot", "main", "80x24"]));
+        assert_eq!(parsed, Ok(Command::Tui(args(&["--shot", "main", "80x24"]))));
+        assert_eq!(parse(&args(&["kapel", "tui"])), Ok(Command::Tui(Vec::new())));
     }
 
     #[test]

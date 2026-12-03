@@ -1,8 +1,10 @@
 //! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
+use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
@@ -11,9 +13,9 @@ use kapel_model::Role;
 use kapel_project::folders::ensure_folder;
 use kapel_project::registry::registry;
 use kapel_sessions::start::Started;
+use kapel_sessions::start_center;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{center_rules, start_center};
 use kapel_wire::session::record_created;
 use std::path::Path;
 use std::sync::Arc;
@@ -57,7 +59,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
             name: new.system.clone(),
             package_version: registration.package.version.0.to_string(),
         },
-        number: format!("creation-{seq}"),
+        number: next_name(&format!("creation-{seq}"), events),
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
     };
@@ -69,7 +71,8 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
 /// Launches the creation session of `new` on this device and records it; a session that cannot be recorded is closed.
 pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject) -> Result<SessionRecord, String> {
     let started = creation_start(parts, core.events_after(0), new)?;
-    let launch = started.launch(local_os(), center_rules()).map_err(|e| e.to_string())?;
+    let here = Some(Path::new(&started.record.folder));
+    let (launch, notes) = gifted_launch(&started, core.events_after(0), local_os(), String::new(), here)?;
     let record = started.record;
     let folder = Path::new(&record.folder);
     let launching = Launching {
@@ -83,6 +86,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes,
     };
     launch_recorded(parts, core, &new.name, launching)
 }
@@ -241,7 +245,9 @@ cat > /dev/null
         assert!(!dir.0.join("none").exists());
         let started = creation_start(&parts, core.events_after(0), &new)?;
         let record = &started.record;
-        assert_eq!(record.number, format!("creation-{seq}"));
+        assert!(record.number.starts_with(&format!("creation-{seq}")));
+        let again = creation_start(&parts, core.events_after(0), &new)?;
+        assert_ne!(again.record.number, record.number);
         assert_eq!(record.role, Role::Center);
         assert_eq!(record.folder, new.folder);
         assert_eq!(record.model, "model-c");

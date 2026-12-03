@@ -10,7 +10,6 @@ use kapel_sessions::Registry;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::settingslog::settings_from_events;
 
-use crate::devbeat::Alive;
 use crate::host::{Host, Tag};
 use crate::lostline::{LostLine, broken_connection, settle_lost};
 
@@ -48,12 +47,12 @@ pub fn signals(core: &mut Core, project: &str, host: &Host, finished: &mut HashS
     signals
 }
 
-/// Tells whether a session that ended before its turn did was cut off from its silent remote device, and then returns
+/// Tells whether a session that ended before its turn did was one of an executor on a remote device, and then returns
 /// its run as a broken connection, for `signals` to retry (R-063, R-064). A reviewer is never cut off: a handed-in run
 /// is not retried, so its review has to be answered.
-pub fn cut_off(core: &mut Core, project: &str, tag: &Tag, alive: Option<&mut (dyn Alive + Send + 'static)>) -> bool {
+pub fn cut_off(core: &mut Core, project: &str, tag: &Tag) -> bool {
     let device = tag.record.device.as_str();
-    if tag.record.role == Role::Reviewer || device == "local" || alive.is_none_or(|alive| alive.alive(device)) {
+    if tag.record.role == Role::Reviewer || device == "local" {
         return false;
     }
     broken_connection(core, project, &tag.unit, device).unwrap_or_else(|error| {
@@ -124,15 +123,6 @@ mod tests {
         Ok(core)
     }
 
-    /// A stand-in sign of life with a fixed answer.
-    struct Answers(bool);
-
-    impl Alive for Answers {
-        fn alive(&mut self, _device: &str) -> bool {
-            self.0
-        }
-    }
-
     fn returned(core: &Core) -> bool {
         (core.events_after(0).iter()).any(|r| r.event().kind == kind::RUN_RETURNED)
     }
@@ -193,22 +183,20 @@ mod tests {
     }
 
     #[test]
-    fn only_a_remote_executor_of_a_silent_device_is_cut_off() -> R {
+    fn only_a_remote_executor_is_cut_off() -> R {
         let mut core = running("cutoff")?;
         let mut tag = launching("sh")?.tag;
-        assert!(!cut_off(&mut core, "p", &tag, None));
-        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(true))));
         tag.record.role = Role::Reviewer;
-        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(false))));
+        assert!(!cut_off(&mut core, "p", &tag));
         (tag.record.role, tag.record.device) = (Role::Executor, "local".into());
         record_run_started(&mut core, "p", RunId(1), "U-001", "local")?;
-        assert!(!cut_off(&mut core, "p", &tag, Some(&mut Answers(false))));
+        assert!(!cut_off(&mut core, "p", &tag));
         assert!(!returned(&core));
         Ok(())
     }
 
     #[test]
-    fn a_feed_retries_a_dropped_or_rejected_session_only_when_its_device_is_silent() -> R {
+    fn a_feed_retries_a_dropped_remote_session_and_counts_a_rejected_one() -> R {
         let project = r#"
             name = "p"
             plan = "plan.toml"
@@ -220,8 +208,8 @@ mod tests {
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
         "#;
-        for (answers, rejected) in [(false, false), (false, true), (true, false), (true, true)] {
-            let mut core = running(&format!("feed-{answers}-{rejected}"))?;
+        for rejected in [false, true] {
+            let mut core = running(&format!("feed-{rejected}"))?;
             let host = Arc::new(Host::new()?);
             let dir = std::env::temp_dir().join(format!("kapel-lostfeed-{}-no-repo", std::process::id()));
             let mut feed = LocalFeed::new(FeedParts {
@@ -232,17 +220,20 @@ mod tests {
                 host: host.clone(),
                 limiter: toml::from_str("")?,
                 assumed: None,
-            })
-            .with_alive(Box::new(Answers(answers)));
+            });
             // The first call recovers a restart: it comes before the session exists.
             let mut given = feed.signals(&mut core);
             let mut session = launching("sh")?;
-            // It ends after both lines of the start are read: `initialize` and the first prompt.
-            session.args = vec!["-c".into(), "read -r line; read -r line".into()];
-            session.pin = rejected.then(|| Pin {
-                version: Some("9.9".into()),
-                required: Vec::new(),
-            });
+            // The stand-in shows its init line, which the pin rejects; the other session only reads and ends.
+            if rejected {
+                session.pin = Some(Pin {
+                    version: Some("9.9".into()),
+                    required: Vec::new(),
+                });
+            } else {
+                // It ends after both lines of the start are read: `initialize` and the first prompt.
+                session.args = vec!["-c".into(), "read -r line; read -r line".into()];
+            }
             record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
             host.launch(session)?;
             let deadline = Instant::now() + Duration::from_secs(120);
@@ -254,9 +245,9 @@ mod tests {
             given.extend(feed.signals(&mut core));
             let no_result = (core.events_after(0).iter().map(Recorded::event))
                 .any(|e| e.kind == kind::RUN_FINISHED && e.outcome == Some(RunOutcome::NoResult));
-            assert_eq!((returned(&core), no_result), (!answers, !answers));
+            assert_eq!((returned(&core), no_result), (!rejected, !rejected));
             let unit = "U-001".to_owned();
-            let counted = if answers {
+            let counted = if rejected {
                 vec![Signal::NoHandIn { unit }]
             } else {
                 Vec::new()

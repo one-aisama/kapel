@@ -158,11 +158,12 @@ fn a_new_project_refuses_skipped_steps_passes_the_template_steps_and_gets_its_fi
     let card = register(&journal, &socket, &repo, ProjectKind::New)?;
     assert_eq!(card, "project 1 sample: New, package version 1");
     let waiting = turns(&journal, &repo, &claude, |results| !results.is_empty())?;
+    // A sub-center may start in the same turn.
     assert_eq!(
-        waiting,
-        [StepOutcome::AwaitingSkeleton {
+        waiting.last(),
+        Some(&StepOutcome::AwaitingSkeleton {
             project: "sample".into()
-        }]
+        })
     );
 
     // A later step is refused at the start.
