@@ -200,6 +200,21 @@ class Repo(unittest.TestCase):
         journal.append("merge_suspect", unit="U-003", heads=["d"], points=2)
         self.assertEqual(merge.suspects(), {"b", "d"})
 
+    def test_merge_commit_carries_formatted_code(self):
+        os.makedirs("src", exist_ok=True)
+        open("Cargo.toml", "w").write('[package]\nname = "t"\nversion = "0.1.0"\nedition = "2021"\n')
+        for f, text in (("src/lib.rs", "mod a;\n"), ("src/a.rs", ""), ("src/b.rs", "")):
+            open(f, "w").write(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", "crate")
+        self.approved("U-001", "src/lib.rs", "mod b;\nmod a;\n")
+        with mock.patch.object(gate, "run", return_value=("green", [])):
+            outcome, why = merge.run("U-001")
+        self.assertEqual(outcome, "green", why)
+        self.assertEqual(open("src/lib.rs").read(), "mod a;\nmod b;\n")
+        self.assertEqual(git("log", "-1", "--format=%s"), "Merge U-001")
+        self.assertEqual(len(git("log", "-1", "--format=%P").split()), 2)
+
     def test_merge_leaves_out_only_checks_the_full_run_repeats(self):
         for c in ("cargo test -p a", "cargo test -p a -p b name", "cargo test -p a --test view", "cargo test -p a --lib stop"):
             self.assertTrue(merge.repeated(c), c)

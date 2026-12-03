@@ -144,6 +144,12 @@ def merge_one(unit):
                       capture_output=True).returncode and not regenerate_conflicts():
         git("merge", "--abort", check=False)
         return False
+    # Two units that add `mod` lines to one lib.rs merge without a conflict but out of rustfmt's order: a good unit was
+    # red on the format step alone (7 times in a day, 2026-12-03). The merge commit itself carries the formatted text.
+    if os.path.exists("Cargo.toml") and git("rev-parse", "-q", "--verify", "HEAD^2", check=False):
+        subprocess.run(["cargo", "fmt", "--all"], capture_output=True, env=gate.ENV)
+        if git("status", "--porcelain", "--untracked-files=no"):
+            git("commit", "-q", "-a", "--amend", "--no-edit", "--no-verify")
     return True
 
 
