@@ -16,7 +16,6 @@ pub enum Step {
 pub enum DiffError {
     OtherName,
     ChangedDocs,
-    ChangedHooks,
     ChangedElements,
 }
 
@@ -25,7 +24,6 @@ impl fmt::Display for DiffError {
         f.write_str(match self {
             Self::OtherName => "the name of a system cannot be changed",
             Self::ChangedDocs => "the docs of a system cannot be changed here",
-            Self::ChangedHooks => "the hooks of a system cannot be changed here",
             Self::ChangedElements => "the package elements of a system cannot be changed here",
         })
     }
@@ -40,9 +38,6 @@ pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
     }
     if !same_items(&was.package.docs, &became.package.docs) {
         return Err(DiffError::ChangedDocs);
-    }
-    if !same_items(&was.hooks, &became.hooks) {
-        return Err(DiffError::ChangedHooks);
     }
     if !same_items(&was.package.elements, &became.package.elements) {
         return Err(DiffError::ChangedElements);
@@ -62,6 +57,13 @@ pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
         let fresh = new.iter().filter(|n| !old.contains(n)).cloned();
         puts.extend(fresh.map(|part| Edit::PutPart { section, part }));
     }
+    let gone = was
+        .hooks
+        .iter()
+        .filter(|o| became.hooks.iter().all(|n| n.part.id != o.part.id));
+    edits.extend(gone.map(|o| Edit::RemoveHook { id: o.part.id.clone() }));
+    let fresh = became.hooks.iter().filter(|n| !was.hooks.contains(n));
+    puts.extend(fresh.cloned().map(Edit::PutHook));
     if was.logic != became.logic {
         edits.push(Edit::SetLogic(became.logic.clone()));
     }
@@ -128,6 +130,23 @@ mod tests {
     }
 
     #[test]
+    fn added_changed_and_removed_hooks_become_steps() {
+        let mut became = system();
+        // "format" leaves the hooks and its id moves to the rules; "lint" changes and goes last.
+        let mut format = became.hooks.remove(0);
+        became.rules.push(format.part.clone());
+        became.hooks[0].enabled = false;
+        format.part.id = "added".into();
+        became.hooks.insert(0, format);
+        let mut result = system();
+        for Step::Edit(edit) in steps(&result, &became).unwrap_or_default() {
+            result = apply(&result, &edit).unwrap_or_else(|e| unreachable!("{e:?}"));
+        }
+        became.hooks.reverse();
+        assert_eq!(result, became);
+    }
+
+    #[test]
     fn order_of_kept_items_and_version_are_not_a_change() {
         let mut became = system();
         became.rules.reverse();
@@ -153,7 +172,6 @@ mod tests {
             });
         };
         refused(docs, DiffError::ChangedDocs, "docs");
-        refused(|s| s.hooks[0].enabled = false, DiffError::ChangedHooks, "hooks");
         let elements = |s: &mut System| s.package.elements[0].text = "new".into();
         refused(elements, DiffError::ChangedElements, "elements");
     }
