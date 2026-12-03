@@ -19,8 +19,8 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_runs::device::DeviceView;
-use kapel_runs::run::Requirements;
-use kapel_wire::inbox::waiting_from_events;
+use kapel_runs::run::{Requirements, RunId};
+use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 use kapel_word::{Inbox, InboxItem};
 use std::collections::BTreeMap;
 
@@ -224,29 +224,69 @@ impl DeviceDesk {
         })
     }
 
-    /// R-067, R-068, R-072: holds the next start back only when no waiting run can be placed; starts nothing.
-    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+    /// R-066: the waiting runs of the list in the order they should start.
+    fn order(&self, settings: &Settings, now: u64) -> Result<Vec<RunId>, CoreError> {
         let projects = std::slice::from_ref(&self.project);
         let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
-        let (views, cards) = self.offered(settings);
-        let list = &self.mirror.list;
-        let order = next_waiting(list, now, &rule);
-        match first_to_start(list, &views, &cards, &order, MIN_FREE_CPU) {
-            None => Ok(Verdict::Free),
-            Some((run, Decision::Go(_))) => {
-                self.waits.cleared(run);
-                Ok(Verdict::Free)
+        Ok(next_waiting(&self.mirror.list, now, &rule))
+    }
+
+    /// R-066, R-067: the waiting runs of this project that have a unit and that a device offered now fits, in the
+    /// order they should start. With a placer it must be able to take the run; without one only the session device,
+    /// if named, runs sessions. The caller has the mirror follow the journal first.
+    pub fn startable(&self, core: &Core, settings: &Settings, now: u64) -> Result<Vec<(RunId, String)>, CoreError> {
+        let (mut views, cards) = self.offered(settings);
+        views.retain(|view| self.sessions.as_ref().is_none_or(|device| *device == view.name));
+        let fits = |id: &RunId| {
+            let list = &self.mirror.list;
+            let run = list.runs().iter().find(|run| run.id == *id);
+            match &self.placer {
+                Some(placer) => run.is_some_and(|run| placer.can_take(&self.project, &run.requirements)),
+                None => matches!(
+                    first_to_start(list, &views, &cards, &[*id], MIN_FREE_CPU),
+                    Some((_, Decision::Go(_)))
+                ),
             }
-            Some((run, Decision::Wait(reason, need))) => {
-                let number = run.0.to_string();
-                let mut events = core.events_after(0).iter().map(|r| r.event());
-                let queued = events.rfind(|e| e.project == self.project && e.run.as_deref() == Some(&number));
-                let unit = queued.and_then(|e| e.unit.clone()).unwrap_or_else(|| "-".to_owned());
-                self.waits
-                    .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
-                Ok(Verdict::Waits(reason))
-            }
+        };
+        let ready = self.order(settings, now)?.into_iter().filter(fits);
+        Ok(ready.filter_map(|id| Some((id, self.unit_of(core, id)?))).collect())
+    }
+
+    /// R-068: the run has started: its wait is forgotten and a question about a device for it is withdrawn.
+    pub fn started(&mut self, core: &mut Core, run: RunId) -> Result<(), CoreError> {
+        self.waits.cleared(run);
+        let id = format!("device-for-run-{}", run.0);
+        if waiting_from_events(core.events_after(0)).iter().any(|w| w.id == id) {
+            record_withdrawal(core, &self.project, &id, "the run started")?;
         }
+        Ok(())
+    }
+
+    /// The unit the journal names for the run.
+    fn unit_of(&self, core: &Core, run: RunId) -> Option<String> {
+        let number = run.0.to_string();
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let queued = events.rfind(|e| e.project == self.project && e.run.as_deref() == Some(&number));
+        queued?.unit.clone()
+    }
+
+    /// R-067, R-068, R-072: journals why the waiting runs wait while none can be placed. One that no device fits
+    /// holds nothing back; one that waits for a busy device holds the next start. Starts nothing.
+    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+        let mut order = self.order(settings, now)?;
+        let (views, cards) = self.offered(settings);
+        while let Some((run, Decision::Wait(reason, need))) =
+            first_to_start(&self.mirror.list, &views, &cards, &order, MIN_FREE_CPU)
+        {
+            let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
+            self.waits
+                .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
+            if reason != WaitReason::NoDevice {
+                return Ok(Verdict::Waits(reason));
+            }
+            order.retain(|id| *id != run);
+        }
+        Ok(Verdict::Free)
     }
 
     fn vanished(&self) -> Vec<String> {
