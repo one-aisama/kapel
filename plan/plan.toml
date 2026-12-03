@@ -22224,3 +22224,112 @@ files = ["crates/kapel-wire/src/centergap.rs", "crates/kapel-wire/src/centerrepl
 size = 90
 check = "cargo test -p kapel-wire"
 what = """R-049: the center asks for the end of the started wave with a leading line of its answer, END_WAVE: {"reason":"..."} (one JSON object, unknown fields refused), beside the GAP and RESEARCH lines. centergap.rs split_lines reads it (at most one; split_gaps refuses it like a RESEARCH line); centerreply.rs handle_answer passes the reason to waveend::ask where gaps and researches are recorded, so a refusal of it is a refused answer; ANSWER_FORMAT in centeranswer.rs names the line in one sentence. Test through handle_answer: with a started wave an answer with the line and a decision records wave_end_asked with the wave number and applies the decision; without a started wave the answer is refused."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, step 1
+[[item]]
+id = "P-059"
+title = "Rules and checks of a system apart (R-145)"
+parent = ["R-145", "R-083", "R-110"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-059: SC-102: norms of the default system, step 1
+
+[[unit]]
+id = "U-1982"
+item = "P-059"
+title = "env: a rule is an element kind of its own"
+deps = []
+files = ["crates/kapel-env/src/class.rs", "crates/kapel-system/src/view.rs", "crates/kapel-system/src/feed/claude_code.rs"]
+size = 80
+check = "cargo test -p kapel-system"
+what = """R-145. Add the element kind Rule (serde name rule) next to Guard and Check: text given to agents, never run. In the system view the Rules section lists the rule elements of the package after the rule parts; the Checks and Guards sections do not list them. The Claude Code feed writes a rule element as '- rule: <text>'. Fix every match on the kind. Tests: serde name, the view sections, the feed line."""
+
+[[unit]]
+id = "U-1983"
+item = "P-059"
+title = "kapel: the default package holds the general code rules as rules"
+deps = ["U-1982"]
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/envcheck.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-145. Defect: the default environment package (wire_register.rs) and the package installed on a device (envcheck.rs) record each general code rule as an element of kind Check whose text is a sentence, so a system built from them would run the sentence as a command at the gate. Both now make elements of kind Rule. Test: every element of both packages is a rule and none is a check."""
+
+[[unit]]
+id = "U-1984"
+item = "P-059"
+title = "wire: the system gift gives rules apart from guards and checks"
+deps = ["U-1982"]
+files = ["crates/kapel-wire/src/systemgift.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-145, R-005. In systemgift.rs the prompt lists enabled elements of kind Rule under the rules of the system (each as its id and text) and only guards and checks under 'Guards and checks of the system'. Test with one of each, one of them switched off."""
+
+[[unit]]
+id = "U-1985"
+item = "P-059"
+title = "env: the step and the paths of a check, read from its text"
+deps = []
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-env/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """R-145. New module checkscope: the leading lines of a check's script of the form '#kapel <key>: <value>' (shell comments, so the script runs unchanged) give its scope: step (skeleton, gate, release; default gate), paths (comma separated, each a file or a folder prefix; default all) and setting (the name of a setting that switches the check; default none). An unknown key, an unknown step, a repeated key or an empty value is an error naming the line. A function says whether a check applies to a list of touched paths (no paths: always; a folder entry matches whole path components only). Tests."""
+
+[[unit]]
+id = "U-1986"
+item = "P-059"
+title = "wire: the gate takes only the checks of the gate step"
+deps = ["U-1982", "U-1985"]
+files = ["crates/kapel-wire/src/systemchecks.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-145. In systemchecks.rs system_checks returns only the enabled checks whose scope (kapel_env checkscope) is the gate step; checks of the skeleton and release steps are not gate steps. A check whose scope cannot be read is a new error naming the check and the line, so the gate gets its never-run step. Rule elements are never returned. Tests."""
+
+[[unit]]
+id = "U-1987"
+item = "P-059"
+title = "serve: a check limited to paths runs only for a unit that touches them"
+deps = ["U-1986"]
+files = ["crates/kapel/src/touched.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145. At the gate of a handed-in unit commit (feed.rs steps and the reviews.rs steps for other required systems) a system check whose scope names paths is left out when the commit changes none of them against the unit's base. When the changed paths cannot be told, the check runs. Put the filtering in a new small module and use the same changed paths for every system of one commit. Tests: a unit touching the paths runs the check, another does not."""
+
+[[unit]]
+id = "U-1988"
+item = "P-059"
+title = "wire: the checks of the skeleton step of a project's system"
+deps = ["U-1986"]
+files = ["crates/kapel-wire/src/skeletonchecks.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-145, R-110. New module skeletonchecks: the enabled checks with scope step skeleton of the content of the project's current system (the system the owner chose, as the journal tells it), in package order, as id and script; a project without a system gives none; an unreadable system history or scope is an error. Tests with a journal."""
+
+[[unit]]
+id = "U-1989"
+item = "P-059"
+title = "serve: a red skeleton check of the system keeps the Skeleton step unpassed"
+deps = ["U-1988"]
+files = ["crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-110. When the Skeleton step is answered (wire_steps.rs), after build, linter and tests the skeleton checks of the project's system (kapel_wire skeletonchecks) run the same way as a part in wire_skeleton.rs, each on a fresh clone of the main tip; a red or resultless one refuses the step naming the check ids and nothing is recorded. New module for the runs. Test: a project with a failing skeleton check is refused, with a green one it passes."""
+
+[[unit]]
+id = "U-1990"
+item = "P-059"
+title = "gate: findings of a check with their place"
+deps = []
+files = ["crates/kapel-gate/src/place.rs", "crates/kapel-gate/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """R-145. New module place in kapel-gate: reads the output of a check for lines 'finding: <place> | <text>', where the place is 'file:line', a file, or 'package <name>'; returns the findings with their place; other lines are ignored, a finding line without a place or text is kept with the place 'unknown'. Tests, with Windows line ends."""
+
+[[unit]]
+id = "U-1991"
+item = "P-059"
+title = "serve: a red check of the system journals its findings with their place"
+deps = ["U-1987", "U-1990"]
+files = ["crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145. When a system check step of the gate of a handed-in unit is red, the program reads the end of its output (stepoutput.rs keeps it) and journals an event check_findings with the check id and the findings with their places (kapel_gate place), with secrets replaced as the journal already does; a red check without finding lines journals nothing more. Read how the weakened tests and rules steps report from their output and follow it. Test: a failing check printing a finding line gives the event with file and line."""
