@@ -1,6 +1,7 @@
 //! Sample data of the Systems page.
 
 use super::Sample;
+use crate::data::Refusal;
 use crate::data::notices::{NoticeKind, NoticeSource, Target};
 use crate::data::projects::ProjectState;
 use crate::data::systems::{SystemInfo, SystemsSource};
@@ -110,12 +111,58 @@ impl SystemsSource for Sample {
         }
         systems
     }
+
+    fn copy_system(&mut self, name: &str) -> Result<(), Refusal> {
+        let systems = &mut self.systems.systems;
+        let source = systems.iter().find(|s| s.name == name).ok_or(Refusal::NotFound)?;
+        let copy_name = format!("{name} (copy)");
+        if systems.iter().any(|s| s.name == copy_name) {
+            return Err(Refusal::Already);
+        }
+        let line = format!("created as a copy of \"{name}\"");
+        let copy = SystemInfo {
+            name: copy_name,
+            archived: false,
+            history: vec![("now".to_owned(), line)],
+            sessions: Vec::new(),
+            ..source.clone()
+        };
+        systems.push(copy);
+        Ok(())
+    }
+
+    fn archive_system(&mut self, name: &str) -> Result<(), Refusal> {
+        let found = self.systems().into_iter().find(|s| s.name == name);
+        let used_by = found.ok_or(Refusal::NotFound)?.used_by;
+        if !used_by.is_empty() {
+            return Err(Refusal::UsedBy(used_by));
+        }
+        let found = self.systems.systems.iter_mut().find(|s| s.name == name);
+        let system = found.ok_or(Refusal::NotFound)?;
+        if system.archived {
+            return Err(Refusal::Already);
+        }
+        system.archived = true;
+        Ok(())
+    }
+
+    fn start_system_session(&mut self, name: Option<&str>) -> Result<String, Refusal> {
+        let Some(name) = name else {
+            return Ok(self.sessions.start_system("new system"));
+        };
+        let found = self.systems.systems.iter_mut().find(|s| s.name == name);
+        let system = found.ok_or(Refusal::NotFound)?;
+        let id = self.sessions.start_system(&format!("change of \"{name}\""));
+        system.sessions.push(id.clone());
+        Ok(id)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::projects::ProjectsSource;
+    use crate::data::sessions::{Place, SessionsSource};
 
     #[test]
     fn used_by_follows_the_sample_projects() {
@@ -135,5 +182,51 @@ mod tests {
         assert_eq!(used(&sample), expected(&["shop-bot", "kapel"], &["crm-sync"]));
         assert_eq!(sample.archive_project("crm-sync"), Ok(()));
         assert_eq!(used(&sample), expected(&["shop-bot", "kapel"], &[]));
+    }
+
+    #[test]
+    fn archive_is_refused_while_used() {
+        let mut sample = Sample::default();
+        let used = Refusal::UsedBy(vec!["crm-sync".to_owned()]);
+        assert_eq!(sample.archive_system("Quick fixes"), Err(used));
+        assert!(!sample.systems()[1].archived);
+        assert_eq!(sample.archive_project("crm-sync"), Ok(()));
+        assert_eq!(sample.archive_system("Quick fixes"), Ok(()));
+        assert!(sample.systems()[1].archived);
+        assert_eq!(sample.archive_system("Quick fixes"), Err(Refusal::Already));
+        assert_eq!(sample.archive_system("nope"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn a_copy_appears_with_its_history_line() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.copy_system("Quick fixes"), Ok(()));
+        let systems = sample.systems();
+        let copy = &systems[2];
+        assert_eq!(copy.name, "Quick fixes (copy)");
+        assert_eq!(copy.parts, systems[1].parts);
+        assert!(copy.used_by.is_empty() && copy.sessions.is_empty());
+        let line = "created as a copy of \"Quick fixes\"".to_owned();
+        assert_eq!(copy.history, [("now".to_owned(), line)]);
+        assert_eq!(sample.copy_system("Quick fixes"), Err(Refusal::Already));
+        assert_eq!(sample.copy_system("nope"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn a_started_session_exists_in_the_sessions() {
+        let mut sample = Sample::default();
+        let before = sample.sessions().len();
+        let changing = sample.start_system_session(Some("Standard build"));
+        let creating = sample.start_system_session(None);
+        assert_ne!(changing, creating);
+        assert_eq!(sample.systems()[0].sessions, Vec::from_iter(changing.clone()));
+        let sessions = sample.sessions();
+        assert_eq!(sessions.len(), before + 2);
+        for id in [changing, creating] {
+            let found = sessions.iter().find(|s| Ok(&s.id) == id.as_ref());
+            assert_eq!(found.map(|s| s.place), Some(Place::System));
+        }
+        assert_eq!(sample.start_system_session(Some("nope")), Err(Refusal::NotFound));
+        assert_eq!(sample.sessions().len(), before + 2);
     }
 }
