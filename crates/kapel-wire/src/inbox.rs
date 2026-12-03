@@ -17,6 +17,7 @@ pub fn item_added_event(item: &InboxItem) -> Event {
         "subject": item.subject,
         "options": item.options,
         "recommended": item.recommended,
+        "plan_change": item.plan_change,
     });
     let unit = item.waits_unit.as_deref();
     draft_in(&item.project, "inbox_item_added", Role::Program, unit, data)
@@ -148,7 +149,7 @@ mod tests {
         record_item(&mut core, &plan).map_err(|e| e.to_string())?;
         let got = data_of(&core, "inbox_item_added");
         let want_q = json!({"id": "q", "project": "p1", "kind": "view_question", "title": "Which?",
-            "subject": "U-9", "options": ["a", "b"], "recommended": 1});
+            "subject": "U-9", "options": ["a", "b"], "recommended": 1, "plan_change": null});
         assert_eq!(got[0], (Some("U-9".to_string()), want_q));
         assert_eq!(got[1].0, None);
         assert_eq!(got[1].1["kind"], "plan_item_change");
@@ -163,6 +164,7 @@ mod tests {
                 .count(),
             3
         );
+        assert_eq!(got[1].1["plan_change"], "defer");
         let added = core.events_after(0).iter().map(Recorded::event);
         let mut added = added.filter(|e| e.kind == "inbox_item_added");
         assert!(added.all(|e| e.project == "p1"));

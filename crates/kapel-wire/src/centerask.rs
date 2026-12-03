@@ -1,5 +1,6 @@
 //! The center asks the owner about a unit: the decision, the inbox item and the wait (R-018, R-019, R-017).
 
+use crate::centeranswer::About;
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::Case;
 use crate::inbox::record_item;
@@ -8,7 +9,7 @@ use kapel_core::core::Core;
 use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
-use kapel_word::{InboxError, InboxItem, PlanChange};
+use kapel_word::{InboxError, InboxItem, InboxKind, PlanChange};
 use serde_json::json;
 
 /// Records the center's question and its inbox item in one batch; a running unit then waits for the answer.
@@ -25,27 +26,17 @@ pub fn apply_ask(
     question: &str,
     options: &[String],
     recommended: usize,
-    withdraw_item: bool,
+    about: About,
+    change: Option<PlanChange>,
 ) -> Result<(), ApplyError> {
     let unit = case.unit.as_str();
     let id = format!("center-{}", case.seq);
-    let refused = |e: InboxError| ApplyError::Refused(format!("{e:?}"));
-    let item = if withdraw_item {
-        let found = plan.units.iter().find(|u| u.id == unit);
-        let missing = || ApplyError::Refused(format!("unit {unit} is not in the plan"));
-        let plan_item = &found.ok_or_else(missing)?.item;
-        let mut item =
-            InboxItem::plan_item(&id, project, question, plan_item, PlanChange::Withdraw).map_err(refused)?;
-        item.waits_unit = Some(unit.to_string());
-        item
-    } else {
-        let (options, waits) = (options.to_vec(), Some(unit.to_string()));
-        InboxItem::question(&id, project, question, unit, options, recommended, waits).map_err(refused)?
-    };
+    let item = ask_item(&id, project, plan, unit, question, options, recommended, about, change)?;
     core.batch(|core| {
         let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "ask", "question": question, "options": options,
-            "recommended": recommended, "withdraw_item": withdraw_item, "item_id": id});
+            "recommended": recommended, "withdraw_item": change == Some(PlanChange::Withdraw),
+            "about": about, "change": change, "item_id": id});
         record_decision(core, project, session, case, data)?;
         record_item(core, &item)?;
         if status == Some(UnitStatus::Running) {
@@ -60,11 +51,55 @@ pub fn apply_ask(
     })
 }
 
+/// The inbox item of an ask: a proposed change goes before what the question is about (R-017, R-045).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the fields of one ask decision and where it goes"
+)]
+fn ask_item(
+    id: &str,
+    project: &str,
+    plan: &PlanFile,
+    unit: &str,
+    question: &str,
+    options: &[String],
+    recommended: usize,
+    about: About,
+    change: Option<PlanChange>,
+) -> Result<InboxItem, ApplyError> {
+    let refused = |e: InboxError| ApplyError::Refused(format!("{e:?}"));
+    let waits = Some(unit.to_string());
+    if let Some(change) = change {
+        let found = plan.units.iter().find(|u| u.id == unit);
+        let missing = || ApplyError::Refused(format!("unit {unit} is not in the plan"));
+        let plan_item = &found.ok_or_else(missing)?.item;
+        let mut item = InboxItem::plan_item(id, project, question, plan_item, change).map_err(refused)?;
+        item.waits_unit = waits;
+        return Ok(item);
+    }
+    let kind = match about {
+        About::View => InboxKind::ViewQuestion,
+        About::Stack => InboxKind::StackChoice,
+        About::Money | About::Risk => InboxKind::CenterQuestion,
+        About::SecurityLoosening => {
+            let kind = InboxKind::SecurityLoosening;
+            let mut item = InboxItem::new(id, project, kind, question, unit).map_err(refused)?;
+            item.waits_unit = waits;
+            return Ok(item);
+        }
+    };
+    let options = options.to_vec();
+    let mut item = InboxItem::question(id, project, question, unit, options, recommended, waits).map_err(refused)?;
+    item.kind = kind;
+    Ok(item)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::centercase::{CaseKind, open_cases};
+    use crate::centerreply::{Reply, handle_answer};
     use crate::inbox::waiting_from_events;
     use crate::testdir::TestDir;
     use UnitStatus::{InList, Running, Stuck, WaitsAnswer};
@@ -96,9 +131,16 @@ mod tests {
         Ok((dir, core, plan, case.ok_or("no open case")?))
     }
 
-    fn ask(core: &mut Core, plan: &PlanFile, case: &Case, count: usize, withdraw: bool) -> Result<(), ApplyError> {
+    fn ask(
+        core: &mut Core,
+        plan: &PlanFile,
+        case: &Case,
+        count: usize,
+        about: About,
+        change: Option<PlanChange>,
+    ) -> Result<(), ApplyError> {
         let options: Vec<String> = ["a", "b"].iter().take(count).map(ToString::to_string).collect();
-        apply_ask(core, "web", "s-1", plan, case, "Which?", &options, 1, withdraw)
+        apply_ask(core, "web", "s-1", plan, case, "Which?", &options, 1, about, change)
     }
 
     #[test]
@@ -110,7 +152,8 @@ mod tests {
         ];
         for (row, (path, withdraw, status, kind)) in rows.into_iter().enumerate() {
             let (_dir, mut core, plan, case) = with_case(&row.to_string(), path)?;
-            ask(&mut core, &plan, &case, 2, withdraw).map_err(|e| format!("{e:?}"))?;
+            let change = withdraw.then_some(PlanChange::Withdraw);
+            ask(&mut core, &plan, &case, 2, About::View, change).map_err(|e| format!("{e:?}"))?;
             let events = core.events_after(0);
             assert_eq!(
                 State::from_events(events).status_in("web", "U-1"),
@@ -126,7 +169,7 @@ mod tests {
             let all = || events.iter().map(Recorded::event);
             let decision = all().find(|e| e.kind == "center_decision").and_then(|e| e.data.clone());
             let want = json!({"outcome": "ask", "question": "Which?", "options": ["a", "b"], "recommended": 1,
-                "withdraw_item": withdraw, "item_id": id, "case": case.kind.name()});
+                "withdraw_item": withdraw, "about": "view", "change": change, "item_id": id, "case": case.kind.name()});
             assert_eq!(decision, Some(want), "row {row}");
             let analysed = all().any(|e| e.kind == "stuck_analysis");
             assert_eq!(analysed, status == Stuck, "row {row}");
@@ -146,10 +189,49 @@ mod tests {
     }
 
     #[test]
+    fn each_about_and_each_change_gives_its_inbox_item() -> R {
+        use PlanChange::{Defer, Override, Withdraw};
+        let rows = [
+            ("view", None, 2, "view_question"),
+            ("stack", None, 2, "stack_choice"),
+            ("money", None, 2, "center_question"),
+            ("risk", None, 2, "center_question"),
+            ("security_loosening", None, 0, "security_loosening"),
+            ("view", Some(Withdraw), 0, "plan_item_change"),
+            ("money", Some(Defer), 0, "plan_item_change"),
+            ("view", Some(Override), 0, "plan_item_change"),
+        ];
+        for (row, (about, change, count, kind)) in rows.into_iter().enumerate() {
+            let (_dir, mut core, plan, case) = with_case(&format!("about-{row}"), &[InList, Running])?;
+            let options: Vec<String> = ["a", "b"].iter().take(count).map(ToString::to_string).collect();
+            let body = json!({"question": "Which?", "options": options, "recommended": 1,
+                "about": about, "change": change});
+            let text = format!("DECISION: ask\n{body}");
+            let reply = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, &text);
+            assert_eq!(reply, Reply::Done(Vec::new()), "row {row}");
+            let events = core.events_after(0);
+            let waiting = waiting_from_events(events);
+            let got = waiting.iter().map(|w| (w.kind.as_str(), w.waits_unit.as_deref()));
+            assert_eq!(got.collect::<Vec<_>>(), [(kind, Some("U-1"))], "row {row}");
+            let find = |name: &str| events.iter().map(Recorded::event).find(|e| e.kind == name);
+            let data = |name: &str| find(name).and_then(|e| e.data.clone()).ok_or("no record");
+            let decision = data("center_decision")?;
+            assert_eq!(decision["about"], json!(about), "row {row}");
+            assert_eq!(decision["change"], json!(change), "row {row}");
+            assert_eq!(data("inbox_item_added")?["options"], json!(options), "row {row}");
+            if change.is_some() {
+                let item = ask_item("i", "web", &plan, "U-1", "Which?", &options, 1, About::View, change);
+                assert_eq!(item.map(|i| i.plan_change), Ok(change), "row {row}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn bad_options_are_refused_and_nothing_is_recorded() -> R {
         let (_dir, mut core, plan, case) = with_case("bad", &[InList, Running])?;
         let before = core.events_after(0).len();
-        let refused = ask(&mut core, &plan, &case, 1, false);
+        let refused = ask(&mut core, &plan, &case, 1, About::View, None);
         assert_eq!(refused, Err(ApplyError::Refused("OptionCount".to_string())));
         assert_eq!(core.events_after(0).len(), before);
         Ok(())

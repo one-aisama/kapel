@@ -2,7 +2,9 @@
 
 use crate::MetricValue;
 use crate::branch::MainState;
-use crate::kind::{MAIN_STATE, PLAN_CHANGE, RELEASE, RUN_FINISHED, STATUS};
+use crate::kind::{
+    MAIN_STATE, PLAN_CHANGE, RUN_FINISHED, SNAPSHOT_GREEN, SNAPSHOT_RED, STATUS, VERSION_RELEASED, VERSION_RESTORED,
+};
 use crate::plan::PlanChange;
 use kapel_journal::Recorded;
 use kapel_model::{Role, RunOutcome, UnitStatus};
@@ -18,9 +20,9 @@ pub struct EventView {
     /// The new status, for status events only.
     pub status: Option<UnitStatus>,
     pub outcome: Option<RunOutcome>,
-    /// The main branch state, for main_state events only.
+    /// The main branch state, for snapshot_green, snapshot_red and main_state events only.
     pub main_state: Option<MainState>,
-    /// Whether the release failed, for release events with a known result only.
+    /// For release events only: false for version_released, true for version_restored (judged bad).
     pub release_failed: Option<bool>,
     /// Who made the event.
     pub role: Option<Role>,
@@ -35,18 +37,21 @@ impl From<&Recorded> for EventView {
             .then(|| e.data.as_ref()?.get("status").cloned())
             .flatten()
             .and_then(|v| serde_json::from_value(v).ok());
-        let main_state = (e.kind == MAIN_STATE)
-            .then(|| e.data.as_ref()?.get("state").cloned())
-            .flatten()
-            .and_then(|v| serde_json::from_value(v).ok());
-        let release_failed = (e.kind == RELEASE)
-            .then(|| e.data.as_ref()?.get("result")?.as_str().map(str::to_string))
-            .flatten()
-            .and_then(|r| match r.as_str() {
-                "ok" => Some(false),
-                "failed" => Some(true),
-                _ => None,
-            });
+        let main_state = match e.kind.as_str() {
+            SNAPSHOT_GREEN => Some(MainState::Green),
+            SNAPSHOT_RED => Some(MainState::Red),
+            MAIN_STATE => e
+                .data
+                .as_ref()
+                .and_then(|d| d.get("state").cloned())
+                .and_then(|v| serde_json::from_value(v).ok()),
+            _ => None,
+        };
+        let release_failed = match e.kind.as_str() {
+            VERSION_RELEASED => Some(false),
+            VERSION_RESTORED => Some(true),
+            _ => None,
+        };
         let plan = (e.kind == PLAN_CHANGE)
             .then(|| PlanChange::from_data(e.data.as_ref()?))
             .flatten();
@@ -394,6 +399,8 @@ mod tests {
             (2, "main_state", "red"),
             (3, "main_state", "unknown"),
             (4, "note", "green"),
+            (5, "snapshot_red", "green"),
+            (6, "snapshot_green", "red"),
         ] {
             let event: Event = serde_json::from_value(serde_json::json!({
                 "seq": seq, "kind": kind, "project": "kapel",
@@ -405,26 +412,21 @@ mod tests {
         let recorded = read_all(&path).unwrap().events;
         let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
         let states: Vec<_> = views.iter().map(|v| v.main_state).collect();
-        let want = [Some(Green), Some(Red), Some(Unknown), None];
+        let want = [Some(Green), Some(Red), Some(Unknown), None, Some(Red), Some(Green)];
         assert_eq!(states, want);
         let now = views[3].at_ms + 1;
-        assert_eq!(crate::green_share(&views, now), MetricValue::NotChecked);
+        assert_eq!(crate::green_share(&views[..4], now), MetricValue::NotChecked);
     }
 
     #[test]
-    fn view_reads_release_result_from_a_journal() {
+    fn view_reads_release_events_from_a_journal() {
         let dir = TmpDir::new("release");
         let path = dir.join("j.jsonl");
         let mut journal = Journal::open(&path).unwrap();
-        for (seq, kind, result) in [
-            (1, "release", "ok"),
-            (2, "release", "failed"),
-            (3, "release", "odd"),
-            (4, "note", "failed"),
-        ] {
+        for (seq, kind) in [(1, "version_released"), (2, "version_restored"), (3, "release")] {
             let event: Event = serde_json::from_value(serde_json::json!({
                 "seq": seq, "kind": kind, "project": "kapel",
-                "who": {"role": "program"}, "data": { "result": result },
+                "who": {"role": "program"}, "data": { "result": "failed" },
             }))
             .unwrap();
             journal.append(event).unwrap();
@@ -432,7 +434,7 @@ mod tests {
         let recorded = read_all(&path).unwrap().events;
         let views: Vec<EventView> = recorded.iter().map(EventView::from).collect();
         let got: Vec<_> = views.iter().map(|v| v.release_failed).collect();
-        assert_eq!(got, [Some(false), Some(true), None, None]);
+        assert_eq!(got, [Some(false), Some(true), None]);
     }
 
     #[test]

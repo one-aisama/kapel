@@ -1,5 +1,7 @@
 //! The command line of a Claude Code session: its flags and the local launch (R-005, R-013, R-057).
 
+use kapel_gate::reviewban::WRITE_TOOLS;
+use kapel_model::Role;
 use kapel_sessions::{Effort, SessionRecord};
 use std::path::Path;
 
@@ -40,6 +42,11 @@ pub(crate) fn claude_flags(record: &SessionRecord, extra: Vec<String>) -> Vec<St
     ]
     .map(String::from)
     .into();
+    if record.role == Role::Reviewer {
+        // The ban lives in the tool set of the session, not in the text of its task (R-057).
+        let banned = [&WRITE_TOOLS[..], &["MultiEdit"]].concat().join(",");
+        flags.extend(["--disallowedTools".to_string(), banned]);
+    }
     flags.extend(extra);
     flags
 }
@@ -47,15 +54,13 @@ pub(crate) fn claude_flags(record: &SessionRecord, extra: Vec<String>) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_model::Role;
     use kapel_sessions::{NewSession, Permissions, SystemRef};
 
-    #[test]
-    fn the_whole_list_enters_the_folder_and_ends_with_the_extra_words() -> Result<(), kapel_sessions::SessionError> {
+    fn record(role: Role) -> Result<SessionRecord, kapel_sessions::SessionError> {
         let session = NewSession {
             device: "local".into(),
             folder: "work/app".into(),
-            role: Role::Executor,
+            role,
             model: "model-a".into(),
             effort: Effort::High,
             permissions: Permissions::Default,
@@ -65,7 +70,12 @@ mod tests {
             name: "demo".into(),
             package_version: "3".into(),
         };
-        let record = SessionRecord::new(session, system, "1".into())?;
+        SessionRecord::new(session, system, "1".into())
+    }
+
+    #[test]
+    fn the_whole_list_enters_the_folder_and_ends_with_the_extra_words() -> Result<(), kapel_sessions::SessionError> {
+        let record = record(Role::Executor)?;
         let extra = vec!["--settings".to_string(), "{}".to_string()];
         let got = claude_args(&record, "claude", Path::new("work/app"), extra);
         let expected = [
@@ -92,6 +102,18 @@ mod tests {
             "{}",
         ];
         assert_eq!(got, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_reviewer_flags_ban_the_write_tools() -> Result<(), kapel_sessions::SessionError> {
+        let flags = claude_flags(&record(Role::Reviewer)?, vec!["--settings".into()]);
+        let ban = ["--disallowedTools", "Edit,Write,NotebookEdit,MultiEdit", "--settings"];
+        assert!(flags.ends_with(&ban.map(String::from)), "{flags:?}");
+        for role in [Role::Executor, Role::Center] {
+            let flags = claude_flags(&record(role)?, Vec::new());
+            assert!(!flags.iter().any(|flag| flag == "--disallowedTools"), "{flags:?}");
+        }
         Ok(())
     }
 }

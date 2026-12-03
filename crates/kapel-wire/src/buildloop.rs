@@ -1,6 +1,7 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
-use crate::gated::{end_run, gated, no_hand_in};
+use crate::counter::record_counter;
+use crate::gated::{end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
@@ -70,6 +71,11 @@ pub enum Signal {
     NoHandIn {
         unit: String,
     },
+    /// The owner's view is unclear to the run of a unit: the unit waits and the center is to ask (R-019).
+    Unclear {
+        unit: String,
+        question: String,
+    },
     /// The center decided that a running unit with no open run gets another run.
     Rework {
         unit: String,
@@ -106,6 +112,11 @@ pub enum StepOutcome {
     StartFailed {
         unit: String,
         reason: String,
+    },
+    /// No device can take the unit's run yet: it waits in the run list (R-068).
+    Waiting {
+        unit: String,
+        run: RunId,
     },
     Refused {
         unit: String,
@@ -164,8 +175,10 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated` and `NoHandIn` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `NoHandIn` and `Unclear` need one, `Rework` none.
     NotRunning(String),
+    /// The question of an unclear view of this unit is blank.
+    BlankQuestion(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
     /// The unit of a full run is not merged.
@@ -277,6 +290,9 @@ pub fn step(
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
         }
         Signal::NoHandIn { unit } => outcomes.push(core.batch(|core| no_hand_in(core, ctx.project, unit))?),
+        Signal::Unclear { unit, question } => {
+            outcomes.push(core.batch(|core| unclear(core, ctx.project, unit, &question))?);
+        }
         Signal::Rework { unit } => {
             refuse_archived(core, ctx.project)?;
             let events = core.events_after(0);
@@ -301,7 +317,7 @@ pub fn step(
             admitted,
             codemap_built,
         } => outcomes.extend(core.batch(|core| merge(core, ctx.project, &admitted, codemap_built))?),
-        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, ctx.project, &failed))?),
+        Signal::MergeFailed(failed) => outcomes.push(core.batch(|core| merge_failed(core, ctx, &failed))?),
         Signal::FullRun { unit, green } => {
             outcomes.extend(full_run(core, ctx, executor, reading, unit, green)?);
         }
@@ -374,12 +390,14 @@ fn keep_out_of_queue(core: &mut Core, project: &str, settled: StepOutcome) -> Re
 }
 
 /// Records the failed merge of a queued unit and makes it running, so that it can be reworked.
-fn merge_failed(core: &mut Core, project: &str, failed: &Failed) -> Result<StepOutcome, LoopError> {
+fn merge_failed(core: &mut Core, ctx: &LoopContext, failed: &Failed) -> Result<StepOutcome, LoopError> {
+    let project = ctx.project;
     let unit = failed.removed.unit.clone();
     if !is_queued(core.events_after(0), project, &unit) {
         return Err(LoopError::NotQueued(unit));
     }
     apply_merge_failure(core, project, failed, &starters(core.events_after(0), project))?;
+    record_counter(core, project, &unit, ctx.settings)?;
     if is_queued(core.events_after(0), project, &unit) {
         let proof = MoveProof {
             merged: false,
@@ -501,6 +519,7 @@ fn start(
     Ok(match start_line(core, project, executor, &unit)? {
         LineStart::Started(run) => StepOutcome::Started { unit, run },
         LineStart::Failed(reason) => StepOutcome::StartFailed { unit, reason },
+        LineStart::Waiting(run) => StepOutcome::Waiting { unit, run },
     })
 }
 
@@ -508,6 +527,8 @@ fn start(
 pub(crate) mod tests {
     use super::*;
     use crate::active::active_now;
+    use crate::centercase::{Case, CaseKind};
+    use crate::centerfacts::case_prompt;
     use crate::giveout::GiveOutInputs;
     use crate::linestart::{ExecutorStart, Rejected};
     use crate::status::status_event_in;
@@ -530,6 +551,7 @@ pub(crate) mod tests {
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use kapel_system::system::System;
+    use serde_json::json;
 
     pub(crate) const PLAN: &str = r#"
         wave = 1
@@ -911,12 +933,12 @@ pub(crate) mod tests {
             verdict: verdict.map_err(|e| format!("{e:?}"))?,
             tip,
         };
-        send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+        send(&mut core, worked.clone()).map_err(|e| format!("{e:?}"))?;
         let recorded = core.events_after(0).len();
         let early = send(&mut core, Signal::Rework { unit: "U-1".into() });
         assert!(matches!(early, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(core.events_after(0).len(), recorded);
-        let done = send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
+        let done = send(&mut core, failed.clone()).map_err(|e| format!("{e:?}"))?;
         assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
         let events = core.events_after(0);
         assert_eq!(
@@ -930,6 +952,23 @@ pub(crate) mod tests {
         let reworked = send(&mut core, rework).map_err(|e| format!("{e:?}"))?;
         let unit = "U-1".to_string();
         assert_eq!(reworked, [StepOutcome::Started { unit, run: RunId(2) }]);
+        send(&mut core, worked).map_err(|e| format!("{e:?}"))?;
+        send(&mut core, failed).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0);
+        let counted = events.iter().map(Recorded::event).filter(|e| e.kind == "unit_counter");
+        let counted: Vec<_> = counted.map(|e| (e.unit.as_deref(), e.data.clone())).collect();
+        let [first, second] = [1, 2].map(|n| json!({"failures": n, "action": "continue"}));
+        assert_eq!(
+            counted,
+            [(Some("U-1"), Some(first)), (Some("U-1"), Some(second.clone()))]
+        );
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::RolledBack,
+            seq: 1,
+        };
+        let facts = case_prompt(events, "demo", &plan, &case, &[], "/code");
+        assert!(facts.contains(&format!("unit_counter {second}\n")));
         Ok(())
     }
 

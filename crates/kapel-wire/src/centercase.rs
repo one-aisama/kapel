@@ -15,6 +15,7 @@ pub enum CaseKind {
     RolledBack,
     MergeBlocked,
     Answered,
+    Unclear,
 }
 
 impl CaseKind {
@@ -25,6 +26,7 @@ impl CaseKind {
             Self::RolledBack => "rolled_back",
             Self::MergeBlocked => "merge_blocked",
             Self::Answered => "answered",
+            Self::Unclear => "unclear",
         }
     }
 }
@@ -84,13 +86,20 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     let moved = latest(STATUS_KIND)?;
     match status {
         UnitStatus::Stuck => case(CaseKind::Stuck, moved),
-        UnitStatus::RolledBack => case(CaseKind::RolledBack, moved),
+        // The repair of a rolled-back unit with a fix is the new unit, not a case (R-079).
+        UnitStatus::RolledBack if latest("fix_unit_needed") < Some(moved) => case(CaseKind::RolledBack, moved),
         UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() => {
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
         UnitStatus::InMergeQueue => {
             let blocked = last_seq(events, |e| e.seq > moved && ours(e, "merge_blocked"))?;
             case(CaseKind::MergeBlocked, blocked)
+        }
+        UnitStatus::WaitsAnswer => {
+            let before = last_seq(events, |e| e.seq < moved && ours(e, STATUS_KIND))?;
+            let unclear = last_seq(events, |e| e.seq > before && ours(e, "executor_unclear"))?;
+            let decided = last_seq(events, |e| e.seq > unclear && ours(e, "center_decision"));
+            case(CaseKind::Unclear, unclear).filter(|_| decided.is_none())
         }
         _ => None,
     }
@@ -164,6 +173,8 @@ mod tests {
         let back = moves(&mut core, "U-2", &path)?;
         let want = [format!("U-2 rolled_back {back}"), format!("U-1 stuck {stuck}")];
         assert_eq!(cases(&core, "kapel")?, want);
+        note(&mut core, "fix_unit_needed", "kapel", "U-2", json!({"fix": "U-2-fix"}))?;
+        assert_eq!(cases(&core, "kapel")?, want[1..]);
         Ok(())
     }
 

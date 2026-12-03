@@ -58,7 +58,7 @@ pub fn apply_cut(
 }
 
 /// How many of the project's cuts in a row led to the unit.
-fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
+pub(crate) fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -> usize {
     let mut count = 0;
     // A cut is older than the cuts of its parts, so one pass from the newest event finds the line.
     let newest_first = events.iter().rev().map(Recorded::event);
@@ -77,6 +77,7 @@ fn cuts_in_a_row<'a>(events: &'a [Recorded], project: &str, mut unit: &'a str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::centeranswer::{Decision, parse_decision};
     use crate::centercase::CaseKind;
     use crate::centerplan::with_cuts;
     use crate::testdir::TestDir;
@@ -117,6 +118,7 @@ mod tests {
             files: vec!["a.rs".to_string()],
             size,
             check: "c".to_string(),
+            needs: None,
         };
         apply_cut(core, "web", "s-1", &view, &case, "r", &[part.clone(), part])
     }
@@ -137,6 +139,33 @@ mod tests {
         let want = [("removed", "U-1"), ("added", "U-1-1"), ("added", "U-1-2")]
             .map(|(change, item)| json!({"change": change, "item": item, "parent": ["P"]}));
         assert_eq!(changes, want);
+        Ok(())
+    }
+
+    #[test]
+    fn the_needs_of_an_answered_cut_reach_the_units_also_after_replay() -> R {
+        let (dir, mut core, plan) = journal("needs")?;
+        let text = concat!(
+            "DECISION: cut\n",
+            r#"{"reason":"r","parts":[{"title":"a","what":"w","files":["a.rs"],"size":1,"check":"c","#,
+            r#""needs":"{\"os\":\"windows\"}"},"#,
+            r#"{"title":"b","what":"w","files":["b.rs"],"size":1,"check":"c"}]}"#
+        );
+        let Decision::Cut { reason, parts } = parse_decision(text)? else {
+            return Err("not a cut".into());
+        };
+        let (unit, kind) = ("U-1".to_string(), CaseKind::Stuck);
+        let case = Case { unit, kind, seq: 1 };
+        apply_cut(&mut core, "web", "s-1", &plan, &case, &reason, &parts).map_err(|e| format!("{e:?}"))?;
+        let want = [Some(r#"{"os":"windows"}"#), None];
+        let needs = |core: &Core| {
+            let view = with_cuts(&plan, core.events_after(0), "web");
+            view.units.into_iter().map(|u| u.needs).collect::<Vec<_>>()
+        };
+        assert_eq!(needs(&core), want.map(|n| n.map(str::to_string)));
+        drop(core);
+        let replayed = Core::open(&dir.join("j.jsonl"))?;
+        assert_eq!(needs(&replayed), want.map(|n| n.map(str::to_string)));
         Ok(())
     }
 

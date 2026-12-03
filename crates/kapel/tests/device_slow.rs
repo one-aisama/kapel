@@ -149,7 +149,8 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     while started.elapsed() < Duration::from_secs(4) {
         turn(&mut core, &mut driver);
     }
-    assert_eq!(calls(&dir.0, "ssh-a"), ["load", "probe"]);
+    // The device in the pool is asked for its load, a sign of life and the check of its card (R-062).
+    assert_eq!(calls(&dir.0, "ssh-a"), ["load", "probe", "probe"]);
     assert_eq!(calls(&dir.0, "ssh-b"), ["probe"]);
     assert!(!loads.snapshot().contains_key("dev-a"));
     assert!(kinds(&core, before, "dev-a").is_empty() && kinds(&core, before, "dev-b").is_empty());

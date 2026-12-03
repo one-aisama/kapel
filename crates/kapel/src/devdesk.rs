@@ -6,6 +6,7 @@ use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
 use crate::placer::{Offer, Placer, avoided};
+use crate::poolcheck::PoolChecks;
 use crate::runmirror::RunMirror;
 use crate::runorder::{next_waiting, rule_from_settings};
 use crate::runplace::{Decision, first_to_start};
@@ -43,6 +44,7 @@ pub struct DeviceDesk {
     measured: MeasuredLoads,
     alive: Box<dyn Alive + Send>,
     recheck: Option<(Box<dyn Recheck + Send>, Returns)>,
+    pool_check: Option<PoolChecks>,
     project: String,
     sessions: Option<String>,
     placer: Option<Placer>,
@@ -71,6 +73,7 @@ impl DeviceDesk {
             measured: MeasuredLoads::default(),
             alive,
             recheck: None,
+            pool_check: None,
             project: project.to_owned(),
             sessions: None,
             placer: None,
@@ -101,6 +104,12 @@ impl DeviceDesk {
         self
     }
 
+    /// R-062: every tick checks the due devices of the pool again; one that fails the check leaves the pool.
+    pub fn with_pool_check(mut self, check: Box<dyn Recheck + Send>) -> Self {
+        self.pool_check = Some(PoolChecks::new(check));
+        self
+    }
+
     /// R-063, R-067: every tick offers the devices to the placer; while none can take a new line, the line waits.
     pub fn with_placer(mut self, placer: Placer) -> Self {
         self.placer = Some(placer);
@@ -121,6 +130,12 @@ impl DeviceDesk {
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
         self.take_back(core, &vanished)?;
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
+        if let Some(checks) = &mut self.pool_check {
+            let every = setting(settings, "device_check_secs");
+            if checks.tick(core, &self.pool.pool, now, every)? {
+                self.rebuild_pool(core);
+            }
+        }
         if let Some((meter, beat)) = &mut self.meter {
             let every = setting(settings, "device_load_secs");
             beat.tick(&self.pool.pool, meter.as_mut(), &mut self.loads, now, every);

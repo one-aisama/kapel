@@ -2,7 +2,9 @@
 
 use crate::active::{ActiveKind, record_active_started};
 use crate::buildloop::SubcenterAsk;
-use crate::runevents::{next_run_id, record_run_finished, record_run_queued, record_run_started};
+use crate::runevents::{
+    next_run_id, record_run_finished, record_run_queued_with, record_run_refused, record_run_started,
+};
 use crate::session::record_created_for;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
@@ -10,7 +12,7 @@ use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Requirements, RunId, RunKind};
 use kapel_sessions::{NewEvent, Scope, SessionRecord};
 
 /// The executor session that was launched and the device it runs on.
@@ -29,10 +31,20 @@ pub struct Rejected {
 
 /// Launches the executor session of a unit; the error is the reason it did not start.
 pub trait Executor {
+    /// The kind and requirements of the unit's run; the error is why the run is refused (R-065, R-069).
+    fn needs(&self, _unit: &str) -> Result<(RunKind, Requirements), String> {
+        Ok((RunKind::Short, Requirements::default()))
+    }
+
     /// Every check that can refuse the start, run before anything is launched; `Some` is the starting session.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn admit(&mut self, _unit: &str, _events: &[Recorded]) -> Result<Option<String>, Rejected> {
         Ok(None)
+    }
+
+    /// Whether no device can take the unit's run now, so it waits in the run list (R-067, R-068).
+    fn must_wait(&mut self, _unit: &str) -> bool {
+        false
     }
 
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String>;
@@ -71,6 +83,8 @@ pub trait Executor {
 pub enum LineStart {
     Started(RunId),
     Failed(String),
+    /// The run is only queued: nothing is admitted or launched (R-068).
+    Waiting(RunId),
 }
 
 /// Why a line was not started or its start was not fully recorded.
@@ -94,40 +108,107 @@ impl From<CoreError> for StartLineError {
     }
 }
 
-/// Starts the line of a running unit and refuses any other one (R-091). A started line is recorded as active with its
+/// Starts the line of a running unit and refuses any other one (R-091). A run whose requirements are refused is only
+/// recorded as refused and leaves the unit stuck (R-069). A started line is recorded as active with its
 /// starting session (R-016); a failed start finishes the run with no result and leaves the unit stuck. A start that is
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
-/// and what a failed or refused start writes, is each one all-or-nothing batch (R-099).
+/// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait is only
+/// queued and its unit stays running; `start_waiting` launches it later (R-068).
 pub fn start_line(
     core: &mut Core,
     project: &str,
     executor: &mut dyn Executor,
     unit: &str,
 ) -> Result<LineStart, StartLineError> {
+    require_running(core, project, unit)?;
+    let (run_kind, needs) = match executor.needs(unit) {
+        Ok(needs) => needs,
+        Err(reason) => {
+            let run = next_run_id(core.events_after(0));
+            return Ok(core.batch(|core| {
+                record_run_refused(core, project, run, unit, &reason)?;
+                leave_stuck(core, project, unit, reason)
+            })?);
+        }
+    };
+    if executor.must_wait(unit) {
+        let run = next_run_id(core.events_after(0));
+        record_run_queued_with(core, project, run, unit, run_kind, &needs)?;
+        return Ok(LineStart::Waiting(run));
+    }
+    let starter = match admit(core, executor, unit) {
+        Ok(starter) => starter,
+        Err(rejected) => return refuse(core, project, unit, None, rejected),
+    };
+    let run = next_run_id(core.events_after(0));
+    record_run_queued_with(core, project, run, unit, run_kind, &needs)?;
+    launch(core, project, executor, unit, run, starter)
+}
+
+/// Launches a run that `start_line` left waiting; a refusal or failure ends it with no result and leaves the unit
+/// stuck (R-068).
+pub fn start_waiting(
+    core: &mut Core,
+    project: &str,
+    executor: &mut dyn Executor,
+    unit: &str,
+    run: RunId,
+) -> Result<LineStart, StartLineError> {
+    require_running(core, project, unit)?;
+    match admit(core, executor, unit) {
+        Ok(starter) => launch(core, project, executor, unit, run, starter),
+        Err(rejected) => refuse(core, project, unit, Some(run), rejected),
+    }
+}
+
+fn require_running(core: &Core, project: &str, unit: &str) -> Result<(), StartLineError> {
     if State::from_events(core.events_after(0)).status_in(project, unit) != Some(UnitStatus::Running) {
         return Err(StartLineError::NotRunning(unit.to_string()));
     }
-    let admitted = match executor.admit(unit, core.events_after(0)) {
+    Ok(())
+}
+
+/// The executor's admission; a blank starting session is refused too.
+#[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+fn admit(core: &Core, executor: &mut dyn Executor, unit: &str) -> Result<Option<String>, Rejected> {
+    match executor.admit(unit, core.events_after(0)) {
         Ok(Some(by)) if by.trim().is_empty() => Err(Rejected {
             reason: "an active item needs the session that started it".into(),
             event: None,
         }),
         other => other,
-    };
-    let starter = match admitted {
-        Ok(starter) => starter,
-        Err(Rejected { reason, event }) => {
-            return Ok(core.batch(|core| {
-                if let Some(event) = event {
-                    let event = event.into_event(core.next_seq()?);
-                    core.append(event)?;
-                }
-                leave_stuck(core, project, unit, reason)
-            })?);
+    }
+}
+
+/// Records a start that was not admitted; a run that was already queued ends with no result.
+fn refuse(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    queued: Option<RunId>,
+    Rejected { reason, event }: Rejected,
+) -> Result<LineStart, StartLineError> {
+    Ok(core.batch(|core| {
+        if let Some(event) = event {
+            let event = event.into_event(core.next_seq()?);
+            core.append(event)?;
         }
-    };
-    let run = next_run_id(core.events_after(0));
-    record_run_queued(core, project, run, unit)?;
+        if let Some(run) = queued {
+            record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
+        }
+        leave_stuck(core, project, unit, reason)
+    })?)
+}
+
+/// Starts the queued and admitted run and records how it went.
+fn launch(
+    core: &mut Core,
+    project: &str,
+    executor: &mut dyn Executor,
+    unit: &str,
+    run: RunId,
+    starter: Option<String>,
+) -> Result<LineStart, StartLineError> {
     match executor.start(unit) {
         Ok(ExecutorStart { session, device }) => {
             let own = session.started_by.as_deref().filter(|by| !by.trim().is_empty());
@@ -278,6 +359,31 @@ mod tests {
             assert_eq!((line.kind, line.id.as_str()), (ActiveKind::Line, "1"));
             assert_eq!((line.unit.as_deref(), line.started_by.as_str()), (Some("U-1"), want));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_run_is_only_queued_and_later_started_under_its_number() -> R {
+        struct Busy;
+        impl Executor for Busy {
+            fn must_wait(&mut self, _unit: &str) -> bool {
+                true
+            }
+            fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+                Ok(started(Some("S-1")))
+            }
+        }
+        let (_dir, mut core, result, kinds) = run("waiting", &mut Busy)?;
+        assert_eq!(result, LineStart::Waiting(RunId(1)));
+        assert_eq!(kinds, ["run_queued"]);
+        let status = State::from_events(core.events_after(0)).status_in("p", "U-1");
+        assert_eq!(status, Some(UnitStatus::Running));
+        let later = start_waiting(&mut core, "p", &mut Busy, "U-1", RunId(1)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(later, LineStart::Started(RunId(1)));
+        assert_eq!(
+            open_run(core.events_after(0), "p", "U-1"),
+            Some((RunId(1), "dev-a".into()))
+        );
         Ok(())
     }
 
