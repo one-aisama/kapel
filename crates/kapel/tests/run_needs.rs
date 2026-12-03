@@ -39,8 +39,8 @@ unit = [
 ]
 "#;
 
-/// A stand-in ssh answering like a Windows device: it runs git here, takes the upload of a launcher and
-/// keeps the launched session open.
+/// A stand-in ssh answering like a Windows device: it runs git here, writes and removes files, takes the
+/// upload of a launcher and keeps the launched session open.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in
@@ -51,6 +51,8 @@ powershell*NumberOfLogicalProcessors*) echo cores=4; echo cpu_model=cpu-y;;
 powershell*claude_version=*) echo claude_version=2.1.0;;
 powershell*program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 powershell*WriteAllText*) exec cat >/dev/null;;
+powershell*'::Create('*) file=${last#*"Create('"}; cat > "${file%%\'*}";;
+powershell*Remove-Item*) file=${last#*"-LiteralPath '"}; rm -f "${file%%\'*}";;
 'set '*'&& git '*) LC_ALL=C exec sh -c "git ${last##*&& git }";;
 *.cmd\") exec cat >/dev/null;;
 *) exit 1;;
