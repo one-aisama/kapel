@@ -20829,3 +20829,15 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/
 size = 90
 check = "cargo test -p kapel"
 what = """R-077, R-133. The kapel program gets a hidden subcommand 'gate-runner <request path>' that calls the runner of kapel-runs winrunner and exits 0 only when it wrote a result. Where the core builds the sandbox of its gates (serve and the jobs it hands it to), on Windows fill Sandbox.windows from the table windows_gate of the local config, with the own executable and 'gate-runner' as the runner; an invalid table is a named start error, a missing one leaves None (every gate step then has no result). Linux is unchanged. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh clippy -p kapel --all-targets -- -D warnings'. Tests on all systems: the subcommand is parsed; the settings are read into the sandbox."""
+
+# ---------- units added by a sub-center for item P-055: SC-94: gap noted while building U-1631
+
+[[unit]]
+id = "U-1850"
+item = "P-055"
+title = "serve with a pinned device also builds from the journal plan"
+deps = ["U-1631"]
+files = ["crates/kapel/src/remoteserve.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-031: the plan has no separate source of state. remoteserve.rs (remote_driver) still calls load_project, so kapel serve with a pinned device fails when the plan file is gone. Use the same fallback to the plan rebuilt from the journal as serve.rs build_with does. Test it without a real device (the existing tests of remoteserve.rs show how)."""
