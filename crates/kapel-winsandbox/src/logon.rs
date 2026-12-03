@@ -33,7 +33,7 @@ pub struct Logon<'a> {
     pub password: &'a Password,
     /// The whole command line, quoted as `cmdline::command_line` does it.
     pub command_line: &'a str,
-    /// The whole environment, pairs of name and value.
+    /// The whole environment, pairs of name and value; Windows refuses this start with an empty one.
     pub environment: &'a [(&'a str, &'a str)],
     /// The working folder.
     pub folder: &'a Path,
@@ -151,7 +151,7 @@ mod tests {
             user: "kapel-no-such-user",
             password: &Password::of_test(secret),
             command_line: "cmd.exe /d /c exit 0",
-            environment: &[],
+            environment: &[("SystemRoot", r"C:\Windows")],
             folder: &std::env::temp_dir(),
         };
         let error = start(&logon).err().unwrap();
