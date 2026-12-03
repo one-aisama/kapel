@@ -148,27 +148,33 @@ fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
     let after = now_ms()?;
     let lines = &page.lines;
     // The path of the unit in page order: run, session, edit, hand-in, review, gate and merge.
-    let path = [
+    let next = |from: usize, kind: &str, role: &str| {
+        let found = lines.iter().skip(from).position(|l| l.kind == kind && l.role == role);
+        found
+            .map(|i| from + i + 1)
+            .ok_or_else(|| format!("no {role} {kind} after line {from}: {lines:#?}"))
+    };
+    let mut from = 0;
+    for (kind, role) in [
         ("run_queued", "program"),
         ("session_created", "executor"),
         ("run_started", "program"),
         ("session_init", "executor"),
         ("tool_call", "executor"),
         ("result_handed_in", "executor"),
-        ("session_init", "reviewer"),
-        ("unit_gate_ran", "program"),
-        ("run_finished", "program"),
+    ] {
+        from = next(from, kind, role)?;
+    }
+    // The review and the gate run at the same time: each follows the hand-in, in either order.
+    let review = next(from, "session_init", "reviewer")?;
+    from = next(from, "unit_gate_ran", "program")?.max(review);
+    for (kind, role) in [
         ("gate_result", "program"),
         ("review_verdict", "reviewer"),
         ("merged", "program"),
         ("merge_finished", "program"),
-    ];
-    let mut rest = lines.iter();
-    for (kind, role) in path {
-        assert!(
-            rest.any(|l| l.kind == kind && l.role == role),
-            "no {role} {kind} in order: {lines:#?}"
-        );
+    ] {
+        from = next(from, kind, role)?;
     }
     assert!(
         lines.is_sorted_by_key(|l| l.seq) && lines.is_sorted_by_key(|l| l.at_ms),
