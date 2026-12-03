@@ -400,6 +400,7 @@
 | `crates/kapel-winsandbox/src/desktop.rs` | The private desktop of a step: a new desktop with its own access list, closed on drop (R-077, R-133). |
 | `crates/kapel-winsandbox/src/job.rs` | The Job Object of a step: closing it kills every process in it, and no process can break away (R-077, R-133). |
 | `crates/kapel-winsandbox/src/lib.rs` | Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133). |
+| `crates/kapel-winsandbox/src/secret.rs` | The password of the sandbox account: decrypted by Windows data protection, held only in memory (R-077, R-133). |
 | `crates/kapel-winsandbox/src/sid.rs` | Windows security identifiers: owned, made from text or read from the process token, and written back as text. |
 | `crates/kapel-winsandbox/src/spawn.rs` | The start of a process under a restricted token in a job, and the wait for its end (R-077, R-133). |
 | `crates/kapel-winsandbox/src/token.rs` | The write-restricted token of a step: made from the token of this process, with its own default DACL (R-077, R-133). |
