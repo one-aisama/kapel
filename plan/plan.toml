@@ -19197,7 +19197,7 @@ what = """R-011, R-136: a session changes a system by writing its whole new cont
 id = "U-1695"
 item = "P-049"
 title = "kapel-system: the rewrite steps cover changed hooks"
-deps = ["U-1694"]
+deps = ["U-1724"]
 files = ["crates/kapel-system/src/authored.rs"]
 size = 50
 check = "cargo test -p kapel-system"
@@ -19482,3 +19482,25 @@ files = ["crates/kapel-wire/src/systemgift.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-005, R-002. Complete systemgift.rs: the hooks of the role variant (enabled, non-blank body) mapped to SessionHook (moment -> event, action -> matcher, body -> command) and the subagent roles (utilities whose location starts with agents/) for executor and center sessions only. Add their tests. Draft: branch unit/U-1577 (`git show unit/U-1577:crates/kapel-wire/src/systemgift.rs`); take only what is missing."""
+
+# ---------- cut of U-1694 by the center: SC-88: over the size limit (167 added lines, limit 150). U-1694 dropped; its draft is on unit/U-1694.
+
+[[unit]]
+id = "U-1723"
+item = "P-049"
+title = "kapel-system: rewrite steps for logic, template and steps, with the refusals"
+deps = ["U-1526"]
+files = ["crates/kapel-system/src/authored.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-011, R-136: a session changes a system by writing its whole new content. New module authored.rs: `pub fn steps(was, became) -> Result<Vec<Step>, DiffError>` with `enum Step { Edit(Edit) }` and DiffError { OtherName, ChangedDocs, ChangedHooks, ChangedElements, ChangedParts } with Display in words. In this part only logic, plan template and steps give edits (SetLogic, SetPlanTemplate, SetSteps); another name, changed docs, hooks, package elements and changed rules, utilities, watchers or counters are refused; the order of kept items and the package version of `became` are not a change. Tests: one rewrite applied with edit::apply; order and version give no step; the refusals. Keep the test helpers minimal: build the sample system from a serde_json value if shorter. Draft: the dropped unit's code is on branch unit/U-1694 (`git show unit/U-1694:crates/kapel-system/src/authored.rs`); take only this part."""
+
+[[unit]]
+id = "U-1724"
+item = "P-049"
+title = "kapel-system: rewrite steps for changed rules, utilities, watchers and counters"
+deps = ["U-1723"]
+files = ["crates/kapel-system/src/authored.rs"]
+size = 60
+check = "cargo test -p kapel-system"
+what = """R-011, R-136. In authored.rs changed rules, utilities, watchers and counters are no longer refused (remove DiffError::ChangedParts): they give Edit::RemovePart and Edit::PutPart (new or different), removals first and puts last, so an id may move between sections. Test: add, change, remove and move between sections, applied with edit::apply. Draft: branch unit/U-1694 (`git show unit/U-1694:crates/kapel-system/src/authored.rs`); take only this part."""
