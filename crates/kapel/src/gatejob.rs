@@ -3,11 +3,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
 use kapel_gate::steps::Gate;
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::{GateRun, Limiter, Step, run_gate_cancellable};
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
@@ -90,6 +91,23 @@ pub fn spawn_gate(
     project: String,
     cancel: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
+    spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, None)
+}
+
+/// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
+/// just before it starts (R-104). The channel closes when the gate thread ends.
+#[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
+pub fn spawn_gate_telling(
+    repo: PathBuf,
+    units: PathBuf,
+    unit: String,
+    commit: String,
+    steps: Vec<Step>,
+    limiter: Limiter,
+    project: String,
+    cancel: Arc<AtomicBool>,
+    started: Option<Sender<String>>,
+) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -107,7 +125,8 @@ pub fn spawn_gate(
             project: Some(project),
             ..Sandbox::default()
         };
-        let run = run_gate_cancellable(&folder, &steps, &limiter, &sandbox, Some(&cancel));
+        let (cancel, started) = (Some(&*cancel), started.as_ref());
+        let run = run_gate_telling(&folder, &steps, &limiter, &sandbox, cancel, started);
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));
         run
