@@ -771,6 +771,7 @@ dependencies = [
  "kapel-env",
  "kapel-gate",
  "kapel-journal",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-plan",
