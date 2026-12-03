@@ -21,6 +21,8 @@ const LABELS: [&str; 5] = [
 const ADDRESS: usize = 1;
 /// The position of the check row, after the fields.
 const CHECK: usize = LABELS.len();
+/// The position of the connect row, shown only after a check.
+const CONNECT: usize = CHECK + 1;
 /// The position of the SSH key, which starts with the default path.
 const KEY: usize = 3;
 const KEY_DEFAULT: &str = "~/.ssh/id_ed25519";
@@ -85,6 +87,17 @@ fn found_rows(check: &DeviceCheck) -> Vec<Row> {
     rows
 }
 
+/// Connects the checked device and leaves the form; a refusal keeps the form.
+fn connect(app: &mut App) {
+    if app.source.connect_device(&app.pages.device_form.draft()).is_err() {
+        app.say(t("connect.connect_refused"));
+        return;
+    }
+    app.pages.device_form = DeviceForm::default();
+    app.back();
+    app.say(t("connect.connected"));
+}
+
 /// The page.
 pub struct DeviceNew;
 
@@ -107,7 +120,11 @@ impl PageImpl for DeviceNew {
         rows.push(item(vec![cs(t("connect.check"), theme::bold())]));
         rows.push(blank());
         match &app.pages.device_form.checked {
-            Some(check) => rows.extend(found_rows(check)),
+            Some(check) => {
+                rows.extend(found_rows(check));
+                rows.push(blank());
+                rows.push(item(vec![cs(t("connect.connect"), theme::bold())]));
+            }
             None => rows.push(text(t("connect.check_hint"))),
         }
         let hints = if win.sel < CHECK {
@@ -132,6 +149,9 @@ impl PageImpl for DeviceNew {
     }
 
     fn enter(&self, app: &mut App, win: &Win) {
+        if win.sel == CONNECT && app.pages.device_form.checked.is_some() {
+            connect(app);
+        }
         if win.sel != CHECK {
             return;
         }
@@ -236,6 +256,40 @@ mod tests {
             assert!(frame.contains(text), "{text}");
         }
         assert!(!frame.contains(&t("connect.check_hint")));
+    }
+
+    fn names(app: &App) -> Vec<String> {
+        app.source.devices().into_iter().map(|d| d.name).collect()
+    }
+
+    #[test]
+    fn there_is_no_connect_before_the_check() {
+        let mut app = form();
+        let before = names(&app);
+        assert!(!render_text(&mut app, 160, 48).contains(&t("connect.connect")));
+        assert!(!click(&mut app, Hit::Row(CONNECT)));
+        if let Some(win) = app.win().cloned() {
+            DeviceNew.enter(&mut app, &Win { sel: CONNECT, ..win });
+        }
+        assert_eq!(names(&app), before);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::DeviceNew));
+    }
+
+    #[test]
+    fn connect_adds_the_device_and_goes_back() {
+        let mut app = sample_app();
+        app.go(Page::Connect);
+        app.open(Page::DeviceNew);
+        typed(&mut app, "build-box");
+        render_text(&mut app, 160, 48);
+        assert!(click(&mut app, Hit::Row(CHECK)));
+        render_text(&mut app, 160, 48);
+        assert!(click(&mut app, Hit::Row(CONNECT)));
+        assert_eq!(names(&app).last().map(String::as_str), Some("build-box"));
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Connect));
+        assert!(app.pages.device_form.fields.is_empty());
+        assert!(app.pages.device_form.checked.is_none());
+        assert_eq!(app.toast, Some(t("connect.connected")));
     }
 
     #[test]
