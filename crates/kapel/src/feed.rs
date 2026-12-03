@@ -159,6 +159,7 @@ impl LocalFeed {
             });
             match executor_turn(read, self.nudged.contains(number)) {
                 TurnEnd::HandIn(commit) => {
+                    crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
                     self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
                     let (session, unit) = (number.clone(), unit.clone());
                     signals.push(Signal::HandedIn { session, unit, commit });
