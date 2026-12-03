@@ -29,7 +29,8 @@ wave = 1
 item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }, { id = "P-2", title = "u", parent = ["R-001"], wave = 1 }]
 "#;
 
-/// The center composes P-1 when its prompt holds the parent's text and asks about P-2; an executor does nothing.
+/// The center, only in its own folder, composes P-1 when its prompt holds the parent's text and asks about P-2;
+/// an executor does nothing.
 const CLAUDE: &str = r#"#!/bin/sh
 model="$*"
 while read -r line; do
@@ -37,9 +38,9 @@ while read -r line; do
     answer=done
     case "$model" in
         *c1*)
-            case "$line" in
-                *'Plan item P-2'*) answer='DECISION: ask\n{\"question\":\"which?\",\"options\":[\"a\",\"b\"],\"recommended\":0,\"about\":\"view\"}' ;;
-                *'Parent R-001'*'a thing'*) answer='DECISION: compose\n{\"units\":[{\"title\":\"t\",\"what\":\"w\",\"files\":[\"b.txt\"],\"size\":10,\"check\":\"test -f b.txt\"}]}' ;;
+            case "$PWD $line" in
+                */units/center-*'Plan item P-2'*) answer='DECISION: ask\n{\"question\":\"which?\",\"options\":[\"a\",\"b\"],\"recommended\":0,\"about\":\"view\"}' ;;
+                */units/center-*'Parent R-001'*'a thing'*) answer='DECISION: compose\n{\"units\":[{\"title\":\"t\",\"what\":\"w\",\"files\":[\"b.txt\"],\"size\":10,\"check\":\"test -f b.txt\"}]}' ;;
             esac ;;
     esac
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","capabilities":[]}'
@@ -134,18 +135,5 @@ fn an_item_without_units_is_composed_and_its_unit_given_out() -> R {
             .any(|e| e.kind == STATUS_KIND && e.unit.as_deref() == Some("P-2")),
         "{kinds:#?}"
     );
-    // The sessions of the center desk: sub-centers have the role "center" too (R-016).
-    let created = events.iter().filter(|e| e.kind == "session_created");
-    let centers = created.filter(|e| e.who.session.as_ref().is_some_and(|s| s.starts_with("center-")));
-    let own: Vec<bool> = centers
-        .filter_map(|e| e.data.as_ref())
-        .map(|d| {
-            let folder = d["folder"].as_str().map(Path::new);
-            folder
-                .zip(d["number"].as_str())
-                .is_some_and(|(folder, number)| folder.ends_with(number))
-        })
-        .collect();
-    assert_eq!(own, [true, true], "{kinds:#?}");
     Ok(())
 }
