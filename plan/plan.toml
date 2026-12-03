@@ -16826,7 +16826,7 @@ what = """A creation session also starts when the new project's primary device i
 id = "U-1469"
 item = "P-037"
 title = "Creation session on an ssh windows device"
-deps = ["U-1468"]
+deps = ["U-1481"]
 files = ["crates/kapel/src/pagescreationssh.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -16943,3 +16943,25 @@ files = ["crates/kapel/src/serve.rs", "crates/kapel/tests/serve_fleet.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-062, R-063, R-067. The end-to-end device tests assemble the desk themselves, so nothing runs the desk that kapel serve --project opens without --device (its sign of life, its meter and its recheck). serve.rs: move that opening (desk_alive and with_device_desk with the session device local) into `pub fn with_local_desk(core, driver, name, config_text) -> Result<Driver, String>` that local_driver calls; behaviour unchanged. New Linux test crates/kapel/tests/serve_fleet.rs in the style of tests/device_retry.rs (stand-in ssh that exits 255 while its marker file exists, one connected ssh device, small device_probe_secs and device_silent_secs): serve::build_driver, device_confirmed recorded by hand for local, then with_local_desk; over driver turns the marker makes the journal hold device_vanished of the ssh device, and after the marker is removed device_added and then device_confirmed of it follow; `local` never vanishes. Deadline on every wait, no real agent session; assert nothing about the real load of the machine."""
+
+# ---------- cut of U-1468 by the center: SC-74e: over size (168 lines). U-1468 dropped; its draft is on unit/U-1468.
+
+[[unit]]
+id = "U-1480"
+item = "P-037"
+title = "Launch of an ssh creation session is built"
+deps = ["U-1467", "U-1461"]
+files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """First part of the creation session on an ssh linux device (R-142, R-005). Split pagescreation.rs so the start of the center session is shared (center_start) and the local checks stay local, and so launching on the host and recording (close it when it cannot be recorded) is a shared function launch_recorded used by the local launch. In a new module pagescreationssh.rs a function builds, without launching, the Launching of the creation session on an ssh device of a given system: refuse a windows device and an empty folder, refuse when the folder is not an existing folder on the device (bounded check through pagessshfolders, nothing ssh printed in the reason), then started.launch for that system with center_rules, claudeargs::claude_flags and remotelaunch::linux_launch in the folder. Keep the test short: with a stand-in ssh that runs its last argument in the local sh, the built program and args name the folder, a missing folder and a windows device are refused. Nothing in pageslive.rs yet. Draft: the dropped unit's code is on branch unit/U-1468 (`git show unit/U-1468:<path>`); take only this part and shorten its test."""
+
+[[unit]]
+id = "U-1481"
+item = "P-037"
+title = "Pages start the creation session on an ssh device"
+deps = ["U-1480"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/pagescreationssh.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Second part of the creation session on an ssh linux device (R-142, R-005). HostLive::start_creation_session (pageslive.rs) picks the ssh start for a primary device that is an ssh device of the local config (system from the device card, linux when there is none): build it with the function of pagescreationssh.rs and launch it with launch_recorded; every other non-local device is refused by the local start. Test in the test module of pagescreationssh.rs: through HostLive, with a stand-in ssh that runs its last argument in the local sh and a stand-in claude that notes its folder and prompt, the session runs in the folder with the creation prompt and is recorded with the device; an unknown device is refused. Draft: the dropped unit's code and its test are on branch unit/U-1468 (`git show unit/U-1468:<path>`); take only this part."""
