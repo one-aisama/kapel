@@ -36,12 +36,16 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 "#;
 
 /// A stand-in ssh: notes each call in `.calls` beside itself, waits for the file `release`, then answers like
-/// an idle Linux device.
+/// an idle Linux device. It gives up with an error after about 30 s, so a turn that waits for it ends and fails.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in *loadavg*) echo load;; *) echo probe;; esac >> "$0.calls"
 dir=${0%/*}
-while [ -d "$dir" ] && [ ! -e "$dir/release" ]; do sleep 0.05; done
+n=0
+while [ -d "$dir" ] && [ ! -e "$dir/release" ]; do
+n=$((n + 1)); [ "$n" -le 600 ] || exit 1
+sleep 0.05
+done
 case "$last" in
 *loadavg*) printf 'MemTotal: 8388608 kB\nMemAvailable: 8388608 kB\n0.00 0.00 0.00 1/100 123\n';;
 *os_version*) echo os=linux; echo os_version=6.1;;
