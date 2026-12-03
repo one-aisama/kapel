@@ -108,7 +108,8 @@ fn check_flagged(
     version: Option<u32>,
     waited: &AtomicBool,
 ) -> Result<Checked, MergeRunError> {
-    let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit);
+    let map = ask.code_map.as_deref();
+    let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit, map);
     let checked = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
         Err(error @ (MergeRunError::BadName(_) | MergeRunError::FolderExists)) => return Err(error),
@@ -374,11 +375,11 @@ pub(crate) mod tests {
 
         /// Merges `U-1` in the folder `merge` with one step that needs both sides of the merge.
         pub(crate) fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
-            self.merge_running("test -f unit.rs && test -f shared", timeout_secs)
+            self.merge_running("test -f unit.rs && test -f shared", timeout_secs, None)
         }
 
         /// [`Temp::merge`] with the step `run`.
-        fn merge_running(&self, run: &str, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
+        fn merge_running(&self, run: &str, secs: u64, map: Option<&str>) -> Result<Ran, Box<dyn Error>> {
             let ask = MergeAsk {
                 project: "demo".to_owned(),
                 repo: self.0.join("repo"),
@@ -387,13 +388,13 @@ pub(crate) mod tests {
                 env_version: "1".to_owned(),
                 unit: "U-1".to_owned(),
                 change: self.git(&["rev-parse", "unit/U-1"])?,
-                code_map: None,
+                code_map: map.map(PathBuf::from),
             };
             let step = Step {
                 name: "both".to_owned(),
                 run: run.to_owned(),
                 heavy: false,
-                timeout_secs,
+                timeout_secs: secs,
             };
             let thread = spawn_merge(ask, vec![step], Limiter::default());
             thread.join().map_err(|_| "the merge thread panicked".into())
@@ -412,6 +413,72 @@ pub(crate) mod tests {
             let mut core = Core::open(&self.0.join("journal.jsonl"))?;
             Ok(settle(&mut core, ran))
         }
+    }
+
+    const MODULE: &str = "crates/demo/src/lib.rs";
+    const MAP: &str = "docs/code-map.md";
+
+    /// Commits `files` on `branch` of the repository of `temp`.
+    fn put(temp: &Temp, branch: &str, files: &[(&str, &str)]) -> Outcome {
+        temp.git(&["checkout", "-q", branch])?;
+        for (file, text) in files {
+            let path = temp.0.join("repo").join(file);
+            fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+            fs::write(path, text)?;
+        }
+        temp.git(&["add", "."])?;
+        temp.git(&["commit", "-q", "-m", branch])?;
+        Ok(())
+    }
+
+    /// A repository with a module and a map, whose unit changes the module header.
+    fn mapped(label: &str, unit_map: &str) -> Result<Temp, Box<dyn Error>> {
+        let temp = Temp::forked(label, "unit.rs")?;
+        put(&temp, "main", &[(MODULE, "//! Demo.\n"), (MAP, "start\n")])?;
+        temp.git(&["branch", "-f", "unit/U-1", "main"])?;
+        put(&temp, "unit/U-1", &[(MODULE, "//! Changed.\n"), (MAP, unit_map)])?;
+        temp.git(&["checkout", "-q", "main"])?;
+        Ok(temp)
+    }
+
+    /// Merges the unit of `temp` with the map configured; main must get a map that holds `rows`.
+    fn merges_with_a_rebuilt_map(temp: &Temp, rows: &[&str]) -> Outcome {
+        let parents = temp.git(&["rev-parse", "main", "unit/U-1"])?.replace('\n', " ");
+        let ran = temp.merge_running("grep -q Changed docs/code-map.md", 30, Some(MAP))?;
+        let Settled::Signals(signals) = temp.settle(ran)? else {
+            return Err("expected signals".into());
+        };
+        assert!(matches!(
+            signals.as_slice(),
+            [Signal::Merged {
+                codemap_built: true,
+                ..
+            }]
+        ));
+        let map = temp.git(&["show", &format!("main:{MAP}")])?;
+        let found: Vec<&str> = map.lines().filter(|line| line.starts_with("| `")).collect();
+        assert_eq!(found, rows);
+        let commit = temp.git(&["show", "-s", "--format=%an|%P|%s", "main"])?;
+        assert_eq!(commit, format!("Kapel|{parents}|Merge U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_header_without_a_rebuilt_map_merges_with_the_new_map() -> Outcome {
+        let temp = mapped("map-stale", "start\n")?;
+        merges_with_a_rebuilt_map(&temp, &["| `crates/demo/src/lib.rs` | Changed. |"])
+    }
+
+    #[test]
+    fn two_branches_that_both_edited_the_map_merge() -> Outcome {
+        let temp = mapped("map-both", "unit map\n")?;
+        let other = "crates/demo/src/other.rs";
+        put(&temp, "main", &[(other, "//! Other.\n"), (MAP, "main map\n")])?;
+        let rows = [
+            "| `crates/demo/src/lib.rs` | Changed. |",
+            "| `crates/demo/src/other.rs` | Other. |",
+        ];
+        merges_with_a_rebuilt_map(&temp, &rows)
     }
 
     #[test]
@@ -597,7 +664,7 @@ pub(crate) mod tests {
     #[test]
     fn a_merge_gate_step_killed_by_sigkill_is_recorded_as_a_crashed_guard() -> Outcome {
         let temp = Temp::forked("settle-crash", "unit.rs")?;
-        let ran = temp.merge_running("kill -KILL $$", 30)?;
+        let ran = temp.merge_running("kill -KILL $$", 30, None)?;
         let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
         settle(&mut core, ran);
         let mut events = core.events_after(0).iter().map(Recorded::event);

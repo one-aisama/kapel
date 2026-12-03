@@ -33,6 +33,19 @@ impl Default for State {
     }
 }
 
+impl State {
+    /// Adds a project that is being created.
+    pub fn add_creating(&mut self, name: &str, system: &str) {
+        self.projects.push(ProjectRow {
+            name: name.to_owned(),
+            system: system.to_owned(),
+            sessions: 0,
+            main_green: None,
+            state: ProjectState::Creating,
+        });
+    }
+}
+
 impl ProjectsSource for Sample {
     fn projects(&self) -> Vec<ProjectRow> {
         let mut rows = self.projects.projects.clone();
@@ -54,6 +67,16 @@ impl ProjectsSource for Sample {
             return Err(Refusal::Already);
         }
         project.state = ProjectState::Archived;
+        Ok(())
+    }
+
+    fn return_project(&mut self, name: &str) -> Result<(), Refusal> {
+        let found = self.projects.projects.iter_mut().find(|p| p.name == name);
+        let project = found.ok_or(Refusal::NotFound)?;
+        if project.state != ProjectState::Archived {
+            return Err(Refusal::Already);
+        }
+        project.state = ProjectState::Active;
         Ok(())
     }
 }
@@ -88,5 +111,15 @@ mod tests {
         assert_eq!(states, [active, ProjectState::Archived, active]);
         assert_eq!(sample.archive_project("crm-sync"), Err(Refusal::Already));
         assert_eq!(sample.archive_project("unknown"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn an_archived_project_comes_back() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.archive_project("crm-sync"), Ok(()));
+        assert_eq!(sample.return_project("crm-sync"), Ok(()));
+        assert_eq!(sample.projects()[1].state, ProjectState::Active);
+        assert_eq!(sample.return_project("crm-sync"), Err(Refusal::Already));
+        assert_eq!(sample.return_project("unknown"), Err(Refusal::NotFound));
     }
 }

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
@@ -38,6 +39,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::systemsgate::steps_for;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
@@ -117,6 +119,7 @@ impl LocalFeed {
 
     /// Reads the hand-in of an executor from the repository of its session's device, by device id.
     pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
+        self.reviews.set_fleet(fleet.clone());
         self.fleet = fleet;
         self
     }
@@ -298,6 +301,12 @@ impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
         self.resume.reading(reading.as_ref());
+        if let Some(UsageReading { percent }) = reading {
+            let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if let Err(e) = kapel_wire::usagenotice::sync(core, &self.parts.project.name, now_secs, percent) {
+                eprintln!("kapel serve: the usage notification is not recorded: {e}");
+            }
+        }
         self.reading = reading;
         reading
     }
@@ -317,6 +326,8 @@ impl Feed for LocalFeed {
                     }
                     if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
                         && tag.record.role == Role::Center
+                        // A sub-center's answer is not the answer to a case of the desk (R-016).
+                        && tag.record.started_by.is_none()
                     {
                         for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
                             if let Signal::Rework { unit } = &signal {
@@ -378,18 +389,25 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        let commands =
-            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
-        signals.extend(
-            self.reviews
-                .advance_reusing(core, &ctx, &commands, &mut |events, unit, commit, cancel| {
-                    let (repo, units) = (parts.repo.clone(), parts.units.clone());
-                    let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
-                    let (unit, commit) = (unit.to_owned(), commit.to_owned());
-                    let project = parts.project.name.clone();
-                    spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
-                }),
-        );
+        let commands = |events: &[Recorded], unit: &str| {
+            let steps = steps(parts, unit, events).into_iter();
+            steps.map(|s| (s.name, s.run)).collect()
+        };
+        let elsewhere =
+            |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
+        signals.extend(self.reviews.advance_reusing(
+            core,
+            &ctx,
+            &commands,
+            &elsewhere,
+            &mut |events, unit, commit, cancel| {
+                let (repo, units) = (parts.repo.clone(), parts.units.clone());
+                let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+                let (unit, commit) = (unit.to_owned(), commit.to_owned());
+                let project = parts.project.name.clone();
+                spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
+            },
+        ));
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));
@@ -398,6 +416,14 @@ impl Feed for LocalFeed {
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
             desk.advance(core, reading);
+        }
+        if let Some(reading) = self.reading {
+            signals.extend(crate::subdesk::next_start(
+                core,
+                &self.parts.project,
+                &self.parts.plan,
+                reading,
+            ));
         }
         signals
     }
@@ -423,10 +449,15 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
     }
 }
 
+/// The unit's check from the plan; empty without one.
+fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
+    let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
+    entry.map_or("", |entry| &entry.check)
+}
+
 /// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
 fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
-    let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
-    let check = entry.map_or("", |entry| &entry.check);
+    let check = check_of(parts, unit);
     let system = system_checks(&parts.project.name, unit, events);
     let name = "gate_check_timeout_secs";
     let limit = settings_from_events(events, &parts.project.name)

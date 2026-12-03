@@ -22,6 +22,7 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
+use kapel_wire::scopequeue::live_subcenters;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
 use std::io;
@@ -61,7 +62,9 @@ fn report(results: &[Result<Vec<StepOutcome>, LoopError>]) {
             Err(e) => eprintln!("kapel serve: {e:?}"),
             Ok(outcomes) => outcomes
                 .iter()
-                .filter(|o| matches!(o, StartFailed { .. } | Refused { .. } | NeedsCenter { .. }))
+                .filter(|o| {
+                    matches!(o, StartFailed { .. } | Refused { .. } | NeedsCenter { .. }) || is_refused_subcenter(o)
+                })
                 .for_each(|o| eprintln!("kapel serve: {o:?}")),
         }
     }
@@ -194,7 +197,10 @@ pub struct Driver {
     settings: Settings,
     /// The last settings error printed, so that it is printed once.
     settings_error: Option<String>,
+    /// The live sub-centers of the journal, read anew at every turn (R-016).
     running_subcenters: Vec<String>,
+    /// The last journal seq after a turn that refused a sub-center; while it holds, no start is tried again.
+    refused_at: Option<u64>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
     journal: JournalGate,
@@ -243,6 +249,7 @@ impl Driver {
             settings,
             settings_error: None,
             running_subcenters,
+            refused_at: None,
             executor,
             feed,
             journal: JournalGate::default(),
@@ -407,7 +414,10 @@ impl Driver {
             return Vec::new();
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
-        let signals = self.feed.signals(core);
+        let mut signals = self.feed.signals(core);
+        if self.refused_at == Some(last_seq(core)) {
+            signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
+        }
         let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
         if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
             eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
@@ -443,6 +453,7 @@ impl Driver {
                 self.unchanged = None;
             }
         }
+        self.running_subcenters = live_subcenters(core, &self.project);
         let ctx = LoopContext {
             plan: &self.plan,
             project: &self.project,
@@ -460,12 +471,19 @@ impl Driver {
             self.unchanged = seen(core).filter(|_| started_nothing);
             results.push(next);
         }
+        if results.iter().flatten().flatten().any(is_refused_subcenter) {
+            self.refused_at = Some(last_seq(core));
+        }
         results
     }
 }
 
 fn last_seq(core: &Core) -> u64 {
     core.events_after(0).last().map_or(0, |r| r.event().seq)
+}
+
+fn is_refused_subcenter(outcome: &StepOutcome) -> bool {
+    matches!(outcome, StepOutcome::SubcenterRejected { .. })
 }
 
 /// Whether a line start was tried, whatever its end.
@@ -480,7 +498,7 @@ mod tests {
     use kapel_core::pages::NoPages;
     use kapel_device::DeviceId;
     use kapel_device::fit::Load;
-    use kapel_runs::run::RunId;
+    use kapel_runs::run::{Requirements, RunId};
     use kapel_wire::device::device_event;
     use kapel_wire::linestart::ExecutorStart;
     use kapel_wire::runevents::record_run_queued;
@@ -767,7 +785,7 @@ mod tests {
             assert!(turn.starts_with(r#"[Err(NotRunning("U-9"))"#), "{turn}");
             assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
             assert!(driver.unchanged.is_none());
-            assert_eq!(placer.can_take("demo"), !busy);
+            assert_eq!(placer.can_take("demo", &Requirements::default()), !busy);
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

@@ -3,6 +3,7 @@
 pub mod assigned;
 pub mod bashguard;
 pub mod capcheck;
+pub mod codetools;
 pub mod decision;
 pub mod folderrule;
 pub mod guarded;
@@ -43,19 +44,20 @@ pub(crate) const HARNESS: &str = "claude-code";
 pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
 pub use bashguard::{BashRefused, check_command_on};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};
+pub use codetools::CodeTools;
 pub use decision::{
     Asker, Class, Decision, Effect, Pattern, PermRequest, PermRule, Route, decide, route_question, to_answer,
 };
 pub use folderrule::{RootInFolder, check_folder_on};
 pub use guarded::decide_guarded;
-pub use hardguard::{Launch, answer_hook, guard_hooks, session_rule};
+pub use hardguard::{Launch, SessionExtras, answer_hook, guard_hooks, session_rule, session_rule_with};
 pub use launchargs::launch_args;
 pub use note::{Note, Notes};
 pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, answer_for, answer_open};
 pub use outside::{ListingError, OutsideSession, SeenSession, outside_sessions, parse_listing};
 pub use overview::{Overview, SessionRow, session_rows, sessions_by_state};
 pub use params::{Effort, ParamError, Permissions, RoleVariant, SystemRef, variant_for};
-pub use plantools::{PlanTools, SessionBrief};
+pub use plantools::{PlanTools, SessionBrief, brief_of};
 pub use record::{NewSession, SessionError, SessionRecord};
 pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};

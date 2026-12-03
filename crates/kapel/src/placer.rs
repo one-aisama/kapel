@@ -1,11 +1,11 @@
 //! The pick of the device of a new line: the desk offers, the harness picks (R-063, R-064, R-067, R-115).
 
-use kapel_device::DeviceCard;
 use kapel_device::fit::admits;
+use kapel_device::{DeviceCard, Os};
 use kapel_journal::Recorded;
 use kapel_metrics::kind;
 use kapel_runs::device::{DeviceView, Fit, fit};
-use kapel_runs::run::Requirements;
+use kapel_runs::run::{Os as RunOs, Requirements};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,12 +24,12 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// R-067, R-083: the devices that are not blocked, admit the project and can take a run right now.
-    fn fitting<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a String> {
+    /// R-067, R-083: the devices that are not blocked, admit the project and can take the run right now.
+    fn fitting<'a>(&'a self, project: &'a str, needs: &'a Requirements) -> impl Iterator<Item = &'a String> {
         let views = self.views.iter().filter(move |view| {
             !self.blocked.contains(&view.name)
                 && self.cards.get(&view.name).is_some_and(|card| admits(card, project))
-                && fit(&Requirements::default(), view, self.min_free_cpu) == Fit::Fits
+                && fit(needs, view, self.min_free_cpu) == Fit::Fits
         });
         views.map(|view| &view.name)
     }
@@ -40,7 +40,7 @@ impl Offer {
 pub struct Placer(Arc<Mutex<Offer>>);
 
 impl Placer {
-    fn offer(&self) -> MutexGuard<'_, Offer> {
+    pub(crate) fn offer(&self) -> MutexGuard<'_, Offer> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -50,10 +50,10 @@ impl Placer {
     }
 
     /// R-063, R-067, R-115: the fitting device with the fewest runs, one the unit avoids only when no other fits.
-    pub fn pick(&self, project: &str, unit: &str) -> Result<String, String> {
+    pub fn pick(&self, project: &str, unit: &str, needs: &Requirements) -> Result<String, String> {
         let mut offer = self.offer();
         let avoid = offer.avoid.get(unit);
-        let best = offer.fitting(project).min_by_key(|&name| {
+        let best = offer.fitting(project, needs).min_by_key(|&name| {
             let avoided = avoid.is_some_and(|devices| devices.contains(name));
             (avoided, offer.running.get(name).copied().unwrap_or(0), name)
         });
@@ -64,10 +64,28 @@ impl Placer {
         Ok(name)
     }
 
-    /// R-067, R-068: whether some device of the offer would be picked for the project.
-    pub fn can_take(&self, project: &str) -> bool {
-        self.offer().fitting(project).next().is_some()
+    /// R-067, R-068: whether some device of the offer would be picked for such a run of the project.
+    pub fn can_take(&self, project: &str, needs: &Requirements) -> bool {
+        self.offer().fitting(project, needs).next().is_some()
     }
+}
+
+/// R-067, R-068: whether the only device of a harness can never take such a run; its load is not asked.
+/// An unknown fact is passed as one that satisfies the needs.
+pub(crate) fn lacks(needs: &Requirements, name: &str, os: Os, programs: BTreeSet<String>, memory_mb: u64) -> bool {
+    let view = DeviceView {
+        name: name.to_owned(),
+        os: match os {
+            Os::Linux => RunOs::Linux,
+            Os::Windows => RunOs::Windows,
+            Os::Macos => RunOs::Macos,
+        },
+        programs,
+        total_memory_mb: memory_mb,
+        free_memory_mb: memory_mb,
+        free_cpu_percent: 100,
+    };
+    fit(needs, &view, 0) == Fit::Lacks
 }
 
 /// R-064, R-115: per unit of the project the devices that returned its runs and were not confirmed since.
@@ -143,19 +161,25 @@ mod tests {
     #[test]
     fn only_an_admitting_device_with_free_processor_takes_a_line() -> R {
         let placer = Placer::default();
-        assert!(!placer.can_take("p"));
+        assert!(!placer.can_take("p", &Requirements::default()));
         let mut busy = offer(&["a", "b"])?;
         busy.min_free_cpu = 10;
         busy.views[0].free_cpu_percent = 5;
         placer.publish(busy);
-        assert_eq!(placer.pick("p", "U-1")?, "b");
-        assert!(placer.can_take("p") && !placer.can_take("other"));
-        let refused = placer.pick("other", "U-1").err().ok_or("picked")?;
+        assert_eq!(placer.pick("p", "U-1", &Requirements::default())?, "b");
+        assert!(placer.can_take("p", &Requirements::default()) && !placer.can_take("other", &Requirements::default()));
+        let refused = placer
+            .pick("other", "U-1", &Requirements::default())
+            .err()
+            .ok_or("picked")?;
         assert!(refused.contains("no device can take the line"));
         let mut full = offer(&["a"])?;
         full.min_free_cpu = 90;
         placer.publish(full);
-        assert!(!placer.can_take("p") && placer.pick("p", "U-1").is_err());
+        assert!(
+            !placer.can_take("p", &Requirements::default())
+                && placer.pick("p", "U-1", &Requirements::default()).is_err()
+        );
         Ok(())
     }
 
@@ -169,8 +193,41 @@ mod tests {
         });
         assert!(broken.join().is_err() && placer.0.is_poisoned());
         placer.publish(offer(&["a"])?);
-        assert!(placer.can_take("p"));
-        assert_eq!(placer.pick("p", "U-1")?, "a");
+        assert!(placer.can_take("p", &Requirements::default()));
+        assert_eq!(placer.pick("p", "U-1", &Requirements::default())?, "a");
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_device_with_what_the_run_needs_is_picked_and_a_blocked_one_never() -> R {
+        let placer = Placer::default();
+        let windows = Requirements {
+            os: Some(Os::Windows),
+            ..Requirements::default()
+        };
+        placer.publish(offer(&["a", "b"])?);
+        assert!(!placer.can_take("p", &windows));
+        let refused = placer.pick("p", "U-1", &windows).err().ok_or("picked")?;
+        assert!(refused.contains("no device can take the line"));
+        let mut mixed = offer(&["a", "w"])?;
+        mixed.views[1].os = Os::Windows;
+        mixed.running.insert("w".to_owned(), 5);
+        placer.publish(mixed);
+        assert!(placer.can_take("p", &windows));
+        assert_eq!(placer.pick("p", "U-1", &windows)?, "w");
+        let named = Requirements {
+            device: Some("b".to_owned()),
+            ..Requirements::default()
+        };
+        let mut pool = offer(&["a", "b"])?;
+        pool.running.insert("b".to_owned(), 5);
+        placer.publish(pool);
+        assert_eq!(placer.pick("p", "U-1", &named)?, "b");
+        let mut blocked = offer(&["a", "b"])?;
+        blocked.blocked.insert("b".to_owned());
+        placer.publish(blocked);
+        assert!(!placer.can_take("p", &named) && placer.pick("p", "U-1", &named).is_err());
+        assert_eq!(placer.pick("p", "U-1", &Requirements::default())?, "a");
         Ok(())
     }
 
@@ -181,9 +238,9 @@ mod tests {
         loaded.running.insert("a".to_owned(), 1);
         placer.publish(loaded);
         let picks = [
-            placer.pick("p", "U-1")?,
-            placer.pick("p", "U-2")?,
-            placer.pick("p", "U-3")?,
+            placer.pick("p", "U-1", &Requirements::default())?,
+            placer.pick("p", "U-2", &Requirements::default())?,
+            placer.pick("p", "U-3", &Requirements::default())?,
         ];
         assert_eq!(picks, ["b", "c", "a"]);
         Ok(())
@@ -197,7 +254,7 @@ mod tests {
             next.avoid.insert("U-1".to_owned(), vec!["a".to_owned()]);
             next.running.insert("b".to_owned(), 5);
             placer.publish(next);
-            assert_eq!(placer.pick("p", "U-1")?, expected);
+            assert_eq!(placer.pick("p", "U-1", &Requirements::default())?, expected);
         }
         Ok(())
     }

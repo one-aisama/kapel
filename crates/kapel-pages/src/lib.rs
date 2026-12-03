@@ -10,6 +10,7 @@ pub mod deviceactions;
 pub mod jobs;
 pub mod journalpage;
 pub mod lifecycle;
+pub mod limits;
 pub mod live;
 pub mod metrics;
 pub mod notices;

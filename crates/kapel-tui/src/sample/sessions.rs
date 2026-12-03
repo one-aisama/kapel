@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::Sample;
+use crate::data::card::Link;
 use crate::data::sessions::Place::{self, Central, Line, Outside, Review, Sub, System};
 use crate::data::sessions::{Peek, Question, SessionInfo, SessionState, SessionsSource};
 use crate::data::work::{Message, WorkSource};
@@ -78,6 +79,29 @@ impl State {
             model: "opus".to_owned(),
             effort: "high".to_owned(),
             connection: "Claude Code · account 3".to_owned(),
+            context: Some((2, 200)),
+            ended: None,
+        });
+        id
+    }
+
+    /// Adds the central session that creates a project and returns its id.
+    pub fn start_creation(&mut self, project: &str, device: &str, dir: &str, link: &Link) -> String {
+        // A project name may equal the id of a session, so the id is counted.
+        let id = format!("creation-session-{}", self.sessions.len());
+        self.sessions.push(SessionInfo {
+            id: id.clone(),
+            name: format!("{project}: creation"),
+            project: Some(project.to_owned()),
+            place: Central,
+            parent: None,
+            device: device.to_owned(),
+            dir: dir.to_owned(),
+            age: "now".to_owned(),
+            state: SessionState::Active,
+            model: link.model.clone(),
+            effort: link.effort.clone(),
+            connection: link.label.clone(),
             context: Some((2, 200)),
             ended: None,
         });
