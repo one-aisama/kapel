@@ -363,6 +363,7 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = with_cuts(&plan, core.events_after(0), project);
                 let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
                 live.left_queue(std::slice::from_ref(unit));
+                withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
             }
         }
