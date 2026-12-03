@@ -93,6 +93,8 @@ impl Rollbacks {
             unit: name,
             change,
             code_map: project.code_map.as_ref().map(Into::into),
+            base: None,
+            prepared: Default::default(),
         };
         self.running = Some((of, bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
     }
