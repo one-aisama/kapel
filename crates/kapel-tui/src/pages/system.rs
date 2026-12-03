@@ -1,12 +1,13 @@
-//! The system page: the parts of a system, its history and the sessions that work on it (R-120, R-122).
+//! The system page: parts, history and sessions of a system; its change, copy and archive (R-120, R-122).
 
 use crate::app::App;
+use crate::data::Refusal;
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::data::systems::SystemInfo;
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, info, item, kv, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 
 /// The names of the tabs, in their order.
@@ -78,6 +79,47 @@ fn system_of(app: &App, win: &Win) -> Option<SystemInfo> {
     app.source.systems().into_iter().find(|s| &s.name == name)
 }
 
+/// Starts a session that changes the system and makes it the work area.
+fn change(app: &mut App, name: &str) {
+    match app.source.start_system_session(Some(name)) {
+        Ok(id) => app.open_session(&id),
+        Err(_) => app.say(t("systems.start_refused")),
+    }
+}
+
+/// Makes a copy of the system; the page stays.
+fn copy(app: &mut App, name: &str) {
+    match app.source.copy_system(name) {
+        Ok(()) => app.say(t("systems.copied")),
+        Err(_) => app.say(t("systems.copy_refused")),
+    }
+}
+
+/// The refusal to archive a system that these projects are built by.
+fn used_refusal(projects: &[String]) -> String {
+    fill("systems.archive_used", &[("projects", &projects.join(", "))])
+}
+
+/// Archives an unused system on the second press and leaves its page.
+fn archive(app: &mut App, system: &SystemInfo) {
+    // A used system is refused at once, without asking for the second press.
+    if !system.used_by.is_empty() {
+        app.say(used_refusal(&system.used_by));
+        return;
+    }
+    if !app.dangerous("systems.confirm_archive") {
+        return;
+    }
+    match app.source.archive_system(&system.name) {
+        Ok(()) => {
+            app.back();
+            app.say(t("systems.archived"));
+        }
+        Err(Refusal::UsedBy(projects)) => app.say(used_refusal(&projects)),
+        Err(_) => app.say(t("systems.archive_refused")),
+    }
+}
+
 /// The page.
 pub struct System;
 
@@ -106,6 +148,9 @@ impl PageImpl for System {
             2 => vec![("↑↓", &*select), ("Enter", &*open)],
             _ => Vec::new(),
         };
+        let (change, copy) = (t("systems.hint_change"), t("systems.hint_copy"));
+        let archive = t("systems.hint_archive");
+        pairs.extend([("e", &*change), ("k", &*copy), ("a", &*archive)]);
         pairs.extend([("←→", &*tabs), ("Esc", &*back)]);
         View {
             tabs: NAMES.map(t).to_vec(),
@@ -125,12 +170,25 @@ impl PageImpl for System {
             app.open_session(&session.id);
         }
     }
+
+    fn action(&self, app: &mut App, win: &Win, key: char) {
+        let Some(system) = system_of(app, win) else {
+            return;
+        };
+        match key {
+            'e' => change(app, &system.name),
+            'k' => copy(app, &system.name),
+            'a' => archive(app, &system),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shot::{press, sample_app};
+    use crate::data::sessions::Place;
+    use crate::shot::{press, render_text, sample_app};
     use ratatui::crossterm::event::KeyCode;
 
     fn page(name: &str) -> App {
@@ -174,5 +232,47 @@ mod tests {
         press(&mut app, &[KeyCode::Enter]);
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_deref(), Some("quick-fixes"));
+    }
+
+    #[test]
+    fn archive_is_refused_while_used() {
+        let mut app = page("Standard build");
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(
+            app.toast,
+            Some(used_refusal(&["shop-bot".to_owned(), "kapel".to_owned()]))
+        );
+        assert_eq!(app.confirm, None);
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert!(!app.source.systems()[0].archived);
+    }
+
+    #[test]
+    fn an_unused_system_is_archived_on_the_second_press() {
+        let mut app = page("Quick fixes");
+        assert_eq!(app.source.archive_project("crm-sync"), Ok(()));
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(app.confirm, Some(t("systems.confirm_archive")));
+        assert!(!app.source.systems()[1].archived);
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert!(app.source.systems()[1].archived);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Systems));
+    }
+
+    #[test]
+    fn a_copy_appears_in_the_list() {
+        let mut app = page("Quick fixes");
+        press(&mut app, &[KeyCode::Char('k')]);
+        assert_eq!(app.toast, Some(t("systems.copied")));
+        press(&mut app, &[KeyCode::Esc]);
+        assert!(render_text(&mut app, 160, 48).contains("Quick fixes (copy)"));
+    }
+
+    #[test]
+    fn the_change_key_starts_a_session_and_opens_it() {
+        let mut app = page("Quick fixes");
+        press(&mut app, &[KeyCode::Char('e')]);
+        assert!(app.stack.is_empty());
+        assert_eq!(app.cur_session().map(|s| s.place), Some(Place::System));
     }
 }
