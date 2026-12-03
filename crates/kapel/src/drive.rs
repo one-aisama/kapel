@@ -83,20 +83,34 @@ pub trait Feed: Send {
 pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>;
 
 /// The environment check and what it answered last.
-struct EnvGate {
+pub(crate) struct EnvGate {
     check: EnvCheck,
     /// The device the check looks at, as its events name it.
     device: String,
-    withheld: bool,
+    pub(crate) withheld: bool,
     /// Package version and data of the withheld answer that is already in the journal.
     recorded: Option<(Option<String>, Option<Value>)>,
 }
 
 impl EnvGate {
+    pub(crate) fn new(device: &str, check: EnvCheck) -> Self {
+        Self {
+            check,
+            device: device.to_string(),
+            withheld: false,
+            recorded: None,
+        }
+    }
+
     /// Asks the check and records a new withheld answer, with an inbox item of `project` when only the owner can
     /// repair the package (R-017); true when the version is the expected one, and then such items are withdrawn.
     fn pass(&mut self, core: &mut Core, project: &str) -> bool {
         let answer = (self.check)();
+        self.settle(core, project, answer)
+    }
+
+    /// [`EnvGate::pass`] for an answer already at hand.
+    pub(crate) fn settle(&mut self, core: &mut Core, project: &str, answer: Option<Event>) -> bool {
         self.withheld = answer.is_some();
         let Some(event) = answer else {
             self.recorded = None;
@@ -245,12 +259,7 @@ impl Driver {
 
     /// Has the environment package version on `device` checked before a unit can be given out (R-083, R-037).
     pub fn with_env_check(mut self, device: &str, check: EnvCheck) -> Self {
-        self.env = Some(EnvGate {
-            check,
-            device: device.to_string(),
-            withheld: false,
-            recorded: None,
-        });
+        self.env = Some(EnvGate::new(device, check));
         self
     }
 
