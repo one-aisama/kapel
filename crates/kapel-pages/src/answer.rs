@@ -466,7 +466,7 @@ mod tests {
         }
         let listed = crate::notices::notifications(core.events_after(0), 0);
         assert_eq!(listed.iter().map(|n| n.project.as_str()).collect::<Vec<_>>(), projects);
-        assert_eq!(listed.len(), 9);
+        assert_eq!(listed.len(), 10);
         let mut host = Host::default();
         for (n, item) in listed.iter().enumerate() {
             let reply = match item.options.first() {
@@ -501,7 +501,7 @@ mod tests {
                 let word = word.ok_or("no owner word")?;
                 assert_eq!((&word["text"], &word["verdict"]), (&json!("Seen"), &Value::Null));
             }
-            assert_eq!(crate::notices::notifications(core.events_after(0), 0).len(), 8 - n);
+            assert_eq!(crate::notices::notifications(core.events_after(0), 0).len(), 9 - n);
         }
         Ok(())
     }
