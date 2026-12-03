@@ -271,6 +271,14 @@ class Repo(unittest.TestCase):
         self.assertEqual((outcome, g.call_count), ("green", 1), why)
         self.assertEqual(journal.unit_status("U-002"), "running")
 
+    def test_a_unit_red_alone_leaves_the_others_of_its_batch_free(self):
+        head = self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "b.txt", "b")
+        self.approved("U-003", "c.txt", "c")
+        with mock.patch.object(gate, "run", return_value=("red", [])):
+            self.assertEqual(merge.run("U-001")[0], "red")
+        self.assertEqual(merge.suspects(), {head})
+
     def test_gate_red_on_uncommitted_changes(self):
         open("dirty.txt", "w").write("x")
         outcome, res = gate.run("U-009")
