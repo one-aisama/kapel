@@ -17725,7 +17725,7 @@ what = """R-033, R-081, R-031. New module owneritems.rs: (1) a function that rec
 id = "U-1554"
 item = "P-050"
 title = "A declined version adds a correction item that is really in the plan"
-deps = ["U-1553"]
+deps = ["U-1857"]
 files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -20554,7 +20554,7 @@ what = """Requirement R-077: direct writes to the main branch by an agent are fo
 id = "U-1823"
 item = "P-051"
 title = "R-077: every served agent session runs under the main branch push guard"
-deps = ["U-1822"]
+deps = ["U-1855"]
 files = ["crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/main_write.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel --test main_write"
@@ -20873,3 +20873,47 @@ files = ["crates/kapel/tests/page_journal.rs"]
 size = 80
 check = "cargo test -p kapel --test page_journal"
 what = """R-100, R-102 check: in crates/kapel/tests/page_journal.rs assert that session entries name the harness (with its version after init), model, device and package version, that unit entries from run_queued on carry attempt 1 and run entries the run and outcome, and that a secret of the serving environment is found nowhere in the journal file or the page answers while its reference is in the journal. Draft: branch unit/U-1610, same file; take only this part."""
+
+# ---------- cut of U-1822 by the center: over size (168 added lines, limit 150). U-1822 dropped; its draft is on unit/U-1822.
+
+[[unit]]
+id = "U-1854"
+item = "P-051"
+title = "R-077: read from a command whether a git push may write the main branch"
+deps = []
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077. New module crates/kapel-sessions/src/pushguard.rs with pub fn push_refusal(main_branch: &str, command: &str) -> Option<String>: the DirectWriteRefused text when the command holds a git push that may write the main branch, decided by kapel_merge::protect::check_update with Writer::Agent (add kapel-merge as a path dependency). Lexical reading, no shell parser (say so in the doc comment), as in the draft: its functions pushed and push_updates and the text clean-up of its function refusal. Tests: the draft's list of refused commands and the commands that pass, asserted on push_refusal with the exact refusal text. Not in this part: the session rule wrapper guard_main and its tests."""
+
+[[unit]]
+id = "U-1855"
+item = "P-051"
+title = "R-077: the session rule refuses a git push that writes the main branch"
+deps = ["U-1854"]
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077. In crates/kapel-sessions/src/pushguard.rs add pub fn guard_main(main_branch: String, rule: kapel_claude::session::Rule) -> Rule over push_refusal, exported from lib.rs: a permission request of the tool Bash with a refused command is answered Deny, a PreToolUse hook callback of Bash is answered HookDeny, every other message goes to the wrapped rule unchanged. Tests as in the draft: other tools, other events and allowed commands reach the wrapped rule; a refused permission request and a refused hook callback are denied with the refusal text."""
+
+# ---------- cut of U-1553 by the center: over the size limit (about 169 added lines). U-1553 dropped; its draft is on unit/U-1553.
+
+[[unit]]
+id = "U-1856"
+item = "P-050"
+title = "Plan items recorded as plan changes appear in the effective plan"
+deps = ["U-1552"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part. R-033, R-081, R-031. New module owneritems.rs, reading side only: a function with_items(plan, events, project) that returns the plan with the journalled owner items appended: only plan_change events of this project that carry a title (data: item, parent, title, wave, view), added and not later removed, never an id the plan file already has, applying twice changes nothing. centerplan::with_cuts applies it too, so every user of the effective plan sees the items. Tests record events with plan_change_event (plan.rs) plus the title, wave and view fields: an added item shows up in with_cuts with its title, wave and view; a removed one does not; a change without a title and another project's item do not appear."""
+
+[[unit]]
+id = "U-1857"
+item = "P-050"
+title = "A plan item from the owner's input is built, checked and recorded"
+deps = ["U-1856"]
+files = ["crates/kapel-wire/src/owneritems.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-033, R-081. In owneritems.rs add the recording side: record_owner_item(core, plan, project, OwnerItem {base id, title, view flag, parent, remarks}, who) builds and checks the item with kapel_reqs::remark::place_item (as the center) in the wave of the plan, with the published versions from the journal (versions::channels_from_journal), and records one plan_change event (change added) whose data also holds title, wave and view, authored by the given role; the id is the first free one of base, base-2, ... that neither the plan file nor an earlier added plan change of the project has. A refusal records nothing. Tests: a recorded item with parent version:0.1.0 shows up in the effective plan; the id gets a suffix when taken; another project's changes do not take an id; a missing parent version is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part."""
