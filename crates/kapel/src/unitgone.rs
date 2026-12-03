@@ -2,13 +2,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kapel_journal::{Recorded, State};
+use kapel_journal::state::STATUS_KIND;
+use kapel_journal::{Event, Recorded, State};
 use kapel_metrics::kind;
 use kapel_model::UnitStatus;
 use kapel_wire::envsessions::open_sessions;
+use serde_json::json;
+
+use crate::recover::program_event;
 
 /// The device name of this core.
 const LOCAL: &str = "local";
+
+/// The journal event kind of folders of a unit removed on one device.
+pub const FOLDERS_REMOVED: &str = "unit_folders_removed";
 
 /// The folders of one unit that are still to be removed on one device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,9 +29,20 @@ pub struct Removal {
 struct Trace<'a> {
     devices: BTreeSet<&'a str>,
     in_session: bool,
+    /// The devices with a removal recorded since the latest status of the unit.
+    removed: BTreeSet<&'a str>,
+}
+
+/// The record that the program removed `folders` (plain names, no paths) of `unit` on `device`; seq 0, `Core::record` sets it.
+pub fn removed_event(project: &str, unit: &str, device: &str, folders: &[String]) -> Event {
+    let mut event = program_event(project, FOLDERS_REMOVED, Some(unit));
+    event.device = Some(device.to_string());
+    event.data = Some(json!({ "folders": folders }));
+    event
 }
 
 /// The removals still to do for the merged and dropped units of `project` that have no run going and no open session.
+/// A removal recorded after the latest status of a unit settles its device.
 pub fn due(events: &[Recorded], project: &str) -> Vec<Removal> {
     let state = State::from_events(events);
     let open: BTreeSet<String> = open_sessions(events).into_iter().map(|s| s.number).collect();
@@ -57,6 +75,8 @@ pub fn due(events: &[Recorded], project: &str) -> Vec<Removal> {
                 trace.devices.extend(device);
                 trace.in_session |= e.who.session.as_ref().is_some_and(|number| open.contains(number));
             }
+            STATUS_KIND => trace.removed.clear(),
+            FOLDERS_REMOVED => trace.removed.extend(device),
             _ => {}
         }
     }
@@ -70,9 +90,9 @@ pub fn due(events: &[Recorded], project: &str) -> Vec<Removal> {
             continue;
         }
         trace.devices.insert(LOCAL);
-        removals.extend(trace.devices.into_iter().map(|device| Removal {
+        removals.extend(trace.devices.difference(&trace.removed).map(|device| Removal {
             unit: unit.to_string(),
-            device: device.to_string(),
+            device: (*device).to_string(),
         }));
     }
     removals
@@ -81,15 +101,12 @@ pub fn due(events: &[Recorded], project: &str) -> Vec<Removal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recover::program_event;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_journal::state::STATUS_KIND;
     use kapel_model::{Role, RunOutcome};
     use kapel_runs::run::RunId;
     use kapel_wire::runevents::{record_run_finished, record_run_started};
     use kapel_wire::session::record_created_for;
-    use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -160,6 +177,27 @@ mod tests {
             core.record(event)?;
         }
         assert_eq!(found(&core), ["U-1@c", "U-1@local"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_journaled_removal_drops_its_entry_until_the_unit_is_merged_again() -> R {
+        let (_dir, mut core) = setup("removed")?;
+        record_run_started(&mut core, "p", RunId(1), "U-1", "a")?;
+        record_run_finished(&mut core, "p", RunId(1), "U-1", Some("a"), RunOutcome::Green)?;
+        status(&mut core, "U-1", "merged")?;
+        status(&mut core, "U-2", "merged")?;
+        let folders = ["U-1".to_string(), "U-1.base".to_string()];
+        let removed = removed_event("p", "U-1", "a", &folders);
+        assert_eq!(removed.who.role, Role::Program);
+        assert_eq!(removed.data, Some(json!({"folders": ["U-1", "U-1.base"]})));
+        core.record(removed)?;
+        core.record(removed_event("other", "U-1", "local", &folders))?;
+        assert_eq!(found(&core), ["U-1@local", "U-2@local"]);
+        core.record(removed_event("p", "U-1", "local", &folders))?;
+        assert_eq!(found(&core), ["U-2@local"]);
+        status(&mut core, "U-1", "merged")?;
+        assert_eq!(found(&core), ["U-1@a", "U-1@local", "U-2@local"]);
         Ok(())
     }
 }
