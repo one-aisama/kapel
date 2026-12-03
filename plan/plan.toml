@@ -17933,7 +17933,7 @@ what = """R-005, R-006, R-015. Two new modules in kapel-sessions. note.rs: Note 
 id = "U-1573"
 item = "P-052"
 title = "sessions: the plan, task and result tools"
-deps = ["U-1572"]
+deps = ["U-1698"]
 files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-sessions"
@@ -18013,7 +18013,7 @@ what = """R-093 (find a function by description). New module search.rs in kapel-
 id = "U-1581"
 item = "P-052"
 title = "sessions: the narrow code-reading tools over a folder"
-deps = ["U-1572", "U-1579", "U-1580"]
+deps = ["U-1698", "U-1579", "U-1580"]
 files = ["crates/kapel-sessions/src/codetools.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml"]
 size = 100
 check = "cargo test -p kapel-sessions"
@@ -19212,3 +19212,25 @@ files = ["crates/kapel-system/src/authored.rs"]
 size = 90
 check = "cargo test -p kapel-system"
 what = """R-011, R-136, R-088. In authored.rs package element differences are no longer refused as a whole (remove DiffError::ChangedElements): Step gets `Guard { id: String, change: kapel_env::change::Change }` and `AddGuard(kapel_env::class::Element)`, after the edit steps. Text differs gives Change::Edit, switched differs SwitchOff or SwitchOn, class differs SetClass; a new element gives AddGuard. Refused with words: a removed element, a changed topic, a changed kind. Tests: element steps; each refusal. Draft: branch unit/U-1527 (`git show unit/U-1527:crates/kapel-system/src/authored.rs`); take only this part."""
+
+# ---------- cut of U-1572 by the center: SC-90: over the size limit (169 added lines, limit 150). U-1572 dropped; its draft is on unit/U-1572.
+
+[[unit]]
+id = "U-1697"
+item = "P-052"
+title = "sessions: session notes and the tool server protocol"
+deps = []
+files = ["crates/kapel-sessions/src/note.rs", "crates/kapel-sessions/src/toolserver.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-006, R-015. note.rs: Note { kind: String, data: Value } and Notes (cloneable, shared list, add and take). toolserver.rs: TOOL_SERVER = "kapel", ToolSpec, trait ToolSet and respond(sets, message) answering initialize, notifications (no id), tools/list, tools/call (Err -> isError, unknown tool -> isError) and unknown method -> error -32601. Draft: the dropped unit's code is on branch unit/U-1572 (`git show unit/U-1572:<path>`); take note.rs with its test, the product code of toolserver.rs and only the tests of initialize, tools/list and a successful tools/call (the other tests are the next part)."""
+
+[[unit]]
+id = "U-1698"
+item = "P-052"
+title = "sessions: tests of the tool server refusals"
+deps = ["U-1697"]
+files = ["crates/kapel-sessions/src/toolserver.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """R-015. Add to toolserver.rs the remaining tests of the draft: an Err of a tool is isError, an unknown tool is isError, a notification without id, an unknown method gives error -32601. Draft: branch unit/U-1572 (`git show unit/U-1572:crates/kapel-sessions/src/toolserver.rs`); take only these tests."""
