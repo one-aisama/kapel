@@ -1,6 +1,7 @@
 //! The device page: the details of a device and the jobs on it (R-120, R-122).
 
 use crate::app::App;
+use crate::data::Refusal;
 use crate::data::devices::DeviceInfo;
 use crate::data::processes::{Job, JobState};
 use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, kv, kv_styled, text};
@@ -56,6 +57,23 @@ fn job_rows(jobs: &[Job], device: &str) -> Vec<Row> {
     rows
 }
 
+/// Withdraws the device on the second press and says how many jobs moved.
+fn withdraw(app: &mut App, name: &str) {
+    let devices = app.source.devices();
+    if devices.iter().any(|d| d.name == name && d.withdrawn) {
+        app.say(t("connect.already_withdrawn"));
+        return;
+    }
+    if !app.dangerous("connect.confirm_withdraw") {
+        return;
+    }
+    match app.source.withdraw_device(name) {
+        Ok(moved) => app.say(fill("connect.withdrawn", &[("count", &moved.to_string())])),
+        Err(Refusal::Already) => app.say(t("connect.already_withdrawn")),
+        Err(_) => app.say(t("connect.withdraw_refused")),
+    }
+}
+
 /// The page.
 pub struct Device;
 
@@ -78,8 +96,19 @@ impl PageImpl for Device {
         rows.extend(job_rows(&app.source.jobs(), name));
         View {
             rows,
-            hints: hints(&[("↑↓", &t("connect.hint_scroll")), ("Esc", &t("connect.hint_back"))]),
+            hints: hints(&[
+                ("↑↓", &t("connect.hint_scroll")),
+                ("v", &t("connect.hint_withdraw")),
+                ("Esc", &t("connect.hint_back")),
+            ]),
             ..View::default()
+        }
+    }
+
+    fn action(&self, app: &mut App, win: &Win, key: char) {
+        match &win.page {
+            Page::Device(name) if key == 'v' => withdraw(app, name),
+            _ => {}
         }
     }
 }
@@ -87,7 +116,8 @@ impl PageImpl for Device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shot::sample_app;
+    use crate::shot::{press, sample_app};
+    use ratatui::crossterm::event::KeyCode;
 
     /// The cells of every row of the page of the device.
     fn texts(app: &App, name: &str) -> Vec<Vec<String>> {
@@ -114,6 +144,22 @@ mod tests {
         assert_eq!(jobs, expected);
         let active = JobState::Active.label();
         assert_eq!(rows[12], ["cart tests", "shop-bot", "4 min", &active]);
+    }
+
+    #[test]
+    fn withdraw_needs_two_presses() {
+        let mut app = sample_app();
+        app.go(Page::Device("desk-linux".to_owned()));
+        let withdrawn = |app: &App| app.source.devices().iter().any(|d| d.withdrawn);
+        press(&mut app, &[KeyCode::Char('v')]);
+        assert_eq!(app.confirm, Some(t("connect.confirm_withdraw")));
+        assert!(!withdrawn(&app));
+        press(&mut app, &[KeyCode::Char('v')]);
+        assert!(withdrawn(&app));
+        assert_eq!(app.toast, Some(fill("connect.withdrawn", &[("count", "3")])));
+        press(&mut app, &[KeyCode::Char('v')]);
+        assert_eq!(app.confirm, None);
+        assert_eq!(app.toast, Some(t("connect.already_withdrawn")));
     }
 
     #[test]
