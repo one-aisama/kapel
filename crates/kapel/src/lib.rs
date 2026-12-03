@@ -18,9 +18,11 @@ pub mod devprobe;
 pub mod devreturn;
 pub mod drive;
 pub mod envcheck;
+pub mod fastselect;
 pub mod feed;
 pub mod fleet;
 pub mod fleetharness;
+pub mod fleetpackages;
 pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatejob;
@@ -61,6 +63,7 @@ pub mod remoteremove;
 pub mod remoterun;
 pub mod remotesandbox;
 pub mod remoteserve;
+pub mod remover;
 mod reportcheck;
 pub mod resume;
 mod reviewjournal;
@@ -76,6 +79,8 @@ pub mod serve;
 pub mod sessiontask;
 pub mod stop;
 pub mod systemsgate;
+#[cfg_attr(not(test), expect(dead_code, reason = "the hand-in that calls it is a later unit"))]
+mod systemwait;
 #[cfg(test)]
 mod testdir;
 pub mod turns;

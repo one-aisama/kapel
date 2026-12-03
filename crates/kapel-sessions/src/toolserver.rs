@@ -69,7 +69,7 @@ fn call(sets: &mut [Box<dyn ToolSet + Send>], params: &Value) -> Value {
 mod tests {
     use super::*;
 
-    /// A set of the named tools; a call answers with its label.
+    /// A set of the named tools; a call answers with its label, an argument `fail` makes it an error.
     struct Fake(&'static str, &'static [&'static str]);
 
     impl ToolSet for Fake {
@@ -82,8 +82,9 @@ mod tests {
             self.1.iter().map(spec).collect()
         }
 
-        fn call(&mut self, name: &str, _arguments: &Value) -> Result<String, String> {
-            Ok(format!("{} {name}", self.0))
+        fn call(&mut self, name: &str, arguments: &Value) -> Result<String, String> {
+            let text = format!("{} {name}", self.0);
+            if arguments["fail"] == true { Err(text) } else { Ok(text) }
         }
     }
 
@@ -108,6 +109,12 @@ mod tests {
     }
 
     #[test]
+    fn notification_gets_an_empty_result() {
+        let answer = respond(&mut [], &json!({"method": "notifications/initialized"}));
+        assert_eq!(answer, json!({"jsonrpc": "2.0", "result": {}}));
+    }
+
+    #[test]
     fn list_joins_all_sets_in_order() {
         let answer = ask("tools/list", json!({}));
         let tools = &answer["result"]["tools"];
@@ -125,5 +132,26 @@ mod tests {
             answer["result"],
             json!({"content": [{"type": "text", "text": "one plan"}]})
         );
+    }
+
+    #[test]
+    fn failed_call_is_marked_as_error() {
+        let answer = ask("tools/call", json!({"name": "task", "arguments": {"fail": true}}));
+        assert_eq!(answer["result"]["content"][0]["text"], "two task");
+        assert_eq!(answer["result"]["isError"], true);
+    }
+
+    #[test]
+    fn unknown_tool_is_an_error_result() {
+        let answer = ask("tools/call", json!({"name": "absent"}));
+        assert_eq!(answer["result"]["content"][0]["text"], "unknown tool: absent");
+        assert_eq!(answer["result"]["isError"], true);
+    }
+
+    #[test]
+    fn other_method_is_not_found() {
+        let answer = ask("resources/list", json!({}));
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["error"]["code"], -32601);
     }
 }

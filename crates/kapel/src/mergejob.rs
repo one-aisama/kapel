@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
@@ -9,8 +10,9 @@ use crate::fullrunjob::record_merge_checked;
 use crate::limiterwait::wait_while_busy;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
+use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
@@ -19,6 +21,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::mergeadmit::MergeAdmitError;
 use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
 use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
+use kapel_wire::settingslog::settings_from_events;
 
 /// What to merge: `change` is the unit commit held in the queue entry, `folder` a path that was
 /// never used.
@@ -71,14 +74,33 @@ pub enum Settled {
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
 /// main branch are left to the caller: the core cannot be sent into a thread.
 pub fn spawn_merge(ask: MergeAsk, steps: Vec<Step>, limiter: Limiter) -> JoinHandle<Ran> {
+    spawn_merge_flagged(ask, steps, limiter, Arc::default())
+}
+
+/// [`spawn_merge`], where the thread sets `waited` when the limiter is busy (R-072).
+pub(crate) fn spawn_merge_flagged(
+    ask: MergeAsk,
+    steps: Vec<Step>,
+    limiter: Limiter,
+    waited: Arc<AtomicBool>,
+) -> JoinHandle<Ran> {
     std::thread::spawn(move || {
-        let result = check(&ask, &steps, &limiter).map_err(|error| error.to_string());
+        let result = check_flagged(&ask, &steps, &limiter, &waited).map_err(|error| error.to_string());
         Ran { ask, result }
     })
 }
 
 /// Prepares and checks the merge, and removes the merge folder if this run made it.
 pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
+    check_flagged(ask, steps, limiter, &AtomicBool::new(false))
+}
+
+fn check_flagged(
+    ask: &MergeAsk,
+    steps: &[Step],
+    limiter: &Limiter,
+    waited: &AtomicBool,
+) -> Result<Checked, MergeRunError> {
     let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit);
     let checked = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
@@ -92,7 +114,7 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
                     Some(sandbox) => wait_while_busy(
                         || run_gate_report(&ask.folder, steps, limiter, &sandbox),
                         std::thread::sleep,
-                        &AtomicBool::new(false),
+                        waited,
                     ),
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
@@ -158,7 +180,11 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         ..
     } = &checked
     {
-        record_prepare_failed(core, &ask, output);
+        let data = serde_json::json!({"output": output, "gate": "merge"});
+        // A failed write is only printed, the fault stays set in the core (R-041).
+        if let Err(error) = record(core, &ask, "prepare_failed", data) {
+            eprintln!("kapel: an event is not recorded: {error}");
+        }
     }
     let branch = format!("refs/heads/unit/{}", ask.unit);
     if rev_parse(&ask.repo, &branch)? != ask.change {
@@ -187,7 +213,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         Some((new, tree, gate, steps)) => match gate.outcome() {
             RunOutcome::Green => Some((new, tree, steps)),
             RunOutcome::Red => None,
-            RunOutcome::NoResult => return Err("the merge gate gave no result".to_owned()),
+            RunOutcome::NoResult => return no_result(core, &ask),
         },
         None => None,
     };
@@ -220,12 +246,35 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     }
 }
 
-/// Journals what the failed prepare of the merge gate said (R-041); a failed write is only
-/// printed, the fault stays set in the core.
-fn record_prepare_failed(core: &mut Core, ask: &MergeAsk, output: &str) {
+/// A merge gate with no result runs again for the same hand-in, journaled as `merge_retried`, as
+/// often as the setting device_loss_retries allows; then the unit is held (R-064).
+fn no_result(core: &mut Core, ask: &MergeAsk) -> Result<Settled, String> {
+    let why = "the merge gate gave no result";
+    let name = "device_loss_retries";
+    let limit = settings_from_events(core.events_after(0), &ask.project)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default();
+    let events = core.events_after(0).iter().rev().map(Recorded::event);
+    let own = events.filter(|e| e.project == ask.project && e.unit.as_deref() == Some(&ask.unit));
+    // Counted from the hand-in, not by commit: each try of a rollback makes a new revert commit.
+    let since = own.take_while(|e| e.kind != "result_handed_in");
+    let done = since.filter(|e| e.kind == "merge_retried").count() as u64;
+    if done >= limit {
+        return Err(why.to_owned());
+    }
+    let data = serde_json::json!({"try": done + 1});
+    // A faulted journal is never a hold: the merge runs again after recovery.
+    let written = record(core, ask, "merge_retried", data);
+    Ok(Settled::Retry(written.err().unwrap_or_else(|| why.to_owned())))
+}
+
+/// Records the program event `kind` of the merge of `ask`.
+fn record(core: &mut Core, ask: &MergeAsk, kind: &str, data: serde_json::Value) -> Result<(), String> {
     let event = Event {
         seq: 0,
-        kind: "prepare_failed".to_owned(),
+        kind: kind.to_owned(),
         project: ask.project.clone(),
         who: Who {
             role: Role::Program,
@@ -241,11 +290,9 @@ fn record_prepare_failed(core: &mut Core, ask: &MergeAsk, output: &str) {
         package_version: None,
         outcome: None,
         cause: None,
-        data: Some(serde_json::json!({"output": output, "gate": "merge"})),
+        data: Some(data),
     };
-    if let Err(error) = core.record(event) {
-        eprintln!("kapel: an event is not recorded: {error}");
-    }
+    core.record(event).map(drop).map_err(|error| error.to_string())
 }
 
 /// The commit that `rev` names in `repo`.
@@ -460,13 +507,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_gate_with_no_result_is_held_and_main_stays() -> Outcome {
+    fn a_gate_with_no_result_every_time_is_held_after_the_retries_and_main_stays() -> Outcome {
         let temp = Temp::forked("settle-no-result", "unit.rs")?;
         let main = temp.git(&["rev-parse", "main"])?;
         // A step with a zero limit is not run and gives no result.
+        assert!(matches!(temp.settle(temp.merge(0)?)?, Settled::Retry(_)));
+        assert!(matches!(temp.settle(temp.merge(0)?)?, Settled::Retry(_)));
         let settled = temp.settle(temp.merge(0)?)?;
         let why = "the merge gate gave no result";
         assert!(matches!(settled, Settled::Held(held) if held == why));
+        let core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let tries: Vec<_> = events
+            .filter(|e| e.kind == "merge_retried" && e.unit.as_deref() == Some("U-1"))
+            .filter_map(|e| e.data.clone())
+            .collect();
+        assert_eq!(tries, [1, 2].map(|n| serde_json::json!({"try": n})));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         Ok(())
     }

@@ -1,10 +1,14 @@
-//! What the project's system gives a session at start: the rules of its role variant (R-005, R-011).
+//! What the project's system gives a session at start: rules, hooks and subagent roles (R-005, R-006, R-011).
 
 use kapel_journal::Recorded;
 use kapel_model::Role;
-use kapel_sessions::SessionGift;
+use kapel_sessions::{SessionGift, SessionHook, SubRole};
+use kapel_system::content::{ActionKind, Hook, Moment};
 use kapel_system::replay::replay;
 use kapel_system::system::System;
+
+/// Utilities stored under this prefix are subagent roles.
+const AGENTS: &str = "agents/";
 
 /// The gift of the named system for a session of this role, rebuilt from the journal events.
 /// An unknown name gives an empty gift; a broken system event is an error.
@@ -14,9 +18,18 @@ pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<Sess
     let Some(entry) = store.get(system) else {
         return Ok(SessionGift::default());
     };
+    let variant = entry.system().for_role(role);
+    let hooks = variant.hooks.iter();
+    let hooks = hooks.filter(|hook| hook.enabled && !hook.part.body.trim().is_empty());
+    let agents = if matches!(role, Role::Executor | Role::Center) {
+        agents(&variant)
+    } else {
+        Vec::new()
+    };
     Ok(SessionGift {
-        prompt: prompt(&entry.system().for_role(role)),
-        ..SessionGift::default()
+        prompt: prompt(&variant),
+        hooks: hooks.map(session_hook).collect(),
+        agents,
     })
 }
 
@@ -34,6 +47,39 @@ fn prompt(system: &System) -> String {
     blocks.join("\n\n")
 }
 
+fn session_hook(hook: &Hook) -> SessionHook {
+    let tools = match hook.action {
+        ActionKind::Any => "*",
+        ActionKind::RunCommand => "Bash",
+        ActionKind::ChangeFile => "Write|Edit|MultiEdit|NotebookEdit",
+    };
+    // A session start and a turn end concern no tool.
+    let (event, matcher) = match hook.moment {
+        Moment::SessionStart => ("SessionStart", ""),
+        Moment::BeforeAction => ("PreToolUse", tools),
+        Moment::AfterAction => ("PostToolUse", tools),
+        Moment::TurnEnd => ("Stop", ""),
+    };
+    SessionHook {
+        event: event.into(),
+        matcher: matcher.into(),
+        command: hook.part.body.clone(),
+    }
+}
+
+fn agents(system: &System) -> Vec<SubRole> {
+    let utilities = system.utilities.iter();
+    let roles = utilities.filter_map(|p| {
+        let name = p.location.strip_prefix(AGENTS)?;
+        Some(SubRole {
+            name: name.into(),
+            description: p.description.clone(),
+            prompt: p.body.clone(),
+        })
+    });
+    roles.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,13 +92,24 @@ mod tests {
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
 
-    fn part(id: &str, body: &str) -> Part {
+    fn part(id: &str, location: &str, body: &str) -> Part {
         Part {
             id: id.into(),
             description: format!("about {id}"),
-            location: "rules".into(),
+            location: location.into(),
             body: body.into(),
             roles: Vec::new(),
+        }
+    }
+
+    fn hook(id: &str, moment: Moment, action: ActionKind, enabled: bool) -> Hook {
+        Hook {
+            part: part(id, "hooks", id),
+            moment,
+            action,
+            enabled,
+            class: Class::Quality,
+            topic: Topic::Other,
         }
     }
 
@@ -68,15 +125,22 @@ mod tests {
     }
 
     fn system() -> System {
-        let mut center_only = part("cut", "cut units");
+        let mut center_only = part("cut", "rules", "cut units");
         center_only.roles = vec![Role::Center];
         System {
             name: "web".into(),
             logic: "build in steps".into(),
             steps: vec![],
-            rules: vec![part("english", "write English"), center_only],
-            utilities: vec![],
-            hooks: vec![],
+            rules: vec![part("english", "rules", "write English"), center_only],
+            utilities: vec![part("scout", "agents/scout", "read"), part("fmt", "bin/fmt", "format")],
+            hooks: vec![
+                hook("start", Moment::SessionStart, ActionKind::Any, true),
+                hook("before", Moment::BeforeAction, ActionKind::RunCommand, true),
+                hook("after", Moment::AfterAction, ActionKind::ChangeFile, true),
+                hook("every", Moment::BeforeAction, ActionKind::Any, true),
+                hook("end", Moment::TurnEnd, ActionKind::RunCommand, true),
+                hook("off", Moment::TurnEnd, ActionKind::Any, false),
+            ],
             watchers: vec![],
             counters: vec![],
             plan_template: "template".into(),
@@ -104,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn a_system_gives_the_rules_of_the_session_role() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_system_gives_rules_hooks_and_roles_by_session_role() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("systemgift", "gift")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         journal(&mut core)?;
@@ -116,10 +180,29 @@ mod tests {
             "## Rules of the system web\n\nbuild in steps\n\n### english: about english\nwrite English\n\n\
              ## Guards and checks of the system\n\ntext of on"
         );
-        assert!(executor.hooks.is_empty() && executor.agents.is_empty());
+        let hooks = executor.hooks.iter();
+        let hooks: Vec<_> = hooks.map(|h| (&*h.event, &*h.matcher, &*h.command)).collect();
+        let expected = [
+            ("SessionStart", "", "start"),
+            ("PreToolUse", "Bash", "before"),
+            ("PostToolUse", "Write|Edit|MultiEdit|NotebookEdit", "after"),
+            ("PreToolUse", "*", "every"),
+            ("Stop", "", "end"),
+        ];
+        assert_eq!(hooks, expected);
+        let scout = SubRole {
+            name: "scout".into(),
+            description: "about scout".into(),
+            prompt: "read".into(),
+        };
+        assert_eq!(executor.agents, [scout]);
 
         let center = gift(Role::Center)?;
         assert!(center.prompt.contains("### cut: about cut\ncut units"));
+        assert_eq!(center.agents, executor.agents);
+        let reviewer = gift(Role::Reviewer)?;
+        assert_eq!((reviewer.prompt, reviewer.hooks), (executor.prompt, executor.hooks));
+        assert!(reviewer.agents.is_empty());
         Ok(())
     }
 

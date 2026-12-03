@@ -17943,7 +17943,7 @@ what = """R-005, R-015. New module plantools.rs in kapel-sessions: PlanTools imp
 id = "U-1574"
 item = "P-052"
 title = "sessions: the session rule serves tools, records no-rule and holds questions"
-deps = ["U-1571", "U-1573"]
+deps = ["U-1571", "U-1777"]
 files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-sessions"
@@ -18251,7 +18251,7 @@ what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to
 id = "U-1603"
 item = "P-054"
 title = "Cost of a merged unit counts the tokens of the center and sub-centers"
-deps = ["U-1602"]
+deps = ["U-1773"]
 files = ["crates/kapel-metrics/src/cost.rs", "crates/kapel-wire/src/metricsreport.rs"]
 size = 70
 check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport"
@@ -19085,7 +19085,7 @@ what = """R-004 check: the Session page shows the given parameters. Add to the l
 id = "U-1684"
 item = "P-056"
 title = "Pages backend validates a new or continued session and hands it to the live host"
-deps = ["U-1683"]
+deps = ["U-1772"]
 files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -19985,3 +19985,81 @@ files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunjob.rs", "crat
 size = 80
 check = "cargo test -p kapel"
 what = """R-071: the merge gate (and the rollback gate through it) and the full run expand the suites of the project the same way as the unit gate, with one shared function of suite.rs, and fold the durations back. The reuse of an input that ran green (fullrunjob::reused) still compares the unexpanded step commands. Tests: a merge check of a project with a listed suite is green over its parts and red when one part fails."""
+
+# ---------- cut of U-1683 by the center: the new session details fields break a test literal in kapel-tui outside the unit's files. U-1683 dropped; its draft is on unit/U-1683.
+
+[[unit]]
+id = "U-1771"
+item = "P-056"
+title = "Client link: the actions new session and continue session"
+deps = ["U-1682"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 30
+check = "cargo test -p kapel-pages"
+what = """R-004. Add to the link Action::NewSession { project, device, folder, role, model, effort, permissions, message } and Action::ContinueSession { number, message } (role, effort and permissions are the serde names as text) with the round-trip test. Backend::act answers the two new actions with Refusal::Unavailable("not served yet") until a later unit."""
+
+[[unit]]
+id = "U-1772"
+item = "P-056"
+title = "The session page shows the role and the permissions of a session"
+deps = ["U-1771"]
+files = ["crates/kapel-link/src/projects.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/tree.rs", "crates/kapel-tui/src/live/sessions.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-004 check: the Session page shows the given parameters. Add role and permissions (String) to SessionDetails in projects.rs, update its test construction in page.rs, fill them in kapel-pages tree.rs from the record (serde names), and add the two fields to the test helper literal in kapel-tui live/sessions.rs and to any other construction the workspace build names. Tests: the details of a session on the sessions page carry both."""
+
+# ---------- cut of U-1602 by the center: the gate is red on a test outside the unit's files that still records the old kind. U-1602 dropped; its draft is on unit/U-1602.
+
+[[unit]]
+id = "U-1773"
+item = "P-054"
+title = "Owner appeals are counted from the inbox items, tests included"
+deps = ["U-1601"]
+files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.rs", "crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport && cargo test -p kapel-pages"
+what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to the owner is an `inbox_item_added` event (role program). The kind constant OWNER_APPEAL of kapel-metrics becomes that kind; update the catalogue and reference tests that use the old literal, the metrics test of crates/kapel-pages/src/backend.rs included. Test: an item added through kapel_wire::inbox is counted once, its answer is not counted. Draft: the dropped unit's code is on branch unit/U-1602 (`git show unit/U-1602:<path>`); take it and add the missing test change."""
+
+# ---------- units added by a sub-center for item P-056: SC-95: a start held for memory shows the units as waiting for a place
+
+[[unit]]
+id = "U-1774"
+item = "P-056"
+title = "A start held back for memory marks the ready units as waiting for a place"
+deps = ["U-1681"]
+files = ["crates/kapel-wire/src/waitslot.rs", "crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-039 check: fill a device's memory with sessions up to the threshold; a new unit does not start and gets the status waits for place; after memory is freed it starts. Today a turn the device desk holds back gives no unit a status. In kapel-wire waitslot.rs add hold(core, project, plan): enlist the plan units that have no status (kapel_wire::pick::enlist), then move every unit in the list that kapel_plan::task_list reports as ready to waits_slot; nothing is recorded when nothing changes. In crates/kapel/src/drive.rs turn, call it when the desk holds the start back (small hook; an error is printed once). When the desk lets starts go again the existing sync of the give-out puts them back and gives one out. Tests: on a real journal through Driver::turn with a desk that waits for memory (see the device desk tests) the ready unit becomes waits_slot and no line starts; once the desk is free it is given out; a second held turn records nothing."""
+
+# ---------- cut of U-1573 by the center: SC-90: over the size limit (188 added lines, limit 150). U-1573 dropped; its draft is on unit/U-1573.
+
+[[unit]]
+id = "U-1775"
+item = "P-052"
+title = "sessions: the plan and task tools"
+deps = ["U-1698"]
+files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-005, R-015. plantools.rs: SessionBrief { unit: Option<String>, plan: String, task: String, notes: Notes } and PlanTools implementing toolserver::ToolSet with the tools plan and task; a task call naming a unit other than the given one is refused and notes task_refused {unit, reason}. The result tool and brief_of come in the next parts. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
+
+[[unit]]
+id = "U-1776"
+item = "P-052"
+title = "sessions: the result tool"
+deps = ["U-1775"]
+files = ["crates/kapel-sessions/src/plantools.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-015. Add to PlanTools the tool result {unit, commit}: accepted only for the given unit with a non-blank commit (note result_claimed {unit, commit}, the answer says to commit the work and end the turn, the program reads the commit itself); every refusal notes result_refused {unit, reason}. Its tests. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
+
+[[unit]]
+id = "U-1777"
+item = "P-052"
+title = "sessions: the plan text of a session"
+deps = ["U-1776"]
+files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-sessions"
+what = """R-005. Add fn brief_of(plan: &PlanFile, unit: Option<&str>) -> String to plantools.rs and export it: the wave, for a unit its plan item (id, title, parent requirements) with the units of that item and the unit's area of responsibility (its files), without a unit the list of items. Its test. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
