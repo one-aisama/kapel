@@ -241,6 +241,7 @@
 | `crates/kapel-runs/src/storeuse.rs` | Project store in use: the lock against removal and the last-use marks of its builds (R-077). |
 | `crates/kapel-runs/src/toolchain.rs` | The project's toolchain pin, read as data: rustup never sees the file (R-077). |
 | `crates/kapel-runs/src/unpin.rs` | Releasing waiting runs from a withdrawn device (R-137, R-065). |
+| `crates/kapel-runs/src/winconfig.rs` | Windows gate settings of the local config and the synthetic SID of one run (R-077, R-133, R-053). |
 | `crates/kapel-sessions/src/assigned.rs` | An executor's task is a given-out unit, in the plan and running; the hand-in of its result is checked (R-015). |
 | `crates/kapel-sessions/src/bashguard.rs` | Bash guard: a command may not name a path outside the write roots (R-057, R-016). |
 | `crates/kapel-sessions/src/capcheck.rs` | Start check of a session: pinned version and required capabilities per device (R-008). |
