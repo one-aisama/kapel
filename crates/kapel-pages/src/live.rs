@@ -6,6 +6,9 @@ use kapel_journal::Recorded;
 use kapel_link::{Ask, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
 
+/// Slow work of a hook: it owns all it needs, so it runs while neither the core nor the hook is held.
+pub type Job<T> = Box<dyn FnOnce() -> T + Send>;
+
 /// Live facts of the running core; every default answers "nothing known".
 pub trait Live: Send {
     fn plan(&mut self, _project: &str) -> Option<PlanFile> {
@@ -20,6 +23,10 @@ pub trait Live: Send {
     fn folders(&mut self, _device: &str, _path: &str) -> Result<Folders, Refusal> {
         Err(Refusal::Unavailable("no folder browser here".to_string()))
     }
+    /// The slow form of `folders`; `None` leaves the query to `folders`.
+    fn folders_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<Folders, Refusal>>> {
+        None
+    }
     fn create_folder(&mut self, _device: &str, _path: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no folder browser here".to_string()))
     }
@@ -33,6 +40,10 @@ pub trait Live: Send {
     /// The sessions of the project started outside Kapel; the events tell which are Kapel's own (R-009, R-139).
     fn outside(&mut self, _events: &[Recorded], _project: &str) -> Vec<String> {
         Vec::new()
+    }
+    /// The slow form of `outside`; `None` leaves the query to `outside`.
+    fn outside_job(&mut self, _events: &[Recorded], _project: &str) -> Option<Job<Vec<String>>> {
+        None
     }
     /// The ids of the code rules of the project.
     fn rules(&mut self, _project: &str) -> Vec<String> {
