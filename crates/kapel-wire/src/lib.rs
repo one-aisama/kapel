@@ -45,6 +45,7 @@ mod handin;
 pub mod handovertext;
 pub mod helpwire;
 pub mod inbox;
+pub mod itemoutcome;
 pub mod keeperwire;
 #[cfg(test)]
 mod lifecycle_system_tests;
