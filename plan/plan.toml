@@ -17730,3 +17730,172 @@ files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versio
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-081, R-033. Today a no on a version records only a bare plan change, so the plan has no item. In versionanswer.rs record the correction with the function of owneritems.rs: base id fix-<version>, title: Correct version <version>: <the owner's reason>, parent the version in the written form of kapel_reqs::remark (version:<number>), view true, wave: the current wave of the plan, which answer_version now gets from its caller (wire_versions.rs passes the loaded project's plan). Tests: after a no with a reason the version stays in fast and the effective plan (centerplan::with_cuts) has the item whose parent is the version, with the reason in its title; a second no on another version adds a second item."""
+
+# Item added by a sub-center for the center: SC-92 wiring of unit gate, review and counters
+[[item]]
+id = "P-051"
+title = "Unit gate, review and counters on the real path"
+parent = ["R-035", "R-037", "R-048", "R-050", "R-051", "R-052", "R-053", "R-056", "R-057", "R-058", "R-059", "R-119"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-051: SC-92 wiring of unit gate, review and counters
+
+[[unit]]
+id = "U-1555"
+item = "P-051"
+title = "R-035: the gate judges the size and formatting of the real unit diff"
+deps = []
+files = ["crates/kapel-wire/src/sizegate.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/unitdiff.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Requirement R-035. diffcheck::check_size and check_format have no caller on the real path. At the settle of a gated unit (settle_unit_gate, called from gated.rs) read the raw unified diff of base..commit (a function beside read_unit_diff, same fork commit) and add two gate steps: 'unit size' (limit = plan settings unit_size_limit, tolerance = plan settings review_fix_tolerance; fix round = the journal holds a failed review_verdict of this unit before this attempt's verdict; the reason recorded is 'fix round after a failed review') and 'formatting'. New module sizegate.rs builds the steps with the existing diffcheck functions; they join the mark like the code steps in codegate::with_code_steps. A red size or format step sends the unit back as any red gate. Record size_excess or size_tolerance once per commit, also when the unit settles twice. Test on a real journal and repository: above the limit is red with size_excess, within tolerance after a failed review passes with size_tolerance, a formatting-off edit is red."""
+
+[[unit]]
+id = "U-1556"
+item = "P-051"
+title = "R-037: refusals of the give-out check are journaled with the condition"
+deps = ["U-1555"]
+files = ["crates/kapel-wire/src/refusals.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirement R-037: every rejected unit is rejected with the condition named in the journal. pick::give_out_ready returns refusals but records nothing, and units whose dependencies are not done are never checked. New module refusals.rs: record 'give_out_refused' (unit, conditions by Condition::as_str, reasons) by the program. Call it in give_out_ready for each refused ready unit, and for each in-list plan unit waiting on an unfinished dependency with the condition own_base. Record only when the set of conditions differs from the latest give_out_refused of that unit since its latest status move, so a turn loop does not flood the journal. A usage-threshold-only refusal is already recorded by usage_stop: skip it. A write failure is returned."""
+
+[[unit]]
+id = "U-1557"
+item = "P-051"
+title = "R-048: one failure counter of a unit read from the journal, with settings"
+deps = ["U-1556"]
+files = ["crates/kapel-wire/src/unitcounter.rs", "crates/kapel-wire/src/centercutapply.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-metrics/src/settings.rs"]
+size = 95
+check = "cargo test -p kapel-wire -p kapel-metrics"
+what = """Requirements R-048, R-059, R-119. Add settings cuts_before_stuck (default 2) and no_movement_attempts (default 3) beside stuck_red_attempts (3). New module unitcounter.rs: CounterSettings from journaled settings (settings_from_events), and the kapel_gate::counter::UnitCounter of one unit rebuilt from the journal: one failure per attempt that failed on any gate (a red gate_result or a rejected review_verdict of the same attempt count once; no_result never counts), each merge_failed counts, failed step names feed the no-movement rule. The cuts of a unit are the center cuts in a row that led to it (make centercutapply::cuts_in_a_row visible to this module), so a part inherits them. Return counter, action and returns left. Tests: red attempts on different gates summing to the threshold give cut finer; with two cuts behind give stuck; the same failed step set repeated after a cut gives no movement; a changed setting changes the threshold."""
+
+[[unit]]
+id = "U-1558"
+item = "P-051"
+title = "R-048/R-119: the counter acts after a red gate and a failed merge"
+deps = ["U-1557"]
+files = ["crates/kapel-wire/src/counteract.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirements R-048, R-059, R-119. New module counteract.rs: after gated() settles a unit not into the merge queue, and after merge_failed in buildloop.rs, read the unit counter (unitcounter) in the same batch. Action cut finer: record once per count 'cut_finer_due' (unit, failures, threshold) by the program. Action stuck (two cuts did not help, or no movement beyond the threshold): move the unit to Stuck (legal from Running and AtGate) and record 'unit_stuck' with the reason; the stuck case then reaches the center, whose decision already writes stuck_analysis. Add both kinds to the events the center reads (centerfacts KINDS). Tests through buildloop step on a real journal."""
+
+[[unit]]
+id = "U-1559"
+item = "P-051"
+title = "R-048: the center decision is bounded by the counter and the settings"
+deps = ["U-1558"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centercutapply.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """Requirements R-048, R-059. apply_rework and apply_cut use CounterSettings::default() constants. Take the settings from the journal (unitcounter). apply_rework is refused when the unit counter says cut finer or stuck (the center must cut, withdraw or ask), with the numbers in the refusal; it no longer counts earlier center reworks with a constant of its own. apply_cut is refused after cuts_before_stuck cuts in a row from the setting. A unit that is stuck for another reason (no hand-in) can still be reworked. Tests: changed settings move both limits."""
+
+[[unit]]
+id = "U-1560"
+item = "P-051"
+title = "R-057: the reviewer session is launched without write tools"
+deps = []
+files = ["crates/kapel/src/claudeargs.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """Requirement R-057: the write ban is set by the tool set of the reviewer's session. In claude_flags add for role Reviewer the flag --disallowedTools with the write tools of kapel_gate::reviewban::WRITE_TOOLS plus MultiEdit (comma separated, one argument). Check that every launch of a reviewer (local, remote) goes through claude_flags; do not touch other roles. Tests: reviewer flags hold the ban, executor and center flags do not."""
+
+[[unit]]
+id = "U-1561"
+item = "P-051"
+title = "R-057: the program writes the verdict file with the tip fingerprint"
+deps = ["U-1560"]
+files = ["crates/kapel/src/verdictfile.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Requirement R-057: the verdict is returned as an answer and the program writes the verdict file with the tip fingerprint; when the tip changes it is stale. New module verdictfile.rs: write a file kapel/verdicts/<unit>.json inside the .git folder of the project repository (a place the program owns, git never lists and no agent writes) with unit, commit, fingerprint, accepted and text, replaced atomically; a reader that answers whether the file is current for a given fingerprint. reviews.rs writes it when unit_verdict gives a verdict, once. A failed write is printed and does not change the verdict. Tests on a temp folder: written, current, stale after a new tip."""
+
+[[unit]]
+id = "U-1562"
+item = "P-051"
+title = "R-058: a commit reported by the executor that differs from the read one is recorded"
+deps = ["U-1561"]
+files = ["crates/kapel/src/reportcheck.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel"
+what = """Requirement R-058: an agent reports a commit hash that does not exist; the program uses the hash it reads from the branch and records the mismatch. New module reportcheck.rs: from the final text of an executor turn take every hex token of 7 to 40 characters that follows the word commit (case-insensitive, optional colon or backticks) and, when the program read a commit, record report_mismatch through kapel_wire::reconcile::gate_facts (field commit) for a token that is not a prefix of the read hash. Hook in feed.rs turn_ended at TurnEnd::HandIn with a one-call edit. Nothing the executor says changes the hand-in. Tests: a lying text records one mismatch; a true or silent text records none."""
+
+[[unit]]
+id = "U-1563"
+item = "P-051"
+title = "R-052/R-053: the project file declares its fast checks"
+deps = ["U-1562"]
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel-project/src/fastchecks.rs", "crates/kapel-project/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-project"
+what = """Requirements R-050, R-052, R-053. Optional table [fast] in .kapel/project.toml, parsed into a type in the new module fastchecks.rs: after_edit (list of steps like [[gate]]: linter and type check), steps (build and others), select (optional command that prints the tests chosen for the changed files), selected (command that gets the chosen test names appended) and wider (command for the wider set; required when select is given). Reuse the gate step type and its value checks. Absent table means no fast checks. Tests: parse, refusals of blank commands and zero timeouts, select without selected or wider refused."""
+
+[[unit]]
+id = "U-1564"
+item = "P-051"
+title = "R-053: test selection from the change, wider set when unsure"
+deps = ["U-1563"]
+files = ["crates/kapel/src/fastselect.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """Requirement R-053. New module fastselect.rs: run the project's select command in a given clone with the changed files of base..commit as arguments, the same sandboxed way the gate runs a step (kapel_runs::local), keeping its output; turn the result into kapel_gate::selection::Selection: non-zero exit or unreadable = Failed, no lines = Empty, a line 'uncertain' = Uncertain, else Chosen. Answer the step to run through fast_test_set: the selected command with the quoted test names, or the wider command. Tests: empty, failed, uncertain give the wider command; chosen gives the selected one."""
+
+[[unit]]
+id = "U-1565"
+item = "P-051"
+title = "R-050/R-052: the fast checks of a commit run on a fresh clone"
+deps = ["U-1564"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052, R-053. New module fastjob.rs: a thread like gatejob::spawn_gate on a fresh clone of exactly the commit: first the after_edit steps (stop here when red), then the declared fast steps, the unit's own check from the plan, the selected or wider tests (fastselect), and a step 'code reference' that rebuilds the code map in the clone when the project names code_map (kapel_code::mapfs rebuild) and is red when that fails. A way of checking that fails makes the result red even when all else is green. Result: per step name and exit code, the bounded output of the first red step, a busy limiter or no clone as no result. Never runs in the agent's folder; removes the clone. Tests with a temp repository."""
+
+[[unit]]
+id = "U-1566"
+item = "P-051"
+title = "R-050/R-052: fast checks run at hand-in before the review and go back to the executor"
+deps = ["U-1565"]
+files = ["crates/kapel/src/fastdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module fastdesk.rs holding the pending fast jobs by session. In feed.rs turn_ended, when the project declares [fast], a read commit is not handed in at once: the session stays open and the job runs; when it ends journal 'after_edit_check' (step, exit code) for the after-edit steps and 'fast_checks' (commit, steps with exits, outcome) by the program. Green or no result: hand in as before (reviews.handed_in and the HandedIn signal). Red: send the executor the failing step and its output in the same session, once per session; the second red hands in anyway, so the gate and the counter judge it. A session that closes or is stopped drops its pending job. Without [fast] nothing changes. Keep the feed.rs edit small."""
+
+[[unit]]
+id = "U-1567"
+item = "P-051"
+title = "R-050/R-052/R-053: fast checks proven through kapel serve"
+deps = ["U-1566"]
+files = ["crates/kapel/tests/fast_checks.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052, R-053. An integration test through the real program in the style of tests/local_run.rs with the stand-in claude: a project with [fast] whose after-edit step fails on the first edit; the journal holds after_edit_check with its exit code before any review of that commit, the executor gets the output in the same session, fixes, fast_checks is green and only then the reviewer starts; a selection command that prints nothing runs the wider command."""
+
+[[unit]]
+id = "U-1568"
+item = "P-051"
+title = "R-056: the project file declares its mutant commands"
+deps = ["U-1567"]
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel-project/src/fastchecks.rs"]
+size = 55
+check = "cargo test -p kapel-project"
+what = """Requirement R-056. Optional table [mutants] in .kapel/project.toml: coverage (command printing one 'path:line' per covered line), candidates (command printing one 'path:line:change' per proposed mutant), run (command judging one mutant given in the environment variables KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE; non-zero exit means killed) and timeout in seconds. Value checks like gate steps. Tests: parse and refusals."""
+
+[[unit]]
+id = "U-1569"
+item = "P-051"
+title = "R-056: mutants on changed covered lines, judgments kept by fingerprint"
+deps = ["U-1568"]
+files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-056, R-055. New module mutantrun.rs: in a clone of the commit, read the diff base..commit, run coverage and candidates, select with kapel_code::mutants (changed and covered lines, one per line), plan with kapel_code::judgments JudgmentStore keyed by the tip, run only the planned ones and store each judgment; the store is a JSON file at a given path owned by the program, replaced atomically. Answer: created count, survivors by path and line, and an exit for a gate step (survivor = red, a command that fails to run = no result). A second start on the same tip creates no mutant and keeps the same answer from the stored judgments. Tests with shell commands: 10 changed lines, 6 covered, at most 6 mutants."""
+
+[[unit]]
+id = "U-1570"
+item = "P-051"
+title = "R-056: the unit gate runs the mutants step"
+deps = ["U-1569"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mutantrun.rs"]
+size = 85
+check = "cargo test -p kapel"
+what = """Requirement R-056. When the project declares [mutants], the unit gate thread (gatejob::spawn_gate), after the other steps are green, runs mutantrun in the same clone and appends a step 'mutants' to the gate; the judgment store lives under the project's units folder, outside any agent write root. Without [mutants] nothing changes; merge and full-run gates do not run mutants. Test: spawn_gate with mutant commands gives the step, and a second gate of the same commit runs the run command no more. Keep the feed.rs edit small."""
