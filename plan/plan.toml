@@ -22618,3 +22618,25 @@ files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/norms.rs", "
 size = 80
 check = "cargo test -p kapel-tui"
 what = """R-143, R-144, R-125. The live source answers the Norms data from the query Norms of the client link and sends a change as the action SetDeclared. Test with a stand-in link as the other live sources do."""
+
+# ---------- units added by a sub-center for item P-054: sc93: review notes on secrets and session events
+
+[[unit]]
+id = "U-2019"
+item = "P-054"
+title = "Action answers and pushed events of the served core hold no secret values"
+deps = []
+files = ["crates/kapel-core/src/core.rs", "crates/kapel-core/src/handler.rs"]
+size = 80
+check = "cargo test -p kapel-core"
+what = """R-102: review note on the page scrubbing: the answers to owner actions and the events the core pushes to a client are not scrubbed. In crates/kapel-core (core.rs, handler.rs) scrub every text that leaves the core to a client with the same secrets the page answers use. Test with a secret in an action refusal and in a pushed event."""
+
+[[unit]]
+id = "U-2020"
+item = "P-054"
+title = "Session events written outside the stream name the harness"
+deps = []
+files = ["crates/kapel-wire/src/sessionconn.rs"]
+size = 50
+check = "cargo test -p kapel-wire sessionconn"
+what = """R-100: review note: some events of a session are still built with who.env empty, for example in crates/kapel-wire/src/sessionconn.rs. There set who.env of every event that belongs to a session to the harness name the session's created event carries; events of the program that belong to no session stay empty. Tests."""
