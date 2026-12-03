@@ -18,7 +18,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 14] = [
     "gate_result",
     "system_gate_result",
     "review_verdict",
@@ -27,6 +27,7 @@ const KINDS: [&str; 13] = [
     "merge_blocked",
     "review_failed",
     "executor_gave_up",
+    "executor_unclear",
     "session_start_rejected",
     "session_dropped",
     "result_refused",
