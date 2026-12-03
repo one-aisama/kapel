@@ -17454,7 +17454,7 @@ what = """R-011, R-136: a session changes a system by writing its whole new cont
 id = "U-1528"
 item = "P-049"
 title = "kapel-wire: apply a system file written by a session, with the session as author"
-deps = ["U-1527"]
+deps = ["U-1696"]
 files = ["crates/kapel-wire/src/systemauthored.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -19180,3 +19180,35 @@ files = ["crates/kapel/tests/page_project_connections.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-140 check through the real socket. New test crates/kapel/tests/page_project_connections.rs (as tests/page_connection.rs): add three claude_code connections with different logins on the local device and, directly in the journal through kapel_wire::connectionlife, one of a second harness; the Connections page lists all four; SetProjectConnections names two and a primary; after the next unit is given out with a stand-in claude, its session_created event and its session events name the primary connection, and the stand-in saw the CLAUDE_CONFIG_DIR of that connection from the local config."""
+
+# ---------- cut of U-1527 by the center: SC-88: over the size limit (234 added lines, limit 150). U-1527 dropped; its draft is on unit/U-1527.
+
+[[unit]]
+id = "U-1694"
+item = "P-049"
+title = "kapel-system: edit steps that rewrite the parts of a stored system"
+deps = ["U-1526"]
+files = ["crates/kapel-system/src/authored.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """R-011, R-136: a session changes a system by writing its whole new content. New module authored.rs: `pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError>` with `enum Step { Edit(crate::edit::Edit) }` and `enum DiffError { OtherName, ChangedDocs, ChangedHooks, ChangedElements }` with Display in words. Logic, plan template and steps give SetLogic, SetPlanTemplate, SetSteps; rules, utilities, watchers, counters give RemovePart and PutPart (new or different), removals first and puts last, so an id may move between sections; the order of kept parts and the package version of `became` are not a change; no difference gives an empty list. Another name, changed docs, hooks or package elements are refused. Tests (small helpers only): applying the edit steps with edit::apply yields the rewritten parts; order and version give no step; the refusals. Draft: the dropped unit's code is on branch unit/U-1527 (`git show unit/U-1527:crates/kapel-system/src/authored.rs`); take only this part."""
+
+[[unit]]
+id = "U-1695"
+item = "P-049"
+title = "kapel-system: the rewrite steps cover changed hooks"
+deps = ["U-1694"]
+files = ["crates/kapel-system/src/authored.rs"]
+size = 50
+check = "cargo test -p kapel-system"
+what = """R-011, R-136. In authored.rs a changed hook list is no longer refused (remove DiffError::ChangedHooks): a removed hook gives Edit::RemoveHook (with the other removals, first), a new or different one Edit::PutHook (with the puts); the order of kept hooks is not a change. Tests: add, change, remove and reorder, applied with edit::apply. Draft: branch unit/U-1527 (`git show unit/U-1527:crates/kapel-system/src/authored.rs`); take only this part."""
+
+[[unit]]
+id = "U-1696"
+item = "P-049"
+title = "kapel-system: the rewrite steps cover changed and added guards and checks"
+deps = ["U-1695"]
+files = ["crates/kapel-system/src/authored.rs"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-011, R-136, R-088. In authored.rs package element differences are no longer refused as a whole (remove DiffError::ChangedElements): Step gets `Guard { id: String, change: kapel_env::change::Change }` and `AddGuard(kapel_env::class::Element)`, after the edit steps. Text differs gives Change::Edit, switched differs SwitchOff or SwitchOn, class differs SetClass; a new element gives AddGuard. Refused with words: a removed element, a changed topic, a changed kind. Tests: element steps; each refusal. Draft: branch unit/U-1527 (`git show unit/U-1527:crates/kapel-system/src/authored.rs`); take only this part."""
