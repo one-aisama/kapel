@@ -1,13 +1,16 @@
 //! Wiring of the usage counter to the journal.
 
+use crate::base::draft_in;
 use crate::merge::record_failure;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::counter::{CounterAction, CounterSettings, UnitCounter};
 use kapel_journal::Recorded;
 use kapel_merge::queue::Failed;
+use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
+use serde_json::json;
 
 /// Rebuilds the failure counter of one unit from its `merge_failed` events, in journal order (R-048, R-059, R-075).
 pub fn counter_from_events(
@@ -26,6 +29,23 @@ pub fn counter_from_events(
         action = counter.record(settings, "merge", RunOutcome::Red, &["merge".to_string()]);
     }
     (counter, action)
+}
+
+/// Records the failure count of a unit and the advised action, for the center to read (R-048, R-075).
+pub fn record_counter(core: &mut Core, project: &str, unit: &str, settings: &Settings) -> Result<(), CoreError> {
+    let mut limits = CounterSettings::default();
+    if let Some(attempts) = settings.get("stuck_red_attempts") {
+        limits.threshold = u32::try_from(attempts).unwrap_or(u32::MAX);
+    }
+    let (counter, action) = counter_from_events(core.events_after(0), project, unit, &limits);
+    let action = match action {
+        CounterAction::Continue => "continue",
+        CounterAction::CutFiner => "cut_finer",
+        CounterAction::Stuck { .. } => "stuck",
+    };
+    let data = json!({"failures": counter.failures, "action": action});
+    core.record(draft_in(project, "unit_counter", Role::Program, Some(unit), data))
+        .map(drop)
 }
 
 /// Why a failed merge was not fully handled; the failure itself stays recorded when the move is the cause.

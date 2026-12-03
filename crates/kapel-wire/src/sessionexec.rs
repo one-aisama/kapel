@@ -12,6 +12,7 @@ use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::systemuse::system_of_unit;
+use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::{
     NewEvent, RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
@@ -30,6 +31,11 @@ pub trait Harness {
 
     /// The plan was replaced: later requests are about units of this one (R-031).
     fn replan(&mut self, _plan: &PlanFile) {}
+
+    /// Whether no device can take a run of the unit with these needs now (R-067, R-068).
+    fn must_wait(&mut self, _unit: &str, _needs: &Requirements) -> bool {
+        false
+    }
 
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
@@ -200,6 +206,29 @@ impl<H: Harness> SessionExecutor<H> {
 }
 
 impl<H: Harness> Executor for SessionExecutor<H> {
+    fn needs(&self, unit: &str) -> Result<(RunKind, Requirements), String> {
+        let planned = self.plan.units.iter().find(|u| u.id == unit);
+        let needs = match planned.and_then(|u| u.needs.as_deref()) {
+            Some(text) => Requirements::from_json(text).map_err(|refused| match refused {
+                RequirementError::Unknown { field } => format!("unknown requirement field `{field}`"),
+                RequirementError::Invalid(why) => format!("bad requirements: {why}"),
+            })?,
+            None => Requirements::default(),
+        };
+        let holds = self
+            .plan
+            .units
+            .iter()
+            .any(|u| u.id != unit && u.deps.iter().any(|d| d == unit));
+        let kind = if holds { RunKind::HoldsOtherWork } else { RunKind::Short };
+        Ok((kind, needs))
+    }
+
+    fn must_wait(&mut self, unit: &str) -> bool {
+        let needs = self.needs(unit);
+        needs.is_ok_and(|(_, needs)| self.harness.must_wait(unit, &needs))
+    }
+
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
         self.tell_system(ModelRole::Executor, unit, events);
@@ -503,6 +532,71 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
                 assert!(refused.event.is_none());
             }
             assert!(executor.harness.launched.is_empty());
+        }
+        Ok(())
+    }
+
+    /// Starts the line of U-001 under `plan`; gives the result and the events the start recorded.
+    fn started_under(name: &str, plan: &str) -> Result<(LineStart, Vec<Recorded>), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("sessionexec", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-001", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(plan).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let result = start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        Ok((result, core.events_after(0).iter().skip(before).cloned().collect()))
+    }
+
+    #[test]
+    fn an_unknown_requirement_refuses_the_run_without_queueing_it_or_asking_the_owner() -> R {
+        let plan = PLAN.replace(r#"what = "one""#, r#"what = "one", needs = '{"gpu":"big"}'"#);
+        let (result, events) = started_under("gpu", &plan)?;
+        let reason = "unknown requirement field `gpu`";
+        assert_eq!(result, LineStart::Failed(reason.into()));
+        let kinds: Vec<_> = events.iter().map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["run_refused", kapel_journal::state::STATUS_KIND]);
+        let refused = events.first().ok_or("no event")?.event();
+        assert_eq!(
+            (
+                refused.project.as_str(),
+                refused.unit.as_deref(),
+                refused.run.as_deref()
+            ),
+            ("p", Some("U-001"), Some("1"))
+        );
+        assert_eq!(refused.data, Some(json!({"reason": reason})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_is_queued_with_its_kind_and_requirements() -> R {
+        let needing = PLAN.replace(r#"what = "one""#, r#"what = "one", needs = '{"os":"windows"}'"#);
+        let held = r#"unit = [{ id = "U-002", item = "P-001", title = "Two", deps = ["U-001"], files = [], size = 10, what = "two" }, "#;
+        let holding = PLAN.replace("unit = [", held);
+        for (name, plan, kind, os) in [
+            ("os", needing, "short", json!("windows")),
+            ("holds", holding, "holds_other_work", json!(null)),
+        ] {
+            let (result, events) = started_under(name, &plan)?;
+            assert_eq!(result, LineStart::Started(RunId(1)));
+            let queued = events.first().ok_or("no event")?.event();
+            assert_eq!(queued.kind, "run_queued");
+            let needs = json!({"os": os, "programs": [], "min_memory_mb": 0, "device": null});
+            assert_eq!(queued.data, Some(json!({"kind": kind, "needs": needs})));
         }
         Ok(())
     }

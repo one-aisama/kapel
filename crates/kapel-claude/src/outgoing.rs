@@ -66,6 +66,11 @@ pub fn hook_continue(request_id: &str) -> String {
     control_response(request_id, json!({"continue":true}))
 }
 
+/// Answer to `mcp_message`: the JSON-RPC reply of the in-program tool server.
+pub fn mcp_response(request_id: &str, value: &Value) -> String {
+    control_response(request_id, json!({"mcp_response":value}))
+}
+
 const PRE_TOOL_USE: &str = "PreToolUse";
 
 /// True when a `hook_callback` input is of the `PreToolUse` event, the only one a hook decision answers.
@@ -157,6 +162,16 @@ mod tests {
         );
         same(deny_tool("q", "no"), ok(json!({"behavior":"deny","message":"no"})));
         same(hook_continue("q"), ok(json!({"continue":true})));
+    }
+
+    #[test]
+    fn mcp_response_line() {
+        let reply = json!({"jsonrpc":"2.0","id":1,"result":{"tools":[]}});
+        same(
+            mcp_response("q3", &reply),
+            json!({"type":"control_response","response":{
+                "subtype":"success","request_id":"q3","response":{"mcp_response":reply}}}),
+        );
     }
 
     #[test]

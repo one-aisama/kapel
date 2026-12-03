@@ -3,7 +3,7 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, projects,
-    stepword, structure, systemactions, tree, tuisettings,
+    stepword, structure, systemactions, tree, tuisettings, usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -253,6 +253,7 @@ impl<L: Live> Pages for Backend<L> {
             Action::ArchiveProject { project } => lifecycle::archive(core, &mut self.list, live, project),
             Action::ReturnProject { project } => lifecycle::return_back(core, project),
             Action::SwitchSystem { project, system } => lifecycle::switch(core, project, system),
+            Action::SetUsageAction { system, action } => usageaction::set(core, system, action),
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),

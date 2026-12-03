@@ -16,8 +16,12 @@ pub struct FullRuns {
     pub merged: Vec<Merge>,
     pub awaiting: Vec<Merge>,
     pub last_green_head: Option<String>,
-    pub since_green: Vec<Merge>,
+    /// The merges since the last green snapshot without the rolled-back ones and their reverts; each
+    /// with the guilty merge commits it holds that were reverted after it, in the order of the reverts.
+    pub since_green: Vec<(Merge, Vec<String>)>,
     pub open_red: Option<Event>,
+    /// The heads of the red snapshots that did not reproduce: each head is let through only once.
+    pub unreproduced: Vec<String>,
     /// The commit of the newest main move that did not fail, a revert merge of a rollback included.
     pub newest_move: Option<String>,
 }
@@ -44,7 +48,11 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
         if event.kind == "snapshot_green" {
             out.last_green_head = event.commit.clone();
         }
-        if event.kind == "snapshot_red" && !after(at, "unit_rolled_back", "snapshot", &data["number"]) {
+        if event.kind == "snapshot_unreproduced" {
+            out.unreproduced.push(text("head"));
+        }
+        let resolved = |kind: &str| after(at, kind, "snapshot", &data["number"]);
+        if event.kind == "snapshot_red" && !resolved("unit_rolled_back") && !resolved("snapshot_unreproduced") {
             unresolved.extend(data["units"].as_array().into_iter().flatten().cloned());
             out.open_red = Some((*event).clone());
         }
@@ -57,8 +65,37 @@ pub fn fold(core: &Core, project: &str) -> FullRuns {
         .last_green_head
         .as_ref()
         .and_then(|head| out.merged.iter().rposition(|m| &m.1 == head));
-    out.since_green = out.merged[green_at.map_or(0, |at| at + 1)..].to_vec();
+    out.since_green = standing(&out.merged, &events, green_at.map_or(0, |at| at + 1));
     out
+}
+
+/// The merges from `from` on that no rollback took out, each with the reverts its tree still lacks (R-079).
+fn standing(merged: &[Merge], events: &[&Event], from: usize) -> Vec<(Merge, Vec<String>)> {
+    let back = events.iter().filter(|e| e.kind == "unit_rolled_back");
+    let rolled: Vec<&str> = back.filter_map(|e| e.unit.as_deref()).collect();
+    // The rolled-back unit whose revert the merge of `unit` is.
+    let reverted = |unit: &str| {
+        let guilty = unit.strip_suffix("-rollback")?;
+        rolled.iter().copied().find(|unit| *unit == guilty)
+    };
+    // The places of each guilty merge and of its revert merge.
+    let spans: Vec<(usize, usize)> = (merged.iter().enumerate())
+        .filter_map(|(to, merge)| {
+            let guilty = reverted(&merge.0)?;
+            Some((merged[..to].iter().rposition(|m| m.0 == guilty)?, to))
+        })
+        .collect();
+    let kept = |m: &Merge| !rolled.contains(&m.0.as_str()) && reverted(&m.0).is_none();
+    (merged.iter().enumerate().skip(from))
+        .filter(|(_, merge)| kept(merge))
+        .map(|(at, merge)| {
+            let lacking = spans.iter().filter(|(guilty, to)| *guilty < at && at < *to);
+            (
+                merge.clone(),
+                lacking.map(|(guilty, _)| merged[*guilty].1.clone()).collect(),
+            )
+        })
+        .collect()
 }
 
 /// The next snapshot number: the journal's largest plus one.
@@ -104,6 +141,12 @@ pub fn snapshot_red(
 ) -> Result<(), CoreError> {
     let data = json!({"number": number, "head": head, "units": units});
     write(core, project, "snapshot_red", head, data)
+}
+
+/// The bisection of the red snapshot found its whole range green: the red is resolved (R-079, R-064).
+pub fn snapshot_unreproduced(core: &mut Core, project: &str, number: u64, head: &str) -> Result<(), CoreError> {
+    let data = json!({"snapshot": number, "head": head});
+    write(core, project, "snapshot_unreproduced", head, data)
 }
 
 pub fn full_run_no_result(
@@ -168,6 +211,10 @@ mod tests {
         merges.iter().map(|m| m.0.as_str()).collect()
     }
 
+    fn since(runs: &FullRuns) -> Vec<&str> {
+        runs.since_green.iter().map(|(merge, _)| merge.0.as_str()).collect()
+    }
+
     #[test]
     fn failed_move_is_no_merge() -> R {
         let dir = TestDir::new("fullrun", "failed")?;
@@ -185,11 +232,11 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         merge(&mut core, "U-1", "m0", "m1")?;
         merge(&mut core, "U-2", "m1", "m2")?;
-        assert_eq!(units(&fold(&core, "kapel").since_green), ["U-1", "U-2"]);
+        assert_eq!(since(&fold(&core, "kapel")), ["U-1", "U-2"]);
         snapshot_green(&mut core, "kapel", 1, "m1", &["U-1".into()], false)?;
         let runs = fold(&core, "kapel");
         assert_eq!(runs.last_green_head.as_deref(), Some("m1"));
-        assert_eq!(units(&runs.since_green), ["U-2"]);
+        assert_eq!(since(&runs), ["U-2"]);
         Ok(())
     }
 

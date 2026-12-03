@@ -1,6 +1,8 @@
 //! The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055).
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
@@ -9,7 +11,9 @@ use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_model::RunOutcome;
 use kapel_runs::local::GateRun;
 use kapel_wire::buildloop::Signal;
-use kapel_wire::fullrun::{FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken};
+use kapel_wire::fullrun::{
+    FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
+};
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
@@ -24,6 +28,8 @@ struct Going {
     head: String,
     units: Vec<String>,
     thread: JoinHandle<GateRun>,
+    /// Set by the thread when the limiter is busy; gone once the wait is journaled.
+    waited: Option<Arc<AtomicBool>>,
 }
 
 /// Runs one full run at a time on the snapshot of all units merged since the last one.
@@ -42,8 +48,21 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
-        if let Some(going) = self.going.take() {
-            if !going.thread.is_finished() {
+        if let Some(mut going) = self.going.take() {
+            // Asked before the flag is read: a finished thread has set it, if it ever does.
+            let finished = going.thread.is_finished();
+            if going
+                .waited
+                .as_ref()
+                .is_some_and(|waited| waited.load(Ordering::Acquire))
+            {
+                going.waited = None;
+                let data = json!({"reason": "limiter busy", "snapshot": going.number});
+                let mut event = program_event(parts, "run_waits", "", data);
+                event.unit = None;
+                record(core, event);
+            }
+            if !finished {
                 self.going = Some(going);
                 return Vec::new();
             }
@@ -73,18 +92,23 @@ impl FullRunner {
         }
         let folder = parts.units.join(format!("full-{number}-{}", std::process::id()));
         let (repo, limiter) = (parts.repo.clone(), parts.limiter.clone());
-        let thread = spawn_full_run(repo, folder, head.clone(), steps, limiter, parts.project.name.clone());
+        let name = parts.project.name.clone();
+        let waited = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&waited);
+        let thread = spawn_full_run(repo, folder, head.clone(), Vec::new(), steps, limiter, name, flag);
         self.going = Some(Going {
             number,
             head,
             units,
             thread,
+            waited: Some(waited),
         });
         Vec::new()
     }
 
     /// Takes the open red one step further: bisection, then the rollback of the guilty unit. A failed
-    /// step is journaled and printed, and the red stays open, so the merge queue stays stopped.
+    /// step is journaled and printed, and the red stays open, so the merge queue stays stopped. A red
+    /// that does not reproduce is resolved instead, once per head.
     fn red(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns) {
         let data = runs.open_red.as_ref().and_then(|red| red.data.as_ref());
         let number = data.and_then(|data| data["number"].as_u64()).unwrap_or_default();
@@ -113,6 +137,13 @@ impl FullRunner {
                 return;
             }
             let found = thread.join().map_err(|_| "the bisect thread panicked".to_owned());
+            let head = data.and_then(|data| data["head"].as_str()).unwrap_or_default();
+            if matches!(found, Ok(Err(BisectError::NotReproducible))) && !runs.unreproduced.iter().any(|h| h == head) {
+                if let Err(error) = snapshot_unreproduced(core, &parts.project.name, number, head) {
+                    eprintln!("kapel: an event is not recorded: {error}");
+                }
+                return;
+            }
             match found.and_then(|found| found.map_err(|error| format!("{error:?}"))) {
                 Ok(guilty) => self.roll_back(core, parts, runs, number, guilty),
                 Err(why) => {
@@ -145,7 +176,7 @@ impl FullRunner {
         } = guilty;
         let data = json!({"snapshot": number, "unit": unit, "commit": change, "probes": probes});
         record(core, program_event(parts, "snapshot_bisected", &unit, data));
-        let merged = runs.since_green.iter().map(|merge| merge.0.clone());
+        let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
         let others: Vec<String> = merged.filter(|other| *other != unit).collect();
         // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
         let mut plan = parts.plan.clone();
@@ -171,6 +202,7 @@ impl FullRunner {
             head,
             units,
             thread,
+            ..
         } = going;
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| run.gate.outcome());
         let written = match outcome {
@@ -213,7 +245,6 @@ mod tests {
     use crate::host::Host;
     use crate::mergejob::tests::Temp;
     use kapel_journal::state::STATUS_KIND;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -285,6 +316,49 @@ mod tests {
     }
 
     #[test]
+    fn a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event() -> Outcome {
+        let temp = Temp::forked("fullrun-busy", "unit.rs")?;
+        let old = temp.git(&["rev-parse", "main"])?;
+        temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Busy for the first two calls, then it runs the command it is given.
+        let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 2 ] || exit 78; exec "$@""#;
+        let calls = temp.0.join("calls").to_string_lossy().into_owned();
+        let limiter = json!({"limiter": ["bash", "-c", script, calls]});
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(&heavy)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: serde_json::from_value(limiter)?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let moved = json!({"units": ["U-1"], "old": old, "new": head});
+        record(&mut core, program_event(&parts, "main_move_started", "U-1", moved));
+        let merged = json!({"status": kapel_model::UnitStatus::Merged});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", merged));
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let waits: Vec<_> = events.filter(|e| e.kind == "run_waits").collect();
+        let [wait] = waits[..] else {
+            return Err(format!("{} run_waits events", waits.len()).into());
+        };
+        assert_eq!((wait.project.as_str(), &wait.unit), ("demo", &None));
+        assert_eq!(wait.data, Some(json!({"reason": "limiter busy", "snapshot": 1})));
+        Ok(())
+    }
+
+    #[test]
     fn an_open_red_is_bisected_and_the_guilty_unit_is_rolled_back() -> Outcome {
         let (_temp, parts, core, _) = red("fullred-found", "test ! -f unit.rs", false, "fix_unit_needed")?;
         let events: Vec<&Event> = core.events_after(0).iter().map(|r| r.event()).collect();
@@ -305,15 +379,71 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_bisection_leaves_the_queue_stopped_and_is_tried_once() -> Outcome {
-        let (_temp, parts, mut core, mut runner) = red("fullred-failed", "true", false, "snapshot_bisect_failed")?;
+    fn a_red_that_does_not_reproduce_is_resolved_and_the_next_full_run_marks_the_units() -> Outcome {
+        let (temp, parts, mut core, mut runner) = red("fullred-flaky", "true", false, "snapshot_unreproduced")?;
+        assert!(fold(&core, &parts.project.name).open_red.is_none());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        let head = temp.git(&["rev-parse", "main"])?;
+        assert_eq!(fold(&core, &parts.project.name).last_green_head, Some(head));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_red_of_the_same_head_that_does_not_reproduce_keeps_the_queue_stopped() -> Outcome {
+        let (temp, parts, mut core, mut runner) = red("fullred-twice", "true", false, "snapshot_unreproduced")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_red(&mut core, &parts.project.name, 2, &head, &["U-1".to_owned()])?;
+        let failed = |core: &Core| {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            events.find(|e| e.kind == "snapshot_bisect_failed").cloned()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while failed(&core).is_none() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let data = failed(&core)
+            .and_then(|event| event.data)
+            .ok_or("no snapshot_bisect_failed")?;
+        assert_eq!(
+            (&data["snapshot"], &data["reason"]),
+            (&json!(2), &json!("NotReproducible"))
+        );
         let written = core.events_after(0).len();
         assert!(runner.advance(&mut core, &parts).is_empty());
-        assert!(runner.bisecting.is_none() && runner.rolling.is_none());
+        assert!(runner.going.is_none() && runner.bisecting.is_none());
         assert_eq!(core.events_after(0).len(), written);
-        let last = core.events_after(0).last().map(|r| r.event().kind.as_str());
-        assert_eq!(last, Some("snapshot_bisect_failed"));
         assert!(fold(&core, &parts.project.name).open_red.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_after_a_rollback_bisects_to_the_later_breaking_merge() -> Outcome {
+        let (temp, mut parts, mut core, mut runner) =
+            red("fullred-later", "test ! -f unit.rs", true, "fix_unit_needed")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        // U-2 breaks its check only in a tree without U-1, so the probe of its merge must revert U-1.
+        let broken = parts.plan.units.iter_mut().find(|unit| unit.id == "U-2");
+        broken.ok_or("no U-2")?.check = "test -f unit.rs || test ! -f other".to_owned();
+        snapshot_red(&mut core, &parts.project.name, 2, &head, &["U-2".to_owned()])?;
+        let bisections = |core: &Core| {
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let found = events.filter(|e| e.kind == "snapshot_bisected" || e.kind == "snapshot_bisect_failed");
+            found.map(|e| (e.kind.clone(), e.unit.clone())).collect::<Vec<_>>()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while bisections(&core).len() < 2 && Instant::now() < deadline {
+            runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let want = |unit: &str| ("snapshot_bisected".to_owned(), Some(unit.to_owned()));
+        assert_eq!(bisections(&core), [want("U-1"), want("U-2")]);
         Ok(())
     }
 
