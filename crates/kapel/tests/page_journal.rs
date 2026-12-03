@@ -1,13 +1,16 @@
-//! The journal page of a served project lists the path of a unit to the merge in order (R-098).
+//! The journal page of a served project: the path of a unit in order, entry fields, no secret (R-098, R-100, R-102).
 #![cfg(target_os = "linux")]
 
 use kapel_core::client::CoreLink;
-use kapel_link::{Link, Page, Query};
+use kapel_link::{JournalLine, Link, Page, Query};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type R = Result<(), Box<dyn std::error::Error>>;
+
+/// A secret of the serving environment.
+const SECRET: &str = "auto-value-2468135";
 
 const PROJECT: &str = r#"
 name = "sample"
@@ -28,12 +31,12 @@ item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
 "#;
 
-/// The stand-in harness: it names its version, then edits and hands in, or reviews.
+/// The stand-in harness: it names its version, shows the secret in its init line, then edits and hands in, or reviews.
 const CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo "1.2.3 (Claude Code)"; exit 0; }
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
-    printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"1.2.3"}'
+    printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"1.2.3","capabilities":["'"$MY_API_TOKEN"'"]}'
     case "$line" in
         *VERDICT*) answer='VERDICT: pass\nfine' ;;
         *)
@@ -121,6 +124,7 @@ fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
         .env("HOME", &dir)
         .env("XDG_CONFIG_HOME", &dir)
         .env("XDG_DATA_HOME", dir.join("data"))
+        .env("MY_API_TOKEN", SECRET)
         .stdout(Stdio::null())
         .stderr(log)
         .spawn()?;
@@ -185,5 +189,56 @@ fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
         lines.iter().all(|l| (before..=after).contains(&u128::from(l.at_ms))),
         "{lines:#?}"
     );
+    let of = |kind: &str| {
+        let found: Vec<&JournalLine> = lines.iter().filter(|l| l.kind == kind).collect();
+        assert!(!found.is_empty(), "no {kind}: {lines:#?}");
+        found
+    };
+    let queued = lines.iter().position(|l| l.kind == "run_queued").ok_or("no run")?;
+    assert!(lines[queued..].iter().all(|l| l.attempt == Some(1)), "{lines:#?}");
+    for kind in [
+        "session_init",
+        "session_started",
+        "rules_loaded",
+        "tool_call",
+        "session_result",
+        "result_handed_in",
+    ] {
+        for l in of(kind) {
+            assert_eq!(l.harness.as_deref(), Some("claude-code 1.2.3"), "{l:?}");
+            assert_eq!(l.model.as_deref(), Some("m1"), "{l:?}");
+            assert_eq!(l.device.as_deref(), Some("local"), "{l:?}");
+            assert!(l.session.is_some() && l.package_version.is_some(), "{l:?}");
+        }
+    }
+    // Before its init a session has no known harness version.
+    for l in of("session_created") {
+        assert_eq!(l.harness.as_deref(), Some("claude-code"), "{l:?}");
+        assert_eq!(l.model.as_deref(), Some("m1"), "{l:?}");
+        assert_eq!(l.device.as_deref(), Some("local"), "{l:?}");
+        assert!(l.session.is_some() && l.package_version.is_some(), "{l:?}");
+    }
+    for kind in ["run_queued", "run_started", "run_finished"] {
+        assert!(of(kind).iter().all(|l| l.run.as_deref() == Some("1")), "{lines:#?}");
+    }
+    assert!(
+        of("run_finished").iter().all(|l| l.outcome.as_deref() == Some("green")),
+        "{lines:#?}"
+    );
+
+    let whole = Query::Journal {
+        project: None,
+        unit: None,
+        before_seq: None,
+    };
+    let whole = link.page(&whole).map_err(|e| format!("{e:?}"))?;
+    let shown = format!("{}{}", serde_json::to_string(&page)?, serde_json::to_string(&whole)?);
+    let text = std::fs::read_to_string(&journal)?;
+    assert!(
+        !text.contains(SECRET) && !shown.contains(SECRET),
+        "the secret value got out"
+    );
+    // The value did reach the program: the journal holds its reference.
+    assert!(text.contains("secret:MY_API_TOKEN"), "{text}");
     Ok(())
 }
