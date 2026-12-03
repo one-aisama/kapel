@@ -33,6 +33,7 @@ mod localos;
 pub mod lostfeed;
 pub mod lostline;
 pub mod mergejob;
+pub mod offturn;
 pub mod ownerstops;
 pub mod pagescreation;
 pub mod pagescreationssh;
