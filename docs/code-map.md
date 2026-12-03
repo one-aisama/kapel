@@ -329,7 +329,7 @@
 | `crates/kapel-tui/src/layout.rs` | The Russian keyboard layout: its letters read as the Latin characters of the same keys (R-128). |
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
-| `crates/kapel-tui/src/live/card.rs` | The live project card: the structure of a project from the link (R-127). |
+| `crates/kapel-tui/src/live/card.rs` | The live project card: the structure of a project and the choice of its system (R-127). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
 | `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
@@ -389,6 +389,7 @@
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
 | `crates/kapel-tui/src/tree.rs` | The sessions of a project as a tree (R-126). |
+| `crates/kapel-winsandbox/src/job.rs` | The Job Object of a step: closing it kills every process in it, and no process can break away (R-077, R-133). |
 | `crates/kapel-winsandbox/src/lib.rs` | Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133). |
 | `crates/kapel-winsandbox/src/sid.rs` | Windows security identifiers: owned, made from text or read from the process token, and written back as text. |
 | `crates/kapel-winsandbox/src/token.rs` | The write-restricted token of a step: made from the token of this process, with its own default DACL (R-077, R-133). |
@@ -545,6 +546,7 @@
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
 | `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053). |
 | `crates/kapel/src/fastselect.rs` | Runs the project's test selection on a change and names the test step to run (R-053). |
+| `crates/kapel/src/fastverdict.rs` | The record of ended fast checks and what follows them: hand in, or send a red back (R-050, R-052). |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/fleet.rs` | The fleet of a project: its connected ssh devices and their sign of life (R-060, R-061, R-063). |
 | `crates/kapel/src/fleetharness.rs` | The harness of a fleet: executors go where the placer picks, reviewers stay on the core (R-005, R-057, R-058). |

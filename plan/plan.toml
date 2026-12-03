@@ -18660,7 +18660,7 @@ what = """R-043 (when stuck), R-044: after the center's decision on a case is ap
 id = "U-1643"
 item = "P-055"
 title = "The structure page shows withdrawn and deferred items with their reason"
-deps = ["U-1641", "U-1631", "U-1749"]
+deps = ["U-1882", "U-1631", "U-1749"]
 files = ["crates/kapel-pages/src/structure.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -18680,7 +18680,7 @@ what = """R-043: when a wave ends the center rebuilds the near plan. New module 
 id = "U-1645"
 item = "P-055"
 title = "The answer of a wave review is checked and recorded"
-deps = ["U-1814", "U-1641", "U-1628"]
+deps = ["U-1814", "U-1882", "U-1628"]
 files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -21156,3 +21156,187 @@ files = ["crates/kapel-sessions/src/codetools.rs"]
 size = 10
 check = "cargo test -p kapel-sessions"
 what = """R-133. Main does not compile on Windows: in crates/kapel-sessions/src/codetools.rs the test paths_leaving_the_folder_are_refused (brought by U-1801) declares `let mut paths` that is changed only inside a cfg(unix) block, so other systems report an unused mut, an error with warnings denied. Restructure so the variable needs no mut where nothing is added, for example by binding the list without mut and shadowing it with the extended list inside the cfg(unix) part, or use cfg_attr(not(unix), allow(unused_mut, reason = ...)). The test keeps checking the same paths on every system, the symbolic link included on unix. Read the rest of that test module for other code that would warn or not compile on Windows. Nothing else changes."""
+
+# ---------- cut of U-1641 by the center: over size (158 lines, limit 150). U-1641 dropped; its draft is on unit/U-1641.
+
+[[unit]]
+id = "U-1880"
+item = "P-055"
+title = "An overridden item shows its new title in the plan view"
+deps = ["U-1640", "U-1784", "U-1630", "U-1627"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/planview.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: new module outcomeview.rs with with_outcomes(plan, events, project): an item with an override outcome shows the latest new title (units keep theirs). planview::view applies it after with_cuts. Test: two overrides, the latest title shows; another project is untouched. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1881"
+item = "P-055"
+title = "A withdrawn or deferred item can not be deleted from the plan"
+deps = ["U-1880"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/planview.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-044: in outcomeview::with_outcomes: items that have a withdraw, defer or override outcome and are missing from the plan are restored with their units from planrebuild::last_entry_of (cuts apply to the restored units too, see the draft's planview). Test: a withdrawn item removed from the file is still in the view. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1882"
+item = "P-055"
+title = "Units of deferred and withdrawn items are not given out"
+deps = ["U-1881"]
+files = ["crates/kapel-wire/src/outcomeview.rs", "crates/kapel-wire/src/pick.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-043, R-044: in outcomeview.rs: held(events, project) = items whose latest outcome is defer or withdraw. pick.rs give_out_ready leaves the not yet started units of held items out, so that they neither start nor claim files (waitslot sync too). Test: a deferred item's unit is not given out until a continue outcome, and a unit sharing a file with it is. The draft of the dropped unit is on branch unit/U-1641 (`git show unit/U-1641:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-047: SC-81d: live Windows device check, defects 4, 9, 10 and the loosened removal test
+
+[[unit]]
+id = "U-1883"
+item = "P-047"
+title = "A remote executor session that ends before its result is a broken connection"
+deps = []
+files = ["crates/kapel/src/lostfeed.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/remoteserve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-063, R-064. In crates/kapel/src/lostfeed.rs the function cut_off no longer asks any sign of life: when a session of an executor on a device other than local ends before its result (Seen::Closed, the feed's dropped path), its open run is returned as a broken connection (lostline::broken_connection), also when the device answers again, so settle_lost closes it with no result and the unit is retried within device_loss_retries. No ssh call is made in the turn. A reviewer and a local session stay as now. A session rejected by the version pin (Seen::Rejected) is not a broken connection: the device has just answered with a line, so it stays counted (NoHandIn). Remove LocalFeed::with_alive and the alive field if nothing else needs them (crates/kapel/src/remoteserve.rs calls it) and update the tests of lostfeed.rs: dropped remote executor with a device that answers or not is retried; rejected one gives NoHandIn."""
+
+[[unit]]
+id = "U-1884"
+item = "P-047"
+title = "End to end: a cut ssh session on an answering device is retried with no result"
+deps = ["U-1883"]
+files = ["crates/kapel/tests/session_cut.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064. New test file crates/kapel/tests/session_cut.rs through the real program (serve::build_with with a pinned stand-in ssh device and serve::with_ssh_desk, the way tests/serve_device.rs does it): the first executor session ends without a result (the stand-in claude exits after reading the prompt) while the stand-in ssh keeps answering; assert the journal has run_returned with cause device_lost, the run finished with outcome no result, a second executor session is started and the unit gets done and is never stuck. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1885"
+item = "P-047"
+title = "Hand-in reads that run off the core's turn, one per device"
+deps = []
+files = ["crates/kapel/src/handinjobs.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058. New module crates/kapel/src/handinjobs.rs built on offturn::Pending: HandInJobs::ask(session_number, device, job: Box<dyn FnOnce() -> Result<kapel_wire::unitclone::HandInRead, String> + Send>) queues the read; at most one job per device runs at a time, the others wait in order of asking; reading(session_number) tells whether one is queued or running; finished() -> Vec<(String, Result<HandInRead, String>)> never blocks, returns ended reads by session number (a panicked job gives an Err) and starts the next waiting one of that device. Tests with jobs that wait on a channel, every wait with a time limit."""
+
+[[unit]]
+id = "U-1886"
+item = "P-047"
+title = "The feed reads a remote hand-in off the core's turn"
+deps = ["U-1884", "U-1885"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058, R-064. In crates/kapel/src/feed.rs, when an executor turn ends and its hand-in is read from an ssh device (remotefeed::source gives Some), the read (remotefeed::read_unit with owned values) goes to handinjobs::HandInJobs by the session's device instead of running in turn_ended; a later call of signals takes the finished read and goes on exactly as now (turns::executor_turn with the text and error flag of that turn, plan refusal, report check, signals, nudge, close). A local read stays in place. A result of a session stopped by the owner or already finished meanwhile (lost device) is discarded. A session that closes while its read is pending is not treated as dropped at once: when the read gives a commit or an unclear question it counts; otherwise the session is handled as ended before its result. Move the continuation into a new module if feed.rs would grow much. Keep the tests short: one with a stand-in ssh that blocks the read until released (signals returns meanwhile, afterwards the hand-in signal comes); the broader end-to-end case is the next unit."""
+
+[[unit]]
+id = "U-1887"
+item = "P-047"
+title = "End to end: the core keeps serving while a remote hand-in is read"
+deps = ["U-1886"]
+files = ["crates/kapel/tests/handin_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-072. New test file crates/kapel/tests/handin_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk, as tests/serve_device.rs): the stand-in ssh blocks the git calls of the hand-in read (ls-remote on the unit folder) until a release file appears; driver turns keep returning while it blocks, only one such call is waiting, and after release the unit is handed in, reviewed and done. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1888"
+item = "P-047"
+title = "Session lines drained in one turn are journaled in one batch"
+deps = ["U-1887"]
+files = ["crates/kapel/src/linebatch.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-098, R-099. Each journal write is synced to disk, and the feed writes the events of every session line one by one, so a chatty session makes one sync per event inside the core's turn. New module crates/kapel/src/linebatch.rs: a buffer of events that flush(core) records in one core.batch (one write, one sync, order kept; empty buffer writes nothing). In crates/kapel/src/feed.rs the events of map_incoming are put into the buffer and flushed before anything else reads or writes the core or acts on a session (a result line's handling, any other kind of host event, the end of the drain). Nothing is dropped and no event stays unsynced when the turn releases the core. Test: several lines drained in one signals call stand in the journal file as one batch (every line but the last carries more)."""
+
+[[unit]]
+id = "U-1889"
+item = "P-047"
+title = "The sign of life of an ssh device is one cheap command"
+deps = []
+files = ["crates/kapel/src/devbeat.rs", "crates/kapel/tests/device_beat.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063. In crates/kapel/src/devbeat.rs SshAlive (alive and job) no longer runs probe_over_ssh, a full inventory of many ssh connections: it runs one command over ssh that works in sh, cmd and PowerShell (echo of a fixed word) with a time limit, and the device is alive when it ends with exit code 0. The inventory stays where the device is connected and checked again. Tests: a counted stand-in ssh gets exactly one call per sign of life, an unreachable one (exit 255) is not alive; through serve::with_ssh_desk one beat of a pooled device makes exactly that one call for the sign of life. Adjust existing stand-ins only where they must answer the new command."""
+
+[[unit]]
+id = "U-1890"
+item = "P-047"
+title = "kapel status tells a busy core from one that is not running"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-010, R-125. In crates/kapel/src/main.rs the command status first tries to connect (kapel_core::channel::connect, as crates/kapel/src/stop.rs does): no connection prints kapel core is not running with exit code 3 as now; a core that accepts the connection but gives no state within the time limit prints kapel core is busy and exits with code 4. The time limit is a parameter so that the test does not wait long. Test: a core served with kapel_core::server::serve_ticking whose tick waits on a channel gives busy and 4; after release its units are printed; no socket gives not running and 3."""
+
+[[unit]]
+id = "U-1891"
+item = "P-047"
+title = "The session host can prepare a session off the turn, one preparation per device"
+deps = []
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs", "crates/kapel/src/sessiontask.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010. In crates/kapel/src/host.rs a new method Host::launch_prepared(launching, device, prepare: Box<dyn FnOnce() -> Result<(String, Vec<String>), String> + Send>) returns at once; the session task (new module crates/kapel/src/hostprep.rs) runs prepare on a blocking thread, at most one preparation per device at a time (a per-device async lock held until the job itself ends), then starts the session with the program and arguments it returned, exactly as a launched one. A failed or panicked preparation, or a start that fails, gives Seen::Closed with the reason; a Close command received while it waits or prepares gives Seen::Closed(None), the session is never started and a job still waiting for the device is not run. Tests with jobs that wait on a channel, every wait with a time limit."""
+
+[[unit]]
+id = "U-1892"
+item = "P-047"
+title = "Launching a line on an ssh device leaves the core's turn"
+deps = ["U-1891", "U-1883"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/fleetharness.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-064. In crates/kapel/src/remoteharness.rs launch_remote does only local work in the turn and passes the ssh work to Host::launch_prepared with the device id: probing or creating the unit folder (remoteclone::create), writing the base file, and the upload of the windows launcher (remotelaunch::windows_launch) before it gives program and arguments. The job owns its values (take the remote repository as an Arc). A failure there now ends the session before its result, so the feed returns the run as a broken connection and retries it. Update the tests of remoteharness.rs and callers (crates/kapel/src/fleetharness.rs) so they wait, with a time limit, for the prepared folder; add a test that launch returns while the stand-in ssh is blocked."""
+
+[[unit]]
+id = "U-1893"
+item = "P-047"
+title = "The package install of a fleet line launch leaves the core's turn"
+deps = ["U-1892"]
+files = ["crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-010, R-083. In crates/kapel/src/fleetharness.rs launch_placed calls remoteenv::ensure in the turn before launch_remote. Move it into the preparation job of the launch (crates/kapel/src/remoteharness.rs launch_remote takes the project when the package must be ensured first); a failed install fails the preparation with its reason and no session starts. Update the tests: an unreachable device no longer fails the launch call, the session ends with the reason; launch returns while the stand-in ssh blocks."""
+
+[[unit]]
+id = "U-1894"
+item = "P-047"
+title = "End to end: the core keeps serving while a line starts on an ssh device"
+deps = ["U-1893"]
+files = ["crates/kapel/tests/line_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-064. New test file crates/kapel/tests/line_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk, as tests/serve_device.rs): the stand-in ssh blocks the creation of the unit folder until a release file appears; driver turns keep returning while it blocks; after release the session starts and the unit gets done. A second case: the creation fails once (exit 255); the run finishes with no result, the journal holds the reason, the unit is retried and gets done. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1895"
+item = "P-047"
+title = "The package check of the pinned ssh device leaves the core's turn"
+deps = []
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/devdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-083, R-037. With serve --device the driver asks remoteenv::driver_check, an ssh call, inside the turn. In crates/kapel/src/serve.rs with_ssh_desk gives the desk a FleetPackages of the one session device (repository from fleet::fleet of the local config, project file read from the served folder) and removes the driver's environment gate for it (crates/kapel/src/drive.rs gets a method that drops the gate and takes the version as checked; no always-passing gate, it would withdraw the notifications). In crates/kapel/src/devdesk.rs the desk holds every line while the session device is among the blocked packages, also before the first answer. Test: a blocked or not yet answered package holds the start, a good answer lets it go."""
+
+[[unit]]
+id = "U-1896"
+item = "P-047"
+title = "End to end: the core keeps serving while the pinned device's package is checked"
+deps = ["U-1895"]
+files = ["crates/kapel/tests/package_slow.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-083. New test file crates/kapel/tests/package_slow.rs through the real program (build_with with a pinned stand-in ssh device and with_ssh_desk): the stand-in ssh blocks the reads of the installed package until a release file appears (the build's own install runs before the block is set); turns keep returning and no unit starts while it blocks, no second check piles up, after release the unit starts. Every wait has a time limit. Change product code only if the test shows a gap."""
+
+[[unit]]
+id = "U-1897"
+item = "P-047"
+title = "The removal retry test counts ssh calls exactly again, with a stand-in clock"
+deps = ["U-1895"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/tests/unit_cleanup.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-015, R-063. The test crates/kapel/tests/unit_cleanup.rs was loosened: the exact count of ssh calls was removed and one count of failures of 2 became at least 2, because under load a turn can outlast the retry time. Give crates/kapel/src/drive.rs a way to set the clock (seconds) the driver hands to Remover::tick, the system clock by default; the test uses a stand-in clock it moves itself: while the clock stands, exactly 2 failed calls however many turns run; moved to one second before the retry time nothing is called; moved past it exactly the 2 retries; at the end exactly 4 calls and 2 failures. No wall-clock assertion remains; every wait has a time limit."""
