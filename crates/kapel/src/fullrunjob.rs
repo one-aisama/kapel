@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
@@ -16,6 +18,7 @@ use kapel_wire::systemchecks::{SystemCheck, system_checks};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::{gate_steps, with_system_checks};
+use crate::limiterwait::wait_while_busy;
 use crate::mergejob::merge_sandbox;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
@@ -122,6 +125,8 @@ fn revert_in(folder: &Path, reverts: &[String]) -> Result<(), String> {
 
 /// Runs `steps` on a fresh clone of `head` less the merge commits `reverts` in `folder`, in the sandbox of
 /// the merge gate, and removes the clone. No clone, revert or sandbox gives a planned gate, never green.
+/// A busy limiter is waited for, and sets `waited`.
+#[allow(clippy::too_many_arguments, reason = "each is one input of the thread")]
 pub fn spawn_full_run(
     repo: PathBuf,
     folder: PathBuf,
@@ -130,6 +135,7 @@ pub fn spawn_full_run(
     steps: Vec<Step>,
     limiter: Limiter,
     project: String,
+    waited: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         let planned = |steps: &[Step]| GateRun {
@@ -144,7 +150,11 @@ pub fn spawn_full_run(
         }
         let run = match revert_in(&folder, &reverts) {
             Ok(()) => match merge_sandbox(Sandbox::default(), &project, &folder) {
-                Some(sandbox) => run_gate_report(&folder, &steps, &limiter, &sandbox),
+                Some(sandbox) => wait_while_busy(
+                    || run_gate_report(&folder, &steps, &limiter, &sandbox),
+                    std::thread::sleep,
+                    &waited,
+                ),
                 None => planned(&steps),
             },
             Err(error) => {
@@ -296,6 +306,7 @@ mod tests {
                 vec![step],
                 limiter,
                 "demo".to_owned(),
+                Arc::default(),
             );
             thread.join().map(|run| run.gate.outcome())
         };

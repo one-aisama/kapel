@@ -1,6 +1,8 @@
 //! The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055).
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
@@ -26,6 +28,8 @@ struct Going {
     head: String,
     units: Vec<String>,
     thread: JoinHandle<GateRun>,
+    /// Set by the thread when the limiter is busy; gone once the wait is journaled.
+    waited: Option<Arc<AtomicBool>>,
 }
 
 /// Runs one full run at a time on the snapshot of all units merged since the last one.
@@ -44,8 +48,21 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
-        if let Some(going) = self.going.take() {
-            if !going.thread.is_finished() {
+        if let Some(mut going) = self.going.take() {
+            // Asked before the flag is read: a finished thread has set it, if it ever does.
+            let finished = going.thread.is_finished();
+            if going
+                .waited
+                .as_ref()
+                .is_some_and(|waited| waited.load(Ordering::Acquire))
+            {
+                going.waited = None;
+                let data = json!({"reason": "limiter busy", "snapshot": going.number});
+                let mut event = program_event(parts, "run_waits", "", data);
+                event.unit = None;
+                record(core, event);
+            }
+            if !finished {
                 self.going = Some(going);
                 return Vec::new();
             }
@@ -76,12 +93,15 @@ impl FullRunner {
         let folder = parts.units.join(format!("full-{number}-{}", std::process::id()));
         let (repo, limiter) = (parts.repo.clone(), parts.limiter.clone());
         let name = parts.project.name.clone();
-        let thread = spawn_full_run(repo, folder, head.clone(), Vec::new(), steps, limiter, name);
+        let waited = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&waited);
+        let thread = spawn_full_run(repo, folder, head.clone(), Vec::new(), steps, limiter, name, flag);
         self.going = Some(Going {
             number,
             head,
             units,
             thread,
+            waited: Some(waited),
         });
         Vec::new()
     }
@@ -182,6 +202,7 @@ impl FullRunner {
             head,
             units,
             thread,
+            ..
         } = going;
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| run.gate.outcome());
         let written = match outcome {
@@ -224,7 +245,6 @@ mod tests {
     use crate::host::Host;
     use crate::mergejob::tests::Temp;
     use kapel_journal::state::STATUS_KIND;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -293,6 +313,49 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok((temp, parts, core, runner))
+    }
+
+    #[test]
+    fn a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event() -> Outcome {
+        let temp = Temp::forked("fullrun-busy", "unit.rs")?;
+        let old = temp.git(&["rev-parse", "main"])?;
+        temp.git(&["merge", "--no-ff", "-q", "-m", "Merge U-1", "unit/U-1"])?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Busy for the first two calls, then it runs the command it is given.
+        let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 2 ] || exit 78; exec "$@""#;
+        let calls = temp.0.join("calls").to_string_lossy().into_owned();
+        let limiter = json!({"limiter": ["bash", "-c", script, calls]});
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(&heavy)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: serde_json::from_value(limiter)?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let moved = json!({"units": ["U-1"], "old": old, "new": head});
+        record(&mut core, program_event(&parts, "main_move_started", "U-1", moved));
+        let merged = json!({"status": kapel_model::UnitStatus::Merged});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", merged));
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let waits: Vec<_> = events.filter(|e| e.kind == "run_waits").collect();
+        let [wait] = waits[..] else {
+            return Err(format!("{} run_waits events", waits.len()).into());
+        };
+        assert_eq!((wait.project.as_str(), &wait.unit), ("demo", &None));
+        assert_eq!(wait.data, Some(json!({"reason": "limiter busy", "snapshot": 1})));
+        Ok(())
     }
 
     #[test]
