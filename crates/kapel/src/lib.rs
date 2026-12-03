@@ -85,6 +85,7 @@ pub mod stepoutput;
 pub mod stop;
 mod subdesk;
 pub mod systemprompt;
+pub mod systemsession;
 pub mod systemsgate;
 mod systemwait;
 #[cfg(test)]
