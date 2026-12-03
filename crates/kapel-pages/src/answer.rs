@@ -3,10 +3,14 @@
 use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
+use kapel_model::Role;
 use kapel_sessions::openrequest::OwnerReply;
-use kapel_sessions::{Group, Registry, sessions_by_state};
-use kapel_word::{Inbox, InboxItem, InboxKind, ItemState, Origin, PlanChange, Verdict, WordRecorder};
+use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, sessions_by_state};
+use kapel_word::{
+    Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
+};
 use serde_json::Value;
 
 fn refused(text: impl Into<String>) -> Refusal {
@@ -26,6 +30,58 @@ pub fn answer(
         Some(("inbox", id)) => answer_inbox(core, live, id, reply, now_ms),
         _ => Err(refused(format!("no notification {notification}"))),
     }
+}
+
+fn panel() -> Origin {
+    Origin::OwnerPanel { panel: "tui".into() }
+}
+
+/// The owner's word that this reply to the session's latest request is, if it is one.
+fn session_word(
+    events: &[Recorded],
+    record: &SessionRecord,
+    project: &str,
+    reply: &OwnerReply,
+    now_ms: u64,
+) -> Result<Option<OwnerWord>, Refusal> {
+    let latest = events
+        .iter()
+        .map(Recorded::event)
+        .rfind(|e| e.kind == "permission_request" && e.who.session.as_deref() == Some(record.number.as_str()));
+    let tool = latest
+        .and_then(|e| e.data.as_ref()?.get("tool")?.as_str())
+        .unwrap_or_default();
+    let (kind, text, verdict, reason) = if tool == QUESTION_TOOL {
+        if record.role != Role::Center {
+            return Ok(None);
+        }
+        let text = match reply {
+            OwnerReply::Allow => String::new(),
+            OwnerReply::Deny(text) | OwnerReply::Text(text) => text.clone(),
+            OwnerReply::Answers(answers) => {
+                let lines = answers
+                    .iter()
+                    .map(|(question, values)| format!("{question}: {}", values.join(", ")));
+                lines.collect::<Vec<_>>().join("\n")
+            }
+        };
+        (WordKind::CenterAnswer, text, None, None)
+    } else {
+        let kind = WordKind::PermissionAnswer;
+        match reply {
+            OwnerReply::Allow => (kind, format!("{tool}: allow"), Some(Verdict::Yes), None),
+            OwnerReply::Deny(why) => (kind, why.clone(), Some(Verdict::No), Some(why.clone())),
+            OwnerReply::Text(_) | OwnerReply::Answers(_) => return Ok(None),
+        }
+    };
+    let subject = Subject {
+        project: project.into(),
+        target: format!("session/{}", record.number),
+    };
+    WordRecorder::new()
+        .record(panel(), kind, text, subject, now_ms, verdict, reason, None)
+        .map(Some)
+        .map_err(|e| refused(format!("{e:?}")))
 }
 
 fn answer_session(
@@ -51,8 +107,15 @@ fn answer_session(
         Reply::Answers { answers } => OwnerReply::Answers(answers.clone()),
         _ => return Err(refused("this reply does not fit a session request")),
     };
+    let word = session_word(events, &record, &project, &owner_reply, now_ms)?;
     live.answer(number, &owner_reply)?;
-    let recorded = kapel_wire::session::record_permission_answered(core, &record, &project)
+    let recorded = core
+        .batch(|core| {
+            if let Some(word) = &word {
+                kapel_wire::word::record_word(core, word)?;
+            }
+            kapel_wire::session::record_permission_answered(core, &record, &project)
+        })
         .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     Ok(Done {
         seq: Some(recorded.event().seq),
@@ -120,7 +183,7 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     };
     let mut inbox = Inbox::default();
     inbox.add(item).map_err(|e| refused(format!("{e:?}")))?;
-    let origin = Origin::OwnerPanel { panel: "tui".into() };
+    let origin = panel();
     let mut recorder = WordRecorder::new();
     let answer = inbox.answer(id, origin, choice, words, now_ms, verdict, reason, &mut recorder);
     let answer = answer.map_err(|e| refused(format!("{e:?}")))?;
@@ -221,7 +284,82 @@ mod tests {
         let done = answer(&mut core, &mut host, "session/1", &Reply::Allow, 7).map_err(|e| format!("{e:?}"))?;
         assert_eq!(host.got, [("1".to_string(), OwnerReply::Allow)]);
         assert_eq!(done.seq, core.events_after(0).last().map(|r| r.event().seq));
-        assert_eq!(core.events_after(0).len(), before + 1);
+        assert_eq!(core.events_after(0).len(), before + 2);
+        Ok(())
+    }
+
+    #[test]
+    fn session_answers_are_recorded_as_the_owners_word() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-word-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for (number, role, tool) in [
+            ("1", "executor", "Bash"),
+            ("2", "executor", "Write"),
+            ("3", "center", QUESTION_TOOL),
+            ("4", "executor", QUESTION_TOOL),
+        ] {
+            let own = json!({"role": role});
+            put(&mut core, Some(number), "session_created", own.clone())?;
+            put(&mut core, Some(number), "session_init", own)?;
+            put(&mut core, Some(number), "permission_request", json!({"tool": tool}))?;
+        }
+        let blank = Reply::Deny { reason: " ".into() };
+        assert!(answer(&mut core, &mut host, "session/2", &blank, 4).is_err());
+        assert!(host.got.is_empty());
+        let deny = Reply::Deny {
+            reason: "not here".into(),
+        };
+        let text = Reply::Text { text: " Blue\n".into() };
+        let cases = [
+            (
+                "1",
+                Reply::Allow,
+                "permission_answer",
+                "Bash: allow",
+                json!("yes"),
+                Value::Null,
+            ),
+            (
+                "2",
+                deny,
+                "permission_answer",
+                "not here",
+                json!("no"),
+                json!("not here"),
+            ),
+            ("3", text.clone(), "center_answer", " Blue\n", Value::Null, Value::Null),
+        ];
+        for (at, (number, reply, kind, said, verdict, reason)) in (5_u64..).zip(cases) {
+            let before = core.events_after(0).len();
+            answer(&mut core, &mut host, &format!("session/{number}"), &reply, at).map_err(|e| format!("{e:?}"))?;
+            let added: Vec<_> = core.events_after(0)[before..].iter().map(Recorded::event).collect();
+            let kinds: Vec<&str> = added.iter().map(|e| e.kind.as_str()).collect();
+            assert_eq!(kinds, ["owner_word", "permission_answered"]);
+            let word = added[0].data.clone().ok_or("no owner word")?;
+            assert_eq!(word["text"], said);
+            assert_eq!(
+                word["subject"],
+                json!({"project": "p", "target": format!("session/{number}")})
+            );
+            assert_eq!(word["at_ms"], at);
+            assert_eq!(
+                (&word["kind"], &word["verdict"], &word["reason"]),
+                (&json!(kind), &verdict, &reason)
+            );
+        }
+        // An executor's question goes to the center, so no owner word comes of it.
+        let before = core.events_after(0).len();
+        assert!(answer(&mut core, &mut host, "session/4", &text, 9).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let record = Registry::from_events(core.events_after(0))
+            .get("4")
+            .map(|e| e.record.clone());
+        let record = record.ok_or("no session 4")?;
+        let said = OwnerReply::Text("Blue".into());
+        let word = session_word(core.events_after(0), &record, "p", &said, 9);
+        assert_eq!(word.map_err(|e| format!("{e:?}"))?, None);
         Ok(())
     }
 
