@@ -20569,3 +20569,35 @@ files = ["crates/kapel-wire/src/unitclone.rs", "crates/kapel/src/remoteclone.rs"
 size = 60
 check = "cargo test -p kapel-wire -p kapel"
 what = """Requirement R-077: an executor that tries to push a change directly to the main branch is refused. A unit folder is a clone whose origin is the repository of the main branch, so a plain git push from it writes there. Set at clone time (git clone -c, so the key is in the config of the clone) remote.origin.pushurl to a value git cannot push to, for example kapel-queue-only://push-refused, in crates/kapel-wire/src/unitclone.rs (clone_and_checkout) and in the clone of a remote unit folder in crates/kapel/src/remoteclone.rs. Fetching from origin stays as it is. This is a second layer: an agent can edit its own clone config, the sandbox and the session push guard hold that case; say so in a comment. Tests: in unitclone.rs, a commit in the made folder and git push origin HEAD:main fail, the main branch of the repository is unchanged and git fetch origin still works; in remoteclone.rs extend the existing clone test to check the key (and its expected command line). Keep existing tests as strict as they are."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: Kapel works inside the Windows gate sandbox
+
+[[unit]]
+id = "U-1825"
+item = "P-017"
+title = "Windows: restricting a file keeps access for the sandboxed step that made it"
+deps = []
+files = ["crates/kapel-core/src/channel_acl.rs", "crates/kapel-core/src/channel.rs"]
+size = 70
+check = "cargo test -p kapel-core"
+what = """R-133, R-077. Windows gate sandbox: a gate step runs under a write-restricted token. Its writes pass only where one of the restricting SIDs is also granted, among them a synthetic SID made per run by the step runner. channel_acl::restrict_to_user leaves only the current user, so the step can no longer write its own channel key file ('access denied'). The runner will pass the run's synthetic SID to the step in the environment variable KAPEL_STEP_SID. Accepted shape, and only this: S-1-5-21-1801547884-A-B-C, where A, B and C are non-empty decimal numbers that fit u32. This shape cannot name Everyone, a group or a built-in account; say so in a comment. In channel_acl.rs: a pure function (cfg(any(windows, test))) that takes Option<&str> and returns the value only if it has that exact shape; restrict_to_user reads the variable and, when it is accepted, grants that SID full access next to the current user in the same /inheritance:r /grant:r call; unset or malformed changes nothing (never widens access). Keep the work in an inner Windows function that takes the extra SID as a parameter, so tests need not change process variables. Tests: everywhere, accepted and refused values (Everyone S-1-1-0, S-1-5-18, a SID with another first number, too few or too many parts, trailing text, empty part, value out of u32). Windows only: restricting with a sample SID of that shape leaves exactly two entries, the current user and that SID, and the file can still be written. The existing Windows tests of channel_acl.rs and the test of the key file in channel.rs that expect exactly one entry must also pass inside the sandbox, where the variable is set: compare with the expected entries (the user's, plus the step SID when the variable is accepted), without depending on the order of entries. Do not weaken them when the variable is unset: exactly one entry then."""
+
+[[unit]]
+id = "U-1826"
+item = "P-017"
+title = "kapel-wire: the unit folder clone and hand-in start no shell"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-133, R-077, R-015. Under the write-restricted token of the Windows gate sandbox the shell of git (sh.exe) cannot start, and git runs the upload side of every local-path clone, ls-remote and fetch through that shell. In unitclone.rs use git's ext transport instead, which starts the upload side directly: the address is 'ext::git upload-pack <path>', where <path> is the absolute path with every '%' written as '%%' and every space as '% '. The ext transport is off by default: set the environment variable GIT_ALLOW_PROTOCOL=ext on exactly the three commands that use such an address (clone, ls-remote, fetch of the hand-in), never in any config and never for other commands; say why in a comment. A path that is not Unicode is an error. The upload side stays git upload-pack with the folder as its argument, so the rule that no git runs with the agent's folder as its repository is unchanged, and GIT_NO_LAZY_FETCH stays. The options --local and --no-hardlinks no longer apply and are dropped (a transfer through upload-pack copies objects). After the clone set the url of origin back to the plain repository path, so the clone looks as before. One code path for all systems. All existing tests keep passing. New tests: a repository and a unit folder whose paths contain a space and a percent sign are cloned, a commit made in the folder is handed in as that commit; the url of origin in the clone is the repository path."""
+
+[[unit]]
+id = "U-1827"
+item = "P-017"
+title = "kapel-claude tests: ask the system about a process without tasklist"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs", "crates/kapel-claude/tests/process.rs", "crates/kapel-claude/Cargo.toml", "Cargo.lock"]
+size = 30
+check = "cargo test -p kapel-claude"
+what = """R-133. In the Windows gate sandbox the test helper alive(pid) in crates/kapel-claude/tests/common/mod.rs fails: tasklist.exe goes through the management service and is refused under a restricted token. On Windows use the process API through the crate sysinfo instead (safe Rust; the workspace forbids unsafe code): a dev-dependency only under [target.'cfg(windows)'.dev-dependencies] with default features off and only the system feature; refresh just the asked process id and report whether it exists. The helper for other systems stays unchanged. Commit the updated Cargo.lock. No product code changes, no test removed or weakened. Tests: the existing process tests; add one on all systems showing that alive is true for the test's own process id and false for a child that was started and has been waited for."""
