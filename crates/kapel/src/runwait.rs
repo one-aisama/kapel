@@ -67,14 +67,15 @@ impl Waits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_runs::run::Os;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    fn open(tag: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-runwait-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        Ok(Core::open(&dir.join("journal.jsonl"))?)
+    fn open(tag: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-runwait", tag)?;
+        let core = Core::open(&dir.join("journal.jsonl"))?;
+        Ok((dir, core))
     }
 
     fn count(core: &Core, kind: &str) -> usize {
@@ -90,7 +91,8 @@ mod tests {
 
     #[test]
     fn busy_writes_one_event_however_often_noted() -> R {
-        let (mut core, mut inbox, mut waits) = (open("busy")?, Inbox::default(), Waits::default());
+        let (_dir, mut core) = open("busy")?;
+        let (mut inbox, mut waits) = (Inbox::default(), Waits::default());
         for _ in 0..3 {
             waits.note(&mut core, &mut inbox, "p", RunId(1), "U-1", WaitReason::Busy, None)?;
         }
@@ -100,7 +102,8 @@ mod tests {
 
     #[test]
     fn no_device_writes_the_event_and_one_item_naming_the_os() -> R {
-        let (mut core, mut inbox, mut waits) = (open("nodev")?, Inbox::default(), Waits::default());
+        let (_dir, mut core) = open("nodev")?;
+        let (mut inbox, mut waits) = (Inbox::default(), Waits::default());
         let need = windows();
         for _ in 0..2 {
             waits.note(
@@ -122,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_restart_does_not_raise_the_item_twice() -> R {
-        let mut core = open("restart")?;
+        let (_dir, mut core) = open("restart")?;
         let need = windows();
         let first = (&mut Waits::default(), &mut Inbox::default());
         first.0.note(
@@ -151,7 +154,8 @@ mod tests {
 
     #[test]
     fn cleared_lets_a_new_wait_be_recorded() -> R {
-        let (mut core, mut inbox, mut waits) = (open("cleared")?, Inbox::default(), Waits::default());
+        let (_dir, mut core) = open("cleared")?;
+        let (mut inbox, mut waits) = (Inbox::default(), Waits::default());
         waits.note(&mut core, &mut inbox, "p", RunId(4), "U-1", WaitReason::Busy, None)?;
         waits.cleared(RunId(4));
         waits.note(&mut core, &mut inbox, "p", RunId(4), "U-1", WaitReason::Busy, None)?;
