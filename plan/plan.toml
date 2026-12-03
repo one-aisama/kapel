@@ -22640,3 +22640,15 @@ files = ["crates/kapel-wire/src/sessionconn.rs"]
 size = 50
 check = "cargo test -p kapel-wire sessionconn"
 what = """R-100: review note: some events of a session are still built with who.env empty, for example in crates/kapel-wire/src/sessionconn.rs. There set who.env of every event that belongs to a session to the harness name the session's created event carries; events of the program that belong to no session stay empty. Tests."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: center and sub-center launches take the system's role model
+
+[[unit]]
+id = "U-2021"
+item = "P-049"
+title = "Center and sub-center sessions run under the project's system and its role model"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 85
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-013, R-135, R-106. Executor and reviewer starts already take the unit's system and that system's model; the center and sub-center launches still take the project name and the project file's model. Rule for both: the system is kapel_project::projectsystem::current_system(project, events), else the project name (as ownersession.rs does); the model is kapel_wire::rolemodel::system_role_models(events, system).get(role) when set, else the project file's setting. (1) crates/kapel/src/centerlaunch.rs launch_center: use that system as SystemRef name (so the gift follows it) and ModelRole::Center's model. (2) crates/kapel-wire/src/sessionexec.rs launch_subcenter: tell the harness (unit_system and role_model, ModelRole::SubCenter) the current system and its model before self.requested; when the project has no system tell None for both. One compact test each: after a switch and a set role model the session is asked for under that system with that model; without them unchanged."""
