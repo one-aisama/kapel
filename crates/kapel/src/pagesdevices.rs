@@ -2,14 +2,22 @@
 
 use crate::devcard::cards_from_events;
 use crate::runmirror::RunMirror;
-use kapel_device::{DeviceCard, Load};
+use kapel_device::{DeviceCard, DeviceId, Load};
 use kapel_journal::Recorded;
 use kapel_link::Machine;
+use kapel_wire::deviceplaces::places_set;
 use std::collections::BTreeMap;
 
 /// The cards of the devices as the served project knows them.
 pub fn cards(events: &[Recorded], served: Option<&str>) -> Vec<DeviceCard> {
     cards_from_events(events, served.unwrap_or_default())
+}
+
+/// The cores the latest `device_added` of the device records; a short card may record them or not.
+fn recorded_cores(events: &[Recorded], device: &str) -> Option<u32> {
+    let mut latest = events.iter().rev().map(Recorded::event);
+    let added = latest.find(|e| e.kind == "device_added" && e.device.as_deref() == Some(device))?;
+    u32::try_from(added.data.as_ref()?.get("cores")?.as_u64()?).ok()
 }
 
 /// One machine for every device of the journal; a figure that nothing measures stays absent.
@@ -29,9 +37,16 @@ pub fn machines(events: &[Recorded], served: Option<&str>, loads: &BTreeMap<Stri
             let percent = (u64::from(load.busy_cores) * 100).checked_div(u64::from(card.processor.cores))?;
             u32::try_from(percent).ok()
         };
+        let owner = DeviceId::new(row.id.as_str())
+            .ok()
+            .and_then(|id| places_set(events, &id));
+        let cores = || {
+            card.map(|card| card.processor.cores)
+                .or_else(|| recorded_cores(events, &row.id))
+        };
         Machine {
             busy,
-            places: None,
+            places: owner.or_else(cores),
             memory_used_mb: measured.map(|(_, load)| load.used_memory_mib),
             memory_total_mb: card.map(|card| card.memory_mib),
             cpu_percent: measured.and_then(busy_percent),
@@ -56,11 +71,11 @@ mod tests {
     #[cfg(unix)]
     use crate::serve::{ServeOptions, build_driver, pages};
     use kapel_core::core::Core;
-    use kapel_device::DeviceId;
     #[cfg(unix)]
     use kapel_link::{Page, Query};
     use kapel_runs::run::RunId;
     use kapel_wire::device::device_event;
+    use kapel_wire::deviceplaces::set_places;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use serde_json::json;
 
@@ -85,6 +100,44 @@ mod tests {
         let row = |name: &str, busy, memory| (name.to_string(), "checking".to_string(), Some(busy), memory);
         assert_eq!(found, [row("far", 1, Some(4096)), row("local", 0, None)]);
         assert_eq!(cards(events, Some("demo")).len(), 2);
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn places_are_the_owners_setting_else_the_cores_of_the_card() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-pagesplaces-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        let far = json!({"os": "linux", "os_version": "1", "memory_mib": 4096, "cores": 8, "cpu_model": "cpu-x",
+            "programs": {}, "env_version": "1", "projects": ["demo"], "kind": "own"});
+        let id = DeviceId::new("far").map_err(|why| format!("{why:?}"))?;
+        let local = DeviceId::new("local").map_err(|why| format!("{why:?}"))?;
+        core.record(device_event("device_added", &id, far))?;
+        core.record(device_event("device_added", &local, json!({"os": "linux"})))?;
+        let places = |core: &Core| -> Vec<_> {
+            let found = machines(core.events_after(0), Some("demo"), &BTreeMap::new());
+            found.into_iter().map(|m| (m.name, m.places)).collect()
+        };
+        let both = |far, local| [("far".to_string(), far), ("local".to_string(), local)];
+        assert_eq!(places(&core), both(Some(8), None));
+        set_places(&mut core, &id, 3)?;
+        assert_eq!(places(&core), both(Some(3), None));
+        set_places(&mut core, &local, 2)?;
+        assert_eq!(places(&core), both(Some(3), Some(2)));
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_local_card_with_recorded_cores_shows_them() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-pagescores-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        let local = DeviceId::new("local").map_err(|why| format!("{why:?}"))?;
+        core.record(device_event("device_added", &local, json!({"os": "linux", "cores": 4})))?;
+        let found = machines(core.events_after(0), Some("demo"), &BTreeMap::new());
+        assert_eq!(found.into_iter().map(|m| m.places).collect::<Vec<_>>(), [Some(4)]);
         std::fs::remove_file(&path)?;
         Ok(())
     }
