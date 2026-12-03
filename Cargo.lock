@@ -564,6 +564,7 @@ dependencies = [
  "kapel-runs",
  "kapel-sessions",
  "kapel-system",
+ "kapel-tui",
  "kapel-wire",
  "kapel-word",
  "serde",
