@@ -14,16 +14,20 @@ use kapel_gate::reviewtask::parse_verdict;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::GateRun;
+use kapel_runs::local::{GateRun, Step};
 use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::linestart::open_run;
 use kapel_wire::reviewfacts::unit_verdict;
-use kapel_wire::systemchecks::system_checks;
+use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::systemchecks::{SystemCheck, system_checks};
+use kapel_wire::systemgate::required_systems;
 
 use crate::gatecache::{self, GateInput};
 use crate::limiterwait::{SlotDesk, is_busy};
+use crate::othersystems::OtherSystems;
+use crate::remoteclone::RemoteRepo;
 use crate::reviewjournal::accepted_hand_in;
 use crate::verdictfile;
 use crate::wire_weakening::{Next, next, second_reviewer};
@@ -45,6 +49,9 @@ pub type SpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>) -> 
 
 /// The commands of the steps the gate of a unit would run now.
 pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<String> + 'a;
+
+/// The gate steps of a unit on another required system, given the checks of the unit's system.
+pub type SystemSteps<'a> = dyn Fn(Os, &str, Vec<SystemCheck>) -> Vec<(Step, bool)> + 'a;
 
 struct Pending {
     commit: String,
@@ -74,9 +81,16 @@ pub struct Reviews {
     pending: BTreeMap<String, Pending>,
     /// The unit and commit of each cancelled gate that is not journaled yet.
     cancelled: Vec<(String, String)>,
+    /// The gates of the required systems other than the local one.
+    others: OtherSystems,
 }
 
 impl Reviews {
+    /// The devices the gates of other required systems run on.
+    pub fn set_fleet(&mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) {
+        self.others = OtherSystems::new(fleet);
+    }
+
     pub fn handed_in(&mut self, unit: &str, commit: &str, base: &str) {
         let review = Pending {
             commit: commit.to_owned(),
@@ -135,7 +149,7 @@ impl Reviews {
 
     #[cfg(test)]
     pub(crate) fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SpawnGate<'_>) -> Vec<Signal> {
-        self.advance_reusing(core, ctx, &|_, _| Vec::new(), spawn)
+        self.advance_reusing(core, ctx, &|_, _| Vec::new(), &|_, _, _| Vec::new(), spawn)
     }
 
     /// Moves every pending review as far as the journal and its gate thread allow.
@@ -145,6 +159,7 @@ impl Reviews {
         core: &mut Core,
         ctx: &ReviewCtx,
         commands: &GateCommands<'_>,
+        steps: &SystemSteps<'_>,
         spawn: &mut SpawnGate<'_>,
     ) -> Vec<Signal> {
         for (unit, commit) in take(&mut self.cancelled) {
@@ -155,7 +170,7 @@ impl Reviews {
         }
         let mut signals = Vec::new();
         for (unit, mut review) in take(&mut self.pending) {
-            match review.step(core, ctx, &unit, commands, spawn) {
+            match review.step(core, ctx, &unit, commands, (&mut self.others, steps), spawn) {
                 Ok(Some(signal)) => {
                     if matches!(signal, Signal::WeakeningReview { .. }) {
                         self.pending.insert(unit, review);
@@ -180,6 +195,7 @@ impl Pending {
         ctx: &ReviewCtx,
         unit: &str,
         commands: &GateCommands<'_>,
+        (others, steps): (&mut OtherSystems, &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<Option<Signal>, String> {
         if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
@@ -252,6 +268,15 @@ impl Pending {
             self.filed = true;
             if let Err(error) = verdictfile::write(ctx.repo, unit, &self.commit, &verdict) {
                 eprintln!("kapel: the verdict file of unit {unit} is not written: {error}");
+            }
+        }
+        // A list that cannot be read is refused where the unit is settled.
+        let settings = settings_from_events(core.events_after(0), project).ok();
+        if let Some(required) = settings.and_then(|settings| required_systems(&settings).ok()) {
+            let steps = |system| steps(system, unit, checks.clone());
+            let required = required.systems();
+            if !others.ready(core, ctx, unit, &self.commit, required, ctx.system, &steps) {
+                return Ok(None);
             }
         }
         if verdict.accepted() {
@@ -361,6 +386,7 @@ fn record(core: &mut Core, event: Event) -> bool {
 mod tests {
     use super::*;
     use kapel_gate::steps::StepResult;
+    use kapel_wire::settingslog::change_list_setting;
     use serde_json::{Value, json};
     use std::error::Error;
     use std::path::PathBuf;
@@ -940,12 +966,49 @@ mod tests {
             reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
             let mut signals = Vec::new();
             while signals.is_empty() {
-                signals = reviews.advance_reusing(&mut temp.1, &ctx, &|_, _| vec!["run test".into()], &mut spawn);
+                signals = reviews.advance_reusing(
+                    &mut temp.1,
+                    &ctx,
+                    &|_, _| vec!["run test".into()],
+                    &|_, _, _| Vec::new(),
+                    &mut spawn,
+                );
                 std::thread::yield_now();
             }
             assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
         }
         assert_eq!(spawned, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_required_system_without_a_device_keeps_the_unit_pending() -> R {
+        let (mut temp, mut reviews) = (Temp::new("second-system")?, handed_in());
+        let both = ["linux".to_owned(), "windows".to_owned()];
+        let mut settings = Default::default();
+        change_list_setting(
+            &mut temp.1,
+            &mut settings,
+            "p",
+            "required_systems",
+            &both,
+            "owner",
+            "both",
+            1,
+        )?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        while reviews.pending["U-1"].gate.is_none() {
+            assert_eq!(advance(&mut temp, &mut reviews, false), []);
+            std::thread::yield_now();
+        }
+        assert_eq!(advance(&mut temp, &mut reviews, false), []);
+        assert!(reviews.pending.contains_key("U-1"));
         Ok(())
     }
 }

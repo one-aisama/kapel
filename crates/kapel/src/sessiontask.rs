@@ -71,6 +71,8 @@ pub enum Seen {
     Rejected(RejectReason),
     /// The session's rule panicked; the request was denied (R-096, R-117).
     GuardCrashed(String),
+    /// The session's rule denied the request of the line just shown, for this reason (R-105).
+    Denied(String),
     Closed(Option<String>),
 }
 
@@ -100,13 +102,19 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
 }
 
 /// `rule`, with `answered` telling whether it answered the last request it was asked about.
-/// A rule that panics denies the request and reports why on `crashed`.
-fn watched(mut rule: Rule, answered: Arc<AtomicBool>, crashed: mpsc::Sender<String>) -> Rule {
+/// A denial of the rule is reported on `reports`. A rule that panics denies the request and
+/// reports its crash there instead.
+fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen>) -> Rule {
     Box::new(move |request| {
-        let answer = catch_unwind(AssertUnwindSafe(|| rule(request))).unwrap_or_else(|panic| {
+        let ruled = catch_unwind(AssertUnwindSafe(|| rule(request)));
+        if let Ok(Some(Answer::Deny(reason) | Answer::HookDeny(reason))) = &ruled {
+            drop(reports.send(Seen::Denied(reason.clone())));
+        }
+        let answer = ruled.unwrap_or_else(|panic| {
             let why = panic.downcast_ref::<&str>().map(|s| s.to_string());
             let why = why.or_else(|| panic.downcast_ref::<String>().cloned());
-            drop(crashed.send(why.unwrap_or_else(|| "the guard panicked".into())));
+            let why = why.unwrap_or_else(|| "the guard panicked".into());
+            drop(reports.send(Seen::GuardCrashed(why)));
             let reason = "the write guard crashed".to_string();
             Some(match request {
                 Incoming::HookCallback { .. } => Answer::HookDeny(reason),
@@ -164,8 +172,8 @@ pub(crate) async fn run(
 ) {
     let (tag, pin) = (l.tag.clone(), l.pin.clone());
     let answered = Arc::new(AtomicBool::new(false));
-    let (crashes, crashed) = mpsc::channel();
-    l.rule = watched(l.rule, answered.clone(), crashes);
+    let (reports, reported) = mpsc::channel();
+    l.rule = watched(l.rule, answered.clone(), reports);
     let mut open = OpenRequests::default();
     let mut session = match start(l).await {
         Ok(session) => session,
@@ -224,8 +232,8 @@ pub(crate) async fn run(
                 None => break None,
             },
         }
-        for why in crashed.try_iter() {
-            emit(Seen::GuardCrashed(why));
+        for what in reported.try_iter() {
+            emit(what);
         }
     };
     open.forget(&tag.record.number);
@@ -387,11 +395,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_panicking_rule_denies_the_request_and_reports_the_crash() {
-        let (crashes, crashed) = mpsc::channel();
+        let (reports, reported) = mpsc::channel();
         let mut rule = watched(
             Box::new(|_| panic!("broken")),
             Arc::new(AtomicBool::new(false)),
-            crashes,
+            reports,
         );
         let hook = Incoming::HookCallback {
             request_id: "r".into(),
@@ -405,7 +413,10 @@ pub(crate) mod tests {
         };
         assert!(matches!(rule(&hook), Some(Answer::HookDeny(_))));
         assert!(matches!(rule(&tool), Some(Answer::Deny(_))));
-        assert_eq!(crashed.try_iter().collect::<Vec<_>>(), ["broken", "broken"]);
+        let seen: Vec<Seen> = reported.try_iter().collect();
+        assert!(
+            matches!(seen.as_slice(), [Seen::GuardCrashed(a), Seen::GuardCrashed(b)] if a == "broken" && b == "broken")
+        );
     }
 
     #[test]

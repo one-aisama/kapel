@@ -17494,7 +17494,7 @@ what = """R-011, R-136, R-005. New module systemsession.rs (see pagescreation.rs
 id = "U-1532"
 item = "P-049"
 title = "kapel serve: the end of a system session saves the written system"
-deps = ["U-1531"]
+deps = ["U-1806"]
 files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -18341,7 +18341,7 @@ what = """R-106: the owner has no way to see or change a numeric setting from th
 id = "U-1612"
 item = "P-054"
 title = "Served core shows and changes numeric settings with their history"
-deps = ["U-1611", "U-1609"]
+deps = ["U-1810", "U-1609"]
 files = ["crates/kapel-pages/src/limits.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -18361,7 +18361,7 @@ what = """R-106 through the real program: new test crates/kapel/tests/page_limit
 id = "U-1614"
 item = "P-054"
 title = "Client link: the Merge and Environment sections of a project"
-deps = ["U-1611"]
+deps = ["U-1810"]
 files = ["crates/kapel-link/src/sections.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-link"
@@ -19804,7 +19804,7 @@ what = """R-005, R-002, R-015. In crates/kapel harness.rs: LocalHarness implemen
 id = "U-1753"
 item = "P-052"
 title = "serve: local sessions get the narrow code tools and the read limit"
-deps = ["U-1752", "U-1581", "U-1582", "U-1583"]
+deps = ["U-1752", "U-1803", "U-1582", "U-1583"]
 files = ["crates/kapel/src/harness.rs", "crates/kapel/src/serve.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -19970,7 +19970,7 @@ what = """R-071: new module suite.rs on top of runparts: for a gate step with a 
 id = "U-1769"
 item = "P-053"
 title = "The unit gate runs a listed suite in its parts"
-deps = ["U-1768"]
+deps = ["U-1809"]
 files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/suite.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -20313,3 +20313,111 @@ files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/liv
 size = 70
 check = "cargo test -p kapel-pages"
 what = """R-004. Add the Live hook start_session(core, project, parameters as the struct of sessionactions.rs, message) -> Result<u64, Refusal> defaulting to Unavailable("no live session host"), a function in sessionactions.rs that checks and calls it, and replace the NewSession placeholder arm in backend.rs. Test with a stand-in Live: the values arrive; a refused check reaches no hook."""
+
+# ---------- cut of U-1581 by the center: SC-90: over the size limit (204 added lines, limit 150). U-1581 dropped; its draft is on unit/U-1581.
+
+[[unit]]
+id = "U-1801"
+item = "P-052"
+title = "sessions: file skeleton and code window tools over a folder"
+deps = ["U-1698", "U-1579", "U-1580"]
+files = ["crates/kapel-sessions/src/codetools.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-093. codetools.rs in kapel-sessions (add the kapel-code dependency): CodeTools { root } implementing toolserver::ToolSet with the tools file_skeleton (path) and code_window (path, start, count); paths are relative to root; absolute paths, ".." and a path that resolves outside root (symlinks) are refused. Tests with a temp folder. code_map and code_search come in the next parts. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1802"
+item = "P-052"
+title = "sessions: the code map tool"
+deps = ["U-1801"]
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """R-093. Add to CodeTools the walk of the source files under root (hidden folders, target and node_modules skipped; common source extensions only; files over 1 MB skipped; at most 5000 files, and the answer says so when cut) and the tool code_map (optional query) over kapel_code search map_rows. Its tests. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1803"
+item = "P-052"
+title = "sessions: the combined search tool"
+deps = ["U-1802"]
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 50
+check = "cargo test -p kapel-sessions"
+what = """R-093. Add to CodeTools the tool code_search (query) over the walked files with kapel_code search, the answer listing path, line and text. Its test. Draft: the dropped unit's code is on branch unit/U-1581 (`git show unit/U-1581:<path>`); take only this part."""
+
+# ---------- cut of U-1531 by the center: SC-88: over the size limit (214 added lines, limit 150). U-1531 dropped; its draft is on unit/U-1531.
+
+[[unit]]
+id = "U-1804"
+item = "P-049"
+title = "kapel: the prompt of the session that writes a system"
+deps = ["U-1782", "U-1529"]
+files = ["crates/kapel/src/systemprompt.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-011, R-136, R-005. New module systemprompt.rs: `pub(crate) const FILE = "system.json"` and `pub fn system_prompt(change: bool, instruction: &str) -> Result<String, String>`: the instruction; write the whole system as JSON to system.json in the session folder and end the turn; for a change edit the existing file and keep the name; guards and checks cannot be removed and security ones change only by the owner's word; it ends with an example of the JSON shape, produced by serializing a small sample System in code, the part field roles included. kapel-system becomes a normal dependency of the kapel crate. Test: the prompt holds the instruction and the file name and its example parses back as a valid System. Draft: the dropped unit's code is on branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
+
+[[unit]]
+id = "U-1805"
+item = "P-049"
+title = "kapel: launch the session that writes a new system"
+deps = ["U-1804"]
+files = ["crates/kapel/src/systemsession.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-005. New module systemsession.rs (see pagescreation.rs: CreationParts, launch_recorded, claude_args): `pub fn launch_system_session(parts, core, workshop: &Path, system: Option<&str>, instruction) -> Result<u64, String>`: records kapel_wire::systemauthored::request_event, number = session_number(seq), makes workshop/<number>, starts with kapel_sessions::start_system_author (device local, that folder, model and effort of parts, system ref name "new" version "0", inputs Task, items Rules), prompt crate::systemprompt::system_prompt, launches with author_rules, records the session under KAPEL_WIDE; returns the request seq. In this part Some(system) is refused before anything is recorded (the next unit). Test with a stand-in claude script as in pagescreation.rs: the session runs in the folder, its record is journaled, the prompt holds the instruction. Draft: branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
+
+[[unit]]
+id = "U-1806"
+item = "P-049"
+title = "kapel: a session changes a stored system, and a failed launch is recorded"
+deps = ["U-1805"]
+files = ["crates/kapel/src/systemsession.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-136, R-099. In systemsession.rs launch_system_session with Some(name): an unknown name is refused before anything is recorded; the stored system is written as pretty JSON into <folder>/system.json before the launch, the system ref is its name and version, the prompt is the change one. Any failure after the request was recorded records `system_session_failed` {session, reason} (project KAPEL_WIDE, who program) and returns the error. Tests: a change writes the current system into the folder; a failed launch is recorded. Draft: branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
+
+# ---------- cut of U-1768 by the center: over the size limit: 170 lines. U-1768 dropped; its draft is on unit/U-1768.
+
+[[unit]]
+id = "U-1807"
+item = "P-053"
+title = "The test names of a listed gate step are read"
+deps = ["U-1767"]
+files = ["crates/kapel/src/suitelist.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-071: new module suitelist.rs: a pub(crate) function that runs the list command of a gate step as a gate of one step in the sandbox through the limiter (run_gate_report, output redirected to a file in the gate folder, old files of that name removed first, a link there never followed) and returns the test names. A list command that fails, gives no name, or gives a name with a character other than letters, digits and . _ : / - is an error. Tests: good list; failing, empty and refused lists."""
+
+[[unit]]
+id = "U-1808"
+item = "P-053"
+title = "The times of tests are kept in the units folder"
+deps = ["U-1807"]
+files = ["crates/kapel/src/suitetimes.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-071: new module suitetimes.rs: reading the times file of the units folder (a line per test: name and seconds; none yet is empty), the estimate of a test never timed (10 seconds), and a function that folds the durations file of a gate folder (a line per green part: milliseconds and the test names; a regular file only) into the times file, a part's time shared equally by its tests, rounded up to whole seconds and never zero. Tests of folding and reading back."""
+
+[[unit]]
+id = "U-1809"
+item = "P-053"
+title = "A listed suite is split into parts within the limit of the settings"
+deps = ["U-1808"]
+files = ["crates/kapel/src/suite.rs", "crates/kapel/src/runparts.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-071: new module suite.rs on top of runparts, suitelist and suitetimes: part_steps reads the names, estimates each, splits them with runparts::parts_of and gives one Step per part named '<step> part <i>/<n>' whose run is the step's run with {tests} replaced by the names and which, when green, appends its duration line to the durations file in the gate folder. A suite that cannot be told leaves one never-run step so the gate is not green. The setting run_part_secs (default 120) becomes a built-in setting and runparts takes that default. Test: a stand-in suite longer than the limit gives parts that each fit it, and after the times are folded the next split follows them."""
+
+# ---------- cut of U-1611 by the center: the new owner action breaks an exhaustive match in a file outside the unit's list. U-1611 dropped; its draft is on unit/U-1611.
+
+[[unit]]
+id = "U-1810"
+item = "P-054"
+title = "Client link: numeric settings of a project and their change, match arm included"
+deps = ["U-1608"]
+files = ["crates/kapel-link/src/limits.rs", "crates/kapel-link/src/action.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-pages/src/backend.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-link && cargo test -p kapel-pages"
+what = """R-106: the owner has no way to see or change a numeric setting from the client. New module crates/kapel-link/src/limits.rs: LimitChange {was, became, who, why, at_ms}, LimitRow {name, value: u64, history: Vec<LimitChange>}; Query::ProjectLimits {project}, Page::ProjectLimits(Vec<LimitRow>), Action::SetLimit {project, name, value, why}. In crates/kapel-pages/src/backend.rs only add Action::SetLimit to the arm that answers not served yet (the next unit serves it). Round trip tests. Draft: the dropped unit's code is on branch unit/U-1611 (`git show unit/U-1611:<path>`); apply it on top of the current main, whose query and page lists have grown."""

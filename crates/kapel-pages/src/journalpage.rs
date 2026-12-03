@@ -1,0 +1,130 @@
+//! The journal page: the events of a project or unit in journal order, a page at a time (R-098).
+
+use kapel_journal::Recorded;
+use kapel_link::{JournalLine, JournalPage};
+use kapel_model::EnvValue;
+
+/// How many events one page holds.
+const PAGE: usize = 200;
+
+fn given(value: Option<&EnvValue<String>>) -> Option<String> {
+    value.map(|v| v.value().map_or_else(|| "no data".to_string(), String::clone))
+}
+
+fn line(record: &Recorded) -> JournalLine {
+    let event = record.event();
+    JournalLine {
+        seq: event.seq,
+        at_ms: record.at_ms(),
+        kind: event.kind.clone(),
+        project: event.project.clone(),
+        unit: event.unit.clone(),
+        attempt: event.attempt,
+        run: event.run.clone(),
+        device: event.device.clone(),
+        role: event.who.role.label().to_string(),
+        session: event.who.session.clone(),
+        harness: given(event.who.env.as_ref()),
+        model: given(event.who.model.as_ref()),
+        outcome: event.outcome.map(|o| o.label().to_string()),
+        commit: event.commit.clone(),
+        package_version: event.package_version.clone(),
+        cause: event.cause,
+    }
+}
+
+/// The newest events below `before_seq` that match the project and the unit, where given.
+pub fn page(events: &[Recorded], project: Option<&str>, unit: Option<&str>, before_seq: Option<u64>) -> JournalPage {
+    let mut newest = events.iter().rev().filter(|r| {
+        let event = r.event();
+        before_seq.is_none_or(|before| event.seq < before)
+            && project.is_none_or(|p| event.project == p)
+            && unit.is_none_or(|u| event.unit.as_deref() == Some(u))
+    });
+    let mut lines: Vec<_> = newest.by_ref().take(PAGE).map(line).collect();
+    lines.reverse();
+    JournalPage {
+        lines,
+        older: newest.next().is_some(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backend::Backend;
+    use crate::live::NoLive;
+    use kapel_core::core::Core;
+    use kapel_core::pages::Refusal;
+    use kapel_link::{JournalPage, Page, Query};
+    use serde_json::json;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    fn ask(core: &Core, project: Option<&str>, unit: Option<&str>, before_seq: Option<u64>) -> Result<Page, Refusal> {
+        let query = Query::Journal {
+            project: project.map(str::to_string),
+            unit: unit.map(str::to_string),
+            before_seq,
+        };
+        Backend::new(NoLive).page_at(core, &query, 0)
+    }
+
+    fn shown(core: &Core, project: Option<&str>, unit: Option<&str>, before: Option<u64>) -> Option<JournalPage> {
+        match ask(core, project, unit, before) {
+            Ok(Page::Journal(page)) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn seqs(page: &JournalPage) -> Vec<u64> {
+        page.lines.iter().map(|l| l.seq).collect()
+    }
+
+    #[test]
+    fn the_journal_page_keeps_the_order_filters_and_pages() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
+        let who = json!({"role": "program"});
+        let event = json!({"seq": 0, "kind": "project_registered", "project": "p", "who": who, "data": data});
+        let first = core.record(serde_json::from_value(event)?)?.event().seq;
+        let who = json!({"role": "executor", "session": "7", "env": {"value": "h 1"}, "model": {"no_data": "w"}});
+        let event = json!({"seq": 0, "kind": "run_finished", "project": "q", "who": who, "unit": "U-1",
+            "attempt": 2, "run": "3", "device": "d", "commit": "c", "package_version": "1",
+            "outcome": "no_result", "cause": first});
+        let second = core.record(serde_json::from_value(event)?)?.event().seq;
+        let all = shown(&core, None, None, None).ok_or("no page")?;
+        // Opening the core journals an event of its own before these two.
+        let opening = core.events_after(0)[0].event().seq;
+        assert_eq!((seqs(&all), all.older), (vec![opening, first, second], false));
+        let full = serde_json::to_value(&all.lines[2])?;
+        let expected = json!({"seq": second, "at_ms": core.events_after(0)[2].at_ms(), "kind": "run_finished",
+            "project": "q", "unit": "U-1", "attempt": 2, "run": "3", "device": "d", "role": "executor",
+            "session": "7", "harness": "h 1", "model": "no data", "outcome": "no result", "commit": "c",
+            "package_version": "1", "cause": first});
+        assert_eq!(full, expected);
+        assert_eq!((&all.lines[1].harness, &all.lines[1].model), (&None, &None));
+        let own = shown(&core, Some("p"), None, None).ok_or("no page")?;
+        assert_eq!(seqs(&own), [first]);
+        let unit = shown(&core, None, Some("U-1"), None).ok_or("no page")?;
+        assert_eq!(seqs(&unit), [second]);
+        let neither = shown(&core, Some("p"), Some("U-1"), None).ok_or("no page")?;
+        assert_eq!((seqs(&neither), neither.older), (vec![], false));
+        assert!(matches!(ask(&core, Some("q"), None, None), Err(Refusal::Refused(_))));
+        for _ in 0..200 {
+            let event = json!({"seq": 0, "kind": "k", "project": "p", "who": {"role": "program"}});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let numbers: Vec<u64> = core.events_after(0).iter().map(|r| r.event().seq).collect();
+        let newest = shown(&core, None, None, None).ok_or("no page")?;
+        assert_eq!((seqs(&newest), newest.older), (numbers[3..].to_vec(), true));
+        let rest = shown(&core, None, None, Some(numbers[3])).ok_or("no page")?;
+        assert_eq!((seqs(&rest), rest.older), (numbers[..3].to_vec(), false));
+        let exact = shown(&core, None, None, Some(numbers[200])).ok_or("no page")?;
+        assert_eq!((seqs(&exact), exact.older), (numbers[..200].to_vec(), false));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+}

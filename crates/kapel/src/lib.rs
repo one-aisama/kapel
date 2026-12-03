@@ -27,6 +27,7 @@ pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatecache;
 pub mod gatejob;
+mod guardseen;
 pub mod harness;
 pub mod host;
 pub mod journalgate;
@@ -82,6 +83,8 @@ pub mod serve;
 pub mod sessiontask;
 pub mod stepoutput;
 pub mod stop;
+mod subdesk;
+pub mod systemprompt;
 pub mod systemsgate;
 mod systemwait;
 #[cfg(test)]

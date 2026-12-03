@@ -2,8 +2,9 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, jobs, lifecycle, metrics, notices, ownerword,
-    projects, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction,
+    answer, card, connect, connectionactions, create, deviceactions, jobs, journalpage, lifecycle, metrics, notices,
+    ownerword, projects, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
+    usageaction,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -119,6 +120,7 @@ impl<L: Live> Backend<L> {
             | Query::ProjectInfo { project }
             | Query::ProjectSettings { project }
             | Query::ProjectMetrics { project } => Some(project.as_str()),
+            Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
         if let Some(name) = project
@@ -151,6 +153,9 @@ impl<L: Live> Backend<L> {
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
                 Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
+            }
+            (Query::Journal { unit, before_seq, .. }, p) => {
+                Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
             (Query::Sessions, _) => {
                 let all = tree::all_sessions(events, now_ms);
