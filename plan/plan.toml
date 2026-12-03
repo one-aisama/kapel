@@ -18341,7 +18341,7 @@ what = """R-106: the owner has no way to see or change a numeric setting from th
 id = "U-1612"
 item = "P-054"
 title = "Served core shows and changes numeric settings with their history"
-deps = ["U-1611", "U-1609"]
+deps = ["U-1810", "U-1609"]
 files = ["crates/kapel-pages/src/limits.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -18361,7 +18361,7 @@ what = """R-106 through the real program: new test crates/kapel/tests/page_limit
 id = "U-1614"
 item = "P-054"
 title = "Client link: the Merge and Environment sections of a project"
-deps = ["U-1611"]
+deps = ["U-1810"]
 files = ["crates/kapel-link/src/sections.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-link"
@@ -20409,3 +20409,15 @@ files = ["crates/kapel/src/suite.rs", "crates/kapel/src/runparts.rs", "crates/ka
 size = 100
 check = "cargo test -p kapel"
 what = """R-071: new module suite.rs on top of runparts, suitelist and suitetimes: part_steps reads the names, estimates each, splits them with runparts::parts_of and gives one Step per part named '<step> part <i>/<n>' whose run is the step's run with {tests} replaced by the names and which, when green, appends its duration line to the durations file in the gate folder. A suite that cannot be told leaves one never-run step so the gate is not green. The setting run_part_secs (default 120) becomes a built-in setting and runparts takes that default. Test: a stand-in suite longer than the limit gives parts that each fit it, and after the times are folded the next split follows them."""
+
+# ---------- cut of U-1611 by the center: the new owner action breaks an exhaustive match in a file outside the unit's list. U-1611 dropped; its draft is on unit/U-1611.
+
+[[unit]]
+id = "U-1810"
+item = "P-054"
+title = "Client link: numeric settings of a project and their change, match arm included"
+deps = ["U-1608"]
+files = ["crates/kapel-link/src/limits.rs", "crates/kapel-link/src/action.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-pages/src/backend.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-link && cargo test -p kapel-pages"
+what = """R-106: the owner has no way to see or change a numeric setting from the client. New module crates/kapel-link/src/limits.rs: LimitChange {was, became, who, why, at_ms}, LimitRow {name, value: u64, history: Vec<LimitChange>}; Query::ProjectLimits {project}, Page::ProjectLimits(Vec<LimitRow>), Action::SetLimit {project, name, value, why}. In crates/kapel-pages/src/backend.rs only add Action::SetLimit to the arm that answers not served yet (the next unit serves it). Round trip tests. Draft: the dropped unit's code is on branch unit/U-1611 (`git show unit/U-1611:<path>`); apply it on top of the current main, whose query and page lists have grown."""
