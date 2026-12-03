@@ -17854,7 +17854,7 @@ what = """Requirements R-050, R-052, R-053. New module fastjob.rs: a thread like
 id = "U-1566"
 item = "P-051"
 title = "R-050/R-052: fast checks run at hand-in before the review and go back to the executor"
-deps = ["U-1565"]
+deps = ["U-1788"]
 files = ["crates/kapel/src/fastdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -20151,3 +20151,35 @@ files = ["crates/kapel-sessions/src/stream.rs", "crates/kapel-sessions/Cargo.tom
 size = 50
 check = "cargo test -p kapel-sessions && cargo test -p kapel-wire session"
 what = """R-131, R-105: nothing writes `session_started` or `rules_loaded`, so metrics `loaded_rules` and `permanent_context_size` never have a source. In map_incoming (crates/kapel-sessions/src/stream.rs) an init line gives, besides session_init, one `session_started` event with data no_data [context_chars] and one `rules_loaded` event with data no_data [rules]. Use the kind names of kapel_metrics::kind. Test that rules_loaded and context_sizes of kapel-metrics report the session as no data. Adjust the tests that count the events of an init line, the one in crates/kapel-wire/src/session.rs included (3 events for the init item). Draft: the dropped unit's code is on branch unit/U-1598 (`git show unit/U-1598:<path>`); take it and add the missing test change."""
+
+# ---------- cut of U-1565 by the center: over size (266 added lines, limit 150). U-1565 dropped; its draft is on unit/U-1565.
+
+[[unit]]
+id = "U-1786"
+item = "P-051"
+title = "R-052: one fast step in a clone keeps the end of its output"
+deps = ["U-1564"]
+files = ["crates/kapel/src/stepoutput.rs", "crates/kapel/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module stepoutput.rs: run one gate step in a given clone through kapel_runs::local::run_gate_report with the limiter and sandbox, its stdout and stderr sent to a file inside the clone, and give the exit code (none for no result), whether the limiter was busy, and the bounded end of the output (16 KB). A file or link already at the output name is removed first and one that cannot be removed gives no result; only a regular file is read; the file is removed afterwards. Tests with a temp folder. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
+
+[[unit]]
+id = "U-1787"
+item = "P-051"
+title = "R-050: the fast job runs the declared steps and the unit check on a fresh clone"
+deps = ["U-1786"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module fastjob.rs using stepoutput: the types FastAsk and FastRun and spawn_fast, a thread like gatejob::spawn_gate on a fresh clone of exactly the commit under the units folder, never in the agent's folder: the after_edit steps, then the declared fast steps, then the unit's own check from the plan, stopping after the first step that is not green; result: the steps with exit codes (one not run has none), the output of the first red step, a busy limiter or no clone as no result; the clone is removed. FastAsk already holds base and code_map for the next part. Tests with a temp repository: green, a red after-edit step stops the rest, a red unit check is red, an unknown commit is no result. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
+
+[[unit]]
+id = "U-1788"
+item = "P-051"
+title = "R-050/R-053: the fast job runs the selected tests and rebuilds the code reference"
+deps = ["U-1787"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/Cargo.toml"]
+size = 95
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-053. In fastjob.rs add, after the unit check: the test step when the project declares a wider command (fastselect: selection from base..commit, the selected or the wider command; without a select command the wider one) and a step 'code reference' that rebuilds the code map in the clone when the project names code_map (kapel_code::mapfs rebuild_map) and is red when that fails. Tests with a temp repository: an empty selection runs the wider command; a failing rebuild is red. Draft: the dropped unit's code is on branch unit/U-1565 (`git show unit/U-1565:crates/kapel/src/fastjob.rs`); take only this part."""
