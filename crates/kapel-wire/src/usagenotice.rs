@@ -26,10 +26,9 @@ fn open_episode(events: &[Recorded], project: &str) -> Option<String> {
 }
 
 /// Raises one item when the reading reaches the stop threshold and withdraws it when the reading falls
-/// below; an answered item is not raised again until the episode is over.
-pub fn sync(core: &mut Core, project: &str, now_secs: u64, reading_percent: u32) -> Result<(), CoreError> {
-    // The time matters only for the readings of connections, which are not looked at here.
-    let _ = now_secs;
+/// below; an answered item is not raised again until the episode is over. The time matters only for the
+/// readings of connections, which are not looked at here.
+pub fn sync(core: &mut Core, project: &str, _now_secs: u64, reading_percent: u32) -> Result<(), CoreError> {
     let events = core.events_after(0);
     let settings = settings_from_events(events, project).map_err(|e| CoreError::JournalFault(e.to_string()))?;
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
@@ -80,7 +79,7 @@ mod tests {
     /// The id that the last raising record of the journal has to carry.
     fn raised_id(core: &Core) -> String {
         let events = core.events_after(0).iter().map(Recorded::event);
-        let added = events.filter(|e| e.kind == "inbox_item_added").last();
+        let added = events.filter(|e| e.kind == "inbox_item_added").next_back();
         format!("usage-p-{}", added.map_or(0, |e| e.seq))
     }
 
