@@ -17,6 +17,10 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
+Only for a case of kind uncomposed, which accepts only compose or ask: compose the units of the plan item, 1 or more, each with the fields of a part of a cut:
+DECISION: compose
+{"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
+
 Withdraw the unit; the reason is not blank:
 DECISION: withdraw
 {"reason":"another unit already does this"}
@@ -71,6 +75,10 @@ pub enum Decision {
     Withdraw {
         reason: String,
     },
+    /// The units of a plan item that has none (R-014).
+    Compose {
+        units: Vec<Part>,
+    },
     /// A question to the owner; `recommended` is an index into `options`, counted from 0 (R-019, R-045).
     Ask {
         question: String,
@@ -93,6 +101,12 @@ struct Rework {
 struct Cut {
     reason: String,
     parts: Vec<Part>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Compose {
+    units: Vec<Part>,
 }
 
 #[derive(Deserialize)]
@@ -132,9 +146,17 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 reason: filled("reason", reason)?,
             })
         }
+        "DECISION: compose" => {
+            let Compose { units } = object(rest)?;
+            if units.is_empty() {
+                return Err("a compose needs at least 1 unit".to_string());
+            }
+            all_whole(&units)?;
+            Ok(Decision::Compose { units })
+        }
         "DECISION: ask" => ask(object(rest)?),
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw` or `DECISION: ask`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: compose` or `DECISION: ask`, got `{other}`"
         )),
     }
 }
@@ -154,13 +176,18 @@ fn cut(body: Cut) -> Result<Decision, String> {
     if body.parts.len() < 2 {
         return Err("a cut needs at least 2 parts".to_string());
     }
-    for (index, part) in body.parts.iter().enumerate() {
-        whole(part).map_err(|why| format!("part {index}: {why}"))?;
-    }
+    all_whole(&body.parts)?;
     Ok(Decision::Cut {
         reason,
         parts: body.parts,
     })
+}
+
+fn all_whole(parts: &[Part]) -> Result<(), String> {
+    for (index, part) in parts.iter().enumerate() {
+        whole(part).map_err(|why| format!("part {index}: {why}"))?;
+    }
+    Ok(())
 }
 
 fn whole(part: &Part) -> Result<(), String> {
@@ -298,6 +325,15 @@ mod tests {
     }
 
     #[test]
+    fn a_compose_of_one_unit_is_read_and_a_bad_one_refused() {
+        let text = |units: &[Part]| format!("DECISION: compose\n{}", serde_json::json!({"units": units}));
+        let units = vec![part("one", 1)];
+        assert_eq!(parse_decision(&text(&units)), Ok(Decision::Compose { units }));
+        refused(&[&text(&[])], "at least 1 unit");
+        refused(&[&text(&[part("a", 1), part("b", 0)])], "part 1: the size is 0");
+    }
+
+    #[test]
     fn a_part_above_the_cut_target_is_refused() {
         let parts = [part("a", 100), part("b", 101)];
         assert_eq!(check_cut(&parts, 101), Ok(()));
@@ -314,7 +350,7 @@ mod tests {
             assert!(got.is_ok(), "{pair:?}: {got:?}");
             read.push(pair[0]);
         }
-        let want = ["rework", "cut", "withdraw", "ask"].map(|v| format!("DECISION: {v}"));
+        let want = ["rework", "cut", "compose", "withdraw", "ask"].map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
     }
 
