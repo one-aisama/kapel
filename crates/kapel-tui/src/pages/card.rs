@@ -8,6 +8,7 @@ pub mod state;
 pub mod structure;
 
 use crate::app::{App, EditKind};
+use crate::data::projects::ProjectState;
 use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
@@ -73,6 +74,20 @@ fn archive(app: &mut App, name: &str) {
     }
 }
 
+/// Whether the source holds the project with this name as archived.
+fn is_archived(app: &App, name: &str) -> bool {
+    let rows = app.source.projects();
+    rows.iter().any(|p| p.name == name && p.state == ProjectState::Archived)
+}
+
+/// Returns the archived project at once and stays on its card.
+fn bring_back(app: &mut App, name: &str) {
+    match app.source.return_project(name) {
+        Ok(()) => app.say(fill("card.returned", &[("name", name)])),
+        Err(_) => app.say(t("card.return_refused")),
+    }
+}
+
 /// The page.
 pub struct Card;
 
@@ -90,7 +105,14 @@ impl PageImpl for Card {
 
     fn view(&self, app: &App, win: &Win) -> View {
         let own = OWN_HINTS[win.tab % OWN_HINTS.len()].iter();
-        let words: Vec<_> = own.chain(COMMON_HINTS).map(|&(key, word)| (key, t(word))).collect();
+        let archived = matches!(&win.page, Page::Project(name) if is_archived(app, name));
+        let words: Vec<_> = own
+            .chain(COMMON_HINTS)
+            .map(|&(key, word)| match word {
+                "card.hint_archive" if archived => (key, t("card.hint_return")),
+                _ => (key, t(word)),
+            })
+            .collect();
         let pairs: Vec<_> = words.iter().map(|(key, word)| (*key, word.as_str())).collect();
         View {
             tabs: NAMES.map(t).to_vec(),
@@ -106,6 +128,7 @@ impl PageImpl for Card {
 
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match &win.page {
+            Page::Project(name) if key == 'a' && is_archived(app, name) => bring_back(app, name),
             Page::Project(name) if key == 'a' => archive(app, name),
             _ => tab(win.tab).0.action(app, win, key),
         }
@@ -123,7 +146,6 @@ impl PageImpl for Card {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::projects::ProjectState;
     use crate::shot::{press, render_grid, sample_app};
     use crate::text::{Lang, set_lang};
     use ratatui::crossterm::event::KeyCode;
@@ -184,6 +206,22 @@ mod tests {
         press(&mut app, &[KeyCode::Char('a')]);
         assert_eq!(state(&app), ProjectState::Archived);
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::Projects));
+    }
+
+    #[test]
+    fn an_archived_card_hints_the_return_and_one_press_returns() {
+        let mut app = card();
+        let word = |app: &App| {
+            let hints = view_of(app).hints;
+            hints.into_iter().find(|h| h.0 == "a").map(|h| h.1)
+        };
+        assert_eq!(word(&app), Some(t("card.hint_archive")));
+        assert_eq!(app.source.archive_project("crm-sync"), Ok(()));
+        assert_ne!(t("card.hint_return"), t("card.hint_archive"));
+        assert_eq!(word(&app), Some(t("card.hint_return")));
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(app.source.projects()[1].state, ProjectState::Active);
+        assert_eq!(word(&app), Some(t("card.hint_archive")));
     }
 
     #[test]
