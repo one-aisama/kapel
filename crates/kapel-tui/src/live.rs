@@ -1,5 +1,7 @@
 //! The live source of the pages: reads and acts over the client link (R-125).
 
+mod notices;
+
 use std::cell::RefCell;
 
 use kapel_link::{Action, Link, LinkError, Page, Query};
@@ -9,7 +11,6 @@ use crate::data::card::CardSource;
 use crate::data::devices::DeviceSource;
 use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
-use crate::data::notices::NoticeSource;
 use crate::data::processes::ProcessSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 use crate::data::sessions::SessionsSource;
@@ -85,7 +86,6 @@ impl WorkSource for Live {
         }
     }
 }
-impl NoticeSource for Live {}
 impl CardSource for Live {}
 impl NewProjectSource for Live {}
 impl ProcessSource for Live {}
@@ -123,7 +123,10 @@ mod tests {
         }
     }
 
-    fn live(page: Result<Page, LinkError>, act: Result<Done, LinkError>) -> (Live, Rc<RefCell<Vec<Action>>>) {
+    pub(super) fn live(
+        page: Result<Page, LinkError>,
+        act: Result<Done, LinkError>,
+    ) -> (Live, Rc<RefCell<Vec<Action>>>) {
         let sent = Rc::default();
         let link = StandIn {
             page,
