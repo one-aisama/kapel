@@ -547,6 +547,7 @@ name = "kapel"
 version = "0.1.0"
 dependencies = [
  "kapel-claude",
+ "kapel-code",
  "kapel-core",
  "kapel-device",
  "kapel-env",
@@ -563,6 +564,7 @@ dependencies = [
  "kapel-runs",
  "kapel-sessions",
  "kapel-system",
+ "kapel-tui",
  "kapel-wire",
  "kapel-word",
  "serde",
@@ -701,6 +703,7 @@ dependencies = [
  "kapel-system",
  "kapel-wire",
  "kapel-word",
+ "serde",
  "serde_json",
 ]
 
@@ -770,6 +773,7 @@ dependencies = [
  "kapel-env",
  "kapel-gate",
  "kapel-journal",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-plan",
@@ -801,6 +805,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kapel-winsandbox"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "kapel-wire"
 version = "0.1.0"
 dependencies = [
@@ -825,6 +836,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

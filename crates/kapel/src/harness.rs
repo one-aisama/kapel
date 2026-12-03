@@ -6,18 +6,25 @@ use crate::devprobe::probe_this_device;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::placer::lacks;
+use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
 use kapel_device::{Os, ProbeError, probe_plan};
 use kapel_gate::reviewtask::ParentText;
+use kapel_metrics::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
+use kapel_sessions::hardguard::ReadGuard;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
-use kapel_sessions::{center_rules, executor_rules, reviewer_rules};
+use kapel_sessions::{CodeTools, NewSession, Notes, PermRule, Permissions, StartItem, Started};
+use kapel_sessions::{
+    PlanTools, SessionBrief, SessionExtras, SessionGift, SystemRef, WorkerRequest, brief_of, gift_args,
+};
+use kapel_sessions::{center_rules, executor_rules, guard_main, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,27 +86,40 @@ pub struct HarnessParts {
 /// Asks for the executor and reviewer sessions of a local run.
 pub struct LocalHarness {
     parts: HarnessParts,
-    next_number: u64,
+    /// The first number the journal had free when this harness was built.
+    first_free: u64,
     /// Session number -> the unit it was requested for.
     asked: HashMap<String, String>,
     /// The system of the next worker request's unit; None means the project name.
     unit_system: Option<String>,
     /// The system's model for the next worker request; None means the project file's model.
     role_model: Option<String>,
+    /// What the system gives the session of the next launch (R-005); a cell, as a start borrows the harness.
+    gift: Cell<Option<SessionGift>>,
     /// None until a run with requirements asks.
     facts: Option<Facts>,
+    /// The most lines a session may read whole (R-093); None sets no limit.
+    read_limit: Option<u64>,
 }
 
 impl LocalHarness {
-    pub fn new(parts: HarnessParts, next_number: u64) -> LocalHarness {
+    pub fn new(parts: HarnessParts, first_free: u64) -> LocalHarness {
         LocalHarness {
             parts,
-            next_number,
+            first_free,
             asked: HashMap::new(),
             unit_system: None,
             role_model: None,
+            gift: Cell::new(None),
             facts: None,
+            read_limit: Settings::default_of("read_limit_lines"),
         }
+    }
+
+    /// The read limit of the served settings; None keeps the built-in default.
+    pub fn with_read_limit(mut self, lines: Option<u64>) -> LocalHarness {
+        self.read_limit = lines.or(self.read_limit);
+        self
     }
 
     pub(crate) fn parts(&self) -> &HarnessParts {
@@ -131,8 +151,7 @@ impl LocalHarness {
             Role::Center if unit.is_empty() => project.roles.center.as_ref().unwrap_or(&project.roles.executor),
             _ => return Err(ROLES.into()),
         };
-        let number = self.next_number.to_string();
-        self.next_number += 1;
+        let number = next_number(self.first_free).to_string();
         let folder = match role {
             Role::Center => self.sub_folder(&number),
             _ => self.parts.units.join(unit),
@@ -168,6 +187,10 @@ impl Harness for LocalHarness {
         self.role_model = model;
     }
 
+    fn gift(&mut self, gift: SessionGift) {
+        self.gift.set(Some(gift));
+    }
+
     fn replan(&mut self, plan: &PlanFile) {
         self.parts.plan = plan.clone();
     }
@@ -199,8 +222,18 @@ impl Harness for LocalHarness {
 
     /// An executor's unit folder is made or reused here; a reviewer's must be there already.
     /// A sub-center gets its own folder, made here, and no write root.
-    /// A number is launched once: it is forgotten here, also when the launch fails.
+    /// A number is launched once and a gift serves one launch: both are forgotten, also when the launch fails.
     fn launch(&mut self, started: &Started) -> Result<(), String> {
+        let launched = self.launch_asked(started);
+        // A launch refused before the start has not taken the gift.
+        self.gift.set(None);
+        launched
+    }
+}
+
+impl LocalHarness {
+    /// Finds the folder and rules of the asked-for session and starts it.
+    fn launch_asked(&mut self, started: &Started) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
         let unknown = || format!("session {} was not asked for", record.number);
         let unit = self.asked.remove(&record.number).ok_or_else(unknown)?;
@@ -231,9 +264,7 @@ impl Harness for LocalHarness {
         };
         self.start_in(started, unit, &folder, rules)
     }
-}
 
-impl LocalHarness {
     /// Starts the session of `started` for `unit` on this device, in `folder`.
     pub(crate) fn start_in(
         &self,
@@ -243,18 +274,48 @@ impl LocalHarness {
         rules: Vec<PermRule>,
     ) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
-        let launch = started.launch(local_os(), rules).map_err(|e| e.to_string())?;
+        let gift = self.gift.take().unwrap_or_default();
+        let given = Some(unit.as_str()).filter(|unit| !unit.is_empty());
+        let plan = brief_of(&parts.plan, given);
+        let task = match record.role {
+            Role::Executor | Role::Reviewer => started.prompt.clone(),
+            _ => String::new(),
+        };
+        let notes = Notes::default();
+        let brief = SessionBrief {
+            unit: given.map(String::from),
+            plan: plan.clone(),
+            task,
+            notes: notes.clone(),
+        };
+        let code = CodeTools {
+            root: folder.to_path_buf(),
+        };
+        let read = self.read_limit.map(|lines| ReadGuard {
+            limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
+            folder: folder.to_path_buf(),
+        });
+        let extras = SessionExtras {
+            tools: vec![Box::new(PlanTools(brief)), Box::new(code)],
+            notes: notes.clone(),
+            read,
+        };
+        let launch = started
+            .launch_with(local_os(), rules, extras)
+            .map_err(|e| e.to_string())?;
+        let flags = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
             tag: Tag {
                 record: record.clone(),
                 unit,
             },
             program: "sh".into(),
-            args: claude_args(record, &parts.claude, folder, launch.args),
+            args: claude_args(record, &parts.claude, folder, flags),
             hooks: launch.hooks,
-            rule: launch.rule,
+            rule: guard_main(parts.project.main_branch.clone(), launch.rule),
             prompt: started.prompt.clone(),
             pin: parts.pin.clone(),
+            notes,
         })
     }
 }
@@ -262,7 +323,7 @@ impl LocalHarness {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use kapel_sessions::Effort;
+    use kapel_sessions::{Effort, SessionHook};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -352,13 +413,16 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let dir = temp("request");
         let mut harness = harness(&dir, "claude")?;
         assert!(harness.worker_request(Role::Center, "U-1").is_err());
-        for (role, number, model, effort) in [
-            (Role::Executor, "7", "model-a", Effort::Medium),
-            (Role::Reviewer, "8", "model-b", Effort::High),
+        let mut last = 6;
+        for (role, model, effort) in [
+            (Role::Executor, "model-a", Effort::Medium),
+            (Role::Reviewer, "model-b", Effort::High),
         ] {
             let got = harness.worker_request(role, "U-1")?;
             let session = got.session;
-            assert_eq!(got.number, number);
+            let number: u64 = got.number.parse()?;
+            assert!(number > last, "{number} after {last}");
+            last = number;
             assert_eq!(
                 (session.role, session.model.as_str(), session.effort),
                 (role, model, effort)
@@ -373,6 +437,17 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             assert_eq!(got.inputs, [WorkerInput::Task]);
             assert_eq!(got.items, [StartItem::Rules]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn two_harnesses_over_one_journal_give_distinct_numbers() -> Outcome {
+        let dir = temp("two");
+        let (mut one, mut two) = (harness(&dir, "claude")?, harness(&dir, "claude")?);
+        let first: u64 = one.request(Role::Executor, "U-1")?.number.parse()?;
+        let second: u64 = two.request(Role::Executor, "U-2")?.number.parse()?;
+        let third: u64 = one.request(Role::Reviewer, "U-1")?.number.parse()?;
+        assert!(7 <= first && first < second && second < third);
         Ok(())
     }
 
@@ -406,10 +481,14 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         assert_eq!((session.model.as_str(), session.effort), ("model-a", Effort::Medium));
         let text = format!("{PROJECT}roles.center = {{ model = \"model-c\", effort = \"low\" }}\n");
         harness.parts.project = kapel_project::localproject::parse_project(&text)?;
-        let session = harness.request(Role::Center, "")?.session;
+        let got = harness.request(Role::Center, "")?;
+        let session = got.session;
         assert_eq!((session.model.as_str(), session.effort), ("model-c", Effort::Low));
         assert_eq!((session.role, session.device.as_str()), (Role::Center, "local"));
-        assert_eq!(PathBuf::from(session.folder), dir.0.join("units").join("sub-8"));
+        assert_eq!(
+            PathBuf::from(session.folder),
+            dir.0.join("units").join(format!("sub-{}", got.number))
+        );
         Ok(())
     }
 
@@ -440,6 +519,15 @@ cat > "$0.stdin"
         sh.args(["-c", write, "sh", script]).arg(&claude);
         assert!(sh.status()?.success());
         let mut harness = harness(&dir, &claude.to_string_lossy())?;
+        harness.gift(SessionGift {
+            prompt: "rule: test first".into(),
+            hooks: vec![SessionHook {
+                event: "PreToolUse".into(),
+                matcher: "Bash".into(),
+                command: "check-it".into(),
+            }],
+            agents: Vec::new(),
+        });
         let request = harness.request(Role::Executor, "U-1")?;
         let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
         let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
@@ -465,6 +553,21 @@ cat > "$0.stdin"
         for flag in ["--setting-sources=", "--settings"] {
             assert!(lines.contains(&flag), "{flag}: {seen}");
         }
+        let value = |flag: &str| lines.iter().skip_while(|line| **line != flag).nth(1).copied();
+        assert_eq!(lines.iter().filter(|line| **line == "--settings").count(), 1, "{seen}");
+        let settings: serde_json::Value = serde_json::from_str(value("--settings").ok_or("no settings")?)?;
+        assert_eq!(settings["autoMemoryEnabled"], false);
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "check-it");
+        // The system prompt has several lines: it runs from its flag to the next one.
+        let system = seen.split_once("--append-system-prompt\n").ok_or("no system prompt")?.1;
+        let system = system.split_once("\n--mcp-config\n").ok_or("no tools after it")?.0;
+        for text in ["rule: test first", "item P-001: Item"] {
+            assert!(system.contains(text), "{text}: {seen}");
+        }
+        assert!(
+            value("--mcp-config").is_some_and(|servers| servers.contains("\"kapel\"")),
+            "{seen}"
+        );
         let base = harness.base("U-1").ok_or("no base")?;
         std::fs::remove_file(&seen_file)?;
         let request = harness.request(Role::Reviewer, "U-1")?;
@@ -477,6 +580,7 @@ cat > "$0.stdin"
         let lines: Vec<&str> = seen.lines().collect();
         assert_eq!(lines.first().map(PathBuf::from), Some(folder));
         assert!(lines.windows(2).any(|pair| pair == ["--model", "model-b"]), "{seen}");
+        assert!(!seen.contains("rule: test first"), "the gift is taken once: {seen}");
         std::fs::remove_file(&seen_file)?;
         let text = format!("{PROJECT}roles.center = {{ model = \"model-c\", effort = \"low\" }}\n");
         harness.parts.project = kapel_project::localproject::parse_project(&text)?;
@@ -510,22 +614,84 @@ cat > "$0.stdin"
 
     #[cfg(unix)]
     #[test]
+    fn a_local_session_gets_the_code_tools_and_the_read_limit() -> Outcome {
+        let dir = temp("narrow");
+        let folder = dir.0.join("units").join("U-1");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("long.rs"), "a\nb\nc\nd\n")?;
+        let claude = dir.0.join("claude");
+        let script = r#"#!/bin/sh
+while read -r line; do case "$line" in
+    *'"type":"user"'*)
+        echo '{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"read_guard","input":{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"long.rs"}}}}'
+        echo '{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}' ;;
+    *'"type":"control_response"'*) printf '%s\n' "$line" >> "$0.answers" ;;
+esac; done
+"#;
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
+        let mut harness = harness(&dir, &claude.to_string_lossy())?.with_read_limit(Some(3));
+        let request = harness.request(Role::Reviewer, "U-1")?;
+        let parents = harness.parents("U-1");
+        let plan = &harness.parts.plan;
+        let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, "b0", "c1")
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut answers = String::new();
+        while answers.lines().count() < 2 {
+            assert!(std::time::Instant::now() < deadline, "no answers: {answers}");
+            std::thread::sleep(Duration::from_millis(10));
+            answers = std::fs::read_to_string(dir.0.join("claude.answers")).unwrap_or_default();
+        }
+        let answer = |id: &str| answers.lines().find(|line| line.contains(id)).ok_or("no answer");
+        let denied = answer("\"h1\"")?;
+        assert!(denied.contains(r#""permissionDecision":"deny""#), "{denied}");
+        let listed = answer("\"m1\"")?;
+        for name in ["code_map", "file_skeleton", "code_window", "code_search"] {
+            assert!(listed.contains(name), "{name}: {listed}");
+        }
+        harness.parts.host.close(&started.record.number);
+        let note = loop {
+            let mut events = harness.parts.host.drain().into_iter();
+            let noted = events.find_map(|event| match event.seen {
+                crate::host::Seen::Note(note) => Some(note),
+                _ => None,
+            });
+            if let Some(note) = noted {
+                break note;
+            }
+            assert!(std::time::Instant::now() < deadline, "no note");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(note.kind, "read_refused");
+        assert_eq!(note.data["limit"], 3);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_unasked_number_and_a_reviewer_without_a_unit_folder_are_refused() -> Outcome {
         let dir = temp("refused");
         let mut harness = harness(&dir, "claude")?;
         let parents = harness.parents("U-1");
         let asked = harness.request(Role::Reviewer, "U-1")?;
         let mut unasked = asked.clone();
-        unasked.number = "99".into();
+        unasked.number = "unasked".into();
         let folder = dir.0.join("units").join("U-1");
         for (request, error) in [
-            (unasked, "session 99 was not asked for".to_string()),
+            (unasked, "session unasked was not asked for".to_string()),
             (asked, format!("there is no unit folder {}", folder.display())),
         ] {
             let plan = &harness.parts.plan;
             let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, "b0", "c1")
                 .map_err(|refused| refused.error)?;
+            harness.gift(SessionGift::default());
             assert_eq!(harness.launch(&started), Err(error));
+            assert_eq!(harness.gift.take(), None);
             let again = format!("session {} was not asked for", started.record.number);
             assert_eq!(harness.launch(&started), Err(again));
         }

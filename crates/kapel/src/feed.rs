@@ -24,10 +24,9 @@ use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
-use crate::devbeat::Alive;
 use crate::drive::Feed;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
+use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::lostfeed;
@@ -39,6 +38,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::suite::Suites;
 use crate::systemsgate::steps_for;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
@@ -83,8 +83,6 @@ pub struct LocalFeed {
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
-    /// Tells whether the device of a session that ended early still answers.
-    alive: Option<Box<dyn Alive + Send>>,
 }
 
 impl LocalFeed {
@@ -107,7 +105,6 @@ impl LocalFeed {
             rules: Vec::new(),
             remote: None,
             fleet: BTreeMap::new(),
-            alive: None,
         }
     }
 
@@ -121,12 +118,6 @@ impl LocalFeed {
     pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
         self.reviews.set_fleet(fleet.clone());
         self.fleet = fleet;
-        self
-    }
-
-    /// Lets a remote session cut off from its silent device be retried instead of counted (R-063, R-064).
-    pub fn with_alive(mut self, alive: Box<dyn Alive + Send>) -> Self {
-        self.alive = Some(alive);
         self
     }
 
@@ -209,6 +200,11 @@ impl LocalFeed {
         (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
         event.unit = unit_of(unit);
         write(core, event);
+        // A remote executor cut off before its result is retried, not counted (R-063, R-064).
+        if lostfeed::cut_off(core, &self.parts.project.name, tag) {
+            self.finished.insert(number.clone());
+            return;
+        }
         self.abandoned(core, tag, signals);
     }
 
@@ -218,9 +214,6 @@ impl LocalFeed {
         self.finished.insert(number.clone());
         // A session of no unit ends no line (R-142).
         if unit.is_empty() {
-            return;
-        }
-        if lostfeed::cut_off(core, &self.parts.project.name, tag, self.alive.as_deref_mut()) {
             return;
         }
         if tag.record.role != Role::Reviewer {
@@ -277,6 +270,8 @@ impl LocalFeed {
             unit: unit.clone(),
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+            base: None,
+            prepared: Default::default(),
         };
         let waited = Arc::new(AtomicBool::new(false));
         self.merge_waited = Some(Arc::clone(&waited));
@@ -367,6 +362,7 @@ impl Feed for LocalFeed {
                     }
                 }
                 Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
+                Seen::Note(note) => crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note),
                 // An archive that stopped a session of no unit has recorded its end (R-134).
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
@@ -400,12 +396,15 @@ impl Feed for LocalFeed {
             &ctx,
             &commands,
             &elsewhere,
-            &mut |events, unit, commit, cancel| {
+            &mut |events, unit, commit, cancel, started| {
                 let (repo, units) = (parts.repo.clone(), parts.units.clone());
                 let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
-                spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
+                let (started, suites) = (Some(started), Suites::of(&parts.project, events));
+                spawn_gate_telling(
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites,
+                )
             },
         ));
         signals.extend(self.merges(core));
@@ -418,6 +417,11 @@ impl Feed for LocalFeed {
             desk.advance(core, reading);
         }
         if let Some(reading) = self.reading {
+            let (parts, finished) = (&self.parts, &mut self.finished);
+            let (name, host) = (&parts.project.name, &parts.host);
+            if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
+                eprintln!("kapel: the ended sub-centers are not stopped: {e}");
+            }
             signals.extend(crate::subdesk::next_start(
                 core,
                 &self.parts.project,
@@ -450,21 +454,26 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
 }
 
 /// The unit's check from the plan; empty without one.
-fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
+pub(crate) fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
     let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
     entry.map_or("", |entry| &entry.check)
+}
+
+/// The time limit of a unit's check when no step declares one.
+pub(crate) fn check_timeout(parts: &FeedParts, events: &[Recorded]) -> u64 {
+    let name = "gate_check_timeout_secs";
+    settings_from_events(events, &parts.project.name)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default()
 }
 
 /// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
 fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
     let check = check_of(parts, unit);
     let system = system_checks(&parts.project.name, unit, events);
-    let name = "gate_check_timeout_secs";
-    let limit = settings_from_events(events, &parts.project.name)
-        .ok()
-        .and_then(|settings| settings.get(name))
-        .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
+    let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
     let longest = project_steps
@@ -506,7 +515,7 @@ fn unit_of(unit: &str) -> Option<String> {
 }
 
 /// Records an event with the next seq; a failed write is only printed, the fault stays set in the core.
-fn write(core: &mut Core, event: Event) {
+pub(crate) fn write(core: &mut Core, event: Event) {
     if let Err(error) = core.record(event) {
         eprintln!("kapel: an event is not recorded: {error}");
     }

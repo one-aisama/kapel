@@ -1,0 +1,235 @@
+//! The owner's continuation of a closed session, validated for the live host (R-004).
+
+use crate::backend::registered;
+use crate::live::Live;
+use kapel_core::core::Core;
+use kapel_core::pages::Refusal;
+use kapel_journal::Recorded;
+use kapel_link::Done;
+use kapel_model::Role;
+use kapel_project::archive::archived;
+use kapel_sessions::{Effort, Permissions, Registry};
+use serde_json::Value;
+
+fn refused(why: String) -> Refusal {
+    Refusal::Refused(why)
+}
+
+/// A project that can have sessions: registered and not archived.
+fn open_project(events: &[Recorded], project: &str) -> Result<(), Refusal> {
+    if !registered(events, project) {
+        return Err(refused(format!("no project {project}")));
+    }
+    if archived(project, events) {
+        return Err(refused(format!("project {project} is archived")));
+    }
+    Ok(())
+}
+
+fn not_blank(field: &str, text: &str) -> Result<String, Refusal> {
+    if text.trim().is_empty() {
+        return Err(refused(format!("{field} must not be blank")));
+    }
+    Ok(text.to_string())
+}
+
+/// The value whose serde name is `text`.
+fn named<T: serde::de::DeserializeOwned>(field: &str, text: &str) -> Result<T, Refusal> {
+    serde_json::from_value(Value::from(text)).map_err(|_| refused(format!("unknown {field} {text}")))
+}
+
+/// The texts of the owner's new session action.
+#[derive(Debug, Clone, Copy)]
+pub struct Texts<'a> {
+    pub project: &'a str,
+    pub device: &'a str,
+    pub folder: &'a str,
+    pub role: &'a str,
+    pub model: &'a str,
+    pub effort: &'a str,
+    pub permissions: &'a str,
+    pub message: &'a str,
+}
+
+/// The checked parameters of a new session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parameters {
+    pub device: String,
+    pub folder: String,
+    pub role: Role,
+    pub model: String,
+    pub effort: Effort,
+    pub permissions: Permissions,
+}
+
+/// Checks the texts of a new session against the journal.
+pub fn check(events: &[Recorded], texts: Texts<'_>) -> Result<Parameters, Refusal> {
+    not_blank("message", texts.message)?;
+    let role = named("role", texts.role)?;
+    if !matches!(role, Role::Center | Role::Executor | Role::Reviewer) {
+        return Err(refused(format!("no session has the role {}", texts.role)));
+    }
+    let parameters = Parameters {
+        device: not_blank("device", texts.device)?,
+        folder: not_blank("folder", texts.folder)?,
+        role,
+        model: not_blank("model", texts.model)?,
+        effort: named("effort", texts.effort)?,
+        permissions: named("permissions", texts.permissions)?,
+    };
+    open_project(events, texts.project)?;
+    Ok(parameters)
+}
+
+/// Continues the closed session `number` with the owner's message.
+pub fn resume(core: &mut Core, live: &mut impl Live, number: &str, message: &str) -> Result<Done, Refusal> {
+    not_blank("message", message)?;
+    let registry = Registry::from_events(core.events_after(0));
+    let entry = registry.get(number);
+    let entry = entry.ok_or_else(|| refused(format!("no session {number}")))?;
+    if !entry.state.is_some_and(|state| state.is_terminal()) {
+        return Err(refused(format!("session {number} is still open")));
+    }
+    let project = &entry.project;
+    open_project(core.events_after(0), project)?;
+    let seq = live.continue_session(core, project, entry.record.clone(), message)?;
+    Ok(Done { seq: Some(seq) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Backend;
+    use kapel_core::pages::Pages;
+    use kapel_link::Action;
+    use kapel_sessions::SessionRecord;
+    use serde_json::{Value, json};
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// Keeps what the hook was handed.
+    #[derive(Default)]
+    struct Host(Vec<(String, String, String)>);
+
+    impl Live for Host {
+        fn continue_session(&mut self, _: &mut Core, project: &str, c: SessionRecord, m: &str) -> Result<u64, Refusal> {
+            self.0.push((project.into(), c.number, m.into()));
+            Ok(42)
+        }
+    }
+
+    fn put(core: &mut Core, kind: &str, project: &str, session: Option<&str>, data: Value) -> R {
+        let who = json!({"role": "owner", "session": session});
+        let event = json!({"seq": 0, "kind": kind, "project": project, "who": who, "data": data});
+        Ok(core.record(serde_json::from_value(event)?).map(drop)?)
+    }
+
+    fn act(core: &mut Core, backend: &mut Backend<Host>, number: &str, message: &str) -> Result<Done, Refusal> {
+        let (number, message) = (number.to_string(), message.to_string());
+        backend.act(core, &Action::ContinueSession { number, message })
+    }
+
+    /// A fresh journal that holds the registered project `p`.
+    fn core_with_project(test: &str) -> Result<(std::path::PathBuf, Core), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = json!({"version": 1, "elements": [], "docs": []});
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": package});
+        put(&mut core, "project_registered", "p", None, data)?;
+        Ok((dir, core))
+    }
+
+    #[test]
+    fn new_session_parameters_are_accepted_or_refused() -> R {
+        let (dir, mut core) = core_with_project("newsession")?;
+        let good = Texts {
+            project: "p",
+            device: "d",
+            folder: "f",
+            role: "executor",
+            model: "m",
+            effort: "low",
+            permissions: "accept_edits",
+            message: "go",
+        };
+        let expected = Parameters {
+            device: "d".into(),
+            folder: "f".into(),
+            role: Role::Executor,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::AcceptEdits,
+        };
+        assert_eq!(check(core.events_after(0), good), Ok(expected));
+        for (role, effort, permissions) in [("center", "medium", "default"), ("reviewer", "max", "bypass")] {
+            let texts = Texts {
+                role,
+                effort,
+                permissions,
+                ..good
+            };
+            assert!(check(core.events_after(0), texts).is_ok(), "{texts:?}");
+        }
+        let bad = [
+            Texts { device: " ", ..good },
+            Texts { folder: "", ..good },
+            Texts { model: " ", ..good },
+            Texts { message: "\n", ..good },
+            Texts { role: "owner", ..good },
+            Texts {
+                role: "program",
+                ..good
+            },
+            Texts { role: "boss", ..good },
+            Texts { effort: "Low", ..good },
+            Texts {
+                permissions: "acceptEdits",
+                ..good
+            },
+            Texts {
+                project: "unknown",
+                ..good
+            },
+        ];
+        for texts in bad {
+            let refusal = check(core.events_after(0), texts);
+            assert!(matches!(refusal, Err(Refusal::Refused(_))), "{texts:?}");
+        }
+        put(&mut core, "project_archived", "p", None, json!({}))?;
+        assert!(matches!(check(core.events_after(0), good), Err(Refusal::Refused(_))));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_session_reaches_the_hook_and_each_refusal_reaches_none() -> R {
+        let (dir, mut core) = core_with_project("sessionactions")?;
+        for (number, project) in [("1", "p"), ("2", "p"), ("3", "unknown")] {
+            let record = json!({
+                "number": number, "device": "d", "folder": "f", "role": "executor", "model": "m",
+                "effort": "low", "permissions": "plan", "variant": "executor",
+                "system": {"name": "web", "package_version": "1"}, "resumes": null,
+            });
+            put(&mut core, "session_created", project, Some(number), record)?;
+            put(&mut core, "session_init", project, Some(number), json!({}))?;
+        }
+        for (number, project) in [("1", "p"), ("3", "unknown")] {
+            put(&mut core, "session_dropped", project, Some(number), json!({}))?;
+        }
+        let mut backend = Backend::new(Host::default());
+        assert_eq!(act(&mut core, &mut backend, "1", "on"), Ok(Done { seq: Some(42) }));
+        assert_eq!(backend.live.0, [("p".into(), "1".into(), "on".into())]);
+        let bad = [("1", " "), ("2", "on"), ("3", "on"), ("9", "on")];
+        let mut refusals: Vec<_> = bad.map(|(n, m)| act(&mut core, &mut backend, n, m)).into();
+        put(&mut core, "project_archived", "p", None, json!({}))?;
+        refusals.push(act(&mut core, &mut backend, "1", "on"));
+        for refusal in refusals {
+            assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
+        }
+        assert_eq!(backend.live.0.len(), 1);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+}

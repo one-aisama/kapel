@@ -3,8 +3,9 @@
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine, NewProject};
+use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
+use kapel_sessions::SessionRecord;
 
 /// Slow work of a hook: it owns all it needs, so it runs while neither the core nor the hook is held.
 pub type Job<T> = Box<dyn FnOnce() -> T + Send>;
@@ -54,6 +55,16 @@ pub trait Live: Send {
     ) -> Result<u64, Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
+    /// Continues the closed session of the project; answers the seq of the new `session_created` record.
+    fn continue_session(
+        &mut self,
+        _core: &mut Core,
+        _project: &str,
+        _closed: SessionRecord,
+        _message: &str,
+    ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
@@ -68,6 +79,14 @@ pub trait Live: Send {
     /// The ids of the code rules of the project.
     fn rules(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
+    }
+    /// The documents connected to the project.
+    fn documents(&mut self, _project: &str) -> Vec<Document> {
+        Vec::new()
+    }
+    /// The repository of the project.
+    fn repository(&mut self, _project: &str) -> Option<String> {
+        None
     }
     /// Stops the processes of the sessions an archive closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}

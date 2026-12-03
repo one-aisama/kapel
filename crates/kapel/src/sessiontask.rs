@@ -5,8 +5,8 @@ use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
 use kapel_link::Ask;
 use kapel_sessions::{
-    DeviceCaps, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck, answer_open,
-    check_start,
+    DeviceCaps, Note, Notes, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck,
+    answer_open, check_start,
 };
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,6 +59,8 @@ pub struct Launching {
     pub rule: Rule,
     pub prompt: String,
     pub pin: Option<Pin>,
+    /// What the rule wants journaled; the session task drains it.
+    pub notes: Notes,
 }
 
 /// What a session showed: a stream line, or its end with the error text, if any.
@@ -73,6 +75,8 @@ pub enum Seen {
     GuardCrashed(String),
     /// The session's rule denied the request of the line just shown, for this reason (R-105).
     Denied(String),
+    /// The session's rule noted this for the journal (R-006, R-015).
+    Note(Note),
     Closed(Option<String>),
 }
 
@@ -170,7 +174,7 @@ pub(crate) async fn run(
     seen: mpsc::Sender<HostEvent>,
     asked: Asked,
 ) {
-    let (tag, pin) = (l.tag.clone(), l.pin.clone());
+    let (tag, pin, notes) = (l.tag.clone(), l.pin.clone(), l.notes.clone());
     let answered = Arc::new(AtomicBool::new(false));
     let (reports, reported) = mpsc::channel();
     l.rule = watched(l.rule, answered.clone(), reports);
@@ -184,6 +188,7 @@ pub(crate) async fn run(
         let tag = tag.clone();
         drop(seen.send(HostEvent { tag, seen: what }));
     };
+    let drain = || notes.take().into_iter().for_each(|note| emit(Seen::Note(note)));
     let error = loop {
         // A command cancels `next()`. `Send` is only sent between turns (after a result line),
         // when `next()` is not in the middle of answering a request. `Answer` comes within a turn,
@@ -218,6 +223,8 @@ pub(crate) async fn run(
                         open.hold(&tag.record.number, &line);
                         publish(&asked, &tag.record.number, &open);
                     }
+                    // `next()` has run the rule: its notes go out before the line is acted on.
+                    drain();
                     emit(Seen::Line(line));
                     if ruled {
                         emit(Seen::Answered);
@@ -238,6 +245,8 @@ pub(crate) async fn run(
     };
     open.forget(&tag.record.number);
     publish(&asked, &tag.record.number, &open);
+    // A rule may have run in a `next()` that gave no line.
+    drain();
     // The process may have exited already; there is nothing to do about a failed kill.
     drop(session.close().await);
     emit(Seen::Closed(error));
@@ -283,6 +292,7 @@ pub(crate) mod tests {
             rule: Box::new(|_| None),
             prompt: "go".into(),
             pin: None,
+            notes: Notes::default(),
         })
     }
 

@@ -1,5 +1,6 @@
 //! Hard write guard: the PreToolUse hook, its answer and the rule of a session (R-057).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use kapel_claude::Incoming;
@@ -28,6 +29,67 @@ pub fn guard_hooks() -> Vec<HookSpec> {
     }]
 }
 
+/// The hook a session with a read limit registers besides: one `PreToolUse` entry for `Read`.
+fn read_hook() -> HookSpec {
+    HookSpec {
+        event: "PreToolUse".into(),
+        matcher: "Read".into(),
+        callback_ids: vec!["read_guard".into()],
+    }
+}
+
+/// The limit on reading a whole file (R-093).
+#[derive(Debug, Clone)]
+pub struct ReadGuard {
+    /// The most lines a text file may have to be read whole.
+    pub limit_lines: usize,
+    /// The folder a relative `file_path` resolves against.
+    pub folder: PathBuf,
+}
+
+impl ReadGuard {
+    /// The deny of a `Read` request or hook callback over the limit; `None` leaves it to the other rules.
+    fn answer(&self, incoming: &Incoming, notes: &Notes) -> Option<Answer> {
+        match incoming {
+            Incoming::CanUseTool { tool_name, input, .. } if tool_name == "Read" => {
+                self.refusal(input, notes).map(Answer::Deny)
+            }
+            Incoming::HookCallback { input, .. } if is_pre_tool_use(input) && input["tool_name"] == "Read" => {
+                self.refusal(&input["tool_input"], notes).map(Answer::HookDeny)
+            }
+            _ => None,
+        }
+    }
+
+    /// Why a `Read` with this input is refused, noting the refusal. A file that cannot be read as
+    /// text is not refused here.
+    fn refusal(&self, input: &Value, notes: &Notes) -> Option<String> {
+        let path = input["file_path"].as_str()?;
+        let limit = self.limit_lines;
+        let given = |key: &str| input.get(key).filter(|v| !v.is_null());
+        let narrow = match given("limit") {
+            Some(asked) => asked
+                .as_u64()
+                .is_some_and(|n| usize::try_from(n).is_ok_and(|n| n <= limit)),
+            None => given("offset").is_some(),
+        };
+        let full = self.folder.join(path);
+        // Only a regular file is opened: reading a pipe or a device might never end.
+        if narrow || !full.is_file() {
+            return None;
+        }
+        let lines = fs::read_to_string(full).ok()?.lines().count();
+        if lines <= limit {
+            return None;
+        }
+        notes.add("read_refused", json!({ "path": path, "lines": lines, "limit": limit }));
+        Some(format!(
+            "read guard: {path} has {lines} lines, over the limit of {limit}; read a part with offset and a limit \
+             of at most {limit}, or use the tools code_window, file_skeleton, code_search"
+        ))
+    }
+}
+
 /// The answer to the input of a hook callback: a hook deny for a guard objection or a missing
 /// tool name, otherwise continue. Never a hook allow, so the permission rules still apply.
 /// Paths are read by the rules of `os`, the OS of the session's device.
@@ -52,6 +114,8 @@ pub struct SessionExtras {
     pub tools: Vec<Box<dyn ToolSet + Send>>,
     /// Where the rule tells the program what to journal.
     pub notes: Notes,
+    /// The limit on reading a whole file, if the session has one.
+    pub read: Option<ReadGuard>,
 }
 
 /// The rule of a session: permission requests go through the guarded decision, hook callbacks
@@ -69,8 +133,9 @@ pub fn session_rule_with(
     os: Os,
     extras: SessionExtras,
 ) -> Rule {
-    let SessionExtras { mut tools, notes } = extras;
+    let SessionExtras { mut tools, notes, read } = extras;
     Box::new(move |incoming| match incoming {
+        _ if let Some(deny) = read.as_ref().and_then(|guard| guard.answer(incoming, &notes)) => Some(deny),
         Incoming::CanUseTool { tool_name, input, .. } if tool_name == QUESTION_TOOL => {
             if asker != Asker::Center {
                 let data = json!({ "tool": tool_name, "questions": input["questions"] });
@@ -126,9 +191,11 @@ fn restricted_launch(
     write_roots: &[PathBuf],
     extras: SessionExtras,
 ) -> Result<Launch, RootInFolder> {
+    let mut hooks = guard_hooks();
+    hooks.extend(extras.read.is_some().then(read_hook));
     Ok(Launch {
         args: launch_args(os, Path::new(folder), Some(write_roots))?,
-        hooks: guard_hooks(),
+        hooks,
         rule: session_rule_with(rules, asker, Some(write_roots.to_vec()), os, extras),
     })
 }
@@ -407,6 +474,82 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             assert_eq!(plain(&ask), with(&ask));
             assert_eq!(noted(&notes).len(), usize::from(no_rule));
         }
+    }
+
+    /// A read limit of 3 lines over a fresh temp folder with a file at the limit and one over it.
+    fn read_guard(test: &str) -> ReadGuard {
+        let folder = std::env::temp_dir().join(format!("kapel-readguard-{}-{test}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(folder.join("short.rs"), "a\nb\nc\n").expect("short");
+        fs::write(folder.join("long.rs"), "a\nb\nc\nd\n").expect("long");
+        ReadGuard { limit_lines: 3, folder }
+    }
+
+    #[test]
+    fn a_whole_read_over_the_limit_is_refused_and_noted() {
+        let guard = read_guard("refused");
+        let absolute = guard.folder.join("long.rs").to_string_lossy().into_owned();
+        let extras = SessionExtras {
+            read: Some(guard),
+            ..SessionExtras::default()
+        };
+        let notes = extras.notes.clone();
+        let mut rule = session_rule_with(allow_all(), Asker::Executor, None, HOST, extras);
+        for input in [
+            json!({ "file_path": "long.rs" }),
+            json!({ "file_path": absolute }),
+            json!({ "file_path": "long.rs", "limit": 4 }),
+            json!({ "file_path": "long.rs", "offset": 1, "limit": 4 }),
+        ] {
+            let path = input["file_path"].clone();
+            let says = |m: &str| {
+                ["limit of 3", "code_window", "file_skeleton", "code_search"]
+                    .iter()
+                    .all(|part| m.contains(part))
+            };
+            let answer = rule(&callback(hook("Read", &input)));
+            assert!(matches!(&answer, Some(Answer::HookDeny(m)) if says(m)), "{answer:?}");
+            let answer = rule(&can_use("Read", input));
+            assert!(matches!(&answer, Some(Answer::Deny(m)) if says(m)), "{answer:?}");
+            let note = (
+                "read_refused".to_string(),
+                json!({ "path": path, "lines": 4, "limit": 3 }),
+            );
+            assert_eq!(noted(&notes), [note.clone(), note]);
+        }
+        for input in [
+            json!({ "file_path": "short.rs" }),
+            json!({ "file_path": "long.rs", "limit": 3 }),
+            json!({ "file_path": "long.rs", "offset": 2 }),
+            json!({ "file_path": "missing.rs" }),
+        ] {
+            assert_eq!(rule(&callback(hook("Read", &input))), Some(Answer::Continue), "{input}");
+            assert_eq!(rule(&can_use("Read", input)), Some(Answer::Allow));
+        }
+        let long = json!({ "file_path": "long.rs" });
+        assert_eq!(rule(&callback(hook("Write", &long))), Some(Answer::Continue));
+        assert_eq!(noted(&notes), []);
+    }
+
+    #[test]
+    fn a_session_without_write_roots_registers_the_read_hook() {
+        let mut req = request();
+        req.session.role = Role::Reviewer;
+        let parents = [ParentText {
+            id: "R-1".into(),
+            text: "text".into(),
+        }];
+        let got = start_reviewer(req, "p", "U-001", &plan(), &parents, "b0", "c1").expect("started");
+        assert!(got.write_roots.is_empty());
+        let extras = SessionExtras {
+            read: Some(read_guard("launch")),
+            ..SessionExtras::default()
+        };
+        let mut launch = got.launch_with(HOST, allow_all(), extras).expect("launch");
+        assert_eq!(launch.hooks, [guard_hooks(), vec![read_hook()]].concat());
+        let input = json!({ "file_path": "long.rs" });
+        let answer = (launch.rule)(&callback(hook("Read", &input)));
+        assert!(matches!(&answer, Some(Answer::HookDeny(_))), "{answer:?}");
     }
 
     #[test]

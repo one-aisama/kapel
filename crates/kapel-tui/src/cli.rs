@@ -1,0 +1,158 @@
+//! The command line of the interface: its arguments, then a printed shot or the terminal run (R-129).
+
+use std::io::{self, Write};
+
+use kapel_link::{Link, Query};
+
+use crate::live::Live;
+use crate::run::run;
+use crate::sample::Sample;
+use crate::screen::home::MENU;
+use crate::shot::{render_text, sample_app};
+use crate::source::{Offline, Source};
+use crate::text::{Lang, fill, set_lang, t};
+
+/// The size of a shot when none is given.
+const SHOT_SIZE: (u16, u16) = (160, 48);
+/// The largest width or height of a shot.
+const MAX_SIDE: u16 = 1000;
+
+/// What the arguments ask for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Run { sample: bool, lang: Lang },
+    Shot { id: String, width: u16, height: u16 },
+}
+
+/// The command of these arguments; without `--lang` the language is Russian. `--lang` also sets the language
+/// at once, so that a shot and the later errors use it.
+pub fn args(list: &[String]) -> Result<Command, String> {
+    let (mut sample, mut lang, mut shot) = (false, Lang::Ru, None);
+    let mut rest = list.iter().map(String::as_str).peekable();
+    while let Some(arg) = rest.next() {
+        match arg {
+            "--sample" => sample = true,
+            "--lang" => {
+                lang = match rest.next() {
+                    Some("ru") => Lang::Ru,
+                    Some("en") => Lang::En,
+                    _ => return Err(t("common.cli_bad_lang")),
+                };
+                set_lang(lang);
+            }
+            "--shot" => {
+                let id = rest.next().filter(|id| !id.starts_with("--"));
+                let id = id.ok_or_else(|| t("common.cli_no_shot"))?;
+                let size = match rest.next_if(|next| !next.starts_with("--")) {
+                    Some(text) => size(text).ok_or_else(|| fill("common.cli_bad_size", &[("size", text)]))?,
+                    None => SHOT_SIZE,
+                };
+                shot = Some((id.to_owned(), size));
+            }
+            other => return Err(fill("common.cli_unknown", &[("arg", other)])),
+        }
+    }
+    Ok(match shot {
+        Some((id, (width, height))) => Command::Shot { id, width, height },
+        None => Command::Run { sample, lang },
+    })
+}
+
+/// `WxH` with both sides from 1 to the largest one.
+fn size(text: &str) -> Option<(u16, u16)> {
+    let (width, height) = text.split_once('x')?;
+    let side = |s: &str| s.parse().ok().filter(|n| (1..=MAX_SIDE).contains(n));
+    Some((side(width)?, side(height)?))
+}
+
+/// The shots without a window: the home screen and the work area.
+const SCREENS: [&str; 2] = ["main", "work"];
+
+/// The text of a shot of the sample source: a screen, or the page of a menu command over the home.
+fn shot_text(id: &str, width: u16, height: u16) -> Result<String, String> {
+    let pages = MENU
+        .iter()
+        .map(|(_, command, page)| (command.trim_start_matches('/'), page));
+    if id == "list" {
+        let ids = SCREENS.into_iter().chain(pages.map(|(name, _)| name));
+        return Ok(ids.map(|id| format!("{id}\n")).collect());
+    }
+    let mut app = sample_app();
+    if id != "work" {
+        app.go_home();
+    }
+    if !SCREENS.contains(&id) {
+        let found = pages.into_iter().find(|(name, _)| *name == id);
+        let (_, page) = found.ok_or_else(|| fill("common.cli_bad_shot", &[("id", id)]))?;
+        app.go(page.clone());
+    }
+    Ok(render_text(&mut app, width, height))
+}
+
+/// A live source over the link when a core answers on it; the offline source otherwise and without a link.
+pub fn source(link: Option<impl Link + 'static>) -> Box<dyn Source> {
+    match link.map(|mut link| (link.page(&Query::Health).is_ok(), link)) {
+        Some((true, link)) => Box::new(Live::new(Box::new(link))),
+        _ => Box::new(Offline),
+    }
+}
+
+/// Runs the interface over the caller's source, or prints a shot, as the arguments ask.
+pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
+    let failed = |e: io::Error| fill("common.cli_terminal", &[("error", &e.to_string())]);
+    match args(list)? {
+        Command::Shot { id, width, height } => {
+            let text = shot_text(&id, width, height)?;
+            io::stdout().write_all(text.as_bytes()).map_err(failed)
+        }
+        Command::Run { sample, lang } => {
+            set_lang(lang);
+            // Sample data only on request, so that none of it is shown as real.
+            let source = if sample { Box::new(Sample::default()) } else { source };
+            run(source).map_err(failed)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn arguments_are_parsed() {
+        let run = |sample, lang| Ok(Command::Run { sample, lang });
+        assert_eq!(args(&[]), run(false, Lang::Ru));
+        assert_eq!(args(&list("--sample --lang en")), run(true, Lang::En));
+        let shot = |id: &str, width, height| {
+            let id = id.to_owned();
+            Ok(Command::Shot { id, width, height })
+        };
+        assert_eq!(args(&list("--shot main")), shot("main", 160, 48));
+        assert_eq!(args(&list("--shot list 80x24 --lang en")), shot("list", 80, 24));
+        for bad in [
+            "--other",
+            "--lang",
+            "--lang de",
+            "--shot",
+            "--shot --sample",
+            "--shot main 80",
+            "--shot main 0x24",
+            "--shot main 80x9999",
+        ] {
+            assert!(args(&list(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_bad_shot_id_is_an_error() {
+        let result = main(&list("--shot nowhere --lang en"), Box::new(Offline));
+        set_lang(Lang::En);
+        let error = fill("common.cli_bad_shot", &[("id", "nowhere")]);
+        assert!(error.contains("nowhere"));
+        assert_eq!(result, Err(error));
+    }
+}
