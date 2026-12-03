@@ -5,16 +5,18 @@ use crate::devload::{LoadBeat, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
+use crate::placer::{Offer, Placer, avoided};
 use crate::runmirror::RunMirror;
 use crate::runorder::{next_waiting, rule_from_settings};
 use crate::runplace::{Decision, first_to_start};
 use crate::runwait::Waits;
 use kapel_core::core::{Core, CoreError};
-use kapel_device::fit::Load;
+use kapel_device::fit::{Load, admits};
 use kapel_device::silent::heartbeat_withdrawn;
 use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
+use kapel_runs::device::DeviceView;
 use kapel_wire::inbox::waiting_from_events;
 use kapel_word::{Inbox, InboxItem};
 use std::collections::BTreeMap;
@@ -42,6 +44,7 @@ pub struct DeviceDesk {
     recheck: Option<(Box<dyn Recheck + Send>, Returns)>,
     project: String,
     sessions: Option<String>,
+    placer: Option<Placer>,
 }
 
 impl DeviceDesk {
@@ -68,6 +71,7 @@ impl DeviceDesk {
             recheck: None,
             project: project.to_owned(),
             sessions: None,
+            placer: None,
         })
     }
 
@@ -89,6 +93,12 @@ impl DeviceDesk {
         self
     }
 
+    /// R-063, R-067: every tick offers the devices to the placer; while none can take a new line, the line waits.
+    pub fn with_placer(mut self, placer: Placer) -> Self {
+        self.placer = Some(placer);
+        self
+    }
+
     /// One round: the pool from the journal, the run list, the sign of life, the device loss, the load and the next start.
     pub fn tick(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
         let silent = setting(settings, "device_silent_secs");
@@ -107,17 +117,20 @@ impl DeviceDesk {
             let every = setting(settings, "device_load_secs");
             beat.tick(&self.pool.pool, meter.as_mut(), &mut self.loads, now, every);
         }
+        self.publish(core, settings);
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
         if self.sessions.as_ref().is_some_and(absent) {
             return Ok(Verdict::Waits(WaitReason::NoDevice));
         }
-        self.decide(core, settings, now)
+        let verdict = self.decide(core, settings, now)?;
+        Ok(match verdict {
+            Verdict::Free => self.unplaceable().map_or(verdict, Verdict::Waits),
+            Verdict::Waits(_) => verdict,
+        })
     }
 
-    /// R-067, R-068, R-072: holds the next start back only when no waiting run can be placed; starts nothing.
-    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
-        let projects = std::slice::from_ref(&self.project);
-        let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
+    /// The devices of the pool and their cards; a measured device below the memory floor is shown as busy.
+    fn offered(&self, settings: &Settings) -> (Vec<DeviceView>, BTreeMap<String, DeviceCard>) {
         let floor = setting(settings, "device_min_free_memory_mb");
         let mut views = self.pool.views(&self.loads);
         for view in &mut views {
@@ -126,10 +139,54 @@ impl DeviceDesk {
             }
         }
         let card = |name: &str| self.pool.pool.card(&DeviceId::new(name).ok()?).cloned();
-        let cards: BTreeMap<String, DeviceCard> = views
+        let cards = views
             .iter()
             .filter_map(|v| Some((v.name.clone(), card(&v.name)?)))
             .collect();
+        (views, cards)
+    }
+
+    /// R-063, R-067, R-115: gives the placer, if there is one, the latest offer.
+    fn publish(&self, core: &Core, settings: &Settings) {
+        let Some(placer) = &self.placer else {
+            return;
+        };
+        let (views, cards) = self.offered(settings);
+        let running = views
+            .iter()
+            .map(|v| (v.name.clone(), self.mirror.list.running_on(&v.name).len()))
+            .collect();
+        placer.publish(Offer {
+            views,
+            cards,
+            running,
+            avoid: avoided(core.events_after(0), &self.project),
+            min_free_cpu: MIN_FREE_CPU,
+        });
+    }
+
+    /// R-067, R-072: why a new line, which has no run yet, waits when the placer has no device for it.
+    fn unplaceable(&self) -> Option<WaitReason> {
+        if self.placer.as_ref()?.can_take(&self.project) {
+            return None;
+        }
+        let pool = &self.pool.pool;
+        let admitting = pool.in_pool_ids().into_iter().any(|name| {
+            let card = DeviceId::new(name).ok().and_then(|id| pool.card(&id));
+            card.is_some_and(|card| admits(card, &self.project))
+        });
+        Some(if admitting {
+            WaitReason::Busy
+        } else {
+            WaitReason::NoDevice
+        })
+    }
+
+    /// R-067, R-068, R-072: holds the next start back only when no waiting run can be placed; starts nothing.
+    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+        let projects = std::slice::from_ref(&self.project);
+        let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
+        let (views, cards) = self.offered(settings);
         let list = &self.mirror.list;
         let order = next_waiting(list, now, &rule);
         match first_to_start(list, &views, &cards, &order, MIN_FREE_CPU) {
@@ -394,6 +451,70 @@ mod tests {
         let (pool, kinds) = returned("refused", Checks(Err("memory_overstated")))?;
         assert!(pool.is_empty());
         assert_eq!(kinds, ["device_rejected"]);
+        Ok(())
+    }
+
+    /// Adds a confirmed device that admits `project`.
+    fn join(core: &mut Core, name: &str, project: &str) -> R {
+        let id = DeviceId::new(name).map_err(|e| e.to_string())?;
+        let data = json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": [project], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, data))?;
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_offer_is_published_with_the_running_counts_and_the_avoided_devices() -> R {
+        let mut core = journal("offer")?;
+        join(&mut core, "b", "p")?;
+        record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+        let b = DeviceId::new("b").map_err(|e| e.to_string())?;
+        core.record(device_event("run_returned", &b, json!({"run": 2})))?;
+        let placer = Placer::default();
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_placer(placer.clone());
+        assert_eq!(desk.tick(&mut core, &Settings::default(), LATE)?, Verdict::Free);
+        assert_eq!(placer.pick("p", "U-2")?, "a");
+        assert_eq!(placer.pick("p", "U-9")?, "b");
+        Ok(())
+    }
+
+    #[test]
+    fn no_fitting_device_holds_the_next_start_until_one_is_free() -> R {
+        let mut core = journal("unfit")?;
+        let below_floor = Load {
+            used_memory_mib: 7489,
+            ..Load::default()
+        };
+        let meter = Reports(vec![below_floor, Load::default()].into_iter());
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_meter(Box::new(meter)).with_placer(Placer::default());
+        let settings = Settings::default();
+        let before = core.events_after(0).len();
+        let held = desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!(held, Verdict::Waits(WaitReason::Busy));
+        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
+        Ok(())
+    }
+
+    #[test]
+    fn without_an_admitting_device_only_a_desk_with_a_placer_holds_the_start() -> R {
+        let path = std::env::temp_dir().join(format!("kapel-devdesk-none-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        join(&mut core, "c", "other")?;
+        let settings = Settings::default();
+        let before = core.events_after(0).len();
+        let mut plain = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        assert_eq!(plain.tick(&mut core, &settings, LATE)?, Verdict::Free);
+        let mut placing = plain.with_placer(Placer::default());
+        let held = placing.tick(&mut core, &settings, LATE + 10)?;
+        assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
