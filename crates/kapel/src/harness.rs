@@ -328,7 +328,7 @@ impl LocalHarness {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use kapel_sessions::{Effort, SessionHook};
+    use kapel_sessions::Effort;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -500,6 +500,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
     #[cfg(unix)]
     #[test]
     fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
+        use kapel_sessions::SessionHook;
         use std::process::Command;
         use std::time::{Duration, Instant};
         let dir = temp("launch");
