@@ -255,6 +255,12 @@ impl<L: Live> Pages for Backend<L> {
             Action::ReturnProject { project } => lifecycle::return_back(core, project),
             Action::SwitchSystem { project, system } => lifecycle::switch(core, project, system),
             Action::SetUsageAction { system, action } => usageaction::set(core, system, action),
+            Action::SetRoleModel {
+                system,
+                role,
+                model,
+                why,
+            } => systempage::set_role_model(core, system, role, model, why, now_ms()),
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
