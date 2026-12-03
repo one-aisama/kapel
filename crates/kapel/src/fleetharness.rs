@@ -3,6 +3,8 @@
 use crate::harness::LocalHarness;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
+use crate::remoteenv;
+use crate::remoteharness::launch_remote;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
@@ -17,7 +19,7 @@ pub struct FleetHarness {
     pub fleet: BTreeMap<String, Arc<RemoteRepo>>,
     pub placer: Placer,
     /// Session number -> the ssh device its executor was placed on.
-    placed: HashMap<String, String>,
+    placed: HashMap<String, Arc<RemoteRepo>>,
 }
 
 impl FleetHarness {
@@ -37,10 +39,10 @@ impl FleetHarness {
             return Ok(());
         }
         let unknown = || format!("the picked device {device} is not in the fleet");
-        let remote = self.fleet.get(&device).ok_or_else(unknown)?;
+        let remote = self.fleet.get(&device).ok_or_else(unknown)?.clone();
         request.session.folder = remote.folder(unit);
-        request.session.device.clone_from(&device);
-        self.placed.insert(request.number.clone(), device);
+        request.session.device = device;
+        self.placed.insert(request.number.clone(), remote);
         Ok(())
     }
 }
@@ -76,12 +78,15 @@ impl Harness for FleetHarness {
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
         let number = &started.record.number;
-        let Some(device) = self.placed.remove(number) else {
+        let Some(remote) = self.placed.remove(number) else {
             return self.local.launch(started);
         };
-        // A number is launched once, also when the launch fails.
-        drop(self.local.take_asked(number));
-        Err(format!("the remote launch on device {device} is not built yet"))
+        if let Err(error) = remoteenv::ensure(&remote, &self.local.parts().project) {
+            // A number is launched once, also when the launch fails.
+            drop(self.local.take_asked(number));
+            return Err(error);
+        }
+        launch_remote(&mut self.local, &remote, started)
     }
 }
 
@@ -91,18 +96,29 @@ mod tests {
     use super::*;
     use crate::harness::tests::{Dir, harness};
     use crate::placer::Offer;
+    use crate::remoteclone::core_git;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::Os;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    /// A fleet of the ssh device `dev-a`; the placer is offered the device `offered` only.
+    /// A fleet of the stand-in ssh device `dev-a`; the placer is offered the device `offered` only.
     fn setup(name: &str, offered: Option<&str>) -> Result<(Fixture, FleetHarness), Box<dyn std::error::Error>> {
         let fixture = Fixture::new(name, LOCAL_SH);
+        fixture.commit();
+        core_git(&fixture.0.join("repo"), &["branch", "-M", "main"])?;
+        let claude = fixture.0.join("claude");
+        let script = "#!/bin/sh\npwd > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
+        // A child writes the script, so it is never busy when run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = Command::new("sh");
+        assert!(sh.args(["-c", write, "sh", script]).arg(&claude).status()?.success());
         // The fixture removes the folder; the borrowed Dir must not.
         let dir = std::mem::ManuallyDrop::new(Dir(fixture.0.clone()));
-        let local = harness(&dir, "claude")?;
+        let local = harness(&dir, &claude.to_string_lossy())?;
         let placer = Placer::default();
         if let Some(id) = offered {
             let text = format!(
@@ -127,17 +143,41 @@ mod tests {
         Ok((fixture, FleetHarness::new(local, fleet, placer)))
     }
 
-    #[test]
-    fn a_pick_gives_its_device_and_folder() -> Outcome {
-        for (name, device) in [("fleet-ssh", "dev-a"), ("fleet-local", "local")] {
-            let (fixture, mut harness) = setup(name, Some(device))?;
-            let folder = match device {
-                "local" => fixture.0.join("units").join("U-1").to_string_lossy().into_owned(),
-                _ => fixture.remote().folder("U-1"),
-            };
-            let session = harness.request(Role::Executor, "U-1")?.session;
-            assert_eq!((session.device.as_str(), session.folder), (device, folder));
+    /// Starts an executor of U-1, checks where it was asked for and where the stand-in claude ran.
+    fn runs_on(fixture: &Fixture, harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
+        let request = harness.request(Role::Executor, "U-1")?;
+        let session = &request.session;
+        assert_eq!((session.device.as_str(), session.folder.as_str()), (device, folder));
+        let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = &harness.local.parts().plan;
+        let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let seen_file = fixture.0.join("claude.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(std::fs::read_to_string(&seen_file)?.trim(), folder);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pick_of_the_ssh_device_installs_the_package_and_launches_there() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-ssh", Some("dev-a"))?;
+        let remote = fixture.remote();
+        runs_on(&fixture, &mut harness, "dev-a", &remote.folder("U-1"))?;
+        assert!(remoteenv::installed(&remote)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_pick_of_local_launches_locally() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-local", Some("local"))?;
+        let folder = fixture.0.join("units").join("U-1");
+        runs_on(&fixture, &mut harness, "local", &folder.to_string_lossy())?;
+        assert_eq!(remoteenv::installed(&fixture.remote())?, None);
         Ok(())
     }
 
