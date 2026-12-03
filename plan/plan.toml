@@ -19678,7 +19678,7 @@ what = """R-014: new decision compose: DECISION: compose with {"units":[parts as
 id = "U-1741"
 item = "P-057"
 title = "an item without units waits for the center"
-deps = ["U-1740"]
+deps = ["U-1797"]
 files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/centerfacts.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -20259,3 +20259,25 @@ files = ["crates/kapel-wire/src/usagenotice.rs"]
 size = 75
 check = "cargo test -p kapel-wire"
 what = """R-039. In usagenotice.rs, when the project lists connections, the reading is not used: each connection whose usagemeter::connection_percent is at or above the setting gets its own episode and item (id usage-<project>-<connection>-<seq>). With the system action hand_over the title names the connection and says work goes to another connection, or waits when none is free; with stop only the primary connection raises an item and its title says no new work is given out. Test: listed connections, hand over and stop, recovery from the connection's own reading."""
+
+# ---------- cut of U-1740 by the center: over the size limit (161 added lines, limit 150). U-1740 dropped; its draft is on unit/U-1740.
+
+[[unit]]
+id = "U-1796"
+item = "P-057"
+title = "applying a composition of an item's units"
+deps = ["U-1739"]
+files = ["crates/kapel-wire/src/centercompose.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-014: new case kind uncomposed (its unit field holds the plan item id) and new module centercompose: apply_compose takes the parts (as in a cut), 1 or more, each within the cut target; ids are the next free <item>-<n>, skipping taken ones; an item not in the plan is refused; records center_decision with data outcome compose, ids and parts, plus one added plan change per unit authored by the center, in one batch; refused for other case kinds. Tests. Draft: the dropped unit's code is on branch unit/U-1740 (`git show unit/U-1740:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1797"
+item = "P-057"
+title = "the compose decision of the center"
+deps = ["U-1796"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-014: Decision::Compose with its parsing (DECISION: compose with {"units":[parts]}) and the answer format text; the answer handling routes it to centercompose and an uncomposed case accepts only compose or ask. Tests. Draft: the dropped unit's code is on branch unit/U-1740 (`git show unit/U-1740:<path>`); take only this part."""
