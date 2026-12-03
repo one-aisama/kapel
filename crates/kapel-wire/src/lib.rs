@@ -116,6 +116,7 @@ pub mod violation;
 pub mod waitslot;
 pub mod waker;
 pub mod wave;
+pub mod wavereview;
 mod weakreview;
 pub mod withdraw;
 pub mod withdrawnruns;
