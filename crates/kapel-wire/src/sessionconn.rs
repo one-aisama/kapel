@@ -160,6 +160,7 @@ mod tests {
             number: "S-1".into(),
             launched: Vec::new(),
             write_roots: 0,
+            gifts: Vec::new(),
         };
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
