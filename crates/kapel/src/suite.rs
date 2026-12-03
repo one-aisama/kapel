@@ -2,22 +2,24 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
 use kapel_project::localproject::{GateStep, LocalProject};
-use kapel_runs::local::{Limiter, Step};
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::parts::{Part, TestCost};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::settingslog::settings_from_events;
 
+use crate::limiterwait::wait_while_busy;
 use crate::runparts::parts_of;
 use crate::suitelist::test_names;
 use crate::suitetimes::{DURATIONS, estimate, fold_durations, read_times};
 
 /// The listed suites of a project and the settings that limit their parts; none by default.
-#[derive(Default)]
-pub(crate) struct Suites {
+#[derive(Clone, Default)]
+pub struct Suites {
     listed: Vec<GateStep>,
     settings: Settings,
 }
@@ -48,6 +50,24 @@ impl Suites {
             }
         });
         expanded.collect()
+    }
+
+    /// The run of the merge gate and the full run: `steps` expanded in the clone `folder` and run,
+    /// waiting out a busy limiter; the times are kept in the units folder that holds the clone.
+    pub(crate) fn run_waiting(
+        &self,
+        folder: &Path,
+        steps: &[Step],
+        limiter: &Limiter,
+        sandbox: &Sandbox,
+        waited: &AtomicBool,
+    ) -> GateRun {
+        let units = folder.parent().unwrap_or(folder);
+        let steps = self.expand(steps.to_vec(), folder, units, limiter, sandbox);
+        let run = || run_gate_report(folder, &steps, limiter, sandbox);
+        let run = wait_while_busy(run, std::thread::sleep, waited);
+        self.keep_times(folder, units);
+        run
     }
 
     /// Keeps the times of the parts that ran in `folder`; a failure does not change the gate.

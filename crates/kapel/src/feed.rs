@@ -272,6 +272,7 @@ impl LocalFeed {
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
             base: None,
             prepared: Default::default(),
+            suites: Suites::of(&parts.project, core.events_after(0)),
         };
         let waited = Arc::new(AtomicBool::new(false));
         self.merge_waited = Some(Arc::clone(&waited));
