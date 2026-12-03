@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::fullrunjob::record_merge_checked;
@@ -35,9 +35,13 @@ pub struct MergeAsk {
     pub unit: String,
     pub change: String,
     pub code_map: Option<PathBuf>,
+    /// The earlier checked merge to merge on top of, instead of the main branch tip (R-074).
+    pub base: Option<String>,
+    /// Set by the merge thread to the new merge commit before the gate runs; `None` without one.
+    pub prepared: Arc<OnceLock<Option<String>>>,
 }
 
-/// What the thread found; `old` is the main branch commit the merge started from.
+/// What the thread found; `old` is the commit the merge started from.
 pub enum Checked {
     Conflict {
         old: String,
@@ -109,7 +113,14 @@ fn check_flagged(
     waited: &AtomicBool,
 ) -> Result<Checked, MergeRunError> {
     let map = ask.code_map.as_deref();
-    let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit, map);
+    let (main, base) = (&ask.main_branch, ask.base.as_deref());
+    let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base);
+    let commit = match &prepared {
+        Ok(Prepared::Merged { new, .. }) => Some(new.clone()),
+        Ok(Prepared::Conflict { .. }) | Err(_) => None,
+    };
+    // An ask that is checked again keeps the commit of its first merge.
+    ask.prepared.set(commit).ok();
     let checked = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
         Err(error @ (MergeRunError::BadName(_) | MergeRunError::FolderExists)) => return Err(error),
@@ -389,6 +400,8 @@ pub(crate) mod tests {
                 unit: "U-1".to_owned(),
                 change: self.git(&["rev-parse", "unit/U-1"])?,
                 code_map: map.map(PathBuf::from),
+                base: None,
+                prepared: Arc::default(),
             };
             let step = Step {
                 name: "both".to_owned(),
@@ -521,6 +534,68 @@ pub(crate) mod tests {
             return Err("expected MergeFailed".into());
         };
         assert_eq!(failed.removed.unit, "U-1");
+        assert_eq!(temp.git(&["rev-parse", "main"])?, main);
+        Ok(())
+    }
+
+    /// `U-1` merged, and a new unit `U-2` merged on top of that merge, with both checks green.
+    fn stacked(label: &str) -> Result<(Temp, Ran, Ran), Box<dyn Error>> {
+        let temp = Temp::forked(label, "unit.rs")?;
+        temp.git(&["checkout", "-q", "-b", "unit/U-2"])?;
+        temp.commit("second.rs")?;
+        temp.git(&["checkout", "-q", "main"])?;
+        let first = temp.merge(30)?;
+        let ask = MergeAsk {
+            project: "demo".to_owned(),
+            repo: temp.0.join("repo"),
+            folder: temp.0.join("merge-second"),
+            main_branch: "main".to_owned(),
+            env_version: "1".to_owned(),
+            unit: "U-2".to_owned(),
+            change: temp.git(&["rev-parse", "unit/U-2"])?,
+            code_map: None,
+            base: first.ask.prepared.get().cloned().flatten(),
+            prepared: Arc::default(),
+        };
+        let step = Step {
+            name: "both".to_owned(),
+            run: "test -f unit.rs && test -f second.rs".to_owned(),
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let thread = spawn_merge(ask, vec![step], Limiter::default());
+        let second = thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok((temp, first, second))
+    }
+
+    /// The merge commit of a green check, which is also what the thread announced.
+    fn green(ran: &Ran) -> Result<(String, String), Box<dyn Error>> {
+        let Ok(Checked::Merged { old, new, gate, .. }) = &ran.result else {
+            return Err("expected a merge".into());
+        };
+        assert_eq!(gate.outcome(), RunOutcome::Green);
+        assert_eq!(ran.ask.prepared.get(), Some(&Some(new.clone())));
+        Ok((old.clone(), new.clone()))
+    }
+
+    #[test]
+    fn a_stacked_merge_is_checked_with_both_changes_and_main_moves_twice() -> Outcome {
+        let (temp, first, second) = stacked("stack-order")?;
+        let (_, below) = green(&first)?;
+        let (old, top) = green(&second)?;
+        assert_eq!(old, below);
+        for (ran, new) in [(first, below), (second, top)] {
+            assert!(matches!(temp.settle(ran)?, Settled::Signals(_)));
+            assert_eq!(temp.git(&["rev-parse", "main"])?, new);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stacked_merge_settled_first_is_a_retry_and_main_stays() -> Outcome {
+        let (temp, _, second) = stacked("stack-early")?;
+        let main = temp.git(&["rev-parse", "main"])?;
+        assert!(matches!(temp.settle(second)?, Settled::Retry(_)));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         Ok(())
     }
@@ -750,8 +825,9 @@ pub(crate) mod tests {
     fn a_conflicting_branch_is_a_conflict() -> Outcome {
         let temp = Temp::forked("conflict", "shared")?;
         let main = temp.git(&["rev-parse", "main"])?;
-        let result = temp.merge(30)?.result?;
-        assert!(matches!(result, Checked::Conflict { old } if old == main));
+        let ran = temp.merge(30)?;
+        assert_eq!(ran.ask.prepared.get(), Some(&None));
+        assert!(matches!(ran.result?, Checked::Conflict { old } if old == main));
         assert!(!temp.0.join("merge").exists());
         Ok(())
     }
