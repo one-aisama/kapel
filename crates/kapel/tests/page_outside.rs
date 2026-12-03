@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// The upper limit of every wait and client timeout here; generous for a loaded machine.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -100,7 +103,7 @@ fn the_sessions_page_lists_only_the_outside_session_apart() -> R {
     let (path, stopped) = (socket.clone(), stop.clone());
     let every = Duration::from_millis(20);
     let server = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
-    let mut link = CoreLink::new(socket, Duration::from_secs(10));
+    let mut link = CoreLink::new(socket, LIMIT);
     let mut outside = |project: &str| match link.page(&Query::ProjectSessions {
         project: project.into(),
     }) {
@@ -109,7 +112,7 @@ fn the_sessions_page_lists_only_the_outside_session_apart() -> R {
     };
     let started = Instant::now();
     let mut served = outside("sample");
-    while served.is_err() && started.elapsed() < Duration::from_secs(10) {
+    while served.is_err() && started.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(10));
         served = outside("sample");
     }

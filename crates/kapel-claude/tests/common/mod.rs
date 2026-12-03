@@ -17,18 +17,17 @@ pub fn alive(pid: u32) -> bool {
     !stat.is_empty() && !stat.contains(") Z")
 }
 
-/// True while the process exists. The "nothing found" text of tasklist is localized, so only the quoted PID field of
-/// a CSV row counts. A tasklist that cannot run fails the test.
+/// True while the process exists. Asks the process API: tasklist.exe is refused under a restricted token.
 #[cfg(windows)]
+#[allow(
+    clippy::expect_used,
+    reason = "no answer without a System: either one would let an assertion pass unchecked"
+)]
 pub fn alive(pid: u32) -> bool {
-    let filter = format!("PID eq {pid}");
-    let list = std::process::Command::new("tasklist.exe")
-        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
-        .output();
-    assert!(
-        list.as_ref().is_ok_and(|l| l.status.success()),
-        "tasklist.exe failed: {list:?}"
-    );
-    let field = format!(",\"{pid}\",");
-    list.is_ok_and(|l| String::from_utf8_lossy(&l.stdout).contains(&field))
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new().expect("cannot create System");
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+    system.process(pid).is_some()
 }

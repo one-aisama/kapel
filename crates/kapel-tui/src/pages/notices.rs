@@ -29,6 +29,7 @@ impl PageImpl for Notices {
                 NoticeKind::Question => "notices.kind_question",
                 NoticeKind::Release => "notices.kind_release",
                 NoticeKind::Security => "notices.kind_security",
+                NoticeKind::Other => "notices.kind_other",
             });
             let answers = answers(&notice);
             let cells = vec![
@@ -88,6 +89,7 @@ impl PageImpl for Notices {
             NoticeKind::Question => "notices.done_question",
             NoticeKind::Release => "notices.done_release",
             NoticeKind::Security => "notices.done_security",
+            NoticeKind::Other => "notices.done_other",
         };
         match app.source.answer_notice(&notice.id, option) {
             Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", &word)])),

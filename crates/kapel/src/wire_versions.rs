@@ -2,6 +2,7 @@
 
 use kapel_core::core::Core;
 use kapel_merge::version::Version;
+use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version};
@@ -15,12 +16,18 @@ pub fn published(core: &mut Core, project: &str, commit: &str) {
     }
 }
 
-/// Applies the owner's recorded word on `version` of the served `project`; gives one sentence for the owner.
-pub fn answer_version(core: &mut Core, project: &LocalProject, version: &str) -> Result<String, String> {
+/// Applies the owner's recorded word on `version` of the served `project` with its loaded `plan`; gives one
+/// sentence for the owner.
+pub fn answer_version(
+    core: &mut Core,
+    project: &LocalProject,
+    plan: &PlanFile,
+    version: &str,
+) -> Result<String, String> {
     let version: Version = version
         .parse()
         .map_err(|e| format!("{version:?} is not a version number: {e}"))?;
-    let answered = apply_answer(core, &project.name, version, project.no_on_stable());
+    let answered = apply_answer(core, plan, &project.name, version, project.no_on_stable());
     Ok(
         match answered.map_err(|e| format!("Version {version} was not answered: {e:?}"))? {
             Answered::Released(v) => format!("Version {v} is released to the stable channel."),
@@ -30,12 +37,10 @@ pub fn answer_version(core: &mut Core, project: &LocalProject, version: &str) ->
             Answered::NoSetting { version } => {
                 format!("Version {version} is stable and the project has no on_stable_no setting; nothing was done.")
             }
-            Answered::RolledBack {
-                bad,
-                restored,
-                release_as,
-            } => {
-                format!("Version {bad} is rolled back: {restored} is released again as {release_as}.")
+            Answered::RollbackAsked { bad, restored } => {
+                format!(
+                    "The rollback of version {bad} to the code of {restored} is started; stable changes after it is merged."
+                )
             }
         },
     )

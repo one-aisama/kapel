@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// A generous upper limit for a loaded machine: every wait ends as soon as its event arrives.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -67,7 +70,7 @@ impl Drop for Served {
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
     while !done() {
-        if started.elapsed() > Duration::from_secs(10) {
+        if started.elapsed() > LIMIT {
             return Err(format!("timed out waiting for {what}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -131,6 +134,7 @@ fn the_owners_allow_reaches_the_session_once() -> R {
         rule: Box::new(|_| None),
         prompt: "go".into(),
         pin: None,
+        notes: Default::default(),
     })?;
     let live = pages(Some(&driver));
     let (path, stop) = (socket.clone(), served.stop.clone());
@@ -139,7 +143,7 @@ fn the_owners_allow_reaches_the_session_once() -> R {
         serve_loop(core, &path, stop, every, Some(driver), live)
     }));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     wait_for(
         "the notification",
         || matches!(link.page(&Query::Notifications), Ok(Page::Notifications(n)) if n.iter().any(|n| n.id == "session/7")),

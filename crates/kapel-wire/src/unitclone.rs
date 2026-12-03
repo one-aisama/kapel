@@ -8,6 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The work files hold exactly the committed bytes, whatever the user's git config says.
 const BYTE_EXACT: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
 
+/// The git setting of every unit folder that makes a plain `git push` to its origin fail (R-077):
+/// no git transport serves this address, and fetching keeps the real one. This is a second layer
+/// only: an agent can edit the config of its own clone; the sandbox and the session push guard
+/// hold that case.
+pub const NO_PUSH: &str = "remote.origin.pushurl=kapel-queue-only://push-refused";
+
 /// Why the unit folder could not be made; a failing git is never ignored.
 #[derive(Debug, thiserror::Error)]
 pub enum CloneError {
@@ -17,6 +23,8 @@ pub enum CloneError {
     BadUnit(String),
     #[error("bad base revision {0:?}")]
     BadBase(String),
+    #[error("path is not Unicode: {0:?}")]
+    NotUnicode(PathBuf),
     #[error("cannot run git: {0}")]
     Io(#[from] io::Error),
     #[error("git {args} failed: {stderr}")]
@@ -24,7 +32,7 @@ pub enum CloneError {
 }
 
 /// Clones `repo` into the new `folder` and puts the clone on branch `unit/<unit>` at `base`.
-/// No hard links: writing in the clone must not change object files of `repo`.
+/// Objects are copied, never hard-linked: writing in the clone must not change object files of `repo`.
 /// When git fails, the new folder is removed again; one that existed before is never touched.
 pub fn create_unit_folder(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError> {
     check_names(unit, base)?;
@@ -47,13 +55,35 @@ pub fn create_unit_folder(repo: &Path, folder: &Path, unit: &str, base: &str) ->
 fn clone_and_checkout(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError> {
     let mut clone = Command::new("git");
     // After `clone`, `-c` also writes into the config of the clone: later git runs there keep it.
-    clone.arg("clone").args(BYTE_EXACT);
-    clone.args(["-q", "--local", "--no-hardlinks", "--no-checkout", "--"]);
-    run(clone.arg(repo).arg(folder))?;
+    clone.arg("clone").args(BYTE_EXACT).args(["-c", NO_PUSH]);
+    clone.args(["-q", "--no-checkout", "--"]);
+    let repo = std::path::absolute(repo)?;
+    clone.arg(upload_address(&repo)?).arg(folder);
+    run(clone.env(ALLOW_EXT.0, ALLOW_EXT.1))?;
+    let mut origin = Command::new("git");
+    origin.arg("-C").arg(folder).args(["remote", "set-url", "origin"]);
+    run(origin.arg(&repo))?;
     let mut checkout = Command::new("git");
     checkout.arg("-C").arg(folder);
     checkout.args(["checkout", "-q", "-b", &format!("unit/{unit}"), base, "--"]);
     run(&mut checkout).map(drop)
+}
+
+/// The ext transport is off by default, because its address is a command to run. It is allowed by
+/// environment on the commands that take an `upload_address` only: never in a config, which would
+/// open it to addresses that Kapel did not build.
+const ALLOW_EXT: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "ext");
+
+/// The address of the repository at the absolute `path` for git's ext transport, which starts the
+/// upload side directly. For a plain path git starts it through its shell, and that shell cannot
+/// start under the write-restricted token of the Windows gate sandbox (R-133).
+fn upload_address(path: &Path) -> Result<String, CloneError> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| CloneError::NotUnicode(path.to_path_buf()))?;
+    // git splits the command at spaces; `% ` is a space inside a word and `%%` is a percent sign.
+    let escaped = text.replace('%', "%%").replace(' ', "% ");
+    Ok(format!("ext::git upload-pack {escaped}"))
 }
 
 fn check_names(unit: &str, base: &str) -> Result<(), CloneError> {
@@ -130,8 +160,8 @@ fn is_clean(repo: &Path, folder: &Path, tip: &str) -> Result<bool, CloneError> {
 
 fn fetch_unit_tip(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<HandInRead, CloneError> {
     check_names(unit, base)?;
-    // Absolute: `-C` must not move it, and git must not take a colon in it for a remote host.
-    let folder = std::path::absolute(folder)?;
+    // Absolute: `-C` must not move it.
+    let address = upload_address(&std::path::absolute(folder)?)?;
     // The upload side reads the folder: a lazy fetch there would follow the folder's config.
     let in_repo = || {
         let mut git = Command::new("git");
@@ -144,7 +174,9 @@ fn fetch_unit_tip(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<
         run(in_repo().args(["rev-parse", "--verify", &spec])).map(|hash| hash.trim().to_string())
     };
     let base = commit_of(base)?;
-    let heads = run(in_repo().args(["ls-remote", "--symref"]).arg(&folder).arg("HEAD"))?;
+    let mut list = in_repo();
+    list.args(["ls-remote", "--symref", &address, "HEAD"]);
+    let heads = run(list.env(ALLOW_EXT.0, ALLOW_EXT.1))?;
     // The pattern also matches `refs/remotes/origin/HEAD`: only the exact name counts.
     let mut head = heads.lines().filter_map(|line| line.strip_suffix("\tHEAD"));
     if head.next() != Some(format!("ref: {branch}").as_str()) {
@@ -158,7 +190,8 @@ fn fetch_unit_tip(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<
     }
     let mut fetch = in_repo();
     fetch.args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"]);
-    run(fetch.arg(&folder).arg(format!("+{branch}:{branch}")))?;
+    fetch.arg(&address).arg(format!("+{branch}:{branch}"));
+    run(fetch.env(ALLOW_EXT.0, ALLOW_EXT.1))?;
     // The folder can change between the two reads: only the commit that was listed counts.
     if commit_of(&branch)? != tip || !is_yes(in_repo().args(["merge-base", "--is-ancestor", &base, tip]))? {
         return Ok(HandInRead::WrongBranch);
@@ -241,6 +274,34 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn push_from_the_clone_to_main_is_refused_and_fetch_still_works() -> Outcome {
+        let repo = repository("clone-push")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        // Main is not checked out there, so only the clone's config stands against the push.
+        read(&repo, &["branch", "-q", "-M", "main"])?;
+        read(&repo, &["checkout", "-q", "-b", "aside"])?;
+        let work = TestDir::new("unitclone", "push")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        commit(&folder)?;
+        let mut push = Command::new("git");
+        push.arg("-C").arg(&folder).args(["push", "origin", "HEAD:main"]);
+        let refused = push.output()?;
+        assert!(!refused.status.success());
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains("kapel-queue-only"), "{stderr}");
+        assert_eq!(read(&repo, &["rev-parse", "refs/heads/main"])?, base);
+        read(&repo, &["checkout", "-q", "main"])?;
+        fs::write(repo.join("main_only.rs"), "later\n")?;
+        let later = commit(&repo)?;
+        read(&folder, &["fetch", "-q", "origin"])?;
+        assert_eq!(read(&folder, &["rev-parse", "refs/remotes/origin/main"])?, later);
+        Ok(())
+    }
+
     #[cfg(unix)]
     fn inodes(dir: &Path, found: &mut Vec<(u64, u64)>) -> io::Result<()> {
         use std::os::unix::fs::MetadataExt;
@@ -270,6 +331,22 @@ mod tests {
         inodes(&folder.join(".git/objects"), &mut clone)?;
         assert!(!main.is_empty() && !clone.is_empty());
         assert!(clone.iter().all(|file| !main.contains(file)));
+        Ok(())
+    }
+
+    #[test]
+    fn paths_with_a_space_and_a_percent_sign_are_cloned_and_handed_in() -> Outcome {
+        let repo = repository("clone %% odd % path")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "odd %s folder %")?;
+        let folder = work.join("U-1 100% done");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        let url = read(&folder, &["config", "--get", "remote.origin.url"])?;
+        assert_eq!(Path::new(&url), &*repo);
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        let tip = commit(&folder)?;
+        assert_eq!(read_hand_in(&repo, &folder, "U-1", &base)?, HandInRead::Commit(tip));
         Ok(())
     }
 
