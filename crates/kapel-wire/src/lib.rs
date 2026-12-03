@@ -119,6 +119,7 @@ pub mod waker;
 pub mod wave;
 mod weakreview;
 pub mod withdraw;
+pub mod withdrawfacts;
 pub mod withdrawnruns;
 pub mod withdrawnsweep;
 pub mod word;
