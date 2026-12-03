@@ -480,7 +480,7 @@ mod tests {
     use kapel_core::pages::NoPages;
     use kapel_device::DeviceId;
     use kapel_device::fit::Load;
-    use kapel_runs::run::RunId;
+    use kapel_runs::run::{Requirements, RunId};
     use kapel_wire::device::device_event;
     use kapel_wire::linestart::ExecutorStart;
     use kapel_wire::runevents::record_run_queued;
@@ -767,7 +767,7 @@ mod tests {
             assert!(turn.starts_with(r#"[Err(NotRunning("U-9"))"#), "{turn}");
             assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
             assert!(driver.unchanged.is_none());
-            assert_eq!(placer.can_take("demo"), !busy);
+            assert_eq!(placer.can_take("demo", &Requirements::default()), !busy);
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
