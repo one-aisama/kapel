@@ -18787,3 +18787,115 @@ files = ["crates/kapel/src/batchanswer.rs", "crates/kapel/src/feed.rs", "crates/
 size = 100
 check = "cargo test -p kapel"
 what = """Requirement R-057: three small units of one module reviewed by one fresh agent get three verdicts, each with its own tip's fingerprint. New module batchanswer.rs: when the turn of a reviewer that has batch_review_started events ends, parse its answer with the batch parser and give each unit its own answer through reviews.answer (an unreadable one counts like no verdict for that unit); a dropped batch reviewer answers none for each. Make the session of a batch reviewer launch in the project repository like any reviewer. Hook in feed.rs with a small edit. Test through the real program or the feed with the stand-in claude."""
+
+# ---------- units added by a sub-center for item P-050: SC-89 scope E, second part: withdraw, remark and changed view
+
+[[unit]]
+id = "U-1656"
+item = "P-050"
+title = "Owner action: withdraw a unit"
+deps = ["U-1547", "U-1554"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/withdrawunit.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-047, R-021. The owner has no action to withdraw a unit. Add Action::WithdrawUnit { project, unit, reason } to the link (with the round-trip test) and handle it in a new pages module withdrawunit.rs called from backend.rs act: refuse a blank reason, an unregistered project and a unit the plan of the project (live.plan with the center's cuts applied, centerplan::with_cuts) does not have or that is merged, done or already dropped. In one journal batch: apply the withdrawal with the function of kapel_wire::withdrawfacts as the owner (it cancels the real runs, leaves the queue, records the branch close and the move to dropped) and record the plan change removed for the unit with the author owner (plan_change_event). After the batch call live.left_queue with the unit and live.close_sessions with the numbers of the sessions of this unit that are still open (read from the session registry and the session_created events). Tests with a recording Live: a running unit with two open runs that stands in the queue: after the action the run_cancelled events, queue_left, branch_closed, unit_withdrawn and status dropped exist, the open session of the unit was closed and the other unit's session was not; a merged unit is refused and records nothing."""
+
+[[unit]]
+id = "U-1657"
+item = "P-050"
+title = "kapel serve closes the git branch and the sessions of a withdrawn unit"
+deps = ["U-1656"]
+files = ["crates/kapel/src/dropped.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-047. branch_closed only records the decision: nothing deletes the branch, and a withdraw by the center leaves the unit's sessions running. New module dropped.rs: for the served project, each branch_closed event of a unit that has no later branch_deleted event: delete refs/heads/unit/<unit> in the project repository if it exists (git update-ref -d, a unit id with other characters than letters, digits, dash and underscore is never passed to git) and record branch_deleted (data: existed). A failed git call is printed and retried on a later turn, without a record. Also close every live session of a unit whose status is dropped, and mark it stopped the way ownerstops does, so its end is not read as a lost session. Call it from one small hook in feed.rs. Tests with a temporary repository: the branch is gone after one call and a second call does nothing; a unit without a branch ref is recorded once; another project's event is ignored."""
+
+[[unit]]
+id = "U-1658"
+item = "P-050"
+title = "Live test: the owner withdraws a running unit through kapel serve"
+deps = ["U-1657"]
+files = ["crates/kapel/tests/owner_withdraw.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-047. New integration test (Unix) through the real binary, following tests/local_run.rs and tests/owner_answer.rs: a project with one unit; the stand-in claude executor commits nothing and keeps its turn open. Once the unit is running, send the action WithdrawUnit over the socket. Check: the action is accepted; the unit's status is dropped; its run is cancelled; the executor's session process ends; the branch unit/<id> is gone from the repository if it was there; the journal holds unit_withdrawn; the project's jobs page no longer shows the unit as active. Test only; if the program does not do this, report it and do not weaken the test."""
+
+[[unit]]
+id = "U-1659"
+item = "P-050"
+title = "Owner action: a remark about the product becomes a plan item"
+deps = ["U-1656"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-033. Nothing calls the remark module of kapel-reqs. Add Action::Remark { project, version, text } (version an optional version number) to the link (with the round-trip test) and handle it in a new pages module remarkaction.rs called from backend.rs act. Refuse a blank text, an unregistered project, and a version that the project's channels (kapel_wire::versions::channels_from_journal) do not hold. In one journal batch record the event owner_remark (role owner; data id, text verbatim, version) with id the next number of the project, and add the plan item with the function of kapel_wire::owneritems: base id remark-<id>, title the first line of the text, cut to 80 characters, parent remark:<id> or version:<version>, view true (it carries the owner's view, so it is not dropped without the owner's word), wave the plan's current wave; the program places it on the center's behalf. Also backend.rs shows the effective plan on the structure page (centerplan::with_cuts over live.plan). Tests: a remark with a version and one without each give a part on the project structure page and the parent in the plan_change event; an unknown version records nothing; kapel_reqs::remark::check_reject_without_parent refuses to reject such an item as without a parent (call it on the item of the effective plan)."""
+
+[[unit]]
+id = "U-1660"
+item = "P-050"
+title = "The structure page marks a plan item that carries the owner's view"
+deps = ["U-1659"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs"]
+size = 60
+check = "cargo test --workspace"
+what = """R-045. The page of the plan does not show which items carry the owner's view. Add view: bool (serde default false) to the link Part and set it in pages structure.rs from the plan item. Fix every place that builds a link Part, in other crates too (set false for sample data, add the file). Tests: a part of an item with view true is marked, one without is not; an old message without the field still decodes."""
+
+[[unit]]
+id = "U-1661"
+item = "P-050"
+title = "Live test: a remark and a declined version put items into the plan"
+deps = ["U-1660"]
+files = ["crates/kapel/tests/owner_remark.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-033, R-081. New integration test (Unix) through the real binary, following tests/owner_answer.rs: serve a project that has a published version waiting; over the socket send Action::Remark on that version and then answer the version notification with a no and a reason. Check: the project structure page lists both added parts, each marked as carrying the owner's view; the journal holds the owner's remark verbatim, the version word with number and reason, and plan changes whose parents are the version; the version stays out of the stable channel. Test only; if the program does not do this, report it and do not weaken the test."""
+
+[[unit]]
+id = "U-1662"
+item = "P-050"
+title = "A changed view of the owner: the request, the center's retelling and the confirmation item"
+deps = ["U-1661"]
+files = ["crates/kapel-wire/src/viewchange.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-046, R-020. New module viewchange.rs, journal side only. (1) record a view change request of the owner: event view_change_requested (role owner, data id view-<n> with the next number of the project, text verbatim); blank text refused. (2) the pending requests of a project: requested and without view_recorded. (3) record the center's retelling of a pending request: retelling and requirement numbers, checked with kapel_reqs::redirect::ViewRecord::new as the center; in one batch the event view_recorded (data id, text, retelling, requirements, target) and an inbox item: id <view id>-confirm, built with InboxItem::question with options Yes and No, recommendation 0, subject the target of the record (so the answer is a word of kind view on that target), no waiting unit; the title shows the retelling. (4) rebuild the ViewRecord of a view id from the journal. Tests: request then retelling gives the pending list, the events and the waiting item; a retelling for an unknown or already recorded id, a blank retelling and no requirements are refused and record nothing; the rebuilt record has the same target."""
+
+[[unit]]
+id = "U-1663"
+item = "P-050"
+title = "The owner's yes on a retelling computes what is affected and parks only the affected running units"
+deps = ["U-1662"]
+files = ["crates/kapel-wire/src/viewimpact.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-046. New module viewimpact.rs: apply the confirmed view of a view id for a project with its plan: rebuild the record (viewchange.rs), take kapel_reqs::redirect::confirmed_impact over the owner words and the unit statuses; without a yes nothing is recorded. On a yes, in one batch: event view_impact (data id, requirements, items, in_flight, finished_code, not_started, going_on); for every affected unit in flight an event view_redirected (unit, data id and retelling); an affected running unit also ends its run (gated::end_run, made visible to the crate, outcome no result) and moves to waits for answer. Units that are not affected are not touched. Return the parked unit ids. A second call for the same view records nothing. centercase.rs: case kind Redirected (name redirected) for a unit not merged, done or dropped that has a view_redirected event with no center decision of the unit after it; centerfacts.rs: view_redirected is among the kinds the center reads. Tests: a view linked to 2 of 5 running units: the impact names exactly these 2, they wait with a Redirected case each, the other 3 stay running with their runs open; a no records nothing."""
+
+[[unit]]
+id = "U-1664"
+item = "P-050"
+title = "Owner actions for a changed view: send it and confirm the retelling"
+deps = ["U-1663"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/viewaction.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-046. Add Action::ChangeView { project, text } to the link (with the round-trip test) and handle it in a new pages module viewaction.rs (registered project, request recorded with kapel_wire::viewchange). In answer.rs an item whose id ends in -confirm and whose kind is view_question and that belongs to a recorded view: Reply::Choice 0 or Reply::Yes is the verdict yes, Choice 1 or Reply::No the verdict no (the word of kind view carries the verdict and, for no, the reason); after a yes call kapel_wire::viewimpact with the effective plan of the project (live.plan, centerplan::with_cuts) and then live.close_sessions with the open sessions of the parked units. Tests with a recording Live: send the view, record a retelling, confirm with Choice 0: view word with verdict yes, view_impact recorded, only the sessions of the parked units closed; a no leaves every unit running."""
+
+[[unit]]
+id = "U-1665"
+item = "P-050"
+title = "The center desk has the center retell a changed view"
+deps = ["U-1664"]
+files = ["crates/kapel/src/viewdesk.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-046, R-014. Nothing produces the center's retelling. centerlaunch.rs: split the launch so that a center session can be started with a given session number, folder name and prompt. New module viewdesk.rs: the prompt of a pending view change (the owner's text verbatim, the requirements document of the project, and the required final text: first line DECISION: view, then one JSON object with retelling and requirements, a list of requirement numbers) and the handling of the end of its turn (parse, record with kapel_wire::viewchange; one nudge on a bad answer, then the event view_gave_up, after which the request is not tried again). centerdesk.rs: when no unit case is open and the desk is free, take the oldest pending view change; turn_ended and dropped route the session to viewdesk. Tests with a stand-in claude as in the desk tests: a pending view gets one center session; its final text gives view_recorded and the confirmation item; a bad answer twice gives view_gave_up and no second session."""
+
+[[unit]]
+id = "U-1666"
+item = "P-050"
+title = "Live test: a changed view redirects only the affected running unit"
+deps = ["U-1665"]
+files = ["crates/kapel/tests/view_change.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-046. New integration test (Unix) through the real binary, following tests/local_center.rs: a project with a center role, two plan items with different parent requirements and one running unit under each (their stand-in executors keep the turn open). Send Action::ChangeView over the socket; the stand-in center answers DECISION: view with a retelling and the requirement of the first item; confirm with the first option of the notification. Check: view_impact names only the first unit; it waits for answer and the center is called for it with the new view in its task; the second unit stays running and its session is alive. Test only; if the program does not do this, report it and do not weaken the test."""
