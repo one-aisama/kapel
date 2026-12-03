@@ -17705,7 +17705,7 @@ what = """R-019, R-022. New integration test (Unix) through the real binary, fol
 id = "U-1552"
 item = "P-050"
 title = "Withdrawing a unit takes its real runs, queue place and branch from the journal"
-deps = ["U-1551"]
+deps = ["U-1780"]
 files = ["crates/kapel-wire/src/withdrawfacts.rs", "crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -20063,3 +20063,35 @@ files = ["crates/kapel-sessions/src/plantools.rs", "crates/kapel-sessions/src/li
 size = 60
 check = "cargo test -p kapel-sessions"
 what = """R-005. Add fn brief_of(plan: &PlanFile, unit: Option<&str>) -> String to plantools.rs and export it: the wave, for a unit its plan item (id, title, parent requirements) with the units of that item and the unit's area of responsibility (its files), without a unit the list of items. Its test. Draft: the dropped unit's code is on branch unit/U-1573 (`git show unit/U-1573:crates/kapel-sessions/src/plantools.rs`); take only this part."""
+
+# ---------- cut of U-1551 by the center: the live test of an unclear view is 229 lines against the limit of 150. U-1551 dropped; its draft is on unit/U-1551.
+
+[[unit]]
+id = "U-1778"
+item = "P-050"
+title = "Live unclear view test: the sample project and stand-in agent"
+deps = ["U-1550"]
+files = ["crates/kapel/tests/unclear_view/main.rs", "crates/kapel/tests/unclear_view/project.rs"]
+size = 100
+check = "cargo test -p kapel --test unclear_view"
+what = """R-019, R-022. Part 1 of the live test, an integration test (Unix) in the new folder crates/kapel/tests/unclear_view/ (main.rs plus the module project.rs): project.rs holds the sample project settings with a center role, the plan with two independent units, the stand-in claude script (first executor answers with a first line UNCLEAR: and a question, the second commits once a marker file exists, the center answers DECISION: ask with two options and a recommendation and keeps the task that carries the answer) and a function that writes the git repository and the script into a temporary folder. main.rs has one test that uses it: the project loads and the repository has its first commit."""
+
+[[unit]]
+id = "U-1779"
+item = "P-050"
+title = "Live unclear view test: the question is listed while the unit waits"
+deps = ["U-1778"]
+files = ["crates/kapel/tests/unclear_view/main.rs", "crates/kapel/tests/unclear_view/served.rs"]
+size = 100
+check = "cargo test -p kapel --test unclear_view"
+what = """R-019. Part 2: add the module served.rs to crates/kapel/tests/unclear_view/ (serve the sample project through build_driver and serve_loop on a socket, stop and remove the folder on drop, wait with a time limit, read the notifications and the project state over the client link) and the test: the notifications page lists one question with the two options and the recommendation, one unit waits for answer, and the second unit advances to done while the question stays open."""
+
+[[unit]]
+id = "U-1780"
+item = "P-050"
+title = "Live unclear view test: the answer reaches the center"
+deps = ["U-1779"]
+files = ["crates/kapel/tests/unclear_view/main.rs"]
+size = 70
+check = "cargo test -p kapel --test unclear_view"
+what = """R-019, R-022. Part 3: extend the test of part 2: answer the question with the second option over the socket; the center is called again for the first unit with the case answered and its task holds the answer line with the choice and the text; after the stop the journal holds exactly one owner word, of kind view, with that text. Test only; if the program does not do this, report it and do not weaken the test."""
