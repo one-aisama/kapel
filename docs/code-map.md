@@ -389,6 +389,7 @@
 | `crates/kapel-tui/src/text.rs` | Visible texts of the interface, read from `locales/tui/<area>.<lang>.toml`. |
 | `crates/kapel-tui/src/theme.rs` | Palettes and background colours of the interface, with the styles built from them. |
 | `crates/kapel-tui/src/tree.rs` | The sessions of a project as a tree (R-126). |
+| `crates/kapel-winsandbox/src/cmdline.rs` | The command line and the environment block of a Windows process, built in plain Rust on every system (R-077, R-133). |
 | `crates/kapel-winsandbox/src/job.rs` | The Job Object of a step: closing it kills every process in it, and no process can break away (R-077, R-133). |
 | `crates/kapel-winsandbox/src/lib.rs` | Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133). |
 | `crates/kapel-winsandbox/src/sid.rs` | Windows security identifiers: owned, made from text or read from the process token, and written back as text. |
