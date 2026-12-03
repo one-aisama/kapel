@@ -16965,3 +16965,15 @@ files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/pagescreationssh.rs"
 size = 90
 check = "cargo test -p kapel"
 what = """Second part of the creation session on an ssh linux device (R-142, R-005). HostLive::start_creation_session (pageslive.rs) picks the ssh start for a primary device that is an ssh device of the local config (system from the device card, linux when there is none): build it with the function of pagescreationssh.rs and launch it with launch_recorded; every other non-local device is refused by the local start. Test in the test module of pagescreationssh.rs: through HostLive, with a stand-in ssh that runs its last argument in the local sh and a stand-in claude that notes its folder and prompt, the session runs in the folder with the creation prompt and is recorded with the device; an unknown device is refused. Draft: the dropped unit's code and its test are on branch unit/U-1468 (`git show unit/U-1468:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-037: SC-74e: the ssh device scope shown through the real program
+
+[[unit]]
+id = "U-1482"
+item = "P-037"
+title = "Served program creates and lists on an ssh device"
+deps = []
+files = ["crates/kapel/tests/page_ssh.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """End-to-end test of the ssh device pages through the served program (R-142, R-009), in a new test file crates/kapel/tests/page_ssh.rs, in the way of tests/page_create.rs and tests/page_slow.rs: build_driver with a local config that has one ssh device whose ssh program is a stand-in that runs its last argument in the local sh, a stand-in claude that lists one outside session in the project folder for agents --json and otherwise notes the folder it runs in, a journal with an added connection record, a connected environment and a system; serve through serve_loop with serve::pages. Through CoreLink: create a project whose primary device is the ssh device; the creation session runs in the chosen folder and is journaled with that device; the project sessions page of the new project lists the outside session with the device at the end of its line. If the program does not do this, fix the wiring in the smallest way and say so."""
