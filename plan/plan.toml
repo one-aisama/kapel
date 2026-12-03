@@ -16887,3 +16887,25 @@ files = ["crates/kapel/src/pagesdevices.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """The Windows check of main fails to compile the kapel lib tests: the tests module of crates/kapel/src/pagesdevices.rs is built on every system but imports crate::serve::tests::sample, and serve::tests is cfg(all(test, unix)). The test of the served processes page with a measured load (added by U-1465) drives the local build driver, which runs on Linux or macOS only, so gate it and only what only it needs with cfg(unix): its imports (the sample helper, ServeOptions, build_driver, pages, DeviceDesk, Alive, Meter, Page, Query and any other used only by it), the stand-ins Up and Steady with their impls, and the test itself - the same way the other users of serve::tests are unix-gated. The first test of the module (the figures of the ssh and the local device) does not depend on the system and must keep being built and run on Windows, with no unused import there. Prefer the smallest diff (attributes on the items, or a nested unix module if it stays under the size limit). No change to product code. Check that no other test code built on Windows refers to a unix-gated item of this file or of serve::tests."""
+
+# ---------- units added by a sub-center for item P-047: SC-81b: two review notes of the device units, each its own unit (R-051)
+
+[[unit]]
+id = "U-1475"
+item = "P-047"
+title = "a silent time of devices of zero is refused when it is set"
+deps = ["U-1326"]
+files = ["crates/kapel-wire/src/settingslog.rs"]
+size = 45
+check = "cargo test -p kapel-wire"
+what = """R-063, R-106. Review note: the setting device_silent_secs can be changed to 0, and then every turn of the device desk ends in a journal fault. In kapel-wire settingslog.rs change_setting refuses the value 0 for device_silent_secs with its own SettingsLogError variant whose message names the setting; nothing is journaled and the settings stay. Replay of a journal is not changed. Tests: 0 is refused and nothing is recorded; 1 is taken; another setting still takes 0."""
+
+[[unit]]
+id = "U-1476"
+item = "P-047"
+title = "the desk of a fleet serve asks the ssh devices for their sign of life"
+deps = ["U-1350"]
+files = ["crates/kapel/src/remoteserve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-060, R-063. Review note: no test checks which sign of life serve gives the desk (remoteserve::desk_alive). Add a Linux test in remoteserve.rs, test only: a driver built by serve::build_driver for a project with a connected ssh device of the config (a stand-in ssh program of the table's ssh key that exits 0, or 255 while a marker file exists) gives an alive check that follows the stand-in for that device and holds `local` alive; a driver built without a connected ssh device gives one for which that ssh device is not alive. The patterns of serve.rs tests (sample project, device_added card) serve as the setup."""
