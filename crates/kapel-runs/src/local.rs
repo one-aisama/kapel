@@ -6,7 +6,9 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
@@ -20,6 +22,9 @@ use crate::storeuse::StoreLock;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
+
+/// How often a running step looks at the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// Time limit of each prepare of a gate.
 const PREPARE_TIMEOUT_SECS: u64 = 600;
@@ -124,6 +129,19 @@ pub struct Crashed {
 /// step gets the prepare's exit code, although it did not start (R-077). It gets it at once
 /// when that output shows that the lock file needs a change that cargo was told not to make.
 pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> GateRun {
+    run_gate_cancellable(folder, steps, limiter, sandbox, None)
+}
+
+/// [`run_gate_report`] that can be stopped (R-055). Once `cancel` is set, the process group
+/// of the running step is killed and no further step starts. Such a step has no result and
+/// is not a crash.
+pub fn run_gate_cancellable(
+    folder: &Path,
+    steps: &[Step],
+    limiter: &Limiter,
+    sandbox: &Sandbox,
+    cancel: Option<&AtomicBool>,
+) -> GateRun {
     let mut run = GateRun {
         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
         prepare_output: None,
@@ -147,7 +165,8 @@ pub fn run_gate_report(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox
         return run;
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
-        result.exit = exit_of(folder, step, limiter, sandbox, &mut run.crashed, &mut run.limiter_busy);
+        let (crashed, busy) = (&mut run.crashed, &mut run.limiter_busy);
+        result.exit = exit_of(folder, step, limiter, sandbox, cancel, crashed, busy);
         if result.exit != Some(0) {
             break;
         }
@@ -211,10 +230,11 @@ fn exit_of(
     step: &Step,
     limiter: &Limiter,
     sandbox: &Sandbox,
+    cancel: Option<&AtomicBool>,
     crashed: &mut Vec<Crashed>,
     limiter_busy: &mut bool,
 ) -> Option<i32> {
-    if step.timeout_secs == 0 {
+    if step.timeout_secs == 0 || is_set(cancel) {
         return None;
     }
     let wrap = usable_wrap(folder, sandbox)?;
@@ -230,11 +250,20 @@ fn exit_of(
     if step.heavy {
         command.envs(&limiter.env);
     }
+    // `timeout` would otherwise leave the group that a cancel kills.
+    if cancel.is_some() {
+        command.arg("--foreground");
+    }
     command
         .args(["-k", "5", &step.timeout_secs.to_string()])
         .args(&wrap)
         .args(["bash", "-c", &step.run]);
-    let code = status_in(folder, &mut command)?.code()?;
+    let status = status_in(folder, &mut command, cancel);
+    // What a cancelled step ended with says nothing about it.
+    if is_set(cancel) {
+        return None;
+    }
+    let code = status?.code()?;
     let busy = !prefix.is_empty() && code == limiter.busy_code;
     *limiter_busy |= busy;
     // 126 and 127 are a script that cannot be executed or found; they stay red.
@@ -348,21 +377,43 @@ fn usable_wrap(folder: &Path, sandbox: &Sandbox) -> Option<Vec<OsString>> {
     // A missing or unusable sandbox would otherwise read as a red step.
     let mut probe = Command::new("timeout");
     probe.args(["-k", "5", "30"]).args(&wrap).arg("true");
-    status_in(folder, &mut probe)
+    status_in(folder, &mut probe, None)
         .is_some_and(|status| status.success())
         .then_some(wrap)
 }
 
-/// Runs `command` in `folder`; `None` means that it did not start.
-fn status_in(folder: &Path, command: &mut Command) -> Option<ExitStatus> {
+/// Runs `command` in `folder`; `None` means that it did not start. With `cancel` it gets a
+/// process group of its own, which is killed once the flag is set; `None` then too.
+fn status_in(folder: &Path, command: &mut Command, cancel: Option<&AtomicBool>) -> Option<ExitStatus> {
     // No pipes: a left-over child could hold one open.
     command
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()
+        .stderr(Stdio::null());
+    let Some(cancel) = cancel else {
+        return command.status().ok();
+    };
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let mut child = command.spawn().ok()?;
+    while !cancel.load(Ordering::Relaxed) {
+        match child.try_wait() {
+            Ok(None) => thread::sleep(CANCEL_POLL),
+            ended => return ended.ok().flatten(),
+        }
+    }
+    // Not yet reaped, so the number still names this group and no other.
+    let group = format!("-{}", child.id());
+    drop(Command::new("kill").args(["-KILL", "--", &group]).status());
+    // In case there is no `kill` program; both fail harmlessly on an ended child.
+    drop(child.kill());
+    drop(child.wait());
+    None
+}
+
+fn is_set(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed))
 }
 
 #[cfg(test)]
@@ -499,6 +550,41 @@ mod tests {
         unlimited.timeout_secs = 0;
         assert_eq!(exits(&folder, &[unlimited], &Limiter::default()), [None]);
         assert!(!folder.0.join("ran").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cancel_kills_the_running_step_and_starts_no_other() -> std::io::Result<()> {
+        let folder = Folder::new("cancel")?;
+        // A limiter that stays as the parent of the step.
+        let limiter = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        let beats = step("while true; do echo >>beat; sleep 0.1; done", true);
+        let steps = [beats, step("touch late", false)];
+        let (cancel, beat) = (AtomicBool::new(false), folder.0.join("beat"));
+        let started = std::time::Instant::now();
+        let run = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !beat.exists() && started.elapsed() < Duration::from_secs(10) {
+                    thread::sleep(CANCEL_POLL);
+                }
+                cancel.store(true, Ordering::Relaxed);
+            });
+            run_gate_cancellable(&folder.0, &steps, &limiter, &Sandbox::default(), Some(&cancel))
+        });
+        assert!(started.elapsed() < Duration::from_secs(20));
+        let exits: Vec<_> = run.gate.steps.iter().map(|s| s.exit).collect();
+        assert_eq!((exits, run.crashed), (vec![None, None], Vec::new()));
+        assert!(!folder.0.join("late").exists());
+        thread::sleep(Duration::from_millis(500));
+        let length = fs::metadata(&beat)?.len();
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(fs::metadata(&beat)?.len(), length);
         Ok(())
     }
 

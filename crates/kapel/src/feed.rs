@@ -371,11 +371,12 @@ impl Feed for LocalFeed {
             |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
         signals.extend(
             self.reviews
-                .advance_reusing(core, &ctx, &commands, &mut |events, unit, commit| {
+                .advance_reusing(core, &ctx, &commands, &mut |events, unit, commit, cancel| {
                     let (repo, units) = (parts.repo.clone(), parts.units.clone());
                     let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
                     let (unit, commit) = (unit.to_owned(), commit.to_owned());
-                    spawn_gate(repo, units, unit, commit, steps, limiter, parts.project.name.clone())
+                    let project = parts.project.name.clone();
+                    spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
                 }),
         );
         signals.extend(self.merges(core));
