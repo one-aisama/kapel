@@ -58,7 +58,8 @@ pub fn handle_answer(
                 question,
                 options,
                 recommended,
-                withdraw_item,
+                about,
+                change,
             } => none(apply_ask(
                 core,
                 project,
@@ -68,7 +69,8 @@ pub fn handle_answer(
                 &question,
                 &options,
                 recommended,
-                withdraw_item,
+                about,
+                change,
             )),
             Decision::Cut { reason, parts } => none(apply_cut(core, project, session, plan, case, &reason, &parts)),
         });
