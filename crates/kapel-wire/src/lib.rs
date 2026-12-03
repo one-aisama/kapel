@@ -95,6 +95,7 @@ pub mod session;
 pub mod sessionconn;
 pub mod sessionexec;
 pub mod settingslog;
+pub mod silence;
 pub mod sizegate;
 pub mod skeletongate;
 pub mod status;
