@@ -6,6 +6,7 @@ use crate::localos::local_os;
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::sessionnumbers::next_name;
 use kapel_core::core::Core;
+use kapel_journal::Recorded;
 use kapel_project::folders::ensure_folder;
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
@@ -22,6 +23,49 @@ pub fn launch_owner(
     project: &str,
     parameters: NewSession,
     message: &str,
+) -> Result<SessionRecord, String> {
+    launch(parts, core, project, parameters, message, None)
+}
+
+/// Continues the `closed` session of `project` with `message` (R-004): a new session with the same parameters
+/// and connection, in which the harness resumes the history of the closed one.
+pub fn continue_owner(
+    parts: &CreationParts,
+    core: &mut Core,
+    project: &str,
+    closed: SessionRecord,
+    message: &str,
+) -> Result<SessionRecord, String> {
+    let harness = harness_session(core.events_after(0), &closed.number)
+        .ok_or_else(|| format!("session {} has no harness session to continue", closed.number))?;
+    let parameters = NewSession {
+        device: closed.device.clone(),
+        folder: closed.folder.clone(),
+        role: closed.role,
+        model: closed.model.clone(),
+        effort: closed.effort,
+        permissions: closed.permissions,
+        started_by: closed.started_by.clone(),
+    };
+    launch(parts, core, project, parameters, message, Some((closed, harness)))
+}
+
+/// The harness's own id of session `number`, as its latest session_init in the journal names it.
+fn harness_session(events: &[Recorded], number: &str) -> Option<String> {
+    let mut latest = events.iter().rev().map(|r| r.event());
+    let init = latest.find(|e| e.kind == "session_init" && e.who.session.as_deref() == Some(number))?;
+    let id = init.data.as_ref()?.get("harness_session")?.as_str()?;
+    Some(id.to_string()).filter(|id| !id.is_empty())
+}
+
+/// The launch of both kinds of owner session; `resumed` is the closed session and its harness id.
+fn launch(
+    parts: &CreationParts,
+    core: &mut Core,
+    project: &str,
+    parameters: NewSession,
+    message: &str,
+    resumed: Option<(SessionRecord, String)>,
 ) -> Result<SessionRecord, String> {
     if parameters.device != "local" {
         return Err(format!("a session starts only here, not on {}", parameters.device));
@@ -43,10 +87,16 @@ pub fn launch_owner(
     };
     let mut started =
         start_owner(request, project, message.to_string()).map_err(|refused| refused.error.to_string())?;
+    let mut resume_args = Vec::new();
+    if let Some((closed, harness)) = resumed {
+        started.record = SessionRecord::resume(&closed, started.record.number);
+        resume_args = vec!["--resume".to_string(), harness];
+    }
     on_connection(&mut started.record, project, events);
-    let launch = started
+    let mut launch = started
         .launch(local_os(), owner_rules(started.record.role))
         .map_err(|e| e.to_string())?;
+    launch.args.extend(resume_args);
     let record = started.record;
     let launching = Launching {
         tag: Tag {
@@ -73,7 +123,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
-    use kapel_sessions::{Effort, Permissions};
+    use kapel_sessions::{Effort, Permissions, created_event};
     use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -151,6 +201,44 @@ cat > /dev/null
         assert_eq!(data, &serde_json::to_value(&record)?);
         let system = json!({"name": "demo", "package_version": registration.package.version.0.to_string()});
         assert_eq!(data["system"], system);
+
+        let closed = SessionRecord {
+            connection: Some("second-login".into()),
+            ..record
+        };
+        let before = core.events_after(0).to_vec();
+        let error = continue_owner(&parts, &mut core, "demo", closed.clone(), "go on").err();
+        assert!(
+            error.as_ref().is_some_and(|e| e.contains("no harness session")),
+            "{error:?}"
+        );
+        assert_eq!(core.events_after(0), before);
+        for id in ["h-first", "h-latest"] {
+            let mut init = created_event(&closed, "demo");
+            init.kind = "session_init".into();
+            init.data = json!({"harness_session": id});
+            let seq = core.next_seq()?;
+            core.record(init.into_event(seq))?;
+        }
+        std::fs::remove_file(&seen_file)?;
+        let seq = core.next_seq()?;
+        let next = continue_owner(&parts, &mut core, "demo", closed.clone(), "go on")?;
+        assert!(next.number.starts_with(&format!("owner-{seq}")), "{}", next.number);
+        assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        let lines: Vec<&str> = seen.lines().collect();
+        for flag in [["--resume", "h-latest"], ["--model", "model-o"]] {
+            assert!(lines.windows(2).any(|pair| pair == flag), "{flag:?}: {seen}");
+        }
+        assert!(seen.contains("go on"), "{seen}");
+        let mut newest = core.events_after(0).iter().rev().map(|r| r.event());
+        let created = newest.find(|e| e.kind == "session_created");
+        let data = created.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
+        assert_eq!(data["resumes"], json!(closed.number));
         Ok(())
     }
 }
