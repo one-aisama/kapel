@@ -20019,3 +20019,15 @@ files = ["crates/kapel-metrics/src/lib.rs", "crates/kapel-metrics/src/catalogue.
 size = 40
 check = "cargo test -p kapel-metrics && cargo test -p kapel-wire metricsreport && cargo test -p kapel-pages"
 what = """R-105, SC-86 N13: `owner_appeal` is written by nobody; every appeal to the owner is an `inbox_item_added` event (role program). The kind constant OWNER_APPEAL of kapel-metrics becomes that kind; update the catalogue and reference tests that use the old literal, the metrics test of crates/kapel-pages/src/backend.rs included. Test: an item added through kapel_wire::inbox is counted once, its answer is not counted. Draft: the dropped unit's code is on branch unit/U-1602 (`git show unit/U-1602:<path>`); take it and add the missing test change."""
+
+# ---------- units added by a sub-center for item P-056: SC-95: a start held for memory shows the units as waiting for a place
+
+[[unit]]
+id = "U-1774"
+item = "P-056"
+title = "A start held back for memory marks the ready units as waiting for a place"
+deps = ["U-1681"]
+files = ["crates/kapel-wire/src/waitslot.rs", "crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-039 check: fill a device's memory with sessions up to the threshold; a new unit does not start and gets the status waits for place; after memory is freed it starts. Today a turn the device desk holds back gives no unit a status. In kapel-wire waitslot.rs add hold(core, project, plan): enlist the plan units that have no status (kapel_wire::pick::enlist), then move every unit in the list that kapel_plan::task_list reports as ready to waits_slot; nothing is recorded when nothing changes. In crates/kapel/src/drive.rs turn, call it when the desk holds the start back (small hook; an error is printed once). When the desk lets starts go again the existing sync of the give-out puts them back and gives one out. Tests: on a real journal through Driver::turn with a desk that waits for memory (see the device desk tests) the ready unit becomes waits_slot and no line starts; once the desk is free it is given out; a second held turn records nothing."""
