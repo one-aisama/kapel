@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn reference_values_of_the_twelve_metrics() -> Result<(), Box<dyn Error>> {
         let main = |s: &str| ev("main_state", json!({"data": {"state": s}}));
-        let release = |r: &str| ev("release", json!({"data": {"result": r}}));
+        let kind = |k: &str| ev(k, json!({}));
         let recs = written(
             "reference",
             vec![
@@ -248,11 +248,12 @@ mod tests {
                 status("at_gate"),
                 status("running"),
                 finished("green"),
+                kind("snapshot_green"),
+                kind("snapshot_red"),
                 main("green"),
-                main("red"),
-                main("green"),
-                release("ok"),
-                release("failed"),
+                kind("version_released"),
+                kind("version_released"),
+                kind("version_restored"),
                 plan("added", ""),
                 plan("added", "R-1"),
                 plan("removed", ""),
@@ -289,6 +290,12 @@ mod tests {
         let recs = written("unknown", vec![main("green"), main("unknown")])?;
         let now = recs.last().map_or(0, Recorded::at_ms) + 1000;
         let rows = report_core(&recs, now, 3600, ALL);
+        assert_eq!(
+            value(&rows, MetricId::MainGreenShare, ""),
+            Some(MetricValue::NotChecked)
+        );
+        let merges = written("merges", vec![ev("main_move_started", json!({}))])?;
+        let rows = report_core(&merges, 1000, 3600, ALL);
         assert_eq!(
             value(&rows, MetricId::MainGreenShare, ""),
             Some(MetricValue::NotChecked)
