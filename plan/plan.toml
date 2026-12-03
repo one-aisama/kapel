@@ -21031,3 +21031,72 @@ files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "d
 size = 100
 check = "cargo test -p kapel-tui"
 what = """R-127: in src/live/card.rs: card_info from Query::ProjectInfo and Query::ProjectSettings (folders, repository, token use, the connections of the project, system) with one compact test with a stand-in Link; methods the link has no action for keep the Unavailable default. Keep the added lines under 140. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+# Item added by a sub-center for the center: SC-103 flaky tests
+[[item]]
+id = "P-058"
+title = "Tests give one outcome per commit on a loaded machine"
+parent = ["R-055"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky tests
+
+[[unit]]
+id = "U-1869"
+item = "P-058"
+title = "kapel tests: rules_run waits for the journal event, not for one second"
+deps = []
+files = ["crates/kapel/tests/rules_run.rs"]
+size = 30
+check = "cargo test -p kapel --test rules_run"
+what = """R-055, flaky test. In crates/kapel/tests/rules_run.rs the helper `served` drives the project for a fixed 1 second and then reads the latest event of a kind; on a loaded machine the event is not journaled yet, so a_rule_in_two_files_is_red_naming_both and a_limit_of_one_records_a_red_core fail. Fix: drive until an event of the asked kind is journaled, with a generous upper limit (120 s); keep every assert. Raise the other 60 s upper limits of this file to the same value. Also look for any other wait of a fixed length in the file. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1870"
+item = "P-058"
+title = "kapel tests: the lostfeed stand-in session reads both input lines before it ends"
+deps = []
+files = ["crates/kapel/src/lostfeed.rs"]
+size = 20
+check = "cargo test -p kapel --lib lostfeed"
+what = """R-055, R-063, flaky test lostfeed::tests::a_feed_retries_a_dropped_or_rejected_session_only_when_its_device_is_silent failed with 'process I/O failed: Broken pipe'. Cause read in the code: the stand-in is `sh -c 'read -r line'`, which exits after the first line (initialize), while host.launch still writes the second one (the first prompt, sessiontask::start), so the write races the exit. Fix in the test module of crates/kapel/src/lostfeed.rs: the stand-in ends only after it has read both lines. Also raise the 10 s upper limits of this test module (closed(), the wait for feed.finished) to 120 s: they are loops that end on the event. Check whether any other stand-in in crates/kapel/src tests ends before it has read everything that is written to it, and name such places in the summary. Product code stays as it is unless you prove a real race in it. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1871"
+item = "P-058"
+title = "kapel tests: device_return does not lose a device that only answers slowly"
+deps = []
+files = ["crates/kapel/tests/device_return.rs"]
+size = 20
+check = "cargo test -p kapel --test device_return"
+what = """R-055, R-063, flaky test: a_vanished_device_that_answers_again_is_checked_and_back_in_the_pool failed at the assert on the events since the loss. Suspected cause, to confirm from the printed events: the test sets device_probe_secs 1 and device_silent_secs 2, and on a loaded machine one probe of the stand-in ssh (several shell processes) takes longer than that, so the returned device vanishes again during the check or the settle time. Fix in crates/kapel/tests/device_return.rs: a silence limit far above a slow probe (about 15 s) while the probe interval stays 1 s, and upper limits of the waits large enough for it (120 s); the settle check that nothing more happens stays. If the printed events show another cause, fix that one; a real race in product code is reported in the summary with its evidence. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1872"
+item = "P-058"
+title = "kapel tests: device_retry and serve_fleet do not lose a device that only answers slowly"
+deps = []
+files = ["crates/kapel/tests/device_retry.rs", "crates/kapel/tests/serve_fleet.rs"]
+size = 25
+check = "cargo test -p kapel --test device_retry --test serve_fleet"
+what = """R-055, R-063, R-064, flaky test: crates/kapel/tests/device_retry.rs failed at the assert that the second run started on the other device. Suspected cause, to confirm from the printed devices and events: device_silent_secs 3 with probe interval 1 is shorter than a probe of the stand-in ssh on a loaded machine, so a device that is up is declared lost. Fix in device_retry.rs and in crates/kapel/tests/serve_fleet.rs (same settings): a silence limit of about 15 s, probe interval unchanged, upper limits of the waits 120 s or more. All asserts stay. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1873"
+item = "P-058"
+title = "kapel tests: generous upper limits in device_load and restart"
+deps = []
+files = ["crates/kapel/tests/device_load.rs", "crates/kapel/tests/restart.rs"]
+size = 30
+check = "cargo test -p kapel --test device_load --test restart"
+what = """R-055, flaky tests: crates/kapel/tests/device_load.rs and crates/kapel/tests/restart.rs gave both red and green on one commit on a loaded machine. Find the cause by reproducing and reading the printed events or journal. Candidates, not proven: the 20 s wait in device_load for the run to start on the idle device; the 60 s and 90 s limits in restart.rs and its gate step timeout of 3 s (a green step that needs more than 3 s on a loaded machine gives no result: choose a larger step limit that the held merge still exceeds through its sleep). Fix: wait for the event or state with generous upper limits; all asserts stay. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+[[unit]]
+id = "U-1874"
+item = "P-058"
+title = "kapel tests: page_slow_actions and page_slow allow a slow machine"
+deps = []
+files = ["crates/kapel/tests/page_slow_actions.rs", "crates/kapel/tests/page_slow.rs"]
+size = 30
+check = "cargo test -p kapel --test page_slow_actions --test page_slow"
+what = """R-055, flaky test: another_page_is_answered_while_a_slow_ssh_action_waits (crates/kapel/tests/page_slow_actions.rs) failed at the assert that the second slow action ended Ok. Suspected cause, to confirm: the client of the slow action has a 20 s timeout and the other client 5 s, too short on a loaded machine; the waits for the socket and for the stand-in are 10 s. Fix in page_slow_actions.rs and crates/kapel/tests/page_slow.rs: generous upper limits (120 s) for client timeouts and for loops that end on the event. A check that an answer comes while the slow action is still pending must keep its meaning: pending is asserted by the release file, not by time. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
