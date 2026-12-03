@@ -84,6 +84,11 @@ pub enum Action {
     CreateProject {
         project: NewProject,
     },
+    /// Starts a session that changes the named system, or creates a new one when `system` is `None` (R-011, R-136).
+    StartSystemSession {
+        system: Option<String>,
+        instruction: String,
+    },
     CreateFolder {
         device: String,
         path: String,
@@ -160,6 +165,14 @@ mod tests {
                 owner_word: None,
             },
             Action::CreateProject { project },
+            Action::StartSystemSession {
+                system: Some(s()),
+                instruction: s(),
+            },
+            Action::StartSystemSession {
+                system: None,
+                instruction: s(),
+            },
             Action::CreateFolder { device: s(), path: s() },
             Action::SetSetting { key: s(), value: s() },
             Action::AnswerStep {

@@ -17,6 +17,7 @@ use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
 use kapel_wire::deviceplaces::places_set;
+use kapel_wire::systemword::systems_from_journal;
 
 /// Answers the page queries of the client link.
 pub struct Backend<L: Live> {
@@ -191,6 +192,27 @@ impl<L: Live> Backend<L> {
     }
 }
 
+/// Asks the hook for a session on a system, after refusing what no session could work on (R-011, R-136).
+fn start_system(
+    core: &mut Core,
+    live: &mut impl Live,
+    system: Option<&str>,
+    instruction: &str,
+) -> Result<Done, Refusal> {
+    if let Some(name) = system {
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+        let entry = store.get(name);
+        let entry = entry.ok_or_else(|| Refusal::Refused(format!("no system {name}")))?;
+        if entry.is_archived() {
+            return Err(Refusal::Refused(format!("system {name} is archived")));
+        }
+    } else if instruction.trim().is_empty() {
+        return Err(Refusal::Refused("a new system needs an instruction".to_string()));
+    }
+    let seq = live.start_system_session(core, system, instruction)?;
+    Ok(Done { seq: Some(seq) })
+}
+
 /// A slow action that is already answered.
 fn ready(answer: Result<Done, Refusal>) -> ActLater {
     Box::new(move || Box::new(move |_: &mut Core| answer))
@@ -258,6 +280,9 @@ impl<L: Live> Pages for Backend<L> {
                 owner_word,
             } => systemactions::copy(core, source, name, owner_word.as_deref()),
             Action::CreateProject { project } => create::create(core, live, project),
+            Action::StartSystemSession { system, instruction } => {
+                start_system(core, live, system.as_deref(), instruction)
+            }
             Action::CreateFolder { device, path } => live.create_folder(device, path).map(|()| Done { seq: None }),
             Action::SetSetting { key, value } => tuisettings::set(core, key, value),
             Action::AnswerStep {
@@ -589,8 +614,24 @@ mod tests {
         Ok(())
     }
 
+    /// Keeps each system session it was asked to start.
+    #[derive(Default)]
+    struct Started(Vec<(Option<String>, String)>);
+
+    impl Live for Started {
+        fn start_system_session(
+            &mut self,
+            _core: &mut Core,
+            system: Option<&str>,
+            instruction: &str,
+        ) -> Result<u64, Refusal> {
+            self.0.push((system.map(str::to_string), instruction.to_string()));
+            Ok(41)
+        }
+    }
+
     #[test]
-    fn an_archive_of_a_system_through_act_reaches_the_journal() -> R {
+    fn an_archive_of_a_system_through_act_reaches_the_journal_and_ends_its_sessions() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-sys-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
@@ -626,13 +667,29 @@ mod tests {
         };
         kapel_wire::systemword::create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
         let before = core.events_after(0).len();
-        let mut backend = Backend::new(NoLive);
+        let mut backend = Backend::new(Started::default());
+        let start = |system: Option<&str>, instruction: &str| Action::StartSystemSession {
+            system: system.map(str::to_string),
+            instruction: instruction.into(),
+        };
+        for (system, instruction) in [(None, "make one"), (Some("web"), "")] {
+            let started = backend.act(&mut core, &start(system, instruction));
+            assert_eq!(started, Ok(Done { seq: Some(41) }));
+        }
+        let unserved = Backend::new(NoLive).act(&mut core, &start(None, "make one"));
+        assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
         let action = Action::ArchiveSystem {
             name: "web".to_string(),
         };
         let done = backend.act(&mut core, &action);
         assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
         assert_eq!(core.events_after(0).len(), before + 1);
+        for (system, instruction) in [(None, " \n"), (Some("nope"), "change"), (Some("web"), "change")] {
+            let refused = backend.act(&mut core, &start(system, instruction));
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
+        let arrived = [(None, "make one".to_string()), (Some("web".to_string()), String::new())];
+        assert_eq!(backend.live.0, arrived);
         Ok(())
     }
 
