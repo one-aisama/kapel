@@ -215,6 +215,14 @@ class Repo(unittest.TestCase):
         self.assertEqual(git("log", "-1", "--format=%s"), "Merge U-001")
         self.assertEqual(len(git("log", "-1", "--format=%P").split()), 2)
 
+    def test_windows_lint_runs_only_for_changed_system_dependent_code(self):
+        os.makedirs("crates/k/src", exist_ok=True)
+        for f, text in (("plain", "fn a() {}\n"), ("sys", "#[cfg(unix)]\nfn a() {}\n"), ("test", "#[cfg(test)]\nmod t {}\n")):
+            with open(f"crates/k/src/{f}.rs", "w") as fh:
+                fh.write(text)
+        self.assertIsNone(gate.windows_lint(["crates/k/src/plain.rs", "crates/k/src/test.rs", "crates/k/src/gone.rs"]))
+        self.assertIn(" -p k ", gate.windows_lint(["crates/k/src/sys.rs", "crates/k/src/plain.rs"]))
+
     def test_merge_leaves_out_only_checks_the_full_run_repeats(self):
         for c in ("cargo test -p a", "cargo test -p a -p b name", "cargo test -p a --test view", "cargo test -p a --lib stop"):
             self.assertTrue(merge.repeated(c), c)

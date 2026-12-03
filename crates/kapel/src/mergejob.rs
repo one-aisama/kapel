@@ -7,14 +7,14 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::fullrunjob::record_merge_checked;
-use crate::limiterwait::wait_while_busy;
+use crate::suite::Suites;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::{Crashed, GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
@@ -37,6 +37,8 @@ pub struct MergeAsk {
     pub code_map: Option<PathBuf>,
     /// The earlier checked merge to merge on top of, instead of the main branch tip (R-074).
     pub base: Option<String>,
+    /// The listed suites of the project; each among the steps runs in parts (R-071).
+    pub(crate) suites: Suites,
     /// Set by the merge thread to the new merge commit before the gate runs; `None` without one.
     pub prepared: Arc<OnceLock<Option<String>>>,
 }
@@ -130,11 +132,7 @@ fn check_flagged(
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
                 let run = match merge_sandbox(Sandbox::default(), &ask.project, &ask.folder) {
-                    Some(sandbox) => wait_while_busy(
-                        || run_gate_report(&ask.folder, steps, limiter, &sandbox),
-                        std::thread::sleep,
-                        waited,
-                    ),
+                    Some(sandbox) => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
                         prepare_output: None,
@@ -336,10 +334,13 @@ fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests {
     use super::*;
-    use crate::limiterwait::{GIVE_UP, LONGEST_PAUSE};
+    use crate::gatejob::gate_steps;
+    use crate::limiterwait::{GIVE_UP, LONGEST_PAUSE, wait_while_busy};
     use kapel_journal::Recorded;
+    use kapel_project::localproject::parse_project;
     use std::error::Error;
     use std::fs;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn Error>>;
@@ -402,6 +403,7 @@ pub(crate) mod tests {
                 code_map: map.map(PathBuf::from),
                 base: None,
                 prepared: Arc::default(),
+                suites: Suites::default(),
             };
             let step = Step {
                 name: "both".to_owned(),
@@ -522,6 +524,74 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_merge_check_runs_a_listed_suite_in_parts_and_is_red_when_one_fails() -> Outcome {
+        let cases = [
+            ("true {tests}", false, RunOutcome::Green),
+            ("test {tests} != b", false, RunOutcome::Red),
+            // The limiter is busy for the first heavy run, which is the list command.
+            ("true {tests}", true, RunOutcome::Green),
+        ];
+        for (number, (run, busy, want)) in cases.into_iter().enumerate() {
+            let temp = Temp::forked(&format!("suite-{number}"), "unit.rs")?;
+            // At 100 seconds each, the two tests do not fit one part.
+            fs::write(temp.0.join("suite.times"), "a 100\nb 100\n")?;
+            let project = parse_project(&format!(
+                r#"
+                name = "demo"
+                plan = "plan.toml"
+                requirements = "requirements.md"
+                main_branch = "main"
+                units_folder = "units"
+                required_systems = ["linux"]
+                env_version = "1"
+                roles = {{ executor = {{ model = "a", effort = "medium" }}, reviewer = {{ model = "b", effort = "high" }} }}
+                [[gate]]
+                name = "test"
+                run = "{run}"
+                list = "printf 'a\\nb\\n'"
+                heavy = true
+                timeout = 30
+            "#
+            ))?;
+            let ask = MergeAsk {
+                project: "demo".to_owned(),
+                repo: temp.0.join("repo"),
+                folder: temp.0.join("merge"),
+                main_branch: "main".to_owned(),
+                env_version: "1".to_owned(),
+                unit: "U-1".to_owned(),
+                change: temp.git(&["rev-parse", "unit/U-1"])?,
+                code_map: None,
+                base: None,
+                prepared: Arc::default(),
+                suites: Suites::of(&project, &[]),
+            };
+            let mut limiter = Limiter::default();
+            if busy {
+                let script = r#"[ -e "$0" ] && exec "$@"; touch "$0"; exit 78"#;
+                let mark = temp.0.join("asked").display().to_string();
+                limiter.prefix = ["bash", "-c", script, &mark].map(str::to_owned).to_vec();
+            }
+            let waited = Arc::new(AtomicBool::new(false));
+            let steps = gate_steps(&project, "", 30);
+            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited));
+            let ran = thread.join().map_err(|_| "the merge thread panicked")?;
+            let Checked::Merged { gate, steps, .. } = ran.result? else {
+                return Err("expected a merge".into());
+            };
+            assert_eq!(gate.outcome(), want);
+            assert_eq!(waited.load(Ordering::Acquire), busy);
+            let names: Vec<&str> = gate.steps.iter().map(|step| step.name.as_str()).collect();
+            assert_eq!(names, ["test part 1/2", "test part 2/2"]);
+            // The reuse of a green input compares the commands as the project declares them.
+            assert_eq!(steps, [run]);
+            let times = fs::read_to_string(temp.0.join("suite.times"))?;
+            assert!(!times.contains("a 100"), "{times}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_red_step_fails_the_merge_and_main_stays() -> Outcome {
         // The step of the merge needs `unit.rs`, which this unit does not add.
         let temp = Temp::forked("settle-red", "other.rs")?;
@@ -556,6 +626,7 @@ pub(crate) mod tests {
             code_map: None,
             base: first.ask.prepared.get().cloned().flatten(),
             prepared: Arc::default(),
+            suites: Suites::default(),
         };
         let step = Step {
             name: "both".to_owned(),

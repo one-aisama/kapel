@@ -55,6 +55,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("read_limit_lines", 400),
     // Seconds between two checks of the card of a device in the pool (R-062).
     ("device_check_secs", 3600),
+    // Seconds without an event after which a working session counts as silent; 0 switches the check off (R-101).
+    ("session_silent_secs", 1800),
     // Seconds before a failed removal of the folders of a unit is tried again (placeholder, refinable by metrics).
     ("unit_folder_retry_secs", 300),
     // Most sub-centers working at once (R-016).
@@ -65,6 +67,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("cache_ttl_secs", 3600),
     // Identical recorded answers of the center to one signal kind that make it a script (R-091).
     ("script_after_repeats", 3),
+    // Longest estimated length in seconds of one part of a listed suite (R-071).
+    ("run_part_secs", 120),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
@@ -315,6 +319,7 @@ mod tests {
             ("gate_check_timeout_secs", 600),
             ("read_limit_lines", 400),
             ("unit_folder_retry_secs", 300),
+            ("session_silent_secs", 1800),
         ];
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");

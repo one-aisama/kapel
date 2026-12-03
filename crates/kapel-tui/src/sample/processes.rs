@@ -51,11 +51,11 @@ impl ProcessSource for Sample {
     fn machines(&self) -> Vec<Machine> {
         let machine = |d: DeviceInfo| Machine {
             name: d.name,
-            busy: d.busy,
-            slots: d.slots,
-            mem_used_gb: d.mem_used_gb,
-            mem_total_gb: d.mem_total_gb,
-            cpu_percent: d.cpu_percent,
+            busy: Some(d.busy),
+            slots: Some(d.slots),
+            mem_used_gb: Some(d.mem_used_gb),
+            mem_total_gb: Some(d.mem_total_gb),
+            cpu_percent: Some(d.cpu_percent),
             withdrawn: d.withdrawn,
         };
         self.devices().into_iter().map(machine).collect()
@@ -86,7 +86,7 @@ mod tests {
         let sample = Sample::default();
         let busy: Vec<_> = sample.machines().iter().map(|m| (m.name.clone(), m.busy)).collect();
         let expected = [("desk-linux", 2), ("console-linux", 2), ("laptop-windows", 0)];
-        assert_eq!(busy, expected.map(|(n, b)| (n.to_owned(), b)));
+        assert_eq!(busy, expected.map(|(n, b)| (n.to_owned(), Some(b))));
         assert!(sample.jobs().iter().any(|j| !j.state.live()));
     }
 

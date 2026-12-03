@@ -16,7 +16,7 @@ use crate::itemoutcome::{self, ItemOutcomeError, OutcomeAsk};
 use crate::scripting::after_decision;
 use crate::status::record_move_in;
 use kapel_core::core::Core;
-use kapel_journal::State;
+use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{ItemOutcome, MoveProof, PlanFile};
 use serde_json::json;
@@ -63,6 +63,13 @@ pub fn handle_answer(
         .map_err(ApplyError::Refused)
         .and_then(|(gaps, decision)| record_gaps(core, project, session, &gaps).map(|()| decision))
         .and_then(|decision| match decision {
+            Decision::Answer { text } if case.kind == CaseKind::NoRule => {
+                none(apply_proposal(core, project, session, case, &text))
+            }
+            _ if case.kind == CaseKind::NoRule => {
+                let reason = "a no_rule case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
             Decision::Rework { .. }
             | Decision::Cut { .. }
             | Decision::Withdraw { .. }
@@ -194,6 +201,26 @@ fn with_outcome(
             refusal => ApplyError::Refused(format!("the item outcome is refused: {refusal:?}")),
         })?;
         Ok(signals)
+    })
+}
+
+/// Records the rule the center proposes for the tool of a no-rule case, with the decision (R-006).
+fn apply_proposal(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    case: &Case,
+    proposal: &str,
+) -> Result<(), ApplyError> {
+    core.batch(|core| {
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let asked = events.find(|e| e.seq == case.seq);
+        let tool = asked.and_then(|e| e.data.as_ref()?.get("tool")).cloned();
+        let data = json!({"tool": tool, "proposal": proposal});
+        let mut event = draft_in(project, "rule_proposed", Role::Program, Some(&case.unit), data);
+        event.cause = Some(case.seq);
+        core.record(event)?;
+        record_decision(core, project, session, case, json!({"outcome": "answer"}))
     })
 }
 
@@ -408,6 +435,33 @@ mod tests {
         let mut new = core.events_after(0).iter().skip(before).map(|r| r.event());
         let want = json!({"session": "7", "answer": NO_ANSWER});
         assert!(new.any(|e| e.kind == "executor_question_answered" && e.data.as_ref() == Some(&want)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_rule_case_takes_only_an_answer_and_records_the_proposal() -> R {
+        let (_dir, mut core, plan, _) = stuck("norule", &[InList, Running])?;
+        let data = json!({"tool": "WebFetch"});
+        core.record(draft_in("web", "permission_no_rule", Role::Executor, Some("U-1"), data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        assert_eq!(case.kind, CaseKind::NoRule);
+        let ask = "DECISION: ask\n{\"question\": \"q\", \"options\": [\"a\", \"b\"], \"recommended\": 0}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, ask);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("a no_rule case accepts only answer")));
+        let answer = "DECISION: answer\n{\"text\": \"deny: not needed\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let proposed = events.find(|e| e.kind == "rule_proposed").ok_or("no proposal")?;
+        assert_eq!(
+            (proposed.who.role, proposed.unit.as_deref()),
+            (Role::Program, Some("U-1"))
+        );
+        assert_eq!(
+            proposed.data,
+            Some(json!({"tool": "WebFetch", "proposal": "deny: not needed"}))
+        );
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
 

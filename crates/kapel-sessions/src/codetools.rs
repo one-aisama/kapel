@@ -191,6 +191,7 @@ mod tests {
     fn paths_leaving_the_folder_are_refused() {
         let mut set = tools("refused", &[("a.rs", ""), ("../out.rs", "secret\n")]);
         let outside = set.root.join("../out.rs");
+        #[cfg_attr(not(unix), allow(unused_mut, reason = "only unix adds the symbolic link"))]
         let mut paths = vec!["../out.rs", outside.to_str().unwrap()];
         #[cfg(unix)]
         {

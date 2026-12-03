@@ -186,6 +186,7 @@ mod tests {
             code_map: None,
             base: None,
             prepared: Default::default(),
+            suites: Default::default(),
         };
         let step = Step {
             name: "gone".to_owned(),

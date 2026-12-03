@@ -6,15 +6,18 @@ use crate::localos::local_os;
 use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
+use kapel_gate::reviewtask::ParentText;
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
+use kapel_reqs::doc::Heading;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{center_rules, start_center};
-use kapel_wire::centercase::Case;
+use kapel_sessions::{center_rules, guard_main, start_center};
+use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
+use kapel_wire::centerplan::with_cuts;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,8 +33,8 @@ pub struct CenterParts {
     pub pin: Option<Pin>,
 }
 
-/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one;
-/// `extra` follows the prompt of the case.
+/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one,
+/// else (always for an uncomposed case) in its own; `extra` follows the prompt of the case.
 pub fn launch_center(
     parts: &CenterParts,
     events: &[Recorded],
@@ -40,16 +43,20 @@ pub fn launch_center(
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
     let project = &parts.project;
-    let setting = project.roles.center.as_ref();
-    let setting = setting.ok_or("the project has no setting for the center role")?;
+    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
     let number = next_name(&format!("center-{}", case.seq), events);
     let mut folder = parts.units.join(&case.unit);
-    if !folder.is_dir() {
+    let uncomposed = case.kind == CaseKind::Uncomposed;
+    if uncomposed || !folder.is_dir() {
         folder = parts.units.join(&number);
         std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
     let shown = folder.to_string_lossy().into_owned();
-    let parents = unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+    let parents = if uncomposed {
+        item_parents(parts, events, &case.unit)
+    } else {
+        unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+    };
     let mut prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
     if let Some(extra) = extra {
         prompt = format!("{prompt}\n{extra}");
@@ -85,7 +92,7 @@ pub fn launch_center(
         program: "sh".into(),
         args: claude_args(&record, &parts.claude, &folder, launch.args),
         hooks: launch.hooks,
-        rule: launch.rule,
+        rule: guard_main(project.main_branch.clone(), launch.rule),
         prompt: started.prompt,
         pin: parts.pin.clone(),
         notes: Default::default(),
@@ -93,10 +100,24 @@ pub fn launch_center(
     Ok(record)
 }
 
+/// The texts of the parent requirements of an item without units; a gap item is only in the journal.
+fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<ParentText> {
+    let view = with_cuts(&parts.plan, events, &parts.project.name);
+    let blocks = kapel_reqs::doc::parse(&parts.requirements);
+    let text_of = |id: &String| {
+        let block = blocks.iter().find(
+            |block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == *id),
+        )?;
+        let (id, text) = (id.clone(), block.text.clone());
+        Some(ParentText { id, text })
+    };
+    let found = view.items.iter().filter(|entry| entry.id == item);
+    found.flat_map(|entry| &entry.parent).filter_map(text_of).collect()
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use kapel_wire::centercase::CaseKind;
     use std::time::{Duration, Instant};
 
     const PROJECT: &str = r#"
@@ -121,7 +142,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
     }
 
     #[test]
-    fn a_center_starts_in_the_unit_folder_and_not_without_its_role() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_center_starts_in_the_unit_folder_with_its_role_or_the_executors() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlaunch-{}", std::process::id())));
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
@@ -150,9 +171,14 @@ cat > /dev/null
             kind: CaseKind::Stuck,
             seq: 4,
         };
-        assert!(launch_center(&parts, &[], &case, None, None).is_err());
+        let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
         let seen_file = dir.0.join("claude.seen");
-        assert!(!seen_file.exists() && parts.host.drain().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(&seen_file)?;
         let center = "model = \"model-c\"\neffort = \"low\"";
         let text = format!("{PROJECT}[roles.center]\n{center}\n");
         parts.project = kapel_project::localproject::parse_project(&text)?;
