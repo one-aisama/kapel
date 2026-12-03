@@ -1,4 +1,4 @@
-//! Kapel's plan and task tools of a session: it reads its plan and its task and no other (R-005, R-015).
+//! Kapel's plan, task and result tools of a session: it reads its plan and task and claims a result (R-005, R-015).
 
 use serde_json::{Value, json};
 
@@ -14,24 +14,46 @@ pub struct SessionBrief {
     pub notes: Notes,
 }
 
-/// The tools `plan` and `task` over the brief of one session.
+/// The tools `plan`, `task` and `result` over the brief of one session.
 #[derive(Debug, Clone)]
 pub struct PlanTools(pub SessionBrief);
 
 impl PlanTools {
     /// The task text, unless the call names a unit the session was not given.
     fn task(&self, arguments: &Value) -> Result<String, String> {
-        let Some(asked) = arguments.get("unit").filter(|u| !u.is_null()) else {
-            return Ok(self.0.task.clone());
-        };
+        match arguments.get("unit").filter(|u| !u.is_null()) {
+            Some(asked) => self.given("task_refused", asked).map(|_| self.0.task.clone()),
+            None => Ok(self.0.task.clone()),
+        }
+    }
+
+    /// Takes the claim of a commit for the given unit.
+    fn result(&self, arguments: &Value) -> Result<String, String> {
+        let asked = &arguments["unit"];
+        let unit = self.given("result_refused", asked)?;
+        let commit = arguments["commit"].as_str().unwrap_or_default();
+        if commit.trim().is_empty() {
+            return Err(self.refuse("result_refused", asked, "the commit is blank".into()));
+        }
+        let data = json!({"unit": unit, "commit": commit});
+        self.0.notes.add("result_claimed", data);
+        Ok("commit your work and end the turn, the program reads the commit itself".into())
+    }
+
+    /// The given unit, if it is the asked one; otherwise a noted refusal of this kind.
+    fn given(&self, kind: &str, asked: &Value) -> Result<&str, String> {
         let reason = match self.0.unit.as_deref() {
-            Some(unit) if asked.as_str() == Some(unit) => return Ok(self.0.task.clone()),
+            Some(unit) if asked.as_str() == Some(unit) => return Ok(unit),
             Some(unit) => format!("the session was given unit {unit}, not {asked}"),
             None => format!("the session was given no unit, so not {asked}"),
         };
-        let data = json!({"unit": asked, "reason": reason});
-        self.0.notes.add("task_refused", data);
-        Err(reason)
+        Err(self.refuse(kind, asked, reason))
+    }
+
+    /// Notes a refusal and gives back its reason.
+    fn refuse(&self, kind: &str, asked: &Value, reason: String) -> String {
+        self.0.notes.add(kind, json!({"unit": asked, "reason": reason}));
+        reason
     }
 }
 
@@ -42,9 +64,13 @@ impl ToolSet for PlanTools {
             description: description.into(),
             input_schema: json!({"type": "object", "properties": properties}),
         };
+        let claim = json!({"unit": {"type": "string"}, "commit": {"type": "string"}});
+        let mut result = spec("result", "Hand in the result of your unit.", claim);
+        result.input_schema["required"] = json!(["unit", "commit"]);
         vec![
             spec("plan", "The plan of this session.", json!({})),
             spec("task", "The task of this session.", json!({"unit": {"type": "string"}})),
+            result,
         ]
     }
 
@@ -52,6 +78,7 @@ impl ToolSet for PlanTools {
         match name {
             "plan" => Ok(self.0.plan.clone()),
             "task" => self.task(arguments),
+            "result" => self.result(arguments),
             _ => Err(format!("unknown tool: {name}")),
         }
     }
@@ -100,6 +127,29 @@ mod tests {
             assert!(error && text.contains(why), "{text}");
             let data = json!({"unit": unit, "reason": text});
             assert_eq!(notes, [("task_refused".to_string(), data)]);
+        }
+    }
+
+    #[test]
+    fn result_of_the_given_unit_is_claimed() {
+        let claim = json!({"unit": "U-001", "commit": "abc"});
+        let (text, error, notes) = ask(Some("U-001"), "result", claim.clone());
+        assert!(!error && text.contains("commit your work and end the turn"), "{text}");
+        assert_eq!(notes, [("result_claimed".to_string(), claim)]);
+    }
+
+    #[test]
+    fn refused_result_is_noted() {
+        let cases = [
+            (Some("U-001"), "U-009", "abc", "given unit U-001"),
+            (None, "U-001", "abc", "given no unit"),
+            (Some("U-001"), "U-001", " \t", "commit is blank"),
+        ];
+        for (given, unit, commit, why) in cases {
+            let (text, error, notes) = ask(given, "result", json!({"unit": unit, "commit": commit}));
+            assert!(error && text.contains(why), "{text}");
+            let data = json!({"unit": unit, "reason": text});
+            assert_eq!(notes, [("result_refused".to_string(), data)]);
         }
     }
 }
