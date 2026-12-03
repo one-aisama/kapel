@@ -9,6 +9,7 @@ use crate::devjournal::record_local_check;
 use crate::devload::Meters;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
+use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
@@ -131,7 +132,9 @@ pub fn with_ssh_desk(
         driver,
         name,
         config_text,
-        Box::new(SshAlive { devices }),
+        Box::new(FleetAlive {
+            ssh: SshAlive { devices },
+        }),
         (Some(device), None),
     )
 }
@@ -433,6 +436,37 @@ what = "w"
             "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
         core.record(kapel_wire::device::device_event("device_added", &id, card))?;
         assert!(build_driver(&mut core, options())?.places());
+        Ok(())
+    }
+
+    #[test]
+    fn the_desk_of_a_pinned_serve_keeps_the_local_device_past_the_silent_time() -> Outcome {
+        let (dir, repo) = sample("pinned-local")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut settings = settings_from_events(core.events_after(0), "demo")?;
+        for name in ["device_silent_secs", "device_probe_secs"] {
+            kapel_wire::settingslog::change_setting(&mut core, &mut settings, "demo", name, 1, "owner", "test", 1)?;
+        }
+        let id = kapel_device::DeviceId::new("local").map_err(|error| format!("{error:?}"))?;
+        let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
+            "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
+        for (kind, data) in [("device_added", card), ("device_confirmed", serde_json::json!({}))] {
+            core.record(kapel_wire::device::device_event(kind, &id, data))?;
+        }
+        let options = ServeOptions {
+            project: repo,
+            config_text: String::new(),
+            claude: "claude".into(),
+        };
+        let driver = build_driver(&mut core, options)?;
+        // The session device is not in the pool, so no line starts.
+        let mut driver = with_ssh_desk(&mut core, driver, "demo", "", "dev-a")?;
+        driver.turn(&mut core);
+        // Whole seconds: more than the silent time of one second has passed after two.
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        driver.turn(&mut core);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        assert!(!events.any(|e| e.kind == "device_vanished"));
         Ok(())
     }
 
