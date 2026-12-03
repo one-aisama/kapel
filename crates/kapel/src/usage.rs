@@ -1,10 +1,11 @@
-//! The usage reading of a local run: a rejected rate limit, else the percent assumed by the local config (R-039).
+//! The usage reading of a local run: of the listed connections, else a rejection or the assumed percent (R-039, R-140).
 
 use kapel_claude::limit::rejection_in_force;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
 use kapel_plan::UsageReading;
+use kapel_wire::usagemeter::project_percent;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,12 +26,15 @@ pub fn assumed_percent(config_text: &str) -> Result<Option<u32>, String> {
         .ok_or_else(|| format!("{ASSUMED_KEY} must be an integer from 0 to 100"))
 }
 
-/// 100 when the latest event of any limit kind since the latest core start is a rejection still in force, else the
-/// assumed percent.
+/// The percent of the project's listed connections (R-140). Without a listing: 100 when the latest event of any limit
+/// kind since the latest core start is a rejection still in force, else the assumed percent.
 /// With neither the reading is 0, and the journal says once per project that usage is not read.
 pub fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Result<UsageReading, CoreError> {
     // Seconds, as `resets_at` (the journal's `at_ms` is milliseconds). A clock before the epoch keeps a rejection.
     let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Some(percent) = project_percent(core.events_after(0), project, now_secs, assumed) {
+        return Ok(UsageReading { percent });
+    }
     if rejected(core, now_secs) {
         return Ok(UsageReading { percent: 100 });
     }
@@ -92,6 +96,13 @@ fn draft(project: &str, kind: &str, data: Value) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::KAPEL_WIDE;
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::connections::CONNECTIONS_SET;
+    use kapel_project::projectsystem::SWITCHED;
+    use kapel_project::registry::registration_event;
+    use kapel_system::connection::{Connection, added_event};
     use std::path::PathBuf;
 
     /// A temp folder that is removed when dropped, also when an assert fails.
@@ -207,6 +218,67 @@ mod tests {
         assert_eq!(notes(&core), [("p", Role::Program, Some(&data))]);
         usage_reading(&mut core, "q", None)?;
         assert_eq!(notes(&core).len(), 2);
+        Ok(())
+    }
+
+    fn owned(project: &str, kind: &str, data: Value) -> Event {
+        let mut event = draft(project, kind, data);
+        event.who.role = Role::Owner;
+        event
+    }
+
+    /// Records connections `a` and `b` on two logins and the project "p", built by "web", that lists both with `a`
+    /// primary.
+    fn listed(core: &mut Core) -> R {
+        for name in ["a", "b"] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "h".into(),
+                login: name.into(),
+                device: "d1".into(),
+            }))?;
+        }
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let card = ProjectCard {
+            number: 1,
+            name: "p".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let switched = owned("p", SWITCHED, json!({"system": "web"}));
+        core.record(registration_event(
+            &Registration { card, package },
+            switched.who.clone(),
+        )?)?;
+        core.record(switched)?;
+        let listing = json!({"connections": ["a", "b"], "primary": "a"});
+        core.record(owned("p", CONNECTIONS_SET, listing))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_listed_project_reads_its_own_connections() -> R {
+        // The rejected connection, then the readings under stop and under hand over.
+        for (rejected, stop, hand_over) in [("b", 40, 40), ("a", 100, 40)] {
+            let dir = Dir::new(&format!("listed-{rejected}"))?;
+            let mut core = dir.open()?;
+            listed(&mut core)?;
+            let data = json!({"connection": rejected, "kind": "five_hour", "status": "rejected",
+                "resets_at": 100_000_000_000_u64});
+            core.record(draft("p", "rate_limit", data))?;
+            assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, stop, "{rejected}");
+            let data = json!({"system": "web", "action": "hand_over"});
+            core.record(owned(KAPEL_WIDE, "system_usage_action_set", data))?;
+            assert_eq!(
+                usage_reading(&mut core, "p", Some(40))?.percent,
+                hand_over,
+                "{rejected}"
+            );
+        }
         Ok(())
     }
 }
