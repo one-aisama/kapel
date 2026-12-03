@@ -28,6 +28,9 @@ pub enum Query {
     ProjectMetrics {
         project: String,
     },
+    ProjectVersions {
+        project: String,
+    },
     Sessions,
     Processes,
     Devices,
@@ -67,6 +70,7 @@ mod tests {
             Query::ProjectInfo { project: project() },
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
+            Query::ProjectVersions { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,
