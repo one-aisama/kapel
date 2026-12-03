@@ -36,6 +36,8 @@ pub fn section(core: &Core, project: &str) -> MergeSection {
                     waiting.blocked = field("reason").and_then(Value::as_str).map(str::to_string);
                 }
             }
+            // A withdraw keeps the status; the unit is back only when it enters the queue again (R-134).
+            "queue_left" => queue.retain(|waiting| waiting.unit != unit),
             "merged" => merged.push(MergedUnit {
                 unit: unit.to_string(),
                 at_ms: rec.at_ms(),
@@ -94,7 +96,7 @@ mod tests {
             Some("U-2"),
             blocked("before it entered"),
         )?;
-        for unit in ["U-3", "U-2", "U-1"] {
+        for unit in ["U-3", "U-2", "U-7", "U-1"] {
             put(&mut core, "p", STATUS_KIND, Some(unit), queued.clone())?;
         }
         put(&mut core, "q", STATUS_KIND, Some("U-1"), queued.clone())?;
@@ -111,6 +113,7 @@ mod tests {
             json!({"data": {"status": "running"}}),
         )?;
         put(&mut core, "p", STATUS_KIND, Some("U-3"), queued)?;
+        put(&mut core, "p", "queue_left", Some("U-7"), json!({}))?;
         for (project, unit, commit) in [("p", "U-4", "c4"), ("q", "U-6", "c6"), ("p", "U-5", "c5")] {
             put(&mut core, project, "merged", Some(unit), json!({"commit": commit}))?;
         }
