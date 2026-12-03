@@ -547,6 +547,7 @@ name = "kapel"
 version = "0.1.0"
 dependencies = [
  "kapel-claude",
+ "kapel-code",
  "kapel-core",
  "kapel-device",
  "kapel-env",

@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 kapel-claude = { path = "../kapel-claude" }
+kapel-code = { path = "../kapel-code" }
 kapel-core = { path = "../kapel-core" }
 kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
