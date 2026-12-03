@@ -1,19 +1,65 @@
 //! A listed suite as gate steps, one per part within the limit of the settings (R-071).
 
-#![allow(dead_code, reason = "the gate of a listed suite calls this in a later unit")]
-
 use std::fs;
 use std::path::Path;
 
+use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
-use kapel_project::localproject::GateStep;
+use kapel_project::localproject::{GateStep, LocalProject};
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::parts::{Part, TestCost};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::settingslog::settings_from_events;
 
 use crate::runparts::parts_of;
 use crate::suitelist::test_names;
-use crate::suitetimes::{DURATIONS, estimate, read_times};
+use crate::suitetimes::{DURATIONS, estimate, fold_durations, read_times};
+
+/// The listed suites of a project and the settings that limit their parts; none by default.
+#[derive(Default)]
+pub(crate) struct Suites {
+    listed: Vec<GateStep>,
+    settings: Settings,
+}
+
+impl Suites {
+    pub(crate) fn of(project: &LocalProject, events: &[Recorded]) -> Self {
+        let listed = project.gate.iter().filter(|step| step.list.is_some());
+        Self {
+            listed: listed.cloned().collect(),
+            settings: settings_from_events(events, &project.name).unwrap_or_default(),
+        }
+    }
+
+    /// `steps` with each listed suite among them replaced by its parts, told in the clone `folder`.
+    pub(crate) fn expand(
+        &self,
+        steps: Vec<Step>,
+        folder: &Path,
+        units: &Path,
+        limiter: &Limiter,
+        sandbox: &Sandbox,
+    ) -> Vec<Step> {
+        let expanded = steps.into_iter().flat_map(|step| {
+            let same = |suite: &&GateStep| suite.name == step.name && suite.run == step.run;
+            match self.listed.iter().find(same) {
+                Some(suite) => part_steps(suite, folder, units, &self.settings, limiter, sandbox),
+                None => vec![step],
+            }
+        });
+        expanded.collect()
+    }
+
+    /// Keeps the times of the parts that ran in `folder`; a failure does not change the gate.
+    pub(crate) fn keep_times(&self, folder: &Path, units: &Path) {
+        if self.listed.is_empty() {
+            return;
+        }
+        if let Err(error) = fold_durations(folder, units) {
+            eprintln!("kapel: the times of the suite parts are not kept: {error}");
+        }
+    }
+}
 
 /// The steps that run the listed suite of `step` in the gate folder `folder`, split by the times
 /// kept in the units folder `units`. A suite that cannot be told gives one step that is never
@@ -53,13 +99,14 @@ fn parts(
     limiter: &Limiter,
     sandbox: &Sandbox,
 ) -> Result<Vec<Part>, String> {
-    let names = test_names(step, folder, limiter, sandbox)?;
+    let names = test_names(step, folder, limiter, sandbox);
     // Only the parts of this gate may feed the times: not what the commit or the list left here.
     let file = folder.join(DURATIONS);
     if fs::remove_file(&file).is_err() && file.symlink_metadata().is_ok() {
         return Err("the old durations file cannot be removed".to_owned());
     }
     let times = read_times(units)?;
+    let names = names?;
     let cost = |name: String| TestCost {
         est_secs: estimate(&times, &name),
         name,
@@ -87,7 +134,6 @@ mod tests {
     use kapel_runs::local::run_gate_report;
 
     use super::*;
-    use crate::suitetimes::fold_durations;
     use crate::testdir::TestDir;
 
     fn suite(list: &str) -> GateStep {

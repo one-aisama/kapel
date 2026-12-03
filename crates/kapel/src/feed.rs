@@ -39,6 +39,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::suite::Suites;
 use crate::systemsgate::steps_for;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
@@ -408,8 +409,10 @@ impl Feed for LocalFeed {
                 let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
-                let started = Some(started);
-                spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, started)
+                let (started, suites) = (Some(started), Suites::of(&parts.project, events));
+                spawn_gate_telling(
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites,
+                )
             },
         ));
         signals.extend(self.merges(core));
