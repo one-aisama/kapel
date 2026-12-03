@@ -11,12 +11,14 @@ use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_gaps};
 use crate::centerwithdraw::apply_center_withdraw;
 use crate::duplicate::{DuplicateError, mark};
+use crate::fixplan::with_fixes;
+use crate::itemoutcome::{self, ItemOutcomeError, OutcomeAsk};
 use crate::scripting::after_decision;
 use crate::status::record_move_in;
 use kapel_core::core::Core;
-use kapel_journal::Recorded;
+use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
-use kapel_plan::{MoveProof, PlanFile};
+use kapel_plan::{ItemOutcome, MoveProof, PlanFile};
 use serde_json::json;
 
 /// What the caller does after the center's answer.
@@ -89,8 +91,18 @@ pub fn handle_answer(
                 Err(ApplyError::Refused(reason.to_string()))
             }
             Decision::Compose { units } => none(apply_compose(core, project, session, plan, case, &units)),
-            Decision::Rework { note } => apply_rework(core, project, session, case, &note),
-            Decision::Withdraw { reason } => none(apply_center_withdraw(core, project, session, plan, case, &reason)),
+            Decision::Rework { note } => {
+                let outcome = (ItemOutcome::Continue, note.as_str());
+                with_outcome(core, project, session, plan, case, outcome, |core| {
+                    apply_rework(core, project, session, case, &note)
+                })
+            }
+            Decision::Withdraw { reason } => {
+                let outcome = (ItemOutcome::Withdraw, reason.as_str());
+                with_outcome(core, project, session, plan, case, outcome, |core| {
+                    none(apply_center_withdraw(core, project, session, plan, case, &reason))
+                })
+            }
             Decision::Duplicate { of, reason } => {
                 none(apply_duplicate(core, project, session, plan, case, &of, &reason))
             }
@@ -112,7 +124,12 @@ pub fn handle_answer(
                 about,
                 change,
             )),
-            Decision::Cut { reason, parts } => none(apply_cut(core, project, session, plan, case, &reason, &parts)),
+            Decision::Cut { reason, parts } => {
+                let outcome = (ItemOutcome::CutFiner, reason.as_str());
+                with_outcome(core, project, session, plan, case, outcome, |core| {
+                    none(apply_cut(core, project, session, plan, case, &reason, &parts))
+                })
+            }
             Decision::Answer { text } => none(apply_answer(core, project, session, case, &text)),
         });
     match applied {
@@ -143,6 +160,48 @@ pub fn handle_answer(
         }
         Err(ApplyError::Failed(reason) | ApplyError::Refused(reason)) => gave_up(core, &reason),
     }
+}
+
+/// Applies a decision and records the outcome of the item of the case's unit, in one batch (R-043, R-044).
+/// A withdraw is an outcome of the item only when it leaves no other unit of the item undropped.
+fn with_outcome(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    (outcome, reason): (ItemOutcome, &str),
+    apply: impl FnOnce(&mut Core) -> Result<Vec<Signal>, ApplyError>,
+) -> Result<Vec<Signal>, ApplyError> {
+    let unit = case.unit.as_str();
+    // Read before the decision, because a cut takes its unit out of the view.
+    let before = with_fixes(plan, core.events_after(0), project);
+    let item = before.units.iter().find(|u| u.id == unit).map(|u| u.item.as_str());
+    core.batch(|core| {
+        let signals = apply(core)?;
+        let view = with_fixes(plan, core.events_after(0), project);
+        let Some(item) = item.filter(|item| view.items.iter().any(|i| i.id == *item)) else {
+            return Ok(signals);
+        };
+        let state = State::from_events(core.events_after(0));
+        let open = |id: &str| state.status_in(project, id) != Some(UnitStatus::Dropped);
+        let mut others = view.units.iter().filter(|u| u.item == item && u.id != unit);
+        if outcome == ItemOutcome::Withdraw && others.any(|u| open(&u.id)) {
+            return Ok(signals);
+        }
+        let ask = OutcomeAsk {
+            item,
+            outcome,
+            reason,
+            new_title: None,
+        };
+        let recorded = itemoutcome::record(core, project, &view, &ask, Role::Center, session);
+        recorded.map_err(|e| match e {
+            ItemOutcomeError::Core(e) => ApplyError::from(e),
+            refusal => ApplyError::Refused(format!("the item outcome is refused: {refusal:?}")),
+        })?;
+        Ok(signals)
+    })
 }
 
 /// Records the rule the center proposes for the tool of a no-rule case, with the decision (R-006).
@@ -238,6 +297,37 @@ mod tests {
         let text = "DECISION: rework\n{\"note\": \"try again\"}";
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
         assert_eq!(got, Reply::Done(vec![Signal::Rework { unit: "U-1".into() }]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rework_and_the_withdraw_of_the_last_unit_record_the_item_outcome() -> R {
+        let items = "item=[{id='P',title='t',wave=1}]";
+        let second = "[[unit]]\nid='U-2'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let rework = "DECISION: rework\n{\"note\": \"why\"}";
+        let withdraw = "DECISION: withdraw\n{\"reason\": \"why\"}";
+        let runs = [
+            ("continue", rework, "", Some("continue")),
+            ("last", withdraw, "", Some("withdraw")),
+            ("one-of-two", withdraw, second, None),
+        ];
+        for (name, text, more, want) in runs {
+            let (_dir, mut core, _, case) = stuck(name, &[InList, Running, Stuck])?;
+            let plan = parse_plan(&format!("{items}\n{PLAN}{more}")).map_err(|e| format!("{e:?}"))?;
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+            assert!(matches!(got, Reply::Done(_)), "{name}: {got:?}");
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let found: Vec<_> = events.filter(|e| e.kind == "item_outcome").collect();
+            let outcomes: Vec<_> = found.iter().filter_map(|e| e.data.as_ref()).collect();
+            let record = |outcome| {
+                json!({"item": "P", "wave": 1, "outcome": outcome, "reason": "why",
+                "title": null, "old_title": "t"})
+            };
+            let want: Vec<_> = want.map(record).into_iter().collect();
+            assert_eq!(outcomes, want.iter().collect::<Vec<_>>(), "{name}");
+            let who = |e: &&kapel_journal::Event| (e.who.role, e.who.session.as_deref() == Some("s-1"));
+            assert!(found.iter().all(|e| who(e) == (Role::Center, true)), "{name}");
+        }
         Ok(())
     }
 
