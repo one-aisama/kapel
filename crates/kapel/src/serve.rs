@@ -16,10 +16,11 @@ pub use crate::localconfig::local_config_text;
 use crate::localconfig::local_pin;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
-use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
+use crate::remover::Remover;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -33,9 +34,10 @@ use kapel_project::card::ProjectKind;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -75,7 +77,7 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
 /// (R-060, R-063).
 pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -> Result<Driver, String> {
     if let Some(device) = device {
-        let name = load_project(&project)?.file.name;
+        let name = read_project(core, &project)?.0.file.name;
         let driver = crate::remoteserve::remote_driver(core, project, &device)?;
         let config = local_config_text(&|name| std::env::var(name).ok())?;
         return with_ssh_desk(core, driver, &name, &config, &device);
@@ -84,7 +86,7 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
     }
     let claude = "claude";
-    let file = load_project(&project)?.file;
+    let file = read_project(core, &project)?.0.file;
     let name = file.name;
     let config_text = local_config_text(&|name| std::env::var(name).ok())?;
     let check = check_local_device(claude, &name, &file.env_version, &config_text)?;
@@ -106,14 +108,17 @@ pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text:
     let alive = desk_alive(&driver);
     let fleet = crate::fleet::fleet(config_text, core.events_after(0), name)?;
     let packages = match driver.served() {
-        Some((_, folder)) if !fleet.is_empty() => Some(FleetPackages::new(&fleet, load_project(&folder)?.file)?),
+        Some((_, folder)) if !fleet.is_empty() => {
+            Some(FleetPackages::new(&fleet, read_project(core, &folder)?.0.file)?)
+        }
         _ => None,
     };
     with_device_desk(core, driver, name, config_text, alive, (Some("local"), packages))
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
-/// while the session device `device` is not in the pool (R-062).
+/// while the session device `device` is not in the pool or its package is not good (R-062, R-083). The package
+/// is checked off the turn, in place of the driver's own check (R-010, R-037).
 pub fn with_ssh_desk(
     core: &mut Core,
     driver: Driver,
@@ -122,13 +127,21 @@ pub fn with_ssh_desk(
     device: &str,
 ) -> Result<Driver, String> {
     let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
+    let mut session = crate::fleet::fleet(config_text, core.events_after(0), name)?;
+    session.retain(|id, _| id == device);
+    // Without its repository nothing would check the package once the driver's check is gone.
+    if session.is_empty() {
+        return Err(format!("device {device} is not connected for project {name}"));
+    }
+    let (_, folder) = driver.served().ok_or("the driver serves no project folder")?;
+    let packages = FleetPackages::new(&session, read_project(core, &folder)?.0.file)?;
     with_device_desk(
         core,
-        driver,
+        driver.without_env_check(),
         name,
         config_text,
         Box::new(SshAlive { devices }),
-        (Some(device), None),
+        (Some(device), Some(packages)),
     )
 }
 
@@ -183,13 +196,20 @@ pub fn build_with(
         config_text,
         claude,
     } = options;
+    let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
-        file,
+        mut file,
         plan,
         requirements,
         units,
-    } = load_project(&project)?;
+    } = files;
+    // Every project has a center: without its own setting it takes the executor's (R-014, R-018).
+    let center = file
+        .roles
+        .center
+        .get_or_insert_with(|| file.roles.executor.clone())
+        .clone();
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
@@ -206,33 +226,33 @@ pub fn build_with(
         let (list, why) = (&file.required_systems, "from .kapel/project.toml");
         change_list_setting(core, &mut settings, &name, LIST, list, "program", why, at_ms).map_err(named(LIST))?;
     }
-    record_plan_file(core, &name, &plan).map_err(named("the record of the plan's changes"))?;
+    // A rebuilt plan is the journal's own: against it there is nothing to record, and no removal.
+    if !rebuilt {
+        record_plan_file(core, &name, &plan).map_err(named("the record of the plan's changes"))?;
+    }
     record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
     let host = Arc::new(Host::new()?);
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
-    let desk = file.roles.center.is_some().then(|| {
-        let parts = CenterParts {
-            repo: repo.clone(),
-            units: units.clone(),
-            project: file.clone(),
-            plan: plan.clone(),
-            requirements: requirements.clone(),
-            claude: claude.clone(),
-            host: host.clone(),
-            pin: pin.clone(),
-        };
-        CenterDesk::new(parts, u32::try_from(stop).unwrap_or(99))
-    });
-    // The creation session of a new project is a center; without that role it takes the executor's setting.
-    let setting = file.roles.center.as_ref().unwrap_or(&file.roles.executor);
+    let desk_parts = CenterParts {
+        repo: repo.clone(),
+        units: units.clone(),
+        project: file.clone(),
+        plan: plan.clone(),
+        requirements: requirements.clone(),
+        claude: claude.clone(),
+        host: host.clone(),
+        pin: pin.clone(),
+    };
+    let desk = CenterDesk::new(desk_parts, u32::try_from(stop).unwrap_or(99));
+    // The creation session of a new project is a center.
     let creation = CreationParts {
         host: host.clone(),
         claude: claude.clone(),
-        model: setting.model.clone(),
-        effort: setting.effort,
+        model: center.model,
+        effort: center.effort,
         pin: pin.clone(),
     };
     let parts = HarnessParts {
@@ -250,17 +270,22 @@ pub fn build_with(
     let ids = loaded.rules.rules().iter().zip(&loaded.places);
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
-    let harness = LocalHarness::new(parts, next);
+    let read_limit = settings.get("read_limit_lines");
+    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
     let remote = remote.map(Arc::new);
     let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
     let env_check = match &remote {
         Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
         None => crate::envcheck::driver_check(units.clone(), file.clone())?,
     };
+    // The unit folders of every admitted ssh device are removed, a pinned one's too (R-015, R-063).
+    let mut admitted = crate::fleet::fleet(&config_text, core.events_after(0), &name)?;
     let fleet = match &remote {
         Some(_) => Default::default(),
-        None => crate::fleet::fleet(&config_text, core.events_after(0), &name)?,
+        None => admitted.clone(),
     };
+    admitted.extend(remote.iter().map(|r| (r.device.id.as_str().to_string(), r.clone())));
+    let remover = Remover::new(units.clone(), admitted);
     let mut feed = LocalFeed::new(FeedParts {
         repo,
         units,
@@ -270,10 +295,7 @@ pub fn build_with(
         limiter,
         assumed,
     });
-    feed = feed.with_rules(known);
-    if let Some(desk) = desk {
-        feed = feed.with_center(desk);
-    }
+    feed = feed.with_rules(known).with_center(desk);
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -292,9 +314,20 @@ pub fn build_with(
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
     }
-    let driver = driver.with_stops(stops).with_creation(creation);
+    let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
     let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
+}
+
+/// The files of the project folder; without its plan file the plan is rebuilt from the journal (R-031),
+/// and the flag says so.
+fn read_project(core: &Core, project: &Path) -> Result<(ProjectFiles, bool), String> {
+    let mut rebuilt = false;
+    let files = load_project_or(project, |name| {
+        rebuilt = true;
+        from_journal(core.events_after(0), name)
+    })?;
+    Ok((files, rebuilt))
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
@@ -319,6 +352,8 @@ fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
+    use kapel_model::UnitStatus;
+    use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -410,6 +445,53 @@ what = "w"
             "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
         core.record(kapel_wire::device::device_event("device_added", &id, card))?;
         assert!(build_driver(&mut core, options())?.places());
+        Ok(())
+    }
+
+    /// A stand-in claude: every message is answered with a rework decision.
+    const CENTER: &str = r#"#!/bin/sh
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    echo '{"type":"system","subtype":"init","session_id":"s","model":"model-a","capabilities":[]}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: rework\n{\"note\": \"again\"}"}'
+done
+"#;
+
+    #[test]
+    fn a_stuck_unit_of_a_project_without_a_center_role_is_answered_by_the_center() -> Outcome {
+        let (dir, repo) = sample("nocenter")?;
+        let claude = dir.0.join("claude");
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        assert!(sh.args(["-c", write, "sh", CENTER]).arg(&claude).status()?.success());
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: claude.to_string_lossy().into_owned(),
+        };
+        let mut driver = build_driver(&mut core, options)?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running, UnitStatus::Stuck] {
+            kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let has = |core: &Core, kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !has(&core, "stuck_analysis") && Instant::now() < deadline {
+            driver.turn(&mut core);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let events = core.events_after(0);
+        assert!(
+            has(&core, "center_called") && has(&core, "stuck_analysis"),
+            "{events:#?}"
+        );
+        assert!(!has(&core, "inbox_item_added"), "{events:#?}");
         Ok(())
     }
 

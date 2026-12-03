@@ -50,10 +50,11 @@ HOME="$here" PATH="$here:$PATH" exec sh -c "$last"
 "#;
 
 /// Builds the temp project, one ssh per device and a claude (also standing in for the sandbox programs) that
-/// reads its input and never answers. A child writes the scripts, so this process never holds them open.
+/// reads its input and never answers; in the folder of the unit it first marks that it is up. A child writes
+/// the scripts, so this process never holds them open.
 const SETUP: &str = r#"
 mkdir -p "$1/repo/.kapel" && printf '%s' "$4" > "$1/ssh-dev-a" && cp "$1/ssh-dev-a" "$1/ssh-dev-b" &&
-printf '#!/bin/sh\ncase $1 in --version) echo 2.1.0;; -V) echo socat version 1;; *) while read -r l; do :; done;; esac\n' > "$1/claude" &&
+printf '#!/bin/sh\ncase $1 in --version) echo 2.1.0;; -V) echo socat version 1;; *) case $PWD in */U-1) : > "$0.up";; esac; while read -r l; do :; done;; esac\n' > "$1/claude" &&
 chmod +x "$1/claude" "$1/ssh-dev-a" "$1/ssh-dev-b" && for p in bwrap socat cargo; do ln -s claude "$1/$p"; done &&
 cd "$1/repo" && printf '%s' "$2" > .kapel/project.toml && printf '%s' "$3" > plan.toml &&
 printf '### R-001 One\n- What: a thing\n' > reqs.md && git init -q -b main && git add -A &&
@@ -87,9 +88,9 @@ fn events(core: &Core) -> impl Iterator<Item = &Event> {
     core.events_after(0).iter().map(|r| r.event())
 }
 
-/// Turns the driver until `count` runs have started, at most for a minute; gives their devices.
+/// Turns the driver until `count` runs have started, at most for two minutes; gives their devices.
 fn turn_until_started(core: &mut Core, driver: &mut Driver, count: usize) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let started = events(core).filter(|e| e.kind == "run_started");
         let devices: Vec<String> = started.filter_map(|e| e.device.clone()).collect();
@@ -119,10 +120,11 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
     // The fleet of the driver is made from the devices connected before it is built.
     connect_device(&mut core, &config, "dev-a", "sample")?;
     connect_device(&mut core, &config, "dev-b", "sample")?;
+    // The silence limit leaves room for a probe that is slow on a loaded machine: a device that is up stays.
     let mut settings = Settings::default();
     for (name, secs) in [
         ("device_probe_secs", 1),
-        ("device_silent_secs", 3),
+        ("device_silent_secs", 15),
         ("device_load_secs", 1),
     ] {
         change_setting(&mut core, &mut settings, "sample", name, secs, "owner", "test", 1)?;
@@ -146,6 +148,12 @@ fn a_line_lost_with_its_device_is_retried_on_the_other_device() -> R {
     let lost = first.first().ok_or("no run started")?.clone();
     let other = if lost == "dev-a" { "dev-b" } else { "dev-a" };
     assert!(lost == "dev-a" || lost == "dev-b", "{lost}");
+    // The session is prepared off the turn: the device is cut only once the claude of the unit runs.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !dir.0.join("claude.up").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dir.0.join("claude.up").exists(), "the session did not start");
     std::fs::write(dir.0.join(format!("ssh-{lost}.down")), "")?;
     let devices = turn_until_started(&mut core, &mut driver, 2);
     assert_eq!(devices, [lost.as_str(), other]);

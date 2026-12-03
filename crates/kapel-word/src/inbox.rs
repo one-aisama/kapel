@@ -140,7 +140,7 @@ pub fn word_kind_for(kind: InboxKind) -> WordKind {
         InboxKind::SecurityPermission => WordKind::PermissionAnswer,
         InboxKind::PlanItemChange => WordKind::PlanItem,
         InboxKind::StackChoice => WordKind::Stack,
-        InboxKind::CenterQuestion => WordKind::CenterAnswer,
+        InboxKind::CenterQuestion | InboxKind::UsageThreshold => WordKind::CenterAnswer,
         InboxKind::DeviceNeeded => WordKind::DeviceAdmission,
     }
 }
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn nine_kinds_in_two_projects() -> Result<(), InboxError> {
+    fn ten_kinds_in_two_projects() -> Result<(), InboxError> {
         let mut inbox = Inbox::default();
         for project in ["p1", "p2"] {
             for kind in InboxKind::all() {
@@ -278,11 +278,11 @@ mod tests {
             }
         }
         let open = inbox.open_items();
-        assert_eq!((inbox.open_count(), open.len()), (18, 18));
-        assert_eq!(open.iter().filter(|i| i.project == "p1").count(), 9);
-        assert_eq!(inbox.header(), "Waiting for you: 18");
+        assert_eq!((inbox.open_count(), open.len()), (20, 20));
+        assert_eq!(open.iter().filter(|i| i.project == "p1").count(), 10);
+        assert_eq!(inbox.header(), "Waiting for you: 20");
         let second = inbox.by_project("p2");
-        assert_eq!(second.len(), 9);
+        assert_eq!(second.len(), 10);
         assert!(second.iter().all(|i| i.project == "p2"));
         assert!(inbox.by_project("none").is_empty());
         Ok(())
@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn word_kind_for_all_nine() {
+    fn word_kind_for_all_ten() {
         use WordKind::*;
         let expected = [
             View,
@@ -353,6 +353,7 @@ mod tests {
             CenterAnswer,
             DeviceAdmission,
             Version,
+            CenterAnswer,
         ];
         assert_eq!(InboxKind::all().map(word_kind_for), expected);
     }

@@ -218,7 +218,7 @@ mod tests {
         let mut sample = Sample::default();
         let effort = |s: &Sample| s.card_info("shop-bot").map(|i| i.links[0].effort.clone());
         assert_eq!(effort(&sample), Some("medium".to_owned()));
-        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-main"), Ok(()));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-3"), Ok(()));
         assert_eq!(effort(&sample), Some("high".to_owned()));
     }
 

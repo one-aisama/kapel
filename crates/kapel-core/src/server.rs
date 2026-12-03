@@ -6,6 +6,7 @@ use crate::core::Core;
 use crate::failures::core_stopped_cleanly;
 use crate::handler::{Answer, Session, answer_line, finish_lines, later_lines, pending_events};
 use crate::pages::{NoPages, Pages};
+use crate::peer::is_agent_client;
 use crate::protocol::PROTOCOL_VERSION;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
@@ -54,13 +55,18 @@ fn serve_client(
     stop: &AtomicBool,
 ) -> io::Result<()> {
     channel::admit(&mut stream, socket)?;
+    let agent = is_agent_client(&stream);
     // No receive timeout: on Windows a timed-out receive leaves the socket state indeterminate. The reader is a clone of
     // this socket and shares its mode: non-blocking for the reads, blocking for the writes.
     stream.set_nonblocking(true)?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
-    let (mut session, mut line) = (Session::default(), Vec::new());
+    let mut session = Session {
+        agent,
+        ..Session::default()
+    };
+    let mut line = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         // A partial line stays in `line` for the next round.
         let (complete, idle) = match reader.read_until(b'\n', &mut line) {

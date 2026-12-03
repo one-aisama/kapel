@@ -11,6 +11,14 @@ use crate::theme;
 /// Width of a limit bar in cells.
 const BAR: u16 = 24;
 
+/// Shown in place of a figure the source does not know.
+const ABSENT: &str = "—";
+
+/// A total as text, a dash for an absent one.
+fn total(figure: Option<u32>) -> String {
+    figure.map_or_else(|| ABSENT.to_owned(), |n| n.to_string())
+}
+
 /// One line per device with the folder of the project on it, the primary one marked.
 fn folder_rows(folders: &[Folder]) -> Vec<Row> {
     let mut rows = vec![head(t("card.head_folders"))];
@@ -37,8 +45,10 @@ fn link_rows(links: &[Link]) -> Vec<Row> {
     let names = names.each_ref().map(String::as_str);
     let mut rows = vec![blank(), head(t("card.head_links")), cols(&table, &names)];
     rows.extend(links.iter().map(|link| {
-        let used = cs(bar(link.limit_percent, 100, BAR.into()), theme::dim());
-        let percent = cs(format!("{}%", link.limit_percent), theme::bright());
+        let filled = link.limit_percent.map(|p| bar(p, 100, BAR.into()));
+        let used = cs(filled.unwrap_or_default(), theme::dim());
+        let figure = link.limit_percent.map(|p| format!("{p}%"));
+        let percent = cs(figure.unwrap_or_else(|| ABSENT.to_owned()), theme::bright());
         info(vec![c(&link.label), c(&link.model), used, percent]).t(&table)
     }));
     rows
@@ -60,8 +70,8 @@ fn info_rows(card: &CardInfo) -> Vec<Row> {
     rows.extend(token_rows(&card.tokens));
     rows.extend([blank(), head(t("card.head_totals"))]);
     rows.push(kv(&t("card.project_system"), &card.system));
-    rows.push(kv(&t("card.sessions_total"), card.sessions_total.to_string()));
-    rows.push(kv(&t("card.jobs_total"), card.jobs_total.to_string()));
+    rows.push(kv(&t("card.sessions_total"), total(card.sessions_total)));
+    rows.push(kv(&t("card.jobs_total"), total(card.jobs_total)));
     rows
 }
 
@@ -101,7 +111,7 @@ mod tests {
             assert_eq!(app.source.set_project_system("shop-bot", system), Ok(()));
             let card = app.source.card_info("shop-bot");
             let totals = card.map(|i| (i.sessions_total, i.jobs_total));
-            assert_eq!(totals, Some((12, 40)));
+            assert_eq!(totals, Some((Some(12), Some(40))));
             let expected = [
                 t("card.head_totals"),
                 format!("{} {system}", t("card.project_system")),
@@ -116,6 +126,25 @@ mod tests {
     }
 
     #[test]
+    fn an_absent_figure_is_a_dash_without_a_bar() {
+        let card = sample_app().source.card_info("shop-bot").map(|mut card| {
+            card.links.truncate(1);
+            card.links[0].limit_percent = None;
+            (card.sessions_total, card.jobs_total) = (None, None);
+            card
+        });
+        let rows = card.map(|card| info_rows(&card)).unwrap_or_default();
+        let lines: Vec<_> = rows.iter().map(row_text).collect();
+        for expected in [
+            "Claude Code · account 3 opus  —".to_owned(),
+            format!("{} —", t("card.sessions_total")),
+            format!("{} —", t("card.jobs_total")),
+        ] {
+            assert!(lines.contains(&expected), "{expected}: {lines:?}");
+        }
+    }
+
+    #[test]
     fn info_names_folders_repository_and_connections() {
         let mut app = sample_app();
         app.project_page("shop-bot", 4);
@@ -125,8 +154,8 @@ mod tests {
             format!("{primary} /work/shop-bot"),
             "laptop-windows C:/work/shop-bot".to_owned(),
             format!("{} git@repo.example:team/shop-bot.git", t("card.repository_address")),
-            format!("Claude Code · main opus {} 42%", bar(42, 100, BAR.into())),
-            format!("Claude Code · spare opus {} 100%", bar(100, 100, BAR.into())),
+            format!("Claude Code · account 3 opus {} 42%", bar(42, 100, BAR.into())),
+            format!("Claude Code · account 1 opus {} 100%", bar(100, 100, BAR.into())),
             format!("{} Standard build", t("card.project_system")),
         ] {
             assert!(lines.contains(&expected), "{expected}: {lines:?}");

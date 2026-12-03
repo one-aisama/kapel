@@ -31,13 +31,16 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 "#;
 
 /// The role comes from the --model argument; the first executor session ends without a commit,
-/// the center says rework with a note, and the second executor session sees the note and commits.
+/// the sub-center of the item escalates the stuck unit, the center says rework with a note, and the second
+/// executor session sees the note and commits.
 const CLAUDE: &str = r#"#!/bin/sh
 model="$*"
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    case "$line" in *'You are a sub-center'*) sub=1 ;; esac
     case "$model" in
-        *c1*) answer='DECISION: rework\n{\"note\": \"commit the work\"}' ;;
+        *c1*) answer='DECISION: rework\n{\"note\": \"commit the work\"}'
+            [ -z "$sub" ] || answer='left to the center' ;;
         *)
             case "$line" in
                 *VERDICT*) answer='VERDICT: pass\nfine' ;;
@@ -151,12 +154,9 @@ fn a_stuck_unit_is_answered_by_the_center() -> R {
         decision.and_then(|e| e.data.as_ref()).map(|d| &d["outcome"]),
         Some(&"rework".into())
     );
+    // The sessions of the center desk: sub-centers have the role "center" too (R-016).
     let centers = events.iter().filter(|e| e.kind == "session_created");
-    assert_eq!(
-        centers
-            .filter(|e| e.data.as_ref().is_some_and(|d| d["role"] == "center"))
-            .count(),
-        1
-    );
+    let called = centers.filter(|e| e.who.session.as_ref().is_some_and(|s| s.starts_with("center-")));
+    assert_eq!(called.count(), 1);
     Ok(())
 }

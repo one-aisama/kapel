@@ -4,7 +4,9 @@ use crate::codec::{decode_request, encode_line};
 use crate::core::{Core, CoreError};
 use crate::pages::{ActLater, Finish, Later, NoPages, Pages, Refusal};
 use crate::protocol::{ErrorCode, PROTOCOL_VERSION, Request, Response};
-use kapel_journal::Secrets;
+use kapel_journal::{Event, KAPEL_WIDE, Secrets, Who};
+use kapel_model::Role;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// Per-connection state.
@@ -15,6 +17,8 @@ pub struct Session {
     pub cursor: Option<u64>,
     /// Set once the `stop` command of this connection was recorded: the server stops after its ack.
     pub stop_requested: bool,
+    /// The client is an agent process: its commands and owner actions are refused (R-021).
+    pub agent: bool,
 }
 
 fn error(code: ErrorCode, message: &str) -> Vec<Response> {
@@ -37,6 +41,36 @@ fn acted(result: Result<kapel_link::Done, Refusal>) -> Vec<Response> {
 
 fn paged(result: Result<kapel_link::Page, Refusal>) -> Vec<Response> {
     result.map_or_else(refusal, |page| vec![Response::Page { page: Box::new(page) }])
+}
+
+/// Refuses an owner action or command of an agent process and records only its kind (R-021).
+fn refused_agent(core: &mut Core, kind: &str) -> Vec<Response> {
+    let who = Who {
+        role: Role::Program,
+        session: None,
+        env: None,
+        model: None,
+    };
+    // A command name is the client's text: no more of it than a real name can hold is recorded.
+    let kind: String = kind.chars().take(64).collect();
+    let event = Event {
+        seq: 0,
+        kind: "owner_action_refused".to_string(),
+        project: KAPEL_WIDE.to_string(),
+        who,
+        unit: None,
+        attempt: None,
+        run: None,
+        device: None,
+        commit: None,
+        package_version: None,
+        outcome: None,
+        cause: None,
+        data: Some(json!({"request": kind})),
+    };
+    // A failed write closes the gate signal, which `state` shows; the request is refused either way.
+    drop(core.record(event));
+    error(ErrorCode::Refused, "owner actions come only from the owner's interface")
 }
 
 /// Answers one request of a core that serves no pages.
@@ -67,6 +101,12 @@ pub fn handle_with(core: &mut Core, session: &mut Session, request: Request, pag
             let last = core.events_after(0).last().map_or(0, |r| r.event().seq);
             session.cursor = Some(from_seq.unwrap_or(last));
             pending_events(core, session)
+        }
+        Request::Command { command, .. } if session.agent => refused_agent(core, &command),
+        Request::Act { action } if session.agent => {
+            // The serde tag of an action is its name.
+            let value = serde_json::to_value(&action).unwrap_or_default();
+            refused_agent(core, value.get("action").and_then(Value::as_str).unwrap_or_default())
         }
         Request::Command { command, args } => match core.record_owner_command(&command, &args) {
             Ok(rec) => {
@@ -150,13 +190,13 @@ pub enum Answer {
 }
 
 /// The slow answer to a line, if `pages` gives one for its request.
-fn slow_answer(core: &mut Core, line: &str, pages: &mut dyn Pages) -> Option<Answer> {
+fn slow_answer(core: &mut Core, agent: bool, line: &str, pages: &mut dyn Pages) -> Option<Answer> {
     match decode_request(line).ok()? {
         Request::Page { query } => pages.page_later(core, &query).map(|later| {
             let secrets = core.secrets();
             Answer::Later(PageLater { later, secrets })
         }),
-        Request::Act { action } => pages.act_later(core, &action).map(Answer::ActLater),
+        Request::Act { action } if !agent => pages.act_later(core, &action).map(Answer::ActLater),
         _ => None,
     }
 }
@@ -164,7 +204,7 @@ fn slow_answer(core: &mut Core, line: &str, pages: &mut dyn Pages) -> Option<Ans
 /// Like `respond_line_with`, but a greeted request for which `pages` gives a slow part is not run here.
 pub fn answer_line(core: &mut Core, session: &mut Session, line: &str, pages: &mut dyn Pages) -> Answer {
     if session.greeted
-        && let Some(slow) = slow_answer(core, line, pages)
+        && let Some(slow) = slow_answer(core, session.agent, line, pages)
     {
         return slow;
     }
@@ -185,8 +225,6 @@ pub fn finish_lines(core: &mut Core, finish: Finish) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::core::TmpDir;
-    use kapel_journal::Event;
-    use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -446,6 +484,93 @@ mod tests {
             assert!(out[0].contains("dir-secret:api_key"), "{out:?}");
             assert!(!out[0].contains("s3cr3t-value"), "{out:?}");
         }
+        Ok(())
+    }
+
+    /// Does every action at once, or as a slow action; counts the calls of both.
+    struct Acting {
+        slow: bool,
+        calls: u32,
+    }
+
+    impl Pages for Acting {
+        fn page(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Result<kapel_link::Page, Refusal> {
+            leaky_page()
+        }
+
+        fn act(&mut self, _core: &mut Core, _action: &kapel_link::Action) -> Result<kapel_link::Done, Refusal> {
+            self.calls += 1;
+            Ok(kapel_link::Done { seq: Some(7) })
+        }
+
+        fn act_later(&mut self, _core: &mut Core, _action: &kapel_link::Action) -> Option<ActLater> {
+            if !self.slow {
+                return None;
+            }
+            self.calls += 1;
+            Some(Box::new(|| {
+                Box::new(|_: &mut Core| Ok(kapel_link::Done { seq: Some(8) }))
+            }))
+        }
+    }
+
+    /// Sends a command, an action and a slow action; returns the reply lines and the calls of the hook.
+    fn owner_requests(core: &mut Core, agent: bool) -> Result<(Vec<String>, u32), Box<dyn std::error::Error>> {
+        let mut s = Session {
+            greeted: true,
+            agent,
+            ..Session::default()
+        };
+        let action = kapel_link::Action::ArchiveProject { project: "p".into() };
+        let act = encode_line(&Request::Act { action })?;
+        let (mut out, mut calls) = (Vec::new(), 0);
+        for (line, slow) in [(STOP, false), (act.as_str(), false), (act.as_str(), true)] {
+            let mut pages = Acting { slow, calls: 0 };
+            out.extend(match answer_line(core, &mut s, line, &mut pages) {
+                Answer::Now(lines) => lines,
+                Answer::ActLater(later) => finish_lines(core, later()),
+                Answer::Later(_) => return Err("a page answer".into()),
+            });
+            calls += pages.calls;
+        }
+        assert_eq!(s.stop_requested, !agent);
+        Ok((out, calls))
+    }
+
+    #[test]
+    fn owner_requests_of_an_agent_are_refused_and_only_the_refusals_recorded() -> R {
+        let (mut core, _dir) = core_with_units("agent")?;
+        let (out, calls) = owner_requests(&mut core, true)?;
+        let refused = encoded(&error(
+            ErrorCode::Refused,
+            "owner actions come only from the owner's interface",
+        ));
+        assert_eq!((out, calls), (std::iter::repeat_n(refused, 3).flatten().collect(), 0));
+        let recorded: Vec<_> = core
+            .events_after(2)
+            .iter()
+            .map(|r| (r.event().kind.clone(), r.event().who.role, r.event().data.clone()))
+            .collect();
+        let expected = ["stop", "archive_project", "archive_project"].map(|name| {
+            let data = Some(json!({"request": name}));
+            ("owner_action_refused".to_string(), Role::Program, data)
+        });
+        assert_eq!(recorded, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn owner_requests_of_a_client_that_is_no_agent_are_carried_out() -> R {
+        let (mut core, _dir) = core_with_units("noagent")?;
+        let (out, calls) = owner_requests(&mut core, false)?;
+        let expected = [
+            Response::Ack { seq: 3 },
+            Response::Done { seq: Some(7) },
+            Response::Done { seq: Some(8) },
+        ];
+        assert_eq!((out, calls), (encoded(&expected), 2));
+        let kinds: Vec<_> = core.events_after(2).iter().map(|r| r.event().kind.clone()).collect();
+        assert_eq!(kinds, ["owner_command"]);
         Ok(())
     }
 

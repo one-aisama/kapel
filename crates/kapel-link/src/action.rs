@@ -112,6 +112,13 @@ pub enum Action {
         key: String,
         value: String,
     },
+    /// Changes a numeric setting of a project; the change stays in its history (R-106).
+    SetLimit {
+        project: String,
+        name: String,
+        value: u64,
+        why: String,
+    },
     AnswerStep {
         project: String,
         step: String,
@@ -141,6 +148,12 @@ pub enum Action {
         kind: String,
         target: String,
         reply: Reply,
+    },
+    /// The owner withdraws a unit of a project, with the reason (R-047, R-021).
+    WithdrawUnit {
+        project: String,
+        unit: String,
+        reason: String,
     },
 }
 
@@ -224,6 +237,12 @@ mod tests {
             },
             Action::CreateFolder { device: s(), path: s() },
             Action::SetSetting { key: s(), value: s() },
+            Action::SetLimit {
+                project: s(),
+                name: s(),
+                value: 3,
+                why: s(),
+            },
             Action::AnswerStep {
                 project: s(),
                 step: s(),
@@ -249,6 +268,11 @@ mod tests {
                 kind: s(),
                 target: s(),
                 reply: Reply::No { reason: s() },
+            },
+            Action::WithdrawUnit {
+                project: s(),
+                unit: s(),
+                reason: s(),
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {

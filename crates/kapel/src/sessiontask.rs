@@ -5,8 +5,8 @@ use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
 use kapel_link::Ask;
 use kapel_sessions::{
-    DeviceCaps, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck, answer_open,
-    check_start,
+    DeviceCaps, Note, Notes, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck,
+    answer_open, check_start,
 };
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,6 +59,8 @@ pub struct Launching {
     pub rule: Rule,
     pub prompt: String,
     pub pin: Option<Pin>,
+    /// What the rule wants journaled; the session task drains it.
+    pub notes: Notes,
 }
 
 /// What a session showed: a stream line, or its end with the error text, if any.
@@ -71,6 +73,10 @@ pub enum Seen {
     Rejected(RejectReason),
     /// The session's rule panicked; the request was denied (R-096, R-117).
     GuardCrashed(String),
+    /// The session's rule denied the request of the line just shown, for this reason (R-105).
+    Denied(String),
+    /// The session's rule noted this for the journal (R-006, R-015).
+    Note(Note),
     Closed(Option<String>),
 }
 
@@ -100,13 +106,19 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
 }
 
 /// `rule`, with `answered` telling whether it answered the last request it was asked about.
-/// A rule that panics denies the request and reports why on `crashed`.
-fn watched(mut rule: Rule, answered: Arc<AtomicBool>, crashed: mpsc::Sender<String>) -> Rule {
+/// A denial of the rule is reported on `reports`. A rule that panics denies the request and
+/// reports its crash there instead.
+fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen>) -> Rule {
     Box::new(move |request| {
-        let answer = catch_unwind(AssertUnwindSafe(|| rule(request))).unwrap_or_else(|panic| {
+        let ruled = catch_unwind(AssertUnwindSafe(|| rule(request)));
+        if let Ok(Some(Answer::Deny(reason) | Answer::HookDeny(reason))) = &ruled {
+            drop(reports.send(Seen::Denied(reason.clone())));
+        }
+        let answer = ruled.unwrap_or_else(|panic| {
             let why = panic.downcast_ref::<&str>().map(|s| s.to_string());
             let why = why.or_else(|| panic.downcast_ref::<String>().cloned());
-            drop(crashed.send(why.unwrap_or_else(|| "the guard panicked".into())));
+            let why = why.unwrap_or_else(|| "the guard panicked".into());
+            drop(reports.send(Seen::GuardCrashed(why)));
             let reason = "the write guard crashed".to_string();
             Some(match request {
                 Incoming::HookCallback { .. } => Answer::HookDeny(reason),
@@ -162,10 +174,10 @@ pub(crate) async fn run(
     seen: mpsc::Sender<HostEvent>,
     asked: Asked,
 ) {
-    let (tag, pin) = (l.tag.clone(), l.pin.clone());
+    let (tag, pin, notes) = (l.tag.clone(), l.pin.clone(), l.notes.clone());
     let answered = Arc::new(AtomicBool::new(false));
-    let (crashes, crashed) = mpsc::channel();
-    l.rule = watched(l.rule, answered.clone(), crashes);
+    let (reports, reported) = mpsc::channel();
+    l.rule = watched(l.rule, answered.clone(), reports);
     let mut open = OpenRequests::default();
     let mut session = match start(l).await {
         Ok(session) => session,
@@ -176,6 +188,7 @@ pub(crate) async fn run(
         let tag = tag.clone();
         drop(seen.send(HostEvent { tag, seen: what }));
     };
+    let drain = || notes.take().into_iter().for_each(|note| emit(Seen::Note(note)));
     let error = loop {
         // A command cancels `next()`. `Send` is only sent between turns (after a result line),
         // when `next()` is not in the middle of answering a request. `Answer` comes within a turn,
@@ -210,6 +223,8 @@ pub(crate) async fn run(
                         open.hold(&tag.record.number, &line);
                         publish(&asked, &tag.record.number, &open);
                     }
+                    // `next()` has run the rule: its notes go out before the line is acted on.
+                    drain();
                     emit(Seen::Line(line));
                     if ruled {
                         emit(Seen::Answered);
@@ -224,12 +239,14 @@ pub(crate) async fn run(
                 None => break None,
             },
         }
-        for why in crashed.try_iter() {
-            emit(Seen::GuardCrashed(why));
+        for what in reported.try_iter() {
+            emit(what);
         }
     };
     open.forget(&tag.record.number);
     publish(&asked, &tag.record.number, &open);
+    // A rule may have run in a `next()` that gave no line.
+    drain();
     // The process may have exited already; there is nothing to do about a failed kill.
     drop(session.close().await);
     emit(Seen::Closed(error));
@@ -275,6 +292,7 @@ pub(crate) mod tests {
             rule: Box::new(|_| None),
             prompt: "go".into(),
             pin: None,
+            notes: Notes::default(),
         })
     }
 
@@ -387,11 +405,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_panicking_rule_denies_the_request_and_reports_the_crash() {
-        let (crashes, crashed) = mpsc::channel();
+        let (reports, reported) = mpsc::channel();
         let mut rule = watched(
             Box::new(|_| panic!("broken")),
             Arc::new(AtomicBool::new(false)),
-            crashes,
+            reports,
         );
         let hook = Incoming::HookCallback {
             request_id: "r".into(),
@@ -405,7 +423,10 @@ pub(crate) mod tests {
         };
         assert!(matches!(rule(&hook), Some(Answer::HookDeny(_))));
         assert!(matches!(rule(&tool), Some(Answer::Deny(_))));
-        assert_eq!(crashed.try_iter().collect::<Vec<_>>(), ["broken", "broken"]);
+        let seen: Vec<Seen> = reported.try_iter().collect();
+        assert!(
+            matches!(seen.as_slice(), [Seen::GuardCrashed(a), Seen::GuardCrashed(b)] if a == "broken" && b == "broken")
+        );
     }
 
     #[test]

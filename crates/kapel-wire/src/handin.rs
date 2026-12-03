@@ -3,15 +3,16 @@
 use crate::buildloop::{LoopError, StepOutcome, refuse_archived};
 use crate::linestart::{Executor, Rejected};
 use crate::pick::LoopContext;
-use crate::session::record_created;
+use crate::session::record_created_for;
 use kapel_core::core::Core;
 use kapel_journal::{Recorded, State};
+use kapel_model::Role;
 use kapel_sessions::{Registry, hand_in};
 use std::collections::HashMap;
 
 /// Records the answer to a hand-in; an accepted one asks the executor for a reviewer.
 /// A commit this session already handed in for the unit is refused.
-/// A session that is unknown, of another project or given no unit records nothing, as does an archived project (R-134).
+/// A session that is unknown, a reviewer, of another project or given no unit records nothing, as does an archived project (R-134).
 pub(crate) fn accept_hand_in(
     core: &mut Core,
     ctx: &LoopContext,
@@ -24,7 +25,9 @@ pub(crate) fn accept_hand_in(
     let events = core.events_after(0);
     let unknown = || LoopError::UnknownSession(session.to_string());
     let registry = Registry::from_events(events);
-    let entry = registry.get(session).filter(|e| e.project == ctx.project);
+    let entry = registry
+        .get(session)
+        .filter(|e| e.project == ctx.project && e.record.role != Role::Reviewer);
     let entry = entry.ok_or_else(unknown)?;
     let created = events.iter().map(Recorded::event).find(|e| {
         let number = e.data.as_ref().and_then(|d| d.get("number"));
@@ -62,6 +65,7 @@ pub(crate) fn accept_hand_in(
     }
     let mut event = answer.event.into_event(core.next_seq()?);
     event.unit = Some(unit.clone());
+    event.commit = refused.is_none().then(|| commit.clone());
     core.append(event)?;
     if let Some(reason) = refused {
         return Ok(vec![StepOutcome::ResultRefused { unit, reason }]);
@@ -74,7 +78,7 @@ pub(crate) fn accept_hand_in(
     match review {
         None => {}
         Some(Ok(record)) => {
-            record_created(core, &record, ctx.project)?;
+            record_created_for(core, &record, ctx.project, &unit)?;
             let session = record.number;
             outcomes.push(StepOutcome::ReviewStarted { unit, session });
         }
@@ -100,7 +104,7 @@ mod tests {
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_metrics::settings::Settings;
-    use kapel_model::{Role, UnitStatus};
+    use kapel_model::UnitStatus;
     use kapel_plan::MoveProof;
     use kapel_plan::{UsageReading, parse_plan};
     use kapel_sessions::SessionRecord;
@@ -117,6 +121,7 @@ mod tests {
     struct Counting {
         folder: String,
         reviews: usize,
+        reviewer: Option<SessionRecord>,
     }
 
     impl Executor for Counting {
@@ -128,7 +133,7 @@ mod tests {
 
         fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
             self.reviews += 1;
-            None
+            self.reviewer.take().map(Ok)
         }
     }
 
@@ -162,6 +167,7 @@ mod tests {
         let mut executor = Counting {
             folder: dir.to_string_lossy().into_owned(),
             reviews: 0,
+            reviewer: None,
         };
         send_to(&mut core, &mut executor, Signal::Next)?;
         let signal = |commit: &str| Signal::HandedIn {
@@ -215,8 +221,39 @@ mod tests {
         };
         assert_eq!(send(&mut core, signal)?, [accepted]);
         let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
-        let recorded: Vec<_> = recorded.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
-        assert_eq!(recorded, [("result_handed_in", Some("U-1"))]);
+        let recorded: Vec<_> = recorded
+            .map(|e| (e.kind.as_str(), e.unit.as_deref(), e.commit.as_deref()))
+            .collect();
+        assert_eq!(recorded, [("result_handed_in", Some("U-1"), Some("c1"))]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_reviewer_is_recorded_for_the_unit_and_cannot_hand_it_in() -> R {
+        let dir = TestDir::new("handin", "reviewer")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        send(&mut core, Signal::Next)?;
+        let mut reviewer = StandIn(None).start("U-1")?.session;
+        reviewer.number = "S-2".into();
+        reviewer.role = Role::Reviewer;
+        let mut executor = Counting {
+            folder: dir.to_string_lossy().into_owned(),
+            reviews: 0,
+            reviewer: Some(reviewer),
+        };
+        let signal = |session: &str| Signal::HandedIn {
+            session: session.into(),
+            unit: "U-1".into(),
+            commit: "c1".into(),
+        };
+        send_to(&mut core, &mut executor, signal("S-1"))?;
+        let last = core.events_after(0).last().map(Recorded::event);
+        let last = last.map(|e| (e.kind.as_str(), e.who.role, e.unit.as_deref()));
+        assert_eq!(last, Some(("session_created", Role::Reviewer, Some("U-1"))));
+        let before = core.events_after(0).len();
+        let error = Err("UnknownSession(\"S-2\")".to_string());
+        assert_eq!(send(&mut core, signal("S-2")), error);
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
@@ -237,8 +274,10 @@ mod tests {
         };
         assert_eq!(send(&mut core, signal)?, [refused]);
         let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
-        let recorded: Vec<_> = recorded.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
-        assert_eq!(recorded, [("result_refused", Some("U-2"))]);
+        let recorded: Vec<_> = recorded
+            .map(|e| (e.kind.as_str(), e.unit.as_deref(), e.commit.as_deref()))
+            .collect();
+        assert_eq!(recorded, [("result_refused", Some("U-2"), None)]);
         Ok(())
     }
 
