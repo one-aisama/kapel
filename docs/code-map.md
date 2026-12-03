@@ -445,6 +445,7 @@
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
 | `crates/kapel-wire/src/planintake.rs` | Plan intake: an item without a known parent is rejected with a record (R-032). |
 | `crates/kapel-wire/src/planjournal.rs` | Changes of the plan file recorded in the journal as program events (R-098). |
+| `crates/kapel-wire/src/planrebuild.rs` | The plan file rebuilt from the journal's records of its changes (R-031). |
 | `crates/kapel-wire/src/planview.rs` | The plan the served loop builds from: the journal's cuts, then the intake of the plan's items (R-031, R-032). |
 | `crates/kapel-wire/src/projectlife.rs` | A project's switch of system, archive and return, recorded in the journal (R-134, R-135, R-099). |
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
