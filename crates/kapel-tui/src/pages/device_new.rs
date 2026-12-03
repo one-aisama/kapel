@@ -1,7 +1,8 @@
-//! The state of the new device form.
+//! The new device form and the check of the device it describes (R-125).
 
 use crate::app::App;
-use crate::draw::rows::{c, cs, item, text};
+use crate::data::devices::{DeviceCheck, DeviceDraft};
+use crate::draw::rows::{Row, blank, c, cs, head, item, kv, kv_styled, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
 use crate::text::t;
@@ -18,6 +19,8 @@ const LABELS: [&str; 5] = [
 ];
 /// The position of the address, which has a hint line under it.
 const ADDRESS: usize = 1;
+/// The position of the check row, after the fields.
+const CHECK: usize = LABELS.len();
 /// The position of the SSH key, which starts with the default path.
 const KEY: usize = 3;
 const KEY_DEFAULT: &str = "~/.ssh/id_ed25519";
@@ -27,6 +30,8 @@ const KEY_DEFAULT: &str = "~/.ssh/id_ed25519";
 pub struct DeviceForm {
     /// Empty until the first edit: every field then still has its initial text.
     pub fields: Vec<String>,
+    /// What the check found; any edit of a field drops it.
+    pub checked: Option<DeviceCheck>,
 }
 
 impl DeviceForm {
@@ -38,11 +43,46 @@ impl DeviceForm {
 
     /// The field at this position, to be changed.
     fn edit(&mut self, at: usize) -> Option<&mut String> {
+        self.checked = None;
         if self.fields.len() < LABELS.len() {
             self.fields = (0..LABELS.len()).map(|i| self.value(i).to_owned()).collect();
         }
         self.fields.get_mut(at)
     }
+
+    /// What is entered, as the source takes it.
+    fn draft(&self) -> DeviceDraft {
+        let own = |at| self.value(at).to_owned();
+        DeviceDraft {
+            name: own(0),
+            address: own(ADDRESS),
+            user: own(2),
+            key: own(KEY),
+            work_folder: own(4),
+        }
+    }
+}
+
+/// What the check found: the device, then every needed program with its mark.
+fn found_rows(check: &DeviceCheck) -> Vec<Row> {
+    let mut rows = vec![
+        head(t("connect.head_checked")),
+        kv(&t("connect.device_os"), &check.os),
+        kv(&t("connect.device_memory"), &check.memory),
+        kv(&t("connect.device_processor"), &check.processor),
+        blank(),
+        head(t("connect.device_programs")),
+    ];
+    rows.extend(check.programs.iter().map(|(name, found)| {
+        let (mark, style) = if *found {
+            ("✓", theme::bright())
+        } else {
+            ("✗", theme::dim())
+        };
+        kv_styled(name, mark, style)
+    }));
+    rows.push(text(t("connect.check_missing_hint")));
+    rows
 }
 
 /// The page.
@@ -63,20 +103,50 @@ impl PageImpl for DeviceNew {
                 rows.push(text(t("connect.new_address_hint")));
             }
         }
-        View {
-            rows,
-            hints: hints(&[
+        rows.push(blank());
+        rows.push(item(vec![cs(t("connect.check"), theme::bold())]));
+        rows.push(blank());
+        match &app.pages.device_form.checked {
+            Some(check) => rows.extend(found_rows(check)),
+            None => rows.push(text(t("connect.check_hint"))),
+        }
+        let hints = if win.sel < CHECK {
+            hints(&[
                 ("↑↓", &t("connect.hint_field")),
                 (&t("connect.key_text"), &t("connect.hint_input")),
                 ("Enter", &t("connect.hint_next")),
                 ("Esc", &t("connect.hint_back")),
-            ]),
+            ])
+        } else {
+            hints(&[
+                ("↑↓", &t("connect.hint_select")),
+                ("Enter", &t("connect.hint_run")),
+                ("Esc", &t("connect.hint_back")),
+            ])
+        };
+        View {
+            rows,
+            hints,
             ..View::default()
         }
     }
 
+    fn enter(&self, app: &mut App, win: &Win) {
+        if win.sel != CHECK {
+            return;
+        }
+        let found = app.source.check_device(&app.pages.device_form.draft());
+        if found.is_err() {
+            app.say(t("connect.check_refused"));
+        }
+        app.pages.device_form.checked = found.ok();
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let at = win.sel;
+        if at >= CHECK {
+            return false;
+        }
         match key.code {
             KeyCode::Char(ch) => {
                 if let Some(field) = app.pages.device_form.edit(at) {
@@ -90,16 +160,13 @@ impl PageImpl for DeviceNew {
             }
             KeyCode::Enter => {
                 if let Some(w) = app.win_mut() {
-                    w.sel = (at + 1).min(LABELS.len() - 1);
+                    w.sel = at + 1;
                 }
             }
             _ => return false,
         }
         true
     }
-
-    /// A click only selects the field.
-    fn row_click(&self, _app: &mut App, _win: &Win, _row: usize) {}
 }
 
 #[cfg(test)]
@@ -137,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_moves_on_and_stays_on_the_last_field() {
+    fn enter_moves_on_down_to_the_check_row() {
         let mut app = form();
         for text in ["box", "box.local", "builder"] {
             typed(&mut app, text);
@@ -147,7 +214,7 @@ mod tests {
         typed(&mut app, "~/work");
         press(&mut app, &[KeyCode::Enter]);
         assert_eq!(values(&app), ["box", "box.local", "builder", KEY_DEFAULT, "~/work"]);
-        assert_eq!(app.win().map(|w| (&w.page, w.sel)), Some((&Page::DeviceNew, 4)));
+        assert_eq!(app.win().map(|w| (&w.page, w.sel)), Some((&Page::DeviceNew, CHECK)));
     }
 
     #[test]
@@ -157,5 +224,30 @@ mod tests {
         assert!(click(&mut app, Hit::Row(2)));
         assert_eq!(app.win().map(|w| (&w.page, w.sel)), Some((&Page::DeviceNew, 2)));
         assert!(app.pages.device_form.fields.is_empty());
+    }
+
+    #[test]
+    fn the_check_shows_what_it_found() {
+        let mut app = form();
+        render_text(&mut app, 160, 48);
+        assert!(click(&mut app, Hit::Row(CHECK)));
+        let frame = render_text(&mut app, 160, 48);
+        for text in ["Linux", "32 GB", "8 cores", "git", "socat", "✓", "✗"] {
+            assert!(frame.contains(text), "{text}");
+        }
+        assert!(!frame.contains(&t("connect.check_hint")));
+    }
+
+    #[test]
+    fn an_edit_drops_the_check() {
+        let mut app = form();
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        assert!(app.pages.device_form.checked.is_some());
+        press(&mut app, &[KeyCode::Up]);
+        typed(&mut app, "w");
+        assert!(app.pages.device_form.checked.is_none());
+        let frame = render_text(&mut app, 160, 48);
+        assert!(!frame.contains("8 cores"));
+        assert!(frame.contains(&t("connect.check_hint")));
     }
 }

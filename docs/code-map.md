@@ -313,7 +313,7 @@
 | `crates/kapel-tui/src/pages/connect/devices.rs` | The Devices tab of the connect page: the devices and the row to connect one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/connect/harnesses.rs` | Stub of the harnesses tab of the connect page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/device.rs` | The device page: the details of a device and the jobs on it (R-120, R-122). |
-| `crates/kapel-tui/src/pages/device_new.rs` | The state of the new device form. |
+| `crates/kapel-tui/src/pages/device_new.rs` | The new device form and the check of the device it describes (R-125). |
 | `crates/kapel-tui/src/pages/folders.rs` | The state of the folder browser state. |
 | `crates/kapel-tui/src/pages/harness.rs` | Stub of the harness page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/harness_new.rs` | Stub of the harness_new page; its content comes in a later unit. |
