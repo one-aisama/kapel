@@ -56,6 +56,7 @@ pub mod remotefeed;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
+pub mod remoteremove;
 pub mod remoterun;
 pub mod remotesandbox;
 pub mod remoteserve;
