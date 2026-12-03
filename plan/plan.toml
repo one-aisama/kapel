@@ -18695,3 +18695,95 @@ files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs", "
 size = 100
 check = "cargo test -p kapel"
 what = """R-043: kapel centerdesk.rs calls a center session only for unit cases. When no unit case is open and wavereview::pending gives a review, the desk launches a center session with its prompt (centerlaunch.rs: split the launch so that the prompt can be given), records center_called {case: wave, wave}, and at the turn's end applies waveanswer::apply; a refusal is sent back to the session once, a second one or a dropped session records wave_review_gave_up {wave, reason} caused by the review seq. Test crates/kapel/tests/wave_review.rs through serve::build_driver with a stand-in claude (see tests/local_center.rs): after a wave ends with an open item the journal gets item_outcome and wave_reviewed."""
+
+# ---------- units added by a sub-center for item P-051: SC-92 small-edit fork and batch review
+
+[[unit]]
+id = "U-1647"
+item = "P-051"
+title = "R-051: non-blocking findings of a review become edit proposals"
+deps = ["U-1559"]
+files = ["crates/kapel-wire/src/findings.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-gate/src/reviewtask.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire -p kapel-gate"
+what = """Requirement R-051: a non-blocking finding of a review is an edit not from the Spec; it goes through the fork on its own and is never appended to the task of another unit. The reviewer's answer format (reviewtask::answer_section) asks for each non-blocking finding as a line 'FINDING: <file> | <estimated added lines> | <what> | <way of checking or ->'. New module findings.rs parses these lines from the verdict text and records, by the program, one 'edit_proposed' per line (id '<unit>-F<n>' unique in the journal, source review, origin unit and commit, file, lines, what, check), once per commit; call it from gated() with the verdict. A malformed line is skipped. Other units' tasks are not touched. Tests through the build loop step on a real journal."""
+
+[[unit]]
+id = "U-1648"
+item = "P-051"
+title = "R-051: the center marks a proposed edit and the program applies the small-edit fork"
+deps = ["U-1647"]
+files = ["crates/kapel-wire/src/editfork.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Requirement R-051. New module editfork.rs: apply the center's mark on a proposal ({small, title, what, files, size, check}): the program checks the numbers with kapel_gate::fork::small_fork (setting small_edit_lines from the journaled settings, one file, a non-blank check, from_spec false). Yes: record 'edit_unit_added' (id = proposal id, item of the origin unit, title, what, files, size, check) and the plan change 'added' by the center, in one batch. No: record 'edit_to_project' with the reason (it returns to the Project process and the Spec; no unit is made). Either way a 'center_decision' event closes the proposal; a proposal is applied only once. Tests: 30 lines, one file and a check make a unit; 31 lines, two files or no check go to the project with a journal record."""
+
+[[unit]]
+id = "U-1649"
+item = "P-051"
+title = "R-051: a small edit unit is in the plan view and is given out"
+deps = ["U-1648"]
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """Requirement R-051: an edit marked small and obvious gets the status running. with_cuts applies the journal view of the plan: also add a unit for every 'edit_unit_added' event of the project (once per id, kind vertical, no dependencies). Check that the build loop and the center desk use this view when giving out, so the added unit is enlisted and given out like any unit. Test: after editfork on a real journal a build loop step on the view gives the edit unit out (status Running); the task of the other units is unchanged."""
+
+[[unit]]
+id = "U-1650"
+item = "P-051"
+title = "R-051: the center receives an open edit proposal as a case"
+deps = ["U-1649"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Requirement R-051. open_cases also returns a case of a new kind Edit for every 'edit_proposed' of the project without a center_decision or center_gave_up caused by it (case unit = proposal id, seq = the proposal event). The case prompt shows the finding, the origin unit and the setting small_edit_lines and asks for the new decision variant 'edit' ({small, title, what, files, size, check}; document it in ANSWER_FORMAT). handle_answer sends it to editfork; an edit case accepts only this decision, other cases refuse it. Tests on a real journal: proposal to case to answer to unit."""
+
+[[unit]]
+id = "U-1651"
+item = "P-051"
+title = "R-051: a review finding goes through the fork in kapel serve"
+deps = ["U-1650"]
+files = ["crates/kapel/tests/edit_fork.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirement R-051. Integration test through the real program in the style of tests/local_center.rs with the stand-in claude: the reviewer passes the unit with one FINDING line, the center session marks it small with one file and a check, and the journal shows edit_proposed, edit_unit_added and the edit unit given out and running; no other unit's task holds the finding text. If the program path is broken, fix it within the smallest place and say so."""
+
+[[unit]]
+id = "U-1652"
+item = "P-051"
+title = "R-057: which handed-in units may share one reviewer"
+deps = ["U-1651"]
+files = ["crates/kapel-wire/src/smallreview.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057: small units of one module (each at most the setting small_review_lines of the plan, tests only or an edit from a review finding) may be reviewed together. New module smallreview.rs: from the plan view, the journal and the unit's real diff (diffcheck::diff_lines) tell whether a unit is batch-eligible: module = the common parent folder of its files; tests only = every touched file lies under a tests folder; from a finding = it has edit_unit_added. Answer for a handed-in eligible unit: wait (another eligible unit of the same module is running and not handed in) or the group of handed-in units without a reviewer, checked by kapel_gate::batch::check_batch. A unit above the setting is refused with the reason. Tests."""
+
+[[unit]]
+id = "U-1653"
+item = "P-051"
+title = "R-057: one reviewer task for several units with one verdict each"
+deps = ["U-1652"]
+files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-gate/src/batch.rs"]
+size = 95
+check = "cargo test -p kapel-sessions -p kapel-gate"
+what = """Requirement R-057. In startreview.rs a start of one reviewer for a batch: the same admission as start_reviewer, no write root, a prompt holding for each unit its review task (plan item and parent requirement texts) and its commit range, and the answer format: for each unit a line 'UNIT <id>' followed by its own 'VERDICT: pass' or 'VERDICT: fail' line and reasons. In batch.rs a parser giving one verdict per unit id; a unit without a readable verdict gets none. Tests: three units, three verdicts; a missing one is none."""
+
+[[unit]]
+id = "U-1654"
+item = "P-051"
+title = "R-057: the build loop starts one reviewer for a batch of small units"
+deps = ["U-1653"]
+files = ["crates/kapel-wire/src/batchstart.rs", "crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057. Where accept_hand_in in buildloop.rs starts the reviewer, ask smallreview: not eligible = as today; wait = no reviewer yet (record 'review_waits_batch'); group of two or more = one reviewer session for all of them (new method on the executor, built on startreview's batch start), recorded as a session without a unit plus one 'batch_review_started' per unit with the reviewer's number; a group of one is an ordinary review. When a companion stops running without a hand-in, the waiting units get their review at the next step. New logic in the new module batchstart.rs; keep buildloop.rs edits small. Tests with a stand-in executor."""
+
+[[unit]]
+id = "U-1655"
+item = "P-051"
+title = "R-057: kapel serve splits a batch reviewer's answer into one verdict per unit"
+deps = ["U-1654"]
+files = ["crates/kapel/src/batchanswer.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirement R-057: three small units of one module reviewed by one fresh agent get three verdicts, each with its own tip's fingerprint. New module batchanswer.rs: when the turn of a reviewer that has batch_review_started events ends, parse its answer with the batch parser and give each unit its own answer through reviews.answer (an unreadable one counts like no verdict for that unit); a dropped batch reviewer answers none for each. Make the session of a batch reviewer launch in the project repository like any reviewer. Hook in feed.rs with a small edit. Test through the real program or the feed with the stand-in claude."""
