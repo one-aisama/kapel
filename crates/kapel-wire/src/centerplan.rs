@@ -277,12 +277,13 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let base = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         next_on_view(&mut core, &base)?;
-        record_findings(&mut core, "demo", "U-1", "abc", "FINDING: a.rs | 9 | fix | test")?;
+        record_findings(&mut core, "demo", "U-1", "abc", "FINDING: b.rs | 9 | fix | test")?;
         let mark = Mark {
             small: true,
             title: "edit".into(),
             what: "fix".into(),
-            files: vec!["a.rs".into()],
+            // Not a file of U-1, which is running and holds its files (R-038).
+            files: vec!["b.rs".into()],
             size: 9,
             check: "test".into(),
         };
