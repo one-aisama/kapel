@@ -95,6 +95,7 @@ pub mod unitdiff;
 pub mod unpinreplay;
 pub mod usageaction;
 pub mod usageguard;
+pub mod usagemeter;
 pub mod versionanswer;
 pub mod versions;
 pub mod violation;
