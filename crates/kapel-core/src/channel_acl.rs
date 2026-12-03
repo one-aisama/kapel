@@ -1,20 +1,41 @@
 //! Windows access lists: restrict a file to the current user.
 
-/// Gives the file at `path` exactly one access entry: full access for the current user, nothing inherited.
+/// The variable in which the step runner names the synthetic SID of a sandboxed step's run.
+#[cfg(windows)]
+pub(crate) const STEP_SID_VAR: &str = "KAPEL_STEP_SID";
+
+/// Gives the file at `path` full access for the current user and nothing inherited. The one other entry it may get is
+/// that of the sandboxed step's run (`STEP_SID_VAR`): a write-restricted token could not write the file without it.
 #[cfg(windows)]
 pub fn restrict_to_user(path: &std::path::Path) -> std::io::Result<()> {
+    let value = std::env::var(STEP_SID_VAR).ok();
+    restrict(path, step_sid(value.as_deref()))
+}
+
+/// `restrict_to_user` with the step's SID, already accepted by `step_sid`, as a parameter.
+#[cfg(windows)]
+fn restrict(path: &std::path::Path, step: Option<&str>) -> std::io::Result<()> {
     let row = system_tool("whoami.exe", ["/user", "/fo", "csv", "/nh"])?;
     let sid = parse_sid(&row).ok_or_else(|| std::io::Error::other("whoami.exe gave no SID"))?;
     // `/inheritance:r` keeps explicit entries of others; `/reset` first leaves only inherited ones, which it removes.
     system_tool("icacls.exe", [path.as_os_str(), "/reset".as_ref()])?;
-    let grant = format!("*{sid}:F");
-    let args = [
-        path.as_os_str(),
-        "/inheritance:r".as_ref(),
-        "/grant:r".as_ref(),
-        grant.as_ref(),
-    ];
+    let grants: Vec<String> = std::iter::once(sid)
+        .chain(step)
+        .map(|sid| format!("*{sid}:F"))
+        .collect();
+    let mut args = vec![path.as_os_str(), "/inheritance:r".as_ref(), "/grant:r".as_ref()];
+    args.extend(grants.iter().map(std::ffi::OsStr::new));
     system_tool("icacls.exe", args).map(drop)
+}
+
+/// `value` if it is a synthetic SID of a step's run: `S-1-5-21-1801547884-A-B-C` with A, B and C numbers that fit u32.
+/// This shape cannot name Everyone, a group or a built-in account, so the variable cannot widen access to them.
+#[cfg(any(windows, test))]
+pub(crate) fn step_sid(value: Option<&str>) -> Option<&str> {
+    let sid = value?;
+    let parts = sid.strip_prefix("S-1-5-21-1801547884-")?.split('-');
+    let number = |part: &str| part.bytes().all(|b| b.is_ascii_digit()) && part.parse::<u32>().is_ok();
+    (parts.clone().count() == 3 && parts.clone().all(number)).then_some(sid)
 }
 
 /// Runs a tool of `%SystemRoot%\System32` by its absolute path and returns its output; any failure is an error.
@@ -68,6 +89,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_synthetic_step_sid_is_accepted() {
+        for good in ["S-1-5-21-1801547884-1-2-3", "S-1-5-21-1801547884-0-4294967295-7"] {
+            assert_eq!(step_sid(Some(good)), Some(good));
+        }
+        assert_eq!(step_sid(None), None);
+        for bad in [
+            "",
+            "S-1-1-0",
+            "S-1-5-18",
+            "S-1-5-21-1801547885-1-2-3",
+            "S-1-5-21-1801547884-1-2",
+            "S-1-5-21-1801547884-1-2-3-4",
+            "S-1-5-21-1801547884-1-2-3 ",
+            "S-1-5-21-1801547884-1-2-3:F",
+            "S-1-5-21-1801547884-1--3",
+            "S-1-5-21-1801547884-1-2-",
+            "S-1-5-21-1801547884-1-+2-3",
+            "S-1-5-21-1801547884-1-2-4294967296",
+        ] {
+            assert_eq!(step_sid(Some(bad)), None, "{bad}");
+        }
+    }
+
     /// Tests of the real access lists, on ordinary files.
     #[cfg(windows)]
     mod windows {
@@ -115,13 +160,34 @@ mod tests {
             Ok(sid.to_owned())
         }
 
-        /// The only entry that must be left: allow, not inherited, full access, the current user.
+        /// An entry that must be left: allow, not inherited, full access.
+        fn full(account: &str) -> String {
+            format!("A;;FA;;;{account}")
+        }
+
         fn own_entry() -> io::Result<String> {
             let sid = own_sid()?;
             // SDDL writes the built-in Administrator account (RID 500) by its alias.
             let builtin = sid.starts_with("S-1-5-21-") && sid.ends_with("-500");
             let account = if builtin { "LA" } else { &sid };
-            Ok(format!("A;;FA;;;{account}"))
+            Ok(full(account))
+        }
+
+        /// The SID of the step's run, when these tests run inside the sandbox.
+        fn run_sid() -> Option<String> {
+            let value = std::env::var(STEP_SID_VAR).ok();
+            step_sid(value.as_deref()).map(str::to_owned)
+        }
+
+        fn sorted(mut list: Vec<String>) -> Vec<String> {
+            list.sort();
+            list
+        }
+
+        /// What `restrict_to_user` must leave, sorted: the current user's entry and, inside the sandbox, the step's.
+        fn expected() -> io::Result<Vec<String>> {
+            let step = run_sid().map(|sid| full(&sid));
+            Ok(sorted(std::iter::once(own_entry()?).chain(step).collect()))
         }
 
         #[test]
@@ -151,7 +217,7 @@ mod tests {
         fn one_entry_is_left_and_the_file_can_be_read() -> R {
             let (_dir, path) = file("one")?;
             restrict_to_user(&path)?;
-            assert_eq!(entries(&path)?, [own_entry()?]);
+            assert_eq!(sorted(entries(&path)?), expected()?);
             assert_eq!(std::fs::read_to_string(&path)?, "data");
             Ok(())
         }
@@ -162,9 +228,21 @@ mod tests {
             let (_dir, path) = file("explicit")?;
             restrict_to_user(&path)?;
             icacls(&path, "/grant", "*S-1-1-0:F")?;
-            assert_eq!(entries(&path)?.len(), 2);
+            assert_eq!(entries(&path)?.len(), expected()?.len() + 1);
             restrict_to_user(&path)?;
-            assert_eq!(entries(&path)?, [own_entry()?]);
+            assert_eq!(sorted(entries(&path)?), expected()?);
+            Ok(())
+        }
+
+        #[test]
+        fn a_step_sid_is_granted_next_to_the_user() -> R {
+            let (_dir, path) = file("step")?;
+            // Inside the sandbox only the run's own SID lets the step write, so it serves as the sample there.
+            let sample = run_sid().unwrap_or_else(|| "S-1-5-21-1801547884-1-2-3".to_owned());
+            restrict(&path, Some(&sample))?;
+            assert_eq!(sorted(entries(&path)?), sorted(vec![own_entry()?, full(&sample)]));
+            std::fs::write(&path, "more")?;
+            assert_eq!(std::fs::read_to_string(&path)?, "more");
             Ok(())
         }
 
