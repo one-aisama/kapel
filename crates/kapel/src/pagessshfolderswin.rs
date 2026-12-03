@@ -1,4 +1,4 @@
-//! The folder list of a Windows ssh device, read with PowerShell (R-142, R-133).
+//! The folder browser of a Windows ssh device: list and create folders with PowerShell (R-142, R-133).
 
 use crate::pagessshfolders::{on_device, refused};
 use kapel_core::pages::Refusal;
@@ -11,22 +11,26 @@ pub fn drive_absolute(path: &str) -> bool {
     matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
-/// The PowerShell command that prints the direct subfolders of `path`, one name per line, in UTF-8.
-fn command(path: &str) -> Result<String, Refusal> {
+/// `path` as the inside of a single-quoted PowerShell string.
+fn quoted(path: &str) -> Result<String, Refusal> {
     // cmd reads the first five inside double quotes; PowerShell takes the curly marks for its single quote.
     if path.contains([
         '"', '%', '\r', '\n', '\0', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}',
     ]) {
         return Err(Refusal::Refused(format!("this folder cannot be quoted: {path}")));
     }
-    let path = path.replace('\'', "''");
+    Ok(path.replace('\'', "''"))
+}
+
+/// The PowerShell command that ends unless `path` is an existing folder and then runs `then`.
+fn command(path: &str, then: &str) -> Result<String, Refusal> {
+    let path = quoted(path)?;
     let script = format!(
         "$ErrorActionPreference = 'Stop'; \
          [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; \
          if (-not (Test-Path -LiteralPath '{path}')) {{ exit 3 }}; \
          if (-not (Test-Path -LiteralPath '{path}' -PathType Container)) {{ exit 4 }}; \
-         try {{ Get-ChildItem -LiteralPath '{path}' -Directory -Force | \
-         ForEach-Object {{ [Console]::Out.WriteLine($_.Name) }} }} catch {{ exit 5 }}"
+         {then}"
     );
     Ok(format!("powershell -NoProfile -Command \"{script}\""))
 }
@@ -37,7 +41,12 @@ pub fn list(device: &SshDevice, path: &str) -> Result<Folders, Refusal> {
     if !drive_absolute(path) {
         return Err(refused(FolderError::NotAbsolute));
     }
-    let stdout = on_device(device, &command(path)?)?;
+    let then = format!(
+        "try {{ Get-ChildItem -LiteralPath '{}' -Directory -Force | \
+         ForEach-Object {{ [Console]::Out.WriteLine($_.Name) }} }} catch {{ exit 5 }}",
+        quoted(path)?
+    );
+    let stdout = on_device(device, &command(path, &then)?)?;
     // Names that are not UTF-8 are left out, as on this device.
     let lines = stdout.split(|byte| *byte == b'\n');
     let names = lines.map(|line| line.strip_suffix(b"\r").unwrap_or(line));
@@ -50,9 +59,30 @@ pub fn list(device: &SshDevice, path: &str) -> Result<Folders, Refusal> {
     })
 }
 
+/// Creates the folder named by the full path `path`; its parent must exist.
+pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
+    if !drive_absolute(path) {
+        return Err(refused(FolderError::NotAbsolute));
+    }
+    let path = path.trim_end_matches(['/', '\\']);
+    // Windows drops trailing dots and spaces, so a name of nothing else names no new folder.
+    let split = path.rsplit_once(['/', '\\']);
+    let Some((parent, _)) = split.filter(|(_, name)| !name.trim_end_matches(['.', ' ']).is_empty()) else {
+        return Err(refused(FolderError::BadName));
+    };
+    // A drive letter alone is the current folder of that drive, not its root.
+    let root = if parent.ends_with(':') { "/" } else { "" };
+    let path = quoted(path)?;
+    let then = format!(
+        "if (Test-Path -LiteralPath '{path}') {{ exit 6 }}; \
+         try {{ $null = [IO.Directory]::CreateDirectory('{path}') }} catch {{ exit 5 }}"
+    );
+    on_device(device, &command(&format!("{parent}{root}"), &then)?).map(drop)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
-    use crate::pagessshfolders::list;
+    use crate::pagessshfolders::{create, list};
     use crate::remoteclone::tests::Fixture;
     use kapel_core::pages::Refusal;
 
@@ -102,5 +132,44 @@ mod tests {
             };
             assert_eq!(list(&device, "").err(), Some(expected));
         }
+    }
+
+    #[test]
+    fn a_folder_is_created_on_a_windows_device_with_the_linux_refusals() -> Result<(), Box<dyn std::error::Error>> {
+        let seen = r#"for last; do :; done; printf '%s' "$last" > "$0.seen""#;
+        let fixture = Fixture::new("folders-windows-create", seen);
+        let mut device = fixture.remote().device;
+        device.root = "C:/work".to_string();
+        for (path, reason) in [
+            ("/work/new", "the path is not absolute"),
+            (r"C:\", "the folder name is not allowed"),
+            ("C:/work/..", "the folder name is not allowed"),
+            ("C:/100%", "this folder cannot be quoted: C:/100%"),
+        ] {
+            assert_eq!(create(&device, path).err(), Some(Refusal::Refused(reason.into())));
+        }
+        assert!(!fixture.0.join("ssh.seen").exists());
+        for (path, parent, made) in [
+            (r"C:\work\it's\", r"C:\work", r"C:\work\it''s"),
+            ("d:/new", "d:/", "d:/new"),
+        ] {
+            assert_eq!(create(&device, path), Ok(()));
+            let command = std::fs::read_to_string(fixture.0.join("ssh.seen"))?;
+            assert!(command.starts_with("powershell -NoProfile -Command \""), "{command}");
+            for part in [
+                format!("(Test-Path -LiteralPath '{parent}')) {{ exit 3 }}"),
+                format!("(Test-Path -LiteralPath '{parent}' -PathType Container)) {{ exit 4 }}"),
+                format!("(Test-Path -LiteralPath '{made}') {{ exit 6 }}"),
+                format!("[IO.Directory]::CreateDirectory('{made}')"),
+            ] {
+                assert!(command.contains(&part), "{command}");
+            }
+            assert_eq!(command.matches('"').count(), 2, "{command}");
+        }
+        let taken = Fixture::new("folders-windows-taken", "exit 6");
+        device.target = taken.remote().device.target;
+        let reason = Refusal::Refused("the name is already taken".into());
+        assert_eq!(create(&device, "C:/work/new"), Err(reason));
+        Ok(())
     }
 }
