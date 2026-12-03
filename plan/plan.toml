@@ -17146,7 +17146,7 @@ what = """R-015, R-077: new module crates/kapel/src/unitgone.rs. A pure fold due
 id = "U-1499"
 item = "P-047"
 title = "Removal of the folders of a unit on the core, review clones included"
-deps = ["U-1498"]
+deps = ["U-1540"]
 files = ["crates/kapel/src/coreremove.rs", "crates/kapel/src/lib.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -17559,3 +17559,25 @@ files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/harness.rs", 
 size = 90
 check = "cargo test -p kapel"
 what = """R-013, R-135. Add to the Harness trait of kapel-wire sessionexec.rs `fn role_model(&mut self, _model: Option<String>) {}`. Where the executor and the reviewer are asked for (next to unit_system) pass the model that kapel_wire::rolemodel::system_role_models holds for the role in the unit's system, else None. LocalHarness takes it once, as it takes unit_system, and uses it instead of the model of the project file; the fleet and remote harnesses forward it to their local one. Tests: with a system model the executor's request carries it, after a switch of the project's system the next give-out follows the new system's model, and without one the project file's model is used."""
+
+# ---------- cut of U-1498 by the center: over size: 173 lines, limit 150. U-1498 dropped; its draft is on unit/U-1498.
+
+[[unit]]
+id = "U-1539"
+item = "P-047"
+title = "Unit folders due for removal: merged and dropped units and their devices"
+deps = ["U-1497"]
+files = ["crates/kapel/src/unitgone.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-015, R-077: new module crates/kapel/src/unitgone.rs. A pure fold due(events, project) -> Vec<Removal{unit, device}>: for every unit of the project whose latest status is merged or dropped, that has no run still going (a run ends by finished, returned or cancelled) and no session still open: one entry for this core (device 'local') and one for every other device named by a run_started or session_created event of that unit. No removal events yet (next part). Tests: merged and dropped are due and other statuses or another project are not; a going run holds the unit and the devices are found; an open session holds the unit and its device is found."""
+
+[[unit]]
+id = "U-1540"
+item = "P-047"
+title = "The journal record of a removal drops its entry"
+deps = ["U-1539"]
+files = ["crates/kapel/src/unitgone.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-015, R-077: in crates/kapel/src/unitgone.rs add the journal event kind unit_folders_removed: a builder removed_event(project, unit, device, folders: &[String]) (who program, device set, data {folders: plain names, no paths}); due() leaves out an entry when the journal holds this event of that unit and device later than the unit's latest status event. Test: a journaled removal drops only its entry, and a unit merged again after removals is due again."""
