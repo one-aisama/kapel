@@ -30,8 +30,15 @@ pub struct CenterParts {
     pub pin: Option<Pin>,
 }
 
-/// Starts a fresh center session about `case`, in the folder of its unit when there is one.
-pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &Case) -> Result<SessionRecord, String> {
+/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one;
+/// `extra` follows the prompt of the case.
+pub fn launch_center(
+    parts: &CenterParts,
+    events: &[Recorded],
+    case: &Case,
+    connection: Option<String>,
+    extra: Option<&str>,
+) -> Result<SessionRecord, String> {
     let project = &parts.project;
     let setting = project.roles.center.as_ref();
     let setting = setting.ok_or("the project has no setting for the center role")?;
@@ -43,7 +50,10 @@ pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &Case) -> R
     }
     let shown = folder.to_string_lossy().into_owned();
     let parents = unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
-    let prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
+    let mut prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
+    if let Some(extra) = extra {
+        prompt = format!("{prompt}\n{extra}");
+    }
     let request = WorkerRequest {
         session: NewSession {
             device: "local".into(),
@@ -62,8 +72,9 @@ pub fn launch_center(parts: &CenterParts, events: &[Recorded], case: &Case) -> R
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
     };
-    let started =
+    let mut started =
         start_center(request, &project.name, &case.unit, prompt).map_err(|refused| refused.error.to_string())?;
+    started.record.connection = connection;
     let launch = started.launch(local_os(), center_rules()).map_err(|e| e.to_string())?;
     let record = started.record;
     parts.host.launch(Launching {
@@ -138,13 +149,13 @@ cat > /dev/null
             kind: CaseKind::Stuck,
             seq: 4,
         };
-        assert!(launch_center(&parts, &[], &case).is_err());
+        assert!(launch_center(&parts, &[], &case, None, None).is_err());
         let seen_file = dir.0.join("claude.seen");
         assert!(!seen_file.exists() && parts.host.drain().is_empty());
         let center = "model = \"model-c\"\neffort = \"low\"";
         let text = format!("{PROJECT}[roles.center]\n{center}\n");
         parts.project = kapel_project::localproject::parse_project(&text)?;
-        let record = launch_center(&parts, &[], &case)?;
+        let record = launch_center(&parts, &[], &case, None, None)?;
         assert!(record.number.starts_with("center-4"), "{}", record.number);
         assert_eq!(record.role, Role::Center);
         let deadline = Instant::now() + Duration::from_secs(10);
