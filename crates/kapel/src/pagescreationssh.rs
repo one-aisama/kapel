@@ -161,7 +161,13 @@ exec sh -c "$last"
             extra_devices: Vec::new(),
             system: "web".into(),
         };
-        let build = |new: &NewProject, os| creation_launching_ssh(&parts, core.events_after(0), new, &device, os);
+        // The root of a device tells its folder list which system it is.
+        let mut linux = device.clone();
+        linux.root = "/kapel".into();
+        let build = |new: &NewProject, os| {
+            let device = if os == Os::Windows { &device } else { &linux };
+            creation_launching_ssh(&parts, core.events_after(0), new, device, os)
+        };
         let missing = NewProject {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
             ..new.clone()

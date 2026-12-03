@@ -57,6 +57,7 @@ pub mod pagesfolders;
 pub mod pageslive;
 pub mod pagesoutside;
 pub mod pagessshfolders;
+pub mod pagessshfolderswin;
 pub mod placer;
 pub mod planguard;
 pub mod poolcheck;
