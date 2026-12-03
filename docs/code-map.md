@@ -454,6 +454,7 @@
 | `crates/kapel-wire/src/versionanswer.rs` | The owner's answer on a version releases it or adds a correction plan item (R-081). |
 | `crates/kapel-wire/src/versions.rs` | A green snapshot gets a version number, and a restored one returns to stable (R-080, R-082). |
 | `crates/kapel-wire/src/violation.rs` | Violations of text rules recorded in the journal (R-087). |
+| `crates/kapel-wire/src/waitslot.rs` | Records in the journal which listed units wait for a slot (R-040). |
 | `crates/kapel-wire/src/waker.rs` | Wiring of the wake decision for a waiting session to the journal (R-091). |
 | `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
 | `crates/kapel-wire/src/weakreview.rs` | The step that starts the separate review of weakened tests of a change (R-054, R-057). |

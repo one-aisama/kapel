@@ -96,6 +96,7 @@ pub mod usageguard;
 pub mod versionanswer;
 pub mod versions;
 pub mod violation;
+pub mod waitslot;
 pub mod waker;
 pub mod wave;
 mod weakreview;
