@@ -1,6 +1,7 @@
 //! The folder browser of the new project: the folders of the target device (R-142).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
+use crate::data::Refusal;
 use crate::draw::rows::{Row, blank, c, cs, item, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::pages::newproject::NewProjectDraft;
@@ -71,7 +72,7 @@ fn go(app: &mut App, dir: String) {
     }
 }
 
-/// The device and the folder, then one selectable row per sub-folder.
+/// The device and the folder, one selectable row per sub-folder, then the new folder and choose rows.
 fn folder_rows(device: &str, dir: &str, names: &[String]) -> Vec<Row> {
     let at = vec![cs(format!("{device} "), theme::dim()), cs(dir, theme::bright())];
     let mut rows = vec![text_cells(at), blank()];
@@ -79,7 +80,41 @@ fn folder_rows(device: &str, dir: &str, names: &[String]) -> Vec<Row> {
         rows.push(text(t("newproject.folders_none")));
     }
     rows.extend(names.iter().map(|name| item(vec![c(format!("{name}/"))])));
+    rows.push(blank());
+    rows.push(item(vec![cs(t("newproject.folders_new"), theme::bright())]));
+    let choose = cs(t("newproject.folders_choose"), theme::bold());
+    rows.push(item(vec![choose, cs(dir, theme::bright())]));
     rows
+}
+
+/// Creates the folder in `dir` and goes into it; one that is already there is only entered.
+fn create(app: &mut App, device: &str, dir: &str, name: &str) {
+    if name.is_empty() || name.contains('/') {
+        return app.say(t("newproject.folders_bad_name"));
+    }
+    match app.source.create_folder(device, dir, name) {
+        Ok(path) => {
+            app.say(fill("newproject.folders_created", &[("path", &path)]));
+            go(app, path);
+        }
+        Err(Refusal::Already) => go(app, format!("{dir}/{name}")),
+        Err(Refusal::Invalid) => app.say(t("newproject.folders_bad_name")),
+        Err(_) => app.say(t("newproject.folders_refused")),
+    }
+}
+
+/// Closes the browser with the folder; an extra device is added with it and its picker closes too.
+fn pick(app: &mut App, target: &FolderTarget, device: &str, dir: String) {
+    let said = fill("newproject.folders_chosen", &[("device", device), ("path", &dir)]);
+    app.back();
+    match target {
+        FolderTarget::Main => app.pages.new_project.folder = Some(dir),
+        FolderTarget::Extra(device) => {
+            app.pages.new_project.extra.push((device.clone(), dir));
+            app.back();
+        }
+    }
+    app.say(said);
 }
 
 /// The page.
@@ -116,8 +151,26 @@ impl PageImpl for Folders {
         let Some((device, dir)) = place(app, win) else {
             return;
         };
-        if let Some(name) = app.source.folders(&device, &dir).get(win.sel) {
+        let names = app.source.folders(&device, &dir);
+        if let Some(name) = names.get(win.sel) {
             go(app, format!("{dir}/{name}"));
+        } else if win.sel == names.len() {
+            // The row after the sub-folders is the new folder row, the choose row follows it.
+            app.edit = Some(Edit {
+                kind: EditKind::NewFolder,
+                label: "newproject.folders_new_label".to_owned(),
+                text: String::new(),
+            });
+        } else if let Page::Folders(target) = &win.page {
+            pick(app, target, &device, dir);
+        }
+    }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, kind: EditKind, text: &str) {
+        if kind == EditKind::NewFolder
+            && let Some((device, dir)) = place(app, win)
+        {
+            create(app, &device, &dir, text.trim());
         }
     }
 
@@ -182,5 +235,44 @@ mod tests {
         assert_eq!(shown(&app), at("desk-linux", "~/work/kapel"));
         app.open(Page::Folders(FolderTarget::Extra("console-linux".to_owned())));
         assert_eq!(shown(&app), at("console-linux", "~/work"));
+    }
+
+    #[test]
+    fn a_new_folder_is_created_entered_and_chosen() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        app.open(Page::Folders(FolderTarget::Main));
+        press(&mut app, &[KeyCode::Backspace]);
+        let home = render_text(&mut app, 160, 48);
+        assert!(home.contains(&t("newproject.folders_new")), "{home}");
+        assert!(home.contains(&t("newproject.folders_choose")), "{home}");
+        // The row before the last one is the new folder row.
+        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Enter]);
+        typed(&mut app, "new/site");
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(shown(&app), at("desk-linux", "~"));
+        assert_eq!(app.toast, Some(t("newproject.folders_bad_name")));
+        assert!(!app.source.folder_exists("desk-linux", "~/new/site"));
+        press(&mut app, &[KeyCode::Enter]);
+        typed(&mut app, "new-site");
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(shown(&app), at("desk-linux", "~/new-site"));
+        assert!(app.source.folder_exists("desk-linux", "~/new-site"));
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
+        assert_eq!(app.pages.new_project.folder_path(), "~/new-site");
+    }
+
+    #[test]
+    fn choosing_for_an_extra_device_adds_it_and_returns_to_the_form() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        app.open(Page::PickDevices);
+        app.open(Page::Folders(FolderTarget::Extra("console-linux".to_owned())));
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
+        let added = ("console-linux".to_owned(), "~/work".to_owned());
+        assert_eq!(app.pages.new_project.extra, [added]);
+        assert!(app.pages.new_project.folder.is_none());
     }
 }
