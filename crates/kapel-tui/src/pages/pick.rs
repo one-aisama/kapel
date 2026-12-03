@@ -45,7 +45,7 @@ impl PageImpl for PickLinks {
         t("newproject.step_connections")
     }
 
-    fn view(&self, app: &App, win: &Win) -> View {
+    fn view(&self, app: &App, _win: &Win) -> View {
         let (choose, toggle) = (t("newproject.hint_choose"), t("newproject.pick_hint_toggle"));
         let done = t("newproject.pick_hint_done");
         View {
