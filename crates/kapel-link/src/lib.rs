@@ -4,17 +4,22 @@ use serde::{Deserialize, Serialize};
 
 pub mod action;
 pub mod health;
+pub mod journal;
+pub mod limits;
 pub mod metrics;
 pub mod newproject;
 pub mod other;
 pub mod page;
 pub mod projects;
 pub mod query;
+pub mod sections;
 pub mod system;
 pub mod work;
 
 pub use action::{Action, NewProject, Reply};
 pub use health::Health;
+pub use journal::{JournalLine, JournalPage};
+pub use limits::{LimitChange, LimitRow};
 pub use metrics::{MetricEntry, MetricFigure, MetricLine};
 pub use newproject::{Draft, STEPS, Step};
 pub use other::{
@@ -27,6 +32,7 @@ pub use projects::{
     ProjectState, SessionNode, SessionState, StatusCount,
 };
 pub use query::Query;
+pub use sections::{Document, EnvironmentSection, MergeSection, MergedUnit, QueuedUnit};
 pub use system::{SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
 pub use work::{
     FinishedJob, FinishedWork, Job, JobKind, JobOutcome, JobState, Jobs, Machine, Part, PartState, Processes,

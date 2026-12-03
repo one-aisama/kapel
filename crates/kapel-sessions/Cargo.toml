@@ -13,10 +13,12 @@ workspace = true
 
 [dependencies]
 kapel-claude = { path = "../kapel-claude" }
+kapel-code = { path = "../kapel-code" }
 kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
 kapel-gate = { path = "../kapel-gate" }
 kapel-journal = { path = "../kapel-journal" }
+kapel-metrics = { path = "../kapel-metrics" }
 kapel-model = { path = "../kapel-model" }
 kapel-plan = { path = "../kapel-plan" }
 serde = { version = "1", features = ["derive"] }

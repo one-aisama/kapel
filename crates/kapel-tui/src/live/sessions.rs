@@ -138,6 +138,8 @@ mod tests {
                 folder: "f".to_owned(),
                 model: "m".to_owned(),
                 effort: "e".to_owned(),
+                role: "r".to_owned(),
+                permissions: "p".to_owned(),
                 parent: Some("0".to_owned()),
             },
         }

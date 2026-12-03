@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(crate::kind::CHECK_MARKED, "check_marked");
         assert_eq!(crate::kind::CHECK_TRIGGERED, "check_triggered");
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");
-        assert_eq!(crate::kind::OWNER_APPEAL, "owner_appeal");
+        assert_eq!(crate::kind::OWNER_APPEAL, "inbox_item_added");
         assert_eq!(crate::kind::GUARD_TRIGGER, "guard_trigger");
         assert_eq!(crate::kind::TOKENS_USED, "tokens_used");
         assert_eq!(crate::kind::CODEMAP_BUILT, "codemap_built");

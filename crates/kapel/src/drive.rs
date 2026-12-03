@@ -8,6 +8,7 @@ use crate::journalgate::JournalGate;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
+use crate::remover::Remover;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
@@ -21,6 +22,7 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::Executor;
 use kapel_wire::pick::LoopContext;
+use kapel_wire::scopequeue::live_subcenters;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
 use std::io;
@@ -60,7 +62,9 @@ fn report(results: &[Result<Vec<StepOutcome>, LoopError>]) {
             Err(e) => eprintln!("kapel serve: {e:?}"),
             Ok(outcomes) => outcomes
                 .iter()
-                .filter(|o| matches!(o, StartFailed { .. } | Refused { .. } | NeedsCenter { .. }))
+                .filter(|o| {
+                    matches!(o, StartFailed { .. } | Refused { .. } | NeedsCenter { .. }) || is_refused_subcenter(o)
+                })
                 .for_each(|o| eprintln!("kapel serve: {o:?}")),
         }
     }
@@ -83,20 +87,34 @@ pub trait Feed: Send {
 pub type EnvCheck = Box<dyn FnMut() -> Option<Event> + Send>;
 
 /// The environment check and what it answered last.
-struct EnvGate {
+pub(crate) struct EnvGate {
     check: EnvCheck,
     /// The device the check looks at, as its events name it.
     device: String,
-    withheld: bool,
+    pub(crate) withheld: bool,
     /// Package version and data of the withheld answer that is already in the journal.
     recorded: Option<(Option<String>, Option<Value>)>,
 }
 
 impl EnvGate {
+    pub(crate) fn new(device: &str, check: EnvCheck) -> Self {
+        Self {
+            check,
+            device: device.to_string(),
+            withheld: false,
+            recorded: None,
+        }
+    }
+
     /// Asks the check and records a new withheld answer, with an inbox item of `project` when only the owner can
     /// repair the package (R-017); true when the version is the expected one, and then such items are withdrawn.
     fn pass(&mut self, core: &mut Core, project: &str) -> bool {
         let answer = (self.check)();
+        self.settle(core, project, answer)
+    }
+
+    /// [`EnvGate::pass`] for an answer already at hand.
+    pub(crate) fn settle(&mut self, core: &mut Core, project: &str, answer: Option<Event>) -> bool {
         self.withheld = answer.is_some();
         let Some(event) = answer else {
             self.recorded = None;
@@ -168,13 +186,21 @@ fn withdraw_items(core: &mut Core, project: &str, device: &str) {
 
 /// Drives the build loop of one project, one scheduled turn at a time.
 pub struct Driver {
+    /// The view of `base` the loop builds from.
     plan: PlanFile,
+    /// The plan as loaded; every view is computed from it and the journal (R-031).
+    base: PlanFile,
+    /// The requirement ids as loaded.
+    requirements: Vec<String>,
     project: String,
     inputs: GiveOutInputs,
     settings: Settings,
     /// The last settings error printed, so that it is printed once.
     settings_error: Option<String>,
+    /// The live sub-centers of the journal, read anew at every turn (R-016).
     running_subcenters: Vec<String>,
+    /// The last journal seq after a turn that refused a sub-center; while it holds, no start is tried again.
+    refused_at: Option<u64>,
     executor: Box<dyn Executor + Send>,
     feed: Box<dyn Feed>,
     journal: JournalGate,
@@ -182,6 +208,8 @@ pub struct Driver {
     unchanged: Option<(u64, UsageReading, Option<String>)>,
     /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
     cleaner: Option<Cleaner>,
+    /// Set only by [`Driver::with_remover`]; without it no unit folder is removed.
+    remover: Option<Remover>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
     /// The session host the executor and the feed run on, if they run on one.
@@ -213,17 +241,21 @@ impl Driver {
         feed: Box<dyn Feed>,
     ) -> Self {
         Self {
+            base: plan.clone(),
+            requirements: inputs.known_requirements.clone(),
             plan,
             project,
             inputs,
             settings,
             settings_error: None,
             running_subcenters,
+            refused_at: None,
             executor,
             feed,
             journal: JournalGate::default(),
             unchanged: None,
             cleaner: None,
+            remover: None,
             env: None,
             host: None,
             stops: None,
@@ -238,18 +270,19 @@ impl Driver {
 
     /// Has the environment package version on `device` checked before a unit can be given out (R-083, R-037).
     pub fn with_env_check(mut self, device: &str, check: EnvCheck) -> Self {
-        self.env = Some(EnvGate {
-            check,
-            device: device.to_string(),
-            withheld: false,
-            recorded: None,
-        });
+        self.env = Some(EnvGate::new(device, check));
         self
     }
 
     /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
     pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
         self.cleaner = Some(Cleaner::new(data_home));
+        self
+    }
+
+    /// Has the folders of merged and dropped units removed, ticked once each turn (R-015, R-063, R-077).
+    pub fn with_remover(mut self, remover: Remover) -> Self {
+        self.remover = Some(remover);
         self
     }
 
@@ -369,14 +402,36 @@ impl Driver {
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
+        if let Some(remover) = &mut self.remover {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = since.map_or(0, |since| since.as_secs());
+            if let Err(e) = remover.tick(core, &self.project, &self.settings, now) {
+                eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
+            }
+        }
         let held = self.held_by_desk(core);
         let Some(reading) = self.feed.reading(core) else {
             return Vec::new();
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
-        let signals = self.feed.signals(core);
-        let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
-        let cut = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+        let mut signals = self.feed.signals(core);
+        if self.refused_at == Some(last_seq(core)) {
+            signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
+        }
+        let view = kapel_wire::planview::view(&self.base, core.events_after(0), &self.project, &self.requirements);
+        if let Err(e) = kapel_wire::planintake::record(core, &self.project, &view.rejects) {
+            eprintln!("kapel serve: a rejected plan item is not recorded: {e:?}");
+        }
+        self.inputs.known_requirements = view.linked;
+        let mut cut = view.plan;
+        // The fix of a part of a cut fix finds its unit only after that cut: added until nothing changes.
+        loop {
+            let fixed = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
+            if fixed == cut {
+                break;
+            }
+            cut = fixed;
+        }
         if cut != self.plan {
             self.executor.replan(&cut);
             self.feed.replan(&cut);
@@ -386,6 +441,7 @@ impl Driver {
         if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
             eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
         }
+        crate::wavekeeper::keep(core, &self.project, &self.plan);
         self.inputs.base_tip = self.feed.base_tip();
         let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
         if let Some(env) = &mut self.env
@@ -397,6 +453,7 @@ impl Driver {
                 self.unchanged = None;
             }
         }
+        self.running_subcenters = live_subcenters(core, &self.project);
         let ctx = LoopContext {
             plan: &self.plan,
             project: &self.project,
@@ -414,12 +471,19 @@ impl Driver {
             self.unchanged = seen(core).filter(|_| started_nothing);
             results.push(next);
         }
+        if results.iter().flatten().flatten().any(is_refused_subcenter) {
+            self.refused_at = Some(last_seq(core));
+        }
         results
     }
 }
 
 fn last_seq(core: &Core) -> u64 {
     core.events_after(0).last().map_or(0, |r| r.event().seq)
+}
+
+fn is_refused_subcenter(outcome: &StepOutcome) -> bool {
+    matches!(outcome, StepOutcome::SubcenterRejected { .. })
 }
 
 /// Whether a line start was tried, whatever its end.
@@ -434,7 +498,7 @@ mod tests {
     use kapel_core::pages::NoPages;
     use kapel_device::DeviceId;
     use kapel_device::fit::Load;
-    use kapel_runs::run::RunId;
+    use kapel_runs::run::{Requirements, RunId};
     use kapel_wire::device::device_event;
     use kapel_wire::linestart::ExecutorStart;
     use kapel_wire::runevents::record_run_queued;
@@ -721,7 +785,7 @@ mod tests {
             assert!(turn.starts_with(r#"[Err(NotRunning("U-9"))"#), "{turn}");
             assert_eq!(turn.contains(r#"Started { unit: "U-1""#), !busy, "{turn}");
             assert!(driver.unchanged.is_none());
-            assert_eq!(placer.can_take("demo"), !busy);
+            assert_eq!(placer.can_take("demo", &Requirements::default()), !busy);
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

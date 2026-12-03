@@ -3,6 +3,7 @@
 use crate::record::SessionRecord;
 use kapel_claude::{Incoming, Turn};
 use kapel_journal::{Event, Who};
+use kapel_metrics::kind::{RULES_LOADED, SESSION_STARTED, TOKENS_USED};
 use kapel_model::EnvValue;
 use serde_json::{Value, json};
 
@@ -38,7 +39,9 @@ impl NewEvent {
     }
 }
 
-/// Events for one incoming stream item of a session; `Other` gives none.
+/// Events for one incoming stream item of a session; `Other` gives none. An init line also says what the stream does
+/// not report: the size of the permanent context and the loaded rules are explicit 'no data' (R-131). A result with
+/// usage also gives the tokens of the turn and, when both numbers are known, the context use (R-105, R-126).
 pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> Vec<NewEvent> {
     let ev = |kind: &str, data: Value| new_event(rec, project, kind, data);
     match incoming {
@@ -55,10 +58,26 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             if let (false, Some(o)) = (version.is_empty(), data.as_object_mut()) {
                 o.insert("version".into(), json!(version));
             }
-            vec![ev("session_init", data)]
+            vec![
+                ev("session_init", data),
+                ev(SESSION_STARTED, json!({"no_data": ["context_chars"]})),
+                ev(RULES_LOADED, json!({"no_data": ["rules"]})),
+            ]
         }
-        Incoming::Result { subtype, is_error, .. } => {
-            vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))]
+        Incoming::Result {
+            subtype,
+            is_error,
+            usage,
+            ..
+        } => {
+            let mut out = vec![ev("session_result", json!({"subtype": subtype, "is_error": is_error}))];
+            if let Some(usage) = usage {
+                out.push(ev(TOKENS_USED, json!({"tokens": usage.tokens})));
+                if let (Some(used), Some(available)) = (usage.context_used, usage.context_window) {
+                    out.push(ev("context_use", json!({"used": used, "available": available})));
+                }
+            }
+            out
         }
         Incoming::CanUseTool { tool_name, input, .. } => {
             let keys: Vec<&String> = input.as_object().map(|o| o.keys().collect()).unwrap_or_default();
@@ -70,10 +89,14 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             kind,
             status,
             resets_at,
+            utilization_percent,
         }) => {
             let mut data = json!({"kind": kind, "status": status});
             if let (Some(t), Some(o)) = (resets_at, data.as_object_mut()) {
                 o.insert("resets_at".into(), json!(t));
+            }
+            if let (Some(p), Some(o)) = (utilization_percent, data.as_object_mut()) {
+                o.insert("percent".into(), json!(p));
             }
             vec![ev("rate_limit", data)]
         }
@@ -120,7 +143,7 @@ pub(crate) fn new_event(rec: &SessionRecord, project: &str, kind: &str, data: Va
         who: Who {
             role: rec.role,
             session: Some(rec.number.clone()),
-            env: None,
+            env: Some(EnvValue::Value(crate::HARNESS.into())),
             model: Some(EnvValue::Value(rec.model.clone())),
         },
         device: rec.device.clone(),
@@ -181,7 +204,7 @@ pub(crate) mod tests {
             json!({"type": "result", "subtype": "success", "is_error": false}),
         ]);
         let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
-        assert_eq!(k, ["session_init", "session_result"]);
+        assert_eq!(k, ["session_init", "session_started", "rules_loaded", "session_result"]);
         for e in &evs {
             assert_eq!(e.data["session"], "S-1");
             assert_eq!(e.data["device"], "dev-a");
@@ -190,10 +213,48 @@ pub(crate) mod tests {
         }
         assert_eq!(evs[0].data["model"], "m");
         assert_eq!(evs[0].data["capabilities"], json!(["a"]));
-        assert_eq!(evs[1].data["subtype"], "success");
-        assert_eq!(evs[1].data["is_error"], false);
+        assert_eq!(evs[3].data["subtype"], "success");
+        assert_eq!(evs[3].data["is_error"], false);
         let err = kinds(&[json!({"type": "result", "subtype": "error", "is_error": true})]);
         assert_eq!(err[0].data["is_error"], true);
+    }
+
+    #[test]
+    fn result_with_usage_gives_tokens_and_context_use() {
+        let evs = kinds(&[json!({
+            "type": "result",
+            "subtype": "success",
+            "usage": {"input_tokens": 3, "output_tokens": 4, "iterations": [{"input_tokens": 2, "output_tokens": 1}]},
+            "modelUsage": {"m1": {"contextWindow": 200}}
+        })]);
+        let k: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(k, ["session_result", "tokens_used", "context_use"]);
+        assert_eq!(evs[1].data["tokens"], 7);
+        assert_eq!(
+            (&evs[2].data["used"], &evs[2].data["available"]),
+            (&json!(3), &json!(200))
+        );
+        for e in &evs {
+            assert_eq!(e.data["session"], "S-1");
+            assert_eq!(e.who.model, Some(EnvValue::Value("m1".into())));
+        }
+    }
+
+    #[test]
+    fn result_gives_no_event_for_numbers_it_does_not_carry() {
+        let result = |extra: Value| {
+            let mut line = json!({"type": "result", "subtype": "success"});
+            if let (Some(line), Value::Object(extra)) = (line.as_object_mut(), extra) {
+                line.extend(extra);
+            }
+            let evs = kinds(&[line]);
+            evs.into_iter().map(|e| e.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(result(json!({})), ["session_result"]);
+        let no_window = json!({"usage": {"input_tokens": 1, "iterations": [{"input_tokens": 1}]}});
+        assert_eq!(result(no_window), ["session_result", "tokens_used"]);
+        let no_used = json!({"usage": {"input_tokens": 1}, "modelUsage": {"m1": {"contextWindow": 200}}});
+        assert_eq!(result(no_used), ["session_result", "tokens_used"]);
     }
 
     #[test]
@@ -207,6 +268,7 @@ pub(crate) mod tests {
             assert_eq!(events.len(), 2);
             for e in &events {
                 assert_eq!(e.data.get("connection").and_then(Value::as_str), connection);
+                assert_eq!(e.who.env, Some(EnvValue::Value("claude-code".into())));
             }
         }
     }
@@ -218,7 +280,7 @@ pub(crate) mod tests {
             json!({"type": "system", "subtype": "init", "session_id": "", "model": "m"}),
             json!({"type": "system", "subtype": "init", "model": "m"}),
         ]);
-        assert_eq!(evs.len(), 3);
+        assert_eq!(evs.len(), 9);
         assert_eq!(evs[0].data["harness_session"], "h-1");
         assert_eq!(evs[0].data["session"], "S-1");
         assert!(evs[1..].iter().all(|e| e.data.get("harness_session").is_none()));
@@ -230,9 +292,35 @@ pub(crate) mod tests {
             json!({"type": "system", "subtype": "init", "claude_code_version": "1.2.3"}),
             json!({"type": "system", "subtype": "init"}),
         ]);
-        assert_eq!(evs.len(), 2);
+        assert_eq!(evs.len(), 6);
         assert_eq!(evs[0].data["version"], "1.2.3");
-        assert_eq!(evs[1].data.get("version"), None);
+        assert_eq!(evs[3].data.get("version"), None);
+    }
+
+    #[test]
+    fn init_says_no_data_for_what_the_stream_does_not_report() -> Result<(), Box<dyn std::error::Error>> {
+        let evs = kinds(&[json!({"type": "system", "subtype": "init", "model": "m"})]);
+        assert_eq!(evs[1].data["no_data"], json!(["context_chars"]));
+        assert_eq!(evs[2].data["no_data"], json!(["rules"]));
+        let path = std::env::temp_dir().join(format!("kapel-stream-{}.jsonl", std::process::id()));
+        drop(std::fs::remove_file(&path));
+        let mut journal = kapel_journal::Journal::open(&path)?;
+        for (new, seq) in evs.into_iter().zip(1u64..) {
+            journal.append(new.into_event(seq))?;
+        }
+        let events = kapel_journal::read_all(&path)?.events;
+        std::fs::remove_file(&path)?;
+        let rules = kapel_metrics::RulesLoaded {
+            session: "S-1".into(),
+            rules: None,
+        };
+        assert_eq!(kapel_metrics::rules_loaded(&events), [rules]);
+        let size = kapel_metrics::ContextSize {
+            role: Role::Executor,
+            chars: None,
+        };
+        assert_eq!(kapel_metrics::context_sizes(&events), [size]);
+        Ok(())
     }
 
     fn req(sub: &str, input: Value) -> Value {
@@ -278,6 +366,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn rate_limit_carries_the_percent_only_when_known() {
+        let evs = kinds(&[
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "utilization": 0.98}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 0.11}}}}),
+            json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}),
+        ]);
+        assert_eq!(evs.len(), 3);
+        assert_eq!(evs[0].data["percent"], 98);
+        assert_eq!(evs[1].data["percent"], 11);
+        assert_eq!(evs[2].data.get("percent"), None);
+    }
+
+    #[test]
     fn tool_input_values_never_reach_events() -> Result<(), serde_json::Error> {
         let all = kinds(&[req("can_use_tool", json!({"command": "SECRET-VALUE"}))]);
         assert!(!serde_json::to_string(&all.iter().map(|e| &e.data).collect::<Vec<_>>())?.contains("SECRET-VALUE"));
@@ -298,7 +399,7 @@ pub(crate) mod tests {
             (9, "proj", "session_result")
         );
         assert_eq!(e.package_version.as_deref(), Some("1.2"));
-        assert_eq!(e.who.env, None);
+        assert_eq!(e.who.env, Some(EnvValue::Value("claude-code".into())));
         assert_eq!(e.data.as_ref().map(|d| d["subtype"].clone()), Some(json!("success")));
         assert_eq!(e.data.as_ref().map(|d| d["session"].clone()), Some(json!("S-1")));
         assert_eq!(e.device.as_deref(), Some("dev-a"));

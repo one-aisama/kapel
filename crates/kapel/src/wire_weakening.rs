@@ -160,7 +160,7 @@ mod tests {
             crashed: Vec::new(),
             limiter_busy: false,
         };
-        let mut spawn = |_: &[Recorded], _: &str, _: &str| std::thread::spawn(gate);
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _| std::thread::spawn(gate);
         let mut first = Vec::new();
         while first.is_empty() {
             first = reviews.advance(&mut core, &ctx, &mut spawn);

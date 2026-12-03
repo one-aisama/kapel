@@ -151,12 +151,9 @@ fn a_stuck_unit_is_answered_by_the_center() -> R {
         decision.and_then(|e| e.data.as_ref()).map(|d| &d["outcome"]),
         Some(&"rework".into())
     );
+    // The sessions of the center desk: sub-centers have the role "center" too (R-016).
     let centers = events.iter().filter(|e| e.kind == "session_created");
-    assert_eq!(
-        centers
-            .filter(|e| e.data.as_ref().is_some_and(|d| d["role"] == "center"))
-            .count(),
-        1
-    );
+    let called = centers.filter(|e| e.who.session.as_ref().is_some_and(|s| s.starts_with("center-")));
+    assert_eq!(called.count(), 1);
     Ok(())
 }

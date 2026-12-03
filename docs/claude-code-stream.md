@@ -85,3 +85,18 @@ Live check (2026-12-01, Claude Code 2.1.333, model haiku, `--permission-prompt-t
 ## Live check of the whole loop (kapel serve)
 
 2026-12-01, Claude Code 2.1.333, model haiku for executor and reviewer, a Linux device with bwrap and socat, kapel built from main 442d047: `kapel serve --project <sample> --journal <dir>/journal.jsonl --socket <dir>/core.sock` on a sample Python repository (calc.py, unittest; requirements R-001 add, R-002 sub; plan item P-1 with U-1 and U-2, U-2 depending on U-1). Both units went give-out → executor session → hand-in commit → gate in the sandbox (green) → reviewer session (accepted) → merge → done, U-2 after U-1, in about 12 minutes; main of the sample has both commits and its tests pass. The journal had 105 events: 4 sessions, 14 tool calls, each through the write-guard hook, 11 permission requests, 2 gate results, 2 review verdicts, 2 merges; no refusal, give-up, failed review or blocked merge. `kapel status` showed both units done; `kapel stop` stopped the core. Not covered by this run: permission_answered after a rule's answer (not journaled yet), a red gate or a failed review, several projects, restart.
+
+## Tool server inside the program
+
+Live check (Claude Code 2.1.335): the launch flags `--mcp-config '{"mcpServers":{"kapel":{"type":"sdk","name":"kapel"}}}' --strict-mcp-config` declare a tool server that lives inside the program.
+
+- The CLI then sends a `control_request` with `subtype: mcp_message` (`server_name`, `message`). The messages are JSON-RPC: `initialize`, `notifications/initialized`, `tools/list`, `tools/call`.
+- The program answers with a success `control_response` whose response body is `{"mcp_response":<JSON-RPC reply>}`. `notifications/initialized` has no id; it is answered with a result object anyway.
+- A tool appears as `mcp__kapel__<name>`, still asks `can_use_tool`, and is listed as deferred (the model loads it itself).
+
+Other facts of the same run:
+
+- A `PreToolUse` hook callback registered for `Read` fires before a Read in the working folder, although no `can_use_tool` is sent for it.
+- Command hooks given in `--settings` run although `--setting-sources=` is empty; exit code 2 blocks the call.
+- `--settings '{"autoMemoryEnabled":false}'` with `--setting-sources=` gave no memory or personal instruction files.
+- `--append-system-prompt` and `--agents` (JSON: name -> `{description, prompt}`) were honoured.

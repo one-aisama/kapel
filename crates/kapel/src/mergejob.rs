@@ -2,30 +2,26 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
 use crate::fullrunjob::record_merge_checked;
-use crate::limiterwait::is_busy;
+use crate::limiterwait::wait_while_busy;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
-use kapel_journal::{Event, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
+use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::local::{Crashed, GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::mergeadmit::MergeAdmitError;
 use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
 use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
-
-/// The pause after the first busy answer of the limiter; each later one is twice as long.
-const FIRST_PAUSE: Duration = Duration::from_secs(1);
-/// No pause between two runs of a busy gate is longer than this.
-const LONGEST_PAUSE: Duration = Duration::from_secs(30);
-/// A gate whose limiter is still busy after this long is given up as no result.
-const GIVE_UP: Duration = Duration::from_secs(60 * 60);
+use kapel_wire::settingslog::settings_from_events;
 
 /// What to merge: `change` is the unit commit held in the queue entry, `folder` a path that was
 /// never used.
@@ -55,6 +51,10 @@ pub enum Checked {
         steps: Vec<String>,
         /// The end of the output of a failed prepare of the gate.
         prepare_output: Option<String>,
+        /// The crashed steps of the gate (R-117).
+        crashed: Vec<Crashed>,
+        /// The package version of the unit's system when the merge started.
+        version: Option<u32>,
     },
 }
 
@@ -78,15 +78,38 @@ pub enum Settled {
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
 /// main branch are left to the caller: the core cannot be sent into a thread.
 pub fn spawn_merge(ask: MergeAsk, steps: Vec<Step>, limiter: Limiter) -> JoinHandle<Ran> {
+    spawn_merge_flagged(ask, steps, limiter, None, Arc::default())
+}
+
+/// [`spawn_merge`] with the package `version` of the unit's system as it is now, where the thread
+/// sets `waited` when the limiter is busy (R-072).
+pub(crate) fn spawn_merge_flagged(
+    ask: MergeAsk,
+    steps: Vec<Step>,
+    limiter: Limiter,
+    version: Option<u32>,
+    waited: Arc<AtomicBool>,
+) -> JoinHandle<Ran> {
     std::thread::spawn(move || {
-        let result = check(&ask, &steps, &limiter).map_err(|error| error.to_string());
+        let result = check_flagged(&ask, &steps, &limiter, version, &waited).map_err(|error| error.to_string());
         Ran { ask, result }
     })
 }
 
 /// Prepares and checks the merge, and removes the merge folder if this run made it.
 pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
-    let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit);
+    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false))
+}
+
+fn check_flagged(
+    ask: &MergeAsk,
+    steps: &[Step],
+    limiter: &Limiter,
+    version: Option<u32>,
+    waited: &AtomicBool,
+) -> Result<Checked, MergeRunError> {
+    let map = ask.code_map.as_deref();
+    let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit, map);
     let checked = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
         Err(error @ (MergeRunError::BadName(_) | MergeRunError::FolderExists)) => return Err(error),
@@ -99,6 +122,7 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
                     Some(sandbox) => wait_while_busy(
                         || run_gate_report(&ask.folder, steps, limiter, &sandbox),
                         std::thread::sleep,
+                        waited,
                     ),
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
@@ -108,7 +132,10 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
                     },
                 };
                 let GateRun {
-                    gate, prepare_output, ..
+                    gate,
+                    prepare_output,
+                    crashed,
+                    ..
                 } = run;
                 Ok(Checked::Merged {
                     old,
@@ -117,6 +144,8 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
                     gate,
                     steps: steps.iter().map(|step| step.run.clone()).collect(),
                     prepare_output,
+                    crashed,
+                    version,
                 })
             }
         }),
@@ -124,22 +153,6 @@ pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
-}
-
-/// Runs the gate again while the limiter is busy, pausing in the program in between: a busy
-/// limiter is a wait, not a result (R-072, R-064). After [`GIVE_UP`] the busy report is returned.
-fn wait_while_busy(mut run: impl FnMut() -> GateRun, mut sleep: impl FnMut(Duration)) -> GateRun {
-    let mut report = run();
-    let since = Instant::now();
-    let (mut pause, mut slept) = (FIRST_PAUSE, Duration::ZERO);
-    // The runs count towards the limit too: a limiter may take long to answer that it is busy.
-    while is_busy(&report) && since.elapsed().max(slept) < GIVE_UP {
-        sleep(pause);
-        slept += pause;
-        pause = (pause * 2).min(LONGEST_PAUSE);
-        report = run();
-    }
-    report
 }
 
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
@@ -180,7 +193,14 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         ..
     } = &checked
     {
-        record_prepare_failed(core, &ask, output);
+        let data = serde_json::json!({"output": output, "gate": "merge"});
+        // A failed write is only printed, the fault stays set in the core (R-041).
+        if let Err(error) = record(core, &ask, "prepare_failed", data) {
+            eprintln!("kapel: an event is not recorded: {error}");
+        }
+    }
+    if let Checked::Merged { crashed, version, .. } = &checked {
+        crate::wire_guard::record_crashes(core, &ask.project, &ask.unit, *version, crashed);
     }
     let branch = format!("refs/heads/unit/{}", ask.unit);
     if rev_parse(&ask.repo, &branch)? != ask.change {
@@ -209,7 +229,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         Some((new, tree, gate, steps)) => match gate.outcome() {
             RunOutcome::Green => Some((new, tree, steps)),
             RunOutcome::Red => None,
-            RunOutcome::NoResult => return Err("the merge gate gave no result".to_owned()),
+            RunOutcome::NoResult => return no_result(core, &ask),
         },
         None => None,
     };
@@ -225,7 +245,6 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     let (repo, main) = (&ask.repo, &ask.main_branch);
     match admit_and_move(core, &ask.project, &mut queue, &check, &tree, repo, main, &new) {
         Ok(admitted) => {
-            crate::wire_versions::published(core, &ask.project, &new);
             // A failed write only means that the full run cannot reuse this check (R-055).
             record_merge_checked(core, &ask.project, &new, &ask.env_version, &green_steps);
             let codemap_built = ask.code_map.is_some();
@@ -242,12 +261,35 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     }
 }
 
-/// Journals what the failed prepare of the merge gate said (R-041); a failed write is only
-/// printed, the fault stays set in the core.
-fn record_prepare_failed(core: &mut Core, ask: &MergeAsk, output: &str) {
+/// A merge gate with no result runs again for the same hand-in, journaled as `merge_retried`, as
+/// often as the setting device_loss_retries allows; then the unit is held (R-064).
+fn no_result(core: &mut Core, ask: &MergeAsk) -> Result<Settled, String> {
+    let why = "the merge gate gave no result";
+    let name = "device_loss_retries";
+    let limit = settings_from_events(core.events_after(0), &ask.project)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default();
+    let events = core.events_after(0).iter().rev().map(Recorded::event);
+    let own = events.filter(|e| e.project == ask.project && e.unit.as_deref() == Some(&ask.unit));
+    // Counted from the hand-in, not by commit: each try of a rollback makes a new revert commit.
+    let since = own.take_while(|e| e.kind != "result_handed_in");
+    let done = since.filter(|e| e.kind == "merge_retried").count() as u64;
+    if done >= limit {
+        return Err(why.to_owned());
+    }
+    let data = serde_json::json!({"try": done + 1});
+    // A faulted journal is never a hold: the merge runs again after recovery.
+    let written = record(core, ask, "merge_retried", data);
+    Ok(Settled::Retry(written.err().unwrap_or_else(|| why.to_owned())))
+}
+
+/// Records the program event `kind` of the merge of `ask`.
+fn record(core: &mut Core, ask: &MergeAsk, kind: &str, data: serde_json::Value) -> Result<(), String> {
     let event = Event {
         seq: 0,
-        kind: "prepare_failed".to_owned(),
+        kind: kind.to_owned(),
         project: ask.project.clone(),
         who: Who {
             role: Role::Program,
@@ -263,11 +305,9 @@ fn record_prepare_failed(core: &mut Core, ask: &MergeAsk, output: &str) {
         package_version: None,
         outcome: None,
         cause: None,
-        data: Some(serde_json::json!({"output": output, "gate": "merge"})),
+        data: Some(data),
     };
-    if let Err(error) = core.record(event) {
-        eprintln!("kapel: an event is not recorded: {error}");
-    }
+    core.record(event).map(drop).map_err(|error| error.to_string())
 }
 
 /// The commit that `rev` names in `repo`.
@@ -285,9 +325,11 @@ fn rev_parse(repo: &Path, rev: &str) -> Result<String, String> {
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests {
     use super::*;
+    use crate::limiterwait::{GIVE_UP, LONGEST_PAUSE};
     use kapel_journal::Recorded;
     use std::error::Error;
     use std::fs;
+    use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -333,6 +375,11 @@ pub(crate) mod tests {
 
         /// Merges `U-1` in the folder `merge` with one step that needs both sides of the merge.
         pub(crate) fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
+            self.merge_running("test -f unit.rs && test -f shared", timeout_secs, None)
+        }
+
+        /// [`Temp::merge`] with the step `run`.
+        fn merge_running(&self, run: &str, secs: u64, map: Option<&str>) -> Result<Ran, Box<dyn Error>> {
             let ask = MergeAsk {
                 project: "demo".to_owned(),
                 repo: self.0.join("repo"),
@@ -341,13 +388,13 @@ pub(crate) mod tests {
                 env_version: "1".to_owned(),
                 unit: "U-1".to_owned(),
                 change: self.git(&["rev-parse", "unit/U-1"])?,
-                code_map: None,
+                code_map: map.map(PathBuf::from),
             };
             let step = Step {
                 name: "both".to_owned(),
-                run: "test -f unit.rs && test -f shared".to_owned(),
+                run: run.to_owned(),
                 heavy: false,
-                timeout_secs,
+                timeout_secs: secs,
             };
             let thread = spawn_merge(ask, vec![step], Limiter::default());
             thread.join().map_err(|_| "the merge thread panicked".into())
@@ -366,6 +413,72 @@ pub(crate) mod tests {
             let mut core = Core::open(&self.0.join("journal.jsonl"))?;
             Ok(settle(&mut core, ran))
         }
+    }
+
+    const MODULE: &str = "crates/demo/src/lib.rs";
+    const MAP: &str = "docs/code-map.md";
+
+    /// Commits `files` on `branch` of the repository of `temp`.
+    fn put(temp: &Temp, branch: &str, files: &[(&str, &str)]) -> Outcome {
+        temp.git(&["checkout", "-q", branch])?;
+        for (file, text) in files {
+            let path = temp.0.join("repo").join(file);
+            fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+            fs::write(path, text)?;
+        }
+        temp.git(&["add", "."])?;
+        temp.git(&["commit", "-q", "-m", branch])?;
+        Ok(())
+    }
+
+    /// A repository with a module and a map, whose unit changes the module header.
+    fn mapped(label: &str, unit_map: &str) -> Result<Temp, Box<dyn Error>> {
+        let temp = Temp::forked(label, "unit.rs")?;
+        put(&temp, "main", &[(MODULE, "//! Demo.\n"), (MAP, "start\n")])?;
+        temp.git(&["branch", "-f", "unit/U-1", "main"])?;
+        put(&temp, "unit/U-1", &[(MODULE, "//! Changed.\n"), (MAP, unit_map)])?;
+        temp.git(&["checkout", "-q", "main"])?;
+        Ok(temp)
+    }
+
+    /// Merges the unit of `temp` with the map configured; main must get a map that holds `rows`.
+    fn merges_with_a_rebuilt_map(temp: &Temp, rows: &[&str]) -> Outcome {
+        let parents = temp.git(&["rev-parse", "main", "unit/U-1"])?.replace('\n', " ");
+        let ran = temp.merge_running("grep -q Changed docs/code-map.md", 30, Some(MAP))?;
+        let Settled::Signals(signals) = temp.settle(ran)? else {
+            return Err("expected signals".into());
+        };
+        assert!(matches!(
+            signals.as_slice(),
+            [Signal::Merged {
+                codemap_built: true,
+                ..
+            }]
+        ));
+        let map = temp.git(&["show", &format!("main:{MAP}")])?;
+        let found: Vec<&str> = map.lines().filter(|line| line.starts_with("| `")).collect();
+        assert_eq!(found, rows);
+        let commit = temp.git(&["show", "-s", "--format=%an|%P|%s", "main"])?;
+        assert_eq!(commit, format!("Kapel|{parents}|Merge U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_header_without_a_rebuilt_map_merges_with_the_new_map() -> Outcome {
+        let temp = mapped("map-stale", "start\n")?;
+        merges_with_a_rebuilt_map(&temp, &["| `crates/demo/src/lib.rs` | Changed. |"])
+    }
+
+    #[test]
+    fn two_branches_that_both_edited_the_map_merge() -> Outcome {
+        let temp = mapped("map-both", "unit map\n")?;
+        let other = "crates/demo/src/other.rs";
+        put(&temp, "main", &[(other, "//! Other.\n"), (MAP, "main map\n")])?;
+        let rows = [
+            "| `crates/demo/src/lib.rs` | Changed. |",
+            "| `crates/demo/src/other.rs` | Other. |",
+        ];
+        merges_with_a_rebuilt_map(&temp, &rows)
     }
 
     #[test]
@@ -480,13 +593,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_gate_with_no_result_is_held_and_main_stays() -> Outcome {
+    fn a_gate_with_no_result_every_time_is_held_after_the_retries_and_main_stays() -> Outcome {
         let temp = Temp::forked("settle-no-result", "unit.rs")?;
         let main = temp.git(&["rev-parse", "main"])?;
         // A step with a zero limit is not run and gives no result.
+        assert!(matches!(temp.settle(temp.merge(0)?)?, Settled::Retry(_)));
+        assert!(matches!(temp.settle(temp.merge(0)?)?, Settled::Retry(_)));
         let settled = temp.settle(temp.merge(0)?)?;
         let why = "the merge gate gave no result";
         assert!(matches!(settled, Settled::Held(held) if held == why));
+        let core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let tries: Vec<_> = events
+            .filter(|e| e.kind == "merge_retried" && e.unit.as_deref() == Some("U-1"))
+            .filter_map(|e| e.data.clone())
+            .collect();
+        assert_eq!(tries, [1, 2].map(|n| serde_json::json!({"try": n})));
         assert_eq!(temp.git(&["rev-parse", "main"])?, main);
         Ok(())
     }
@@ -540,6 +662,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_merge_gate_step_killed_by_sigkill_is_recorded_as_a_crashed_guard() -> Outcome {
+        let temp = Temp::forked("settle-crash", "unit.rs")?;
+        let ran = temp.merge_running("kill -KILL $$", 30, None)?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        settle(&mut core, ran);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        assert!(events.any(|event| event.kind == "guard_crashed" && event.project == "demo"));
+        Ok(())
+    }
+
+    #[test]
     fn a_busy_gate_runs_again_after_growing_pauses_until_it_is_green() {
         let mut runs = 0;
         let mut pauses = Vec::new();
@@ -556,7 +689,7 @@ pub(crate) mod tests {
                 limiter_busy: runs < 3,
             }
         };
-        let report = wait_while_busy(run, |pause| pauses.push(pause));
+        let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));
         assert_eq!(report.gate.outcome(), RunOutcome::Green);
         assert_eq!(pauses, [1, 2].map(Duration::from_secs));
         assert_eq!(runs, 3);
@@ -575,7 +708,7 @@ pub(crate) mod tests {
             }
         };
         let mut pauses = Vec::new();
-        let report = wait_while_busy(run, |pause| pauses.push(pause));
+        let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));
         assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
         assert!(pauses.is_empty());
         assert_eq!(runs, 1);
@@ -590,7 +723,7 @@ pub(crate) mod tests {
             limiter_busy: true,
         };
         let mut pauses = Vec::new();
-        let report = wait_while_busy(run, |pause| pauses.push(pause));
+        let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));
         assert!(report.limiter_busy);
         assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
         assert_eq!(pauses.iter().max(), Some(&LONGEST_PAUSE));

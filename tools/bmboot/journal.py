@@ -66,3 +66,8 @@ def read(kind=None, unit=None):
 def unit_status(unit):
     """Last status the program set for the unit (closed list, machine names), or "in_list"."""
     return _events()[1].get(unit, "in_list")
+
+
+def statuses():
+    """Last status of every unit that has one, in the order the units first got a status."""
+    return dict(_events()[1])

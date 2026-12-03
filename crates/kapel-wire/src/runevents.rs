@@ -5,7 +5,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_metrics::kind;
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Requirements, RunId, RunKind};
 use serde_json::{Value, json};
 
 /// A program event of `project` with empty data.
@@ -28,6 +28,37 @@ fn record(core: &mut Core, event: Event) -> Result<(), CoreError> {
 /// Records that a run of the unit was put in the queue.
 pub fn record_run_queued(core: &mut Core, project: &str, run: RunId, unit: &str) -> Result<(), CoreError> {
     record(core, run_event(kind::RUN_QUEUED, project, run, unit))
+}
+
+/// Records that a run of the unit was put in the queue with its kind and requirements (R-065).
+pub fn record_run_queued_with(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    unit: &str,
+    run_kind: RunKind,
+    needs: &Requirements,
+) -> Result<(), CoreError> {
+    let event = Event {
+        data: Some(json!({"kind": run_kind, "needs": needs})),
+        ..run_event(kind::RUN_QUEUED, project, run, unit)
+    };
+    record(core, event)
+}
+
+/// Records that a run of the unit was refused for `reason` and is not queued (R-069).
+pub fn record_run_refused(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    unit: &str,
+    reason: &str,
+) -> Result<(), CoreError> {
+    let event = Event {
+        data: Some(json!({"reason": reason})),
+        ..run_event("run_refused", project, run, unit)
+    };
+    record(core, event)
 }
 
 /// Records that a run started on `device`.
@@ -60,6 +91,60 @@ pub fn record_run_finished(
         ..run_event(kind::RUN_FINISHED, project, run, unit)
     };
     record(core, event)
+}
+
+/// The device of the full run: it runs where Kapel runs.
+const FULL_RUN_DEVICE: &str = "local";
+
+/// Records that the full run of snapshot `snapshot` was queued and started; it belongs to no unit (R-078).
+pub fn record_full_run_started(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    snapshot: u64,
+    run_kind: RunKind,
+) -> Result<(), CoreError> {
+    let run = Some(run.0.to_string());
+    let queued = Event {
+        run: run.clone(),
+        data: Some(json!({"snapshot": snapshot, "kind": run_kind})),
+        ..event(kind::RUN_QUEUED, project, None)
+    };
+    record(core, queued)?;
+    let started = Event {
+        run,
+        device: Some(FULL_RUN_DEVICE.to_owned()),
+        ..event(kind::RUN_STARTED, project, None)
+    };
+    record(core, started)
+}
+
+/// Records that a full run finished with `outcome`.
+pub fn record_full_run_finished(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    outcome: RunOutcome,
+) -> Result<(), CoreError> {
+    let finished = Event {
+        run: Some(run.0.to_string()),
+        device: Some(FULL_RUN_DEVICE.to_owned()),
+        outcome: Some(outcome),
+        ..event(kind::RUN_FINISHED, project, None)
+    };
+    record(core, finished)
+}
+
+/// How long the last finished full run of the project took, by the journal times of its start and finish.
+/// Only full runs have no unit.
+pub fn last_full_run_ms(events: &[Recorded], project: &str) -> Option<u64> {
+    let mut own = events.iter().rev().filter(|r| {
+        let e = r.event();
+        e.project == project && e.unit.is_none() && e.run.is_some()
+    });
+    let finished = own.find(|r| r.event().kind == kind::RUN_FINISHED)?;
+    let started = own.find(|r| r.event().kind == kind::RUN_STARTED && r.event().run == finished.event().run)?;
+    Some(finished.at_ms().saturating_sub(started.at_ms()))
 }
 
 /// Records that the merge of the unit finished.

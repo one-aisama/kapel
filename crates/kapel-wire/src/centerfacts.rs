@@ -18,19 +18,23 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 12] = [
+const KINDS: [&str; 16] = [
     "gate_result",
     "system_gate_result",
     "review_verdict",
     "merge_failed",
+    "unit_counter",
     "merge_blocked",
     "review_failed",
     "executor_gave_up",
+    "executor_unclear",
     "session_start_rejected",
     "session_dropped",
     "result_refused",
     "center_decision",
     "inbox_item_answered",
+    "cut_finer_due",
+    "unit_stuck",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [

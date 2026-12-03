@@ -6,6 +6,14 @@ use kapel_sessions::{Group, QUESTION_TOOL, Registry, sessions_by_state};
 use kapel_wire::inbox::waiting_from_events;
 use serde_json::Value;
 
+/// Whether an item of this kind without recorded options is answered by an acknowledgement.
+pub(crate) fn acknowledged(kind: &str) -> bool {
+    matches!(
+        kind,
+        "center_question" | "stack_choice" | "device_needed" | "rollback_message" | "usage_threshold"
+    )
+}
+
 /// The open inbox items first, then one item for every session that needs the owner.
 pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     let mut items: Vec<Notification> = waiting_from_events(events)
@@ -18,10 +26,18 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             let data = added.and_then(|e| e.data.as_ref());
             let options = data.and_then(|d| d.get("options")).and_then(Value::as_array);
             let recommended = data.and_then(|d| d.get("recommended")).and_then(Value::as_u64);
+            let mut listed: Vec<String> = options.map_or_else(Vec::new, |o| {
+                o.iter().filter_map(Value::as_str).map(String::from).collect()
+            });
+            let seen = listed.is_empty() && acknowledged(&item.kind);
+            if seen {
+                listed.push("Seen".into());
+            }
             Notification {
                 id: format!("inbox/{}", item.id),
                 project: item.project,
                 kind: match item.kind.as_str() {
+                    _ if seen => NotificationKind::Question,
                     "view_question" | "center_question" | "stack_choice" | "plan_item_change" => {
                         NotificationKind::Question
                     }
@@ -34,9 +50,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                 options: if item.kind == "plan_item_change" {
                     vec!["Yes".into(), "No".into()]
                 } else {
-                    options.map_or_else(Vec::new, |o| {
-                        o.iter().filter_map(Value::as_str).map(String::from).collect()
-                    })
+                    listed
                 },
                 recommended: recommended.and_then(|n| u32::try_from(n).ok()),
                 questions: Vec::new(),

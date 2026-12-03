@@ -5,7 +5,9 @@ use crate::devload::{LoadBeat, MeasuredLoads, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
+use crate::fleetpackages::FleetPackages;
 use crate::placer::{Offer, Placer, avoided};
+use crate::poolcheck::PoolChecks;
 use crate::runmirror::RunMirror;
 use crate::runorder::{next_waiting, rule_from_settings};
 use crate::runplace::{Decision, first_to_start};
@@ -17,6 +19,7 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_runs::device::DeviceView;
+use kapel_runs::run::Requirements;
 use kapel_wire::inbox::waiting_from_events;
 use kapel_word::{Inbox, InboxItem};
 use std::collections::BTreeMap;
@@ -43,9 +46,11 @@ pub struct DeviceDesk {
     measured: MeasuredLoads,
     alive: Box<dyn Alive + Send>,
     recheck: Option<(Box<dyn Recheck + Send>, Returns)>,
+    pool_check: Option<PoolChecks>,
     project: String,
     sessions: Option<String>,
     placer: Option<Placer>,
+    packages: Option<FleetPackages>,
 }
 
 impl DeviceDesk {
@@ -71,9 +76,11 @@ impl DeviceDesk {
             measured: MeasuredLoads::default(),
             alive,
             recheck: None,
+            pool_check: None,
             project: project.to_owned(),
             sessions: None,
             placer: None,
+            packages: None,
         })
     }
 
@@ -101,9 +108,21 @@ impl DeviceDesk {
         self
     }
 
+    /// R-062: every tick checks the due devices of the pool again; one that fails the check leaves the pool.
+    pub fn with_pool_check(mut self, check: Box<dyn Recheck + Send>) -> Self {
+        self.pool_check = Some(PoolChecks::new(check));
+        self
+    }
+
     /// R-063, R-067: every tick offers the devices to the placer; while none can take a new line, the line waits.
     pub fn with_placer(mut self, placer: Placer) -> Self {
         self.placer = Some(placer);
+        self
+    }
+
+    /// R-083: every tick checks the due packages of the fleet; the offer names the blocked devices.
+    pub fn with_packages(mut self, packages: FleetPackages) -> Self {
+        self.packages = Some(packages);
         self
     }
 
@@ -121,6 +140,12 @@ impl DeviceDesk {
         self.beater.tick(&mut self.pool.pool, self.alive.as_mut(), now, probe);
         self.take_back(core, &vanished)?;
         sweep(core, &mut self.pool.pool, &mut self.mirror, now, silent)?;
+        if let Some(checks) = &mut self.pool_check {
+            let every = setting(settings, "device_check_secs");
+            if checks.tick(core, &self.pool.pool, now, every)? {
+                self.rebuild_pool(core);
+            }
+        }
         if let Some((meter, beat)) = &mut self.meter {
             let every = setting(settings, "device_load_secs");
             beat.tick(&self.pool.pool, meter.as_mut(), &mut self.loads, now, every);
@@ -128,6 +153,10 @@ impl DeviceDesk {
             let good = ids.filter(|id| beat.is_good(id));
             let shown = good.filter_map(|id| Some((id.to_owned(), *self.loads.get(id)?)));
             self.measured.publish(shown.collect());
+        }
+        if let Some(packages) = &mut self.packages {
+            let every = setting(settings, "device_check_secs");
+            packages.tick(core, &self.project, now, every);
         }
         self.publish(core, settings);
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
@@ -174,12 +203,13 @@ impl DeviceDesk {
             running,
             avoid: avoided(core.events_after(0), &self.project),
             min_free_cpu: MIN_FREE_CPU,
+            blocked: self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default(),
         });
     }
 
     /// R-067, R-072: why a new line, which has no run yet, waits when the placer has no device for it.
     fn unplaceable(&self) -> Option<WaitReason> {
-        if self.placer.as_ref()?.can_take(&self.project) {
+        if self.placer.as_ref()?.can_take(&self.project, &Requirements::default()) {
             return None;
         }
         let pool = &self.pool.pool;
@@ -490,8 +520,8 @@ mod tests {
         let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
         let mut desk = desk.with_placer(placer.clone());
         assert_eq!(desk.tick(&mut core, &Settings::default(), LATE)?, Verdict::Free);
-        assert_eq!(placer.pick("p", "U-2")?, "a");
-        assert_eq!(placer.pick("p", "U-9")?, "b");
+        assert_eq!(placer.pick("p", "U-2", &Requirements::default())?, "a");
+        assert_eq!(placer.pick("p", "U-9", &Requirements::default())?, "b");
         Ok(())
     }
 

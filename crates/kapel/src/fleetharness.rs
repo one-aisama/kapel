@@ -9,6 +9,7 @@ use crate::unitdirs;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
+use kapel_runs::run::Requirements;
 use kapel_sessions::{Started, WorkerRequest, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use kapel_wire::unitclone::create_unit_folder;
@@ -41,9 +42,20 @@ impl FleetHarness {
         }
     }
 
+    /// R-067: what the unit's run needs, as its plan says; nothing when the plan names nothing.
+    fn needs(&self, unit: &str) -> Result<Requirements, String> {
+        let units = &self.local.parts().plan.units;
+        let found = units.iter().find(|planned| planned.id == unit);
+        let Some(text) = found.and_then(|planned| planned.needs.as_deref()) else {
+            return Ok(Requirements::default());
+        };
+        Requirements::from_json(text).map_err(|error| format!("the needs of unit {unit} are refused: {error:?}"))
+    }
+
     /// Moves an executor's request to the picked device; the local one stays as it is.
     fn place(&mut self, request: &mut WorkerRequest, unit: &str) -> Result<(), String> {
-        let device = self.placer.pick(&self.local.parts().project.name, unit)?;
+        let needs = self.needs(unit)?;
+        let device = self.placer.pick(&self.local.parts().project.name, unit, &needs)?;
         if device == "local" {
             self.placed.insert(request.number.clone(), (unit.into(), None));
             return Ok(());
@@ -95,6 +107,10 @@ pub(crate) fn launch_review(local: &LocalHarness, started: &Started, unit: Strin
 impl Harness for FleetHarness {
     fn unit_system(&mut self, system: Option<String>) {
         self.local.unit_system(system);
+    }
+
+    fn role_model(&mut self, model: Option<String>) {
+        self.local.role_model(model);
     }
 
     fn replan(&mut self, plan: &PlanFile) {
@@ -279,6 +295,40 @@ mod tests {
         harness.on_ssh.clear();
         let again = harness.request(Role::Reviewer, "U-1")?;
         assert!(again.session.folder.ends_with(&format!("review-U-1-{}", again.number)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_needs_of_the_unit_in_its_plan_decide_the_pick() -> Outcome {
+        let (_fixture, mut harness) = setup("fleet-needs", Some("dev-a"))?;
+        let mut plan = harness.local.parts().plan.clone();
+        for (needs, error) in [
+            (r#"{"os":"windows"}"#, "no device can take the line of unit U-1 of demo"),
+            (
+                r#"{"gpu":"big"}"#,
+                r#"the needs of unit U-1 are refused: Unknown { field: "gpu" }"#,
+            ),
+        ] {
+            plan.units[0].needs = Some(needs.into());
+            harness.replan(&plan);
+            assert_eq!(harness.request(Role::Executor, "U-1").err(), Some(error.to_string()));
+        }
+        plan.units[0].needs = Some(r#"{"os":"linux","device":"dev-a"}"#.into());
+        harness.replan(&plan);
+        assert_eq!(harness.request(Role::Executor, "U-1")?.session.device, "dev-a");
+        Ok(())
+    }
+
+    #[test]
+    fn a_sub_center_stays_on_this_device_without_a_pick() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-center", None)?;
+        let request = harness.request(Role::Center, "")?;
+        assert_eq!(request.session.device, "local");
+        let folder = request.session.folder.clone();
+        let started =
+            kapel_sessions::start_center(request, "demo", "", "lead".into()).map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        assert_eq!(seen(&fixture)?, folder);
         Ok(())
     }
 

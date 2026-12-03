@@ -7,24 +7,57 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "query", rename_all = "snake_case")]
 pub enum Query {
     Projects,
-    ProjectState { project: String },
-    ProjectSessions { project: String },
-    ProjectStructure { project: String },
-    ProjectJobs { project: String },
-    ProjectInfo { project: String },
-    ProjectSettings { project: String },
-    ProjectMetrics { project: String },
+    ProjectState {
+        project: String,
+    },
+    ProjectSessions {
+        project: String,
+    },
+    ProjectStructure {
+        project: String,
+    },
+    ProjectJobs {
+        project: String,
+    },
+    ProjectInfo {
+        project: String,
+    },
+    ProjectSettings {
+        project: String,
+    },
+    ProjectMetrics {
+        project: String,
+    },
+    ProjectLimits {
+        project: String,
+    },
+    ProjectMerge {
+        project: String,
+    },
+    ProjectEnvironment {
+        project: String,
+    },
     Sessions,
     Processes,
     Devices,
     Connections,
     Systems,
-    System { name: String },
+    System {
+        name: String,
+    },
     Notifications,
     Settings,
     NewProjectChoices,
-    Folders { device: String, path: String },
+    Folders {
+        device: String,
+        path: String,
+    },
     Health,
+    Journal {
+        project: Option<String>,
+        unit: Option<String>,
+        before_seq: Option<u64>,
+    },
 }
 
 #[cfg(test)]
@@ -43,6 +76,9 @@ mod tests {
             Query::ProjectInfo { project: project() },
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
+            Query::ProjectLimits { project: project() },
+            Query::ProjectMerge { project: project() },
+            Query::ProjectEnvironment { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,
@@ -57,6 +93,11 @@ mod tests {
                 path: "a\nb".to_string(),
             },
             Query::Health,
+            Query::Journal {
+                project: Some(project()),
+                unit: None,
+                before_seq: Some(7),
+            },
         ];
         for query in queries {
             let line = serde_json::to_string(&query)?;

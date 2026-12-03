@@ -1,8 +1,8 @@
 //! The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139).
 
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_link::projects::SessionDetails;
-use kapel_link::{FinishedSession, ProjectSessions, SessionNode, SessionState};
+use kapel_link::{ContextUse, FinishedSession, ProjectSessions, SessionNode, SessionState};
 use kapel_model::Role;
 use kapel_sessions::{Entry, Group, Overview, Registry, SessionRow, sessions_by_state, state};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +35,10 @@ fn of_project(registry: &Registry, overview: &Overview, events: &[Recorded], pro
     let is_root = |(entry, _): &Pair| !numbers.contains(&entry.record.started_by.as_deref());
     let mut roots: Vec<Pair> = active.iter().copied().filter(is_root).collect();
     roots.sort_by_key(|(entry, _)| entry.record.role != Role::Center);
+    // A later report of a session replaces its earlier one.
+    let reports = events.iter().map(Recorded::event);
+    let reports = reports.filter(|e| e.kind == "context_use" && e.project == project);
+    let contexts: Contexts = reports.filter_map(context_use).collect();
     let mut done: BTreeMap<&str, Pair> = done.into_iter().map(|p| (p.1.number.as_str(), p)).collect();
     // Backwards through the journal, the first event met of a session is its last: newest first.
     let finished = events.iter().rev().filter_map(|last| {
@@ -54,13 +58,25 @@ fn of_project(registry: &Registry, overview: &Overview, events: &[Recorded], pro
     });
     ProjectSessions {
         project: project.into(),
-        active: roots.into_iter().map(|root| node(root, &active)).collect(),
+        active: roots.into_iter().map(|root| node(root, &active, &contexts)).collect(),
         finished: finished.collect(),
         outside: Vec::new(),
     }
 }
 
-fn node((entry, row): Pair, active: &[Pair]) -> SessionNode {
+/// The latest context report of each session, by session number.
+type Contexts<'a> = BTreeMap<&'a str, ContextUse>;
+
+fn context_use(event: &Event) -> Option<(&str, ContextUse)> {
+    let number = |key| event.data.as_ref()?.get(key)?.as_u64();
+    let context = ContextUse {
+        used: number("used")?,
+        available: number("available")?,
+    };
+    Some((event.who.session.as_deref()?, context))
+}
+
+fn node((entry, row): Pair, active: &[Pair], contexts: &Contexts) -> SessionNode {
     let number = row.number.as_str();
     let children = active
         .iter()
@@ -74,21 +90,26 @@ fn node((entry, row): Pair, active: &[Pair]) -> SessionNode {
             Group::Waiting => SessionState::Waiting,
             Group::Finished => SessionState::Finished,
         },
-        context: None,
+        context: contexts.get(number).cloned(),
         age_ms: row.age_ms,
         notification: (row.group == Group::NeedsOwner).then(|| format!("session/{number}")),
-        children: children.map(|child| node(*child, active)).collect(),
+        children: children.map(|child| node(*child, active, contexts)).collect(),
         details: details(entry),
     }
 }
 
 fn details(Entry { record, .. }: &Entry) -> SessionDetails {
-    let effort = serde_json::to_value(record.effort).ok();
+    let word = |value: serde_json::Result<serde_json::Value>| {
+        let value = value.ok();
+        value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()
+    };
     SessionDetails {
         device: record.device.clone(),
         folder: record.folder.clone(),
         model: record.model.clone(),
-        effort: effort.as_ref().and_then(|v| v.as_str()).unwrap_or_default().into(),
+        effort: word(serde_json::to_value(record.effort)),
+        role: word(serde_json::to_value(record.role)),
+        permissions: word(serde_json::to_value(record.permissions)),
         parent: record.started_by.clone(),
     }
 }
@@ -114,7 +135,7 @@ mod tests {
     fn put(core: &mut Core, project: &str, number: &str, kind: &str, parent: Option<&str>, role: &str) -> R {
         let data = json!({
             "number": number, "device": "d", "folder": "f", "role": role, "model": "m",
-            "effort": "low", "permissions": "default", "variant": "executor",
+            "effort": "low", "permissions": "accept_edits", "variant": "executor",
             "system": {"name": "web", "package_version": "1"}, "started_by": parent,
         });
         let who = json!({"role": role, "session": number});
@@ -167,7 +188,39 @@ mod tests {
         assert_eq!(asks.notification.as_deref(), Some("session/9"));
         assert_eq!(all[1].active[0].notification, None);
         assert_eq!(asks.details.effort, "low");
+        assert_eq!(asks.details.role, "executor");
+        assert_eq!(asks.details.permissions, "accept_edits");
+        assert_eq!(all[1].active[0].details.role, "center");
         assert_eq!(asks.details.parent.as_deref(), Some("2"));
+        Ok(())
+    }
+
+    #[test]
+    fn context_is_the_latest_report_of_the_session_in_its_project() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-context-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for number in ["1", "2"] {
+            put(&mut core, "p", number, "session_created", None, "center")?;
+            put(&mut core, "p", number, "session_init", None, "center")?;
+        }
+        for (project, number, used) in [("p", "1", 10), ("p", "1", 20), ("q", "2", 30)] {
+            let who = json!({"role": "center", "session": number});
+            let data = json!({"used": used, "available": 100});
+            let event = json!({"seq": 0, "kind": "context_use", "project": project, "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let sessions = project_sessions(core.events_after(0), "p", 0);
+        let contexts: Vec<_> = sessions
+            .active
+            .iter()
+            .map(|n| (&*n.number, n.context.clone()))
+            .collect();
+        let latest = ContextUse {
+            used: 20,
+            available: 100,
+        };
+        assert_eq!(contexts, [("1", Some(latest)), ("2", None)]);
         Ok(())
     }
 }

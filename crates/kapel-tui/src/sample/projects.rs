@@ -33,6 +33,19 @@ impl Default for State {
     }
 }
 
+impl State {
+    /// Adds a project that is being created.
+    pub fn add_creating(&mut self, name: &str, system: &str) {
+        self.projects.push(ProjectRow {
+            name: name.to_owned(),
+            system: system.to_owned(),
+            sessions: 0,
+            main_green: None,
+            state: ProjectState::Creating,
+        });
+    }
+}
+
 impl ProjectsSource for Sample {
     fn projects(&self) -> Vec<ProjectRow> {
         let mut rows = self.projects.projects.clone();

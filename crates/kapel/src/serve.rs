@@ -9,6 +9,7 @@ use crate::devjournal::record_local_check;
 use crate::devload::Meters;
 use crate::drive::Driver;
 use crate::feed::{FeedParts, LocalFeed};
+use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
@@ -19,6 +20,7 @@ use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
+use crate::remover::Remover;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -100,10 +102,15 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
-/// the fleet's when the driver places lines (R-062, R-063, R-067).
+/// the fleet's when the driver places lines; the packages of a fleet are checked (R-062, R-063, R-067, R-083).
 pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text: &str) -> Result<Driver, String> {
     let alive = desk_alive(&driver);
-    with_device_desk(core, driver, name, config_text, alive, Some("local"))
+    let fleet = crate::fleet::fleet(config_text, core.events_after(0), name)?;
+    let packages = match driver.served() {
+        Some((_, folder)) if !fleet.is_empty() => Some(FleetPackages::new(&fleet, load_project(&folder)?.file)?),
+        _ => None,
+    };
+    with_device_desk(core, driver, name, config_text, alive, (Some("local"), packages))
 }
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
@@ -122,34 +129,38 @@ pub fn with_ssh_desk(
         name,
         config_text,
         Box::new(SshAlive { devices }),
-        Some(device),
+        (Some(device), None),
     )
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
 /// The desk measures the load of this device and of the ssh devices of the local config (R-067),
-/// and checks a vanished one of them again before it takes it back (R-062, R-063).
+/// checks the pooled ones again on a cadence, and a vanished one before it takes it back (R-062, R-063).
 fn with_device_desk(
     core: &mut Core,
     driver: Driver,
     name: &str,
     config_text: &str,
     alive: Box<dyn Alive + Send>,
-    sessions: Option<&str>,
+    (sessions, packages): (Option<&str>, Option<FleetPackages>),
 ) -> Result<Driver, String> {
     let desk = DeviceDesk::open(core, name, alive).map_err(named("the device desk"))?;
     let devices = driver.ssh_devices().to_vec();
-    let check = Rechecker {
-        devices: devices.clone(),
-        claude: "claude".to_string(),
-        project: name.to_owned(),
-        config: config_text.to_owned(),
+    let check = || {
+        Box::new(Rechecker {
+            devices: devices.clone(),
+            claude: "claude".to_string(),
+            project: name.to_owned(),
+            config: config_text.to_owned(),
+        })
     };
-    let mut desk = desk
-        .with_meter(Box::new(Meters { devices }))
-        .with_recheck(Box::new(check));
+    let mut desk = desk.with_recheck(check()).with_pool_check(check());
+    desk = desk.with_meter(Box::new(Meters { devices }));
     if let Some(device) = sessions {
         desk = desk.sessions_on(device);
+    }
+    if let Some(packages) = packages {
+        desk = desk.with_packages(packages);
     }
     Ok(driver.with_desk(desk))
 }
@@ -247,10 +258,14 @@ pub fn build_with(
         Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
         None => crate::envcheck::driver_check(units.clone(), file.clone())?,
     };
+    // The unit folders of every admitted ssh device are removed, a pinned one's too (R-015, R-063).
+    let mut admitted = crate::fleet::fleet(&config_text, core.events_after(0), &name)?;
     let fleet = match &remote {
         Some(_) => Default::default(),
-        None => crate::fleet::fleet(&config_text, core.events_after(0), &name)?,
+        None => admitted.clone(),
     };
+    admitted.extend(remote.iter().map(|r| (r.device.id.as_str().to_string(), r.clone())));
+    let remover = Remover::new(units.clone(), admitted);
     let mut feed = LocalFeed::new(FeedParts {
         repo,
         units,
@@ -282,7 +297,7 @@ pub fn build_with(
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
     }
-    let driver = driver.with_stops(stops).with_creation(creation);
+    let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
     let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }

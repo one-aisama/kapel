@@ -21,7 +21,7 @@ ALLOWED_IPS = {"127.0.0.1", "0.0.0.0"}
 LOCALES = "locales/"
 
 
-def sh(cmd, heavy=False, secs=240, tries=15, pause=20):  # 110 s timed out under load at ~1900 tests (2026-12-02)
+def sh(cmd, heavy=False, secs=600, tries=15, pause=20):  # the full run took 323 s under load, 360 was too close (2026-12-03)
     """Run a step. A heavy step with no free slot (the limiter's busy code) is tried again every `pause` seconds,
     `tries` times, so the gate itself waits a few minutes for room instead of giving no_result at once."""
     prefix, lim_env, busy = config.limiter() if heavy else ([], {}, None)
@@ -159,25 +159,27 @@ def steps(unit_check):
     return s
 
 
-def run(unit, who="program", allow_test_removal=False, tries=15):
+def run(unit, who="program", allow_test_removal=False, tries=15, check=None, size=True):
+    """`check` replaces the unit's own check (a merge batch joins the checks of its units); size=False skips the unit
+    size steps (a merge batch adds several units at once, each already passed its own size check)."""
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     res = []
     if subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
         res.append({"name": "all committed", "code": 1, "outcome": "red", "tail": "there are uncommitted changes"})
     u = plan.unit(unit)
-    for name, cmd, heavy in steps(u.get("check")):
+    for name, cmd, heavy in steps(u.get("check") if check is None else check):
         code, tail = cmd() if callable(cmd) else sh(cmd, heavy, tries=tries)
         out = "green" if code == 0 else "no_result" if heavy and code in no_result_codes() else "red"
         res.append({"name": name, "code": code, "outcome": out, "tail": tail})
     base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
     changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True,
                              text=True).stdout.split()
-    added = code_lines_added(base) if base else 0
+    added = code_lines_added(base) if base and size else 0
     limit = size_limit_of(unit, u)
     if added > limit:
         res.append({"name": "unit size", "code": 1, "outcome": "red",
                     "tail": f"{added} .rs lines added, limit {limit} (R-035): the center splits the unit"})
-    skips = format_skips_added(base) if base else 0
+    skips = format_skips_added(base) if base and size else 0
     if skips:
         res.append({"name": "unit size", "code": 1, "outcome": "red",
                     "tail": f"{skips} formatting skip(s) added (rustfmt::skip): the size is counted on formatted code"})

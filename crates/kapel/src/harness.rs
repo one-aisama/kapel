@@ -11,13 +11,13 @@ use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{NewSession, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
-use kapel_sessions::{executor_rules, reviewer_rules};
+use kapel_sessions::{center_rules, executor_rules, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const ROLES: &str = "the local run starts executors and reviewers only";
+const ROLES: &str = "the local run starts executors, reviewers and sub-centers only";
 
 /// What a local harness works with; `repo` and `units` are absolute.
 pub struct HarnessParts {
@@ -40,6 +40,8 @@ pub struct LocalHarness {
     asked: HashMap<String, String>,
     /// The system of the next worker request's unit; None means the project name.
     unit_system: Option<String>,
+    /// The system's model for the next worker request; None means the project file's model.
+    role_model: Option<String>,
 }
 
 impl LocalHarness {
@@ -49,11 +51,17 @@ impl LocalHarness {
             next_number,
             asked: HashMap::new(),
             unit_system: None,
+            role_model: None,
         }
     }
 
     pub(crate) fn parts(&self) -> &HarnessParts {
         &self.parts
+    }
+
+    /// The own folder of the sub-center session `number`.
+    fn sub_folder(&self, number: &str) -> PathBuf {
+        self.parts.units.join(format!("sub-{number}"))
     }
 
     /// The unit a session number was asked for; the number is forgotten.
@@ -67,21 +75,28 @@ impl LocalHarness {
     pub(crate) fn worker_request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         // Taken first: whatever this request ends in, the next one does not see it.
         let system = self.unit_system.take();
+        let model = self.role_model.take();
         let project = &self.parts.project;
         let setting = match role {
             Role::Executor => &project.roles.executor,
             Role::Reviewer => &project.roles.reviewer,
+            // A sub-center is asked for with no unit (R-016).
+            Role::Center if unit.is_empty() => project.roles.center.as_ref().unwrap_or(&project.roles.executor),
             _ => return Err(ROLES.into()),
         };
         let number = self.next_number.to_string();
         self.next_number += 1;
+        let folder = match role {
+            Role::Center => self.sub_folder(&number),
+            _ => self.parts.units.join(unit),
+        };
         self.asked.insert(number.clone(), unit.into());
         Ok(WorkerRequest {
             session: NewSession {
                 device: "local".into(),
-                folder: self.parts.units.join(unit).to_string_lossy().into_owned(),
+                folder: folder.to_string_lossy().into_owned(),
                 role,
-                model: setting.model.clone(),
+                model: model.unwrap_or_else(|| setting.model.clone()),
                 effort: setting.effort,
                 permissions: Permissions::Default,
                 started_by: None,
@@ -102,6 +117,10 @@ impl Harness for LocalHarness {
         self.unit_system = system;
     }
 
+    fn role_model(&mut self, model: Option<String>) {
+        self.role_model = model;
+    }
+
     fn replan(&mut self, plan: &PlanFile) {
         self.parts.plan = plan.clone();
     }
@@ -119,6 +138,7 @@ impl Harness for LocalHarness {
     }
 
     /// An executor's unit folder is made or reused here; a reviewer's must be there already.
+    /// A sub-center gets its own folder, made here, and no write root.
     /// A number is launched once: it is forgotten here, also when the launch fails.
     fn launch(&mut self, started: &Started) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
@@ -136,6 +156,16 @@ impl Harness for LocalHarness {
                     return Err(format!("there is no unit folder {}", folder.display()));
                 }
                 (folder, reviewer_rules())
+            }
+            Role::Center if unit.is_empty() => {
+                let folder = self.sub_folder(&record.number);
+                std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+                let unrooted = Started {
+                    record: record.clone(),
+                    prompt: started.prompt.clone(),
+                    write_roots: Vec::new(),
+                };
+                return self.start_in(&unrooted, unit, &folder, center_rules());
             }
             _ => return Err(ROLES.into()),
         };
@@ -264,6 +294,31 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
+    #[test]
+    fn a_request_carries_the_system_model_once_and_else_the_project_files() -> Outcome {
+        let dir = temp("model");
+        let mut harness = harness(&dir, "claude")?;
+        harness.role_model(Some("model-s".into()));
+        assert_eq!(harness.request(Role::Executor, "U-1")?.session.model, "model-s");
+        assert_eq!(harness.request(Role::Executor, "U-2")?.session.model, "model-a");
+        Ok(())
+    }
+
+    #[test]
+    fn a_sub_center_request_takes_the_center_setting_else_the_executors() -> Outcome {
+        let dir = temp("center");
+        let mut harness = harness(&dir, "claude")?;
+        let session = harness.request(Role::Center, "")?.session;
+        assert_eq!((session.model.as_str(), session.effort), ("model-a", Effort::Medium));
+        let text = format!("{PROJECT}roles.center = {{ model = \"model-c\", effort = \"low\" }}\n");
+        harness.parts.project = kapel_project::localproject::parse_project(&text)?;
+        let session = harness.request(Role::Center, "")?.session;
+        assert_eq!((session.model.as_str(), session.effort), ("model-c", Effort::Low));
+        assert_eq!((session.role, session.device.as_str()), (Role::Center, "local"));
+        assert_eq!(PathBuf::from(session.folder), dir.0.join("units").join("sub-8"));
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
@@ -283,7 +338,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let claude = dir.0.join("claude");
         let script = r#"#!/bin/sh
 { pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
+cat > "$0.stdin"
 "#;
         // A child writes the script: no handle of this process can keep it busy when it is run.
         let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
@@ -328,6 +383,34 @@ cat > /dev/null
         let lines: Vec<&str> = seen.lines().collect();
         assert_eq!(lines.first().map(PathBuf::from), Some(folder));
         assert!(lines.windows(2).any(|pair| pair == ["--model", "model-b"]), "{seen}");
+        std::fs::remove_file(&seen_file)?;
+        let text = format!("{PROJECT}roles.center = {{ model = \"model-c\", effort = \"low\" }}\n");
+        harness.parts.project = kapel_project::localproject::parse_project(&text)?;
+        let request = harness.request(Role::Center, "")?;
+        let started = kapel_sessions::start_center(request, "demo", "", "lead the item".into())
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let seen = wait_seen()?;
+        let lines: Vec<&str> = seen.lines().collect();
+        let own = dir.0.join("units").join(format!("sub-{}", started.record.number));
+        assert_eq!(lines.first().map(PathBuf::from), Some(own));
+        assert!(lines.windows(2).any(|pair| pair == ["--model", "model-c"]), "{seen}");
+        let stdin = dir.0.join("claude.stdin");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(&stdin)?.contains("lead the item") {
+            assert!(Instant::now() < deadline, "no prompt");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        harness.parts.host.close(&started.record.number);
+        let tag = loop {
+            let mut events = harness.parts.host.drain().into_iter();
+            if let Some(event) = events.find(|event| event.tag.record.number == started.record.number) {
+                break event.tag;
+            }
+            assert!(Instant::now() < deadline, "no event");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(tag.unit, "");
         Ok(())
     }
 

@@ -7,6 +7,7 @@ use kapel_model::Role;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Why the core cannot start or record.
 #[derive(Debug, thiserror::Error)]
@@ -106,6 +107,8 @@ pub struct Core {
     torn_tail: bool,
     /// `Some` while a batch is open; true once an inner batch has failed.
     batch: Option<bool>,
+    /// What page answers are scrubbed of (R-102); empty unless opened with secrets.
+    secrets: Arc<Secrets>,
 }
 
 impl Core {
@@ -129,13 +132,19 @@ impl Core {
         Ok(self)
     }
 
-    /// Like `open`; every recorded event has the secret values (name, value) replaced (R-102).
+    /// Like `open`; recorded events and page answers have the secret values (name, value) replaced (R-102).
     pub fn open_with_secrets(path: &Path, pairs: Vec<(String, String)>) -> Result<Self, CoreError> {
-        Self::open_with_sink(path, |p| {
+        let secrets = Arc::new(Secrets::new(pairs.clone()));
+        let mut core = Self::open_with_sink(path, |p| {
             let journal = Journal::open_with_secrets(p, Secrets::new(pairs.clone()))?;
             Ok(Box::new(SecretJournal { journal, pairs }))
-        })
-        .and_then(Self::started)
+        })?;
+        core.secrets = secrets;
+        core.started()
+    }
+
+    pub(crate) fn secrets(&self) -> Arc<Secrets> {
+        Arc::clone(&self.secrets)
     }
 
     pub(crate) fn open_with_sink(
@@ -160,6 +169,7 @@ impl Core {
             events: outcome.events,
             torn_tail: outcome.torn_tail,
             batch: None,
+            secrets: Arc::default(),
         })
     }
 
@@ -392,7 +402,6 @@ mod tests {
     use kapel_model::UnitStatus;
     use serde_json::json;
     use std::io::Write;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     type R = Result<(), Box<dyn std::error::Error>>;

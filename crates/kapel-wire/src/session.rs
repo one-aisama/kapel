@@ -100,8 +100,8 @@ mod tests {
             json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}),
             json!({"type": "result", "subtype": "success", "is_error": false}),
         ];
-        for item in items {
-            assert_eq!(record_incoming(&mut core, &rec, "p", &incoming(item))?.len(), 1);
+        for (item, count) in items.into_iter().zip([3, 1, 1]) {
+            assert_eq!(record_incoming(&mut core, &rec, "p", &incoming(item))?.len(), count);
         }
         let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
         assert_eq!(
@@ -110,6 +110,8 @@ mod tests {
                 "core_started",
                 "session_created",
                 "session_init",
+                "session_started",
+                "rules_loaded",
                 "permission_request",
                 "session_result"
             ]
