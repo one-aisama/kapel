@@ -18048,3 +18048,112 @@ files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/feed.rs", "crates/
 size = 100
 check = "cargo test -p kapel"
 what = """R-006, R-015, R-093. In crates/kapel: Launching (sessiontask.rs) gets a field notes: kapel_sessions::Notes (default empty); the session task, after each line it processed (the rule has run), drains it and emits a new Seen::Note(Note) per note, in order, before the line event is acted on where possible. Every constructor of Launching passes the notes (Notes::default() where no extras are used yet). feed.rs: a Seen::Note is journaled as an event of kind note.kind with the session's who and device (like the other session events of the record), unit from the tag, data = note data plus session. Test with a stand-in session whose can_use_tool of an unknown tool yields a permission_no_rule event in the journal, built with session_rule_with. Keep the change in feed.rs small (a helper function in a new module sessionnotes.rs is welcome)."""
+
+# Item added by a sub-center for the center: SC-91 scope H (runs and devices), first wave
+[[item]]
+id = "P-053"
+title = "Runs and devices wired into the served program"
+parent = ["R-005", "R-057", "R-060", "R-062", "R-065", "R-066", "R-067", "R-068", "R-069", "R-070", "R-071", "R-083", "R-133"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-053: SC-91 scope H (runs and devices), first wave
+
+[[unit]]
+id = "U-1585"
+item = "P-053"
+title = "The reviewer of a serve with a pinned ssh device runs on the core in its own clone"
+deps = []
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/fleetharness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-057, R-005: with `serve --project --device` a reviewer cannot be launched (launch_remote answers 'the launch of a remote reviewer is not built yet'), so no unit there reaches the merge. The reviewer runs on the core, as the fleet harness already does it: RemoteHarness::request for Role::Reviewer keeps the local device and sets session.folder to a clone folder review-<unit>-<number> in the core's units folder; the launch makes that clone at the tip of branch unit/<unit> of the core repository and starts claude there with reviewer_rules (LocalHarness::start_in). Move the shared part of FleetHarness::launch_review into one pub(crate) function used by both harnesses. A reviewer without a base is still refused. Tests with the stand-in ssh fixture of remoteharness.rs: the request has device local and the clone folder; after a hand-in branch exists in the core repository the launch starts the stand-in claude in the clone; replace the old refusal test where it no longer holds."""
+
+[[unit]]
+id = "U-1586"
+item = "P-053"
+title = "serve --device carries one unit through hand-in and review to the merge"
+deps = ["U-1585"]
+files = ["crates/kapel/tests/serve_device.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/remoteserve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-057: an end-to-end test of the real path `serve --project --device` (remoteserve::remote_driver or serve::build_with with the remote repository, as the test can set it up without changing process environment), with a stand-in ssh that runs commands locally (as remoteclone tests do) and a stand-in claude that commits in its folder for an executor and answers 'VERDICT: pass' for a reviewer (see crates/kapel/tests/local_run.rs and serve_fleet.rs). Turn the driver until the unit is merged into the main branch of the core repository; assert the reviewer session ran on device local and the executor on the ssh device. Fix in remoteharness.rs or remoteserve.rs whatever this path still lacks (only small fixes; if something larger is missing, say so in the summary)."""
+
+[[unit]]
+id = "U-1587"
+item = "P-053"
+title = "Devices in the pool are checked again on a cadence"
+deps = ["U-1586"]
+files = ["crates/kapel/src/poolcheck.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062: a card is checked when a device is connected and when a vanished one returns, but never while it stays in the pool. New module poolcheck.rs: PoolChecks holds a Box<dyn devreturn::Recheck + Send> and, per device, when it was last checked; tick(core, pool, now, every) starts for every in-pool device other than local whose check is due (never checked is due at once) the job of Recheck::job off the turn (offturn::Pending; without a job Recheck::recheck is asked in place) and, when a check has ended with Err(reason) for a device that is still in the pool, records device_rejected (device_event, data reason) so the pool takes it out; Ok or no answer records nothing (silence is handled by the sweep). It tells the caller whether it recorded. New built-in setting device_check_secs (default 3600) in kapel-metrics settings. Tests with a stand-in Recheck: a rejected device leaves the pool with one event, a confirmed one stays, the next check waits for the cadence."""
+
+[[unit]]
+id = "U-1588"
+item = "P-053"
+title = "The device desk re-checks the pooled devices of kapel serve"
+deps = ["U-1587"]
+files = ["crates/kapel/src/devdesk.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/device_recheck_pool.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-062: hook poolcheck::PoolChecks into the desk: DeviceDesk::with_pool_check(Box<dyn Recheck + Send>) ticks it each round after the sweep with the setting device_check_secs and rebuilds the pool when it recorded; serve.rs with_device_desk gives the desk a second Rechecker with the same devices, claude, project and config. A rejected device stays out until the owner connects it again. End-to-end test through with_local_desk or with_ssh_desk and a stand-in ssh: a connected device that later reports less memory than its card is journaled device_rejected by the served driver's turns and leaves the pool. Keep the hook in serve.rs and devdesk.rs small."""
+
+[[unit]]
+id = "U-1589"
+item = "P-053"
+title = "The environment package of every fleet device is checked off the turn"
+deps = ["U-1588"]
+files = ["crates/kapel/src/fleetpackages.rs", "crates/kapel/src/remoteenv.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-083, R-037: with a fleet the package version is checked only for this device; an ssh device with a newer or broken package is found only when a launch on it fails and the unit gets stuck. New module fleetpackages.rs: FleetPackages over the fleet (id -> Arc<RemoteRepo>) and the LocalProject; tick(core, project, now, every) runs per device, off the turn (offturn::Pending), the work of remoteenv::driver_check (read, install when missing or older, check) and keeps the last answer; a withheld answer is journaled once per change as unit_withheld of that device with the owner's inbox item when only the owner can repair it, and the item is withdrawn once it passes: reuse the EnvGate of drive.rs (make it pub(crate) with a constructor) instead of copying it. blocked() gives the ids of the devices whose last answer was withheld or which have not answered yet. Split the body of the closure of remoteenv::driver_check into a function both use. Tests with the stand-in ssh: a device with a newer package is blocked and journaled once; a device with an older one is installed and passes."""
+
+[[unit]]
+id = "U-1590"
+item = "P-053"
+title = "No line goes to a fleet device whose package check does not pass"
+deps = ["U-1589"]
+files = ["crates/kapel/src/placer.rs", "crates/kapel/src/devdesk.rs", "crates/kapel/src/serve.rs", "crates/kapel/tests/fleet_package.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-083: hook fleetpackages::FleetPackages in: Offer gets the set of blocked devices and the placer never picks one of them; the desk of a serve with a fleet ticks the packages each round (cadence: setting device_check_secs) and publishes blocked() with the offer; serve.rs builds it when the fleet is not empty. End-to-end test through build_driver and with_local_desk with a stand-in ssh: a fleet device holding a newer package version gets no line and the journal has unit_withheld with the device and the version; after the package is repaired a later line can go there."""
+
+[[unit]]
+id = "U-1591"
+item = "P-053"
+title = "A plan unit may state what its runs need"
+deps = []
+files = ["crates/kapel-plan/src/types.rs", "crates/kapel-plan/src/tasks.rs", "crates/kapel-plan/src/validate.rs", "crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centercutapply.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/centerask.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-065: the requirements of a run are set by the center when it cuts. Unit gets an optional field needs (String, default none): a JSON object text as kapel_runs::run::Requirements reads it, for example {"os":"windows"}. A part of the center's cut answer may carry needs, the cut keeps it on the journaled parts and the units made from them carry it, and the center's prompt for a cut says in one sentence that a part may state needs and which fields exist (os, programs, min_memory_mb; device only if a specific one is required). Do not validate the text here (the start of the line reads it strictly). Update the other struct literals that the new field breaks (add the files to the commit even if not listed). Tests: a plan with needs parses; a cut answer with needs gives units that carry it, also after replay from the journal."""
+
+[[unit]]
+id = "U-1592"
+item = "P-053"
+title = "A run is queued with its kind and requirements, and an unknown requirement is refused"
+deps = ["U-1591"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/runevents.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-065, R-069: run_queued carries no kind and no requirements. The Executor trait gets needs(unit) -> Result<(RunKind, Requirements), String> with a default of (Short, none); SessionExecutor answers from its plan: Requirements::from_json of the unit's needs (none when absent), kind holds_other_work when another unit of the plan lists this one in deps, else short. start_line asks it before admit: on Err it records run_refused (project, unit, a fresh run number in the envelope, data reason) and leaves the unit stuck, with no run_queued and no inbox item. Otherwise the run_queued event carries data {"kind": <snake case kind>, "needs": <requirements object>}. Tests on a real journal: an unknown field such as gpu gives run_refused with the field named, no run_queued, no inbox item; a unit with an os requirement queues with it in the data."""
+
+[[unit]]
+id = "U-1593"
+item = "P-053"
+title = "A gate can be run on a fleet device of another required system"
+deps = ["U-1592"]
+files = ["crates/kapel/src/systemsgate.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-133: with a second required system nothing produces its gate result (remoterun::remote_gate has no caller). New module systemsgate.rs: pick(fleet, os) gives the first device (by id) of the fleet with that system; steps_for(os, project, unit_check, system_checks) gives the steps with their mark: on Windows only the project's gate steps marked windows (none marked gives an empty list), on other systems all steps of gatejob::gate_steps with the system checks; spawn_system_gate(remote, repo, unit, commit, steps) runs in a thread: makes a folder on the device at exactly that commit under a name distinct from the executor's folder (remoteclone::create with a unit name gate-<unit>-<n>), runs remoterun::remote_gate there, removes only that folder and its judge repository again, and gives the Gate; a folder that cannot be made or an empty step list gives a planned gate (no result). Tests with the stand-in ssh: a green and a red step on a Linux stand-in, and the folder is gone afterwards."""
+
+[[unit]]
+id = "U-1594"
+item = "P-053"
+title = "Gate runs of two projects on one device share no files and no cache"
+deps = ["U-1593"]
+files = ["crates/kapel-runs/tests/clean_runs.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-070: an end-to-end test of the real gate path of kapel-runs (run_gate_report with the default Sandbox and a project name, a temporary data home so that nothing of the user's own stores is touched): a step of project one writes a file into its build folder, into its private temp and its home; a step of project two on the same machine sees none of them, its build folder and cargo home are empty on first start, and a file standing for a key of project one outside the shown folders is not readable inside project two's step. Skip with a message only if bwrap cannot run on the machine. If the test shows a real leak, say so in the summary and do not change product code."""
